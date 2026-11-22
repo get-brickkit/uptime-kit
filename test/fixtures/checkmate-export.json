@@ -1,0 +1,88 @@
+{
+    "success": true,
+    "msg": "Monitors exported",
+    "data": [
+        {
+            "_id": "66a000000000000000000001",
+            "name": "Marketing site",
+            "description": "the site",
+            "type": "http",
+            "url": "https://www.example.net/",
+            "method": "GET",
+            "interval": 60000,
+            "isActive": true,
+            "ignoreTlsErrors": false,
+            "customUpCodes": [401],
+            "useAdvancedMatching": true,
+            "jsonPath": "data.status",
+            "expectedValue": "ok",
+            "matchMethod": "equal",
+            "group": "web",
+            "tags": ["prod", "edge"],
+            "notifications": ["66b000000000000000000001"]
+        },
+        {
+            "_id": "66a000000000000000000002",
+            "name": "Search page",
+            "type": "http",
+            "url": "https://search.example.net/",
+            "interval": 120000,
+            "isActive": false,
+            "useAdvancedMatching": true,
+            "expectedValue": "Results",
+            "matchMethod": "include",
+            "notifications": []
+        },
+        {
+            "_id": "66a000000000000000000003",
+            "name": "Mail port",
+            "type": "port",
+            "url": "mail.example.net",
+            "port": 587,
+            "interval": 300000
+        },
+        {
+            "_id": "66a000000000000000000004",
+            "name": "Edge ping",
+            "type": "ping",
+            "url": "edge.example.net",
+            "interval": 60000
+        },
+        {
+            "_id": "66a000000000000000000005",
+            "name": "DNS TXT",
+            "type": "dns",
+            "url": "example.net",
+            "dnsRecordType": "TXT",
+            "dnsServer": "8.8.8.8",
+            "interval": 600000
+        },
+        {
+            "_id": "66a000000000000000000006",
+            "name": "Cron heartbeat",
+            "type": "heartbeat",
+            "heartbeatSlug": "cron",
+            "interval": 3600000
+        },
+        {
+            "_id": "66a000000000000000000007",
+            "name": "Live socket",
+            "type": "websocket",
+            "url": "wss://ws.example.net/socket",
+            "interval": 60000
+        },
+        {
+            "_id": "66a000000000000000000008",
+            "name": "Box agent",
+            "type": "hardware",
+            "interval": 60000
+        },
+        {
+            "_id": "66a000000000000000000009",
+            "name": "Containers",
+            "type": "docker",
+            "url": "web",
+            "interval": 60000
+        }
+    ]
+}

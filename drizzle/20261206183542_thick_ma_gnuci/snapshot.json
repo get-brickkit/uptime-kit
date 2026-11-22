@@ -1,0 +1,158 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8bd98385-e4e2-4700-80dd-a0deb7994dd3",
+  "prevIds": [
+    "ec1dcefe-e62b-45fa-b9e0-d976441ec46b"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "domain"
+      ],
+      "writes": [
+        "s|col|public.status_pages.domain",
+        "n|col|public.status_pages.domain",
+        "e|col|public.status_pages.domain"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "domain_token"
+      ],
+      "writes": [
+        "s|col|public.status_pages.domain_token",
+        "n|col|public.status_pages.domain_token",
+        "e|col|public.status_pages.domain_token"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "domain_verified_at"
+      ],
+      "writes": [
+        "s|col|public.status_pages.domain_verified_at",
+        "n|col|public.status_pages.domain_verified_at",
+        "e|col|public.status_pages.domain_verified_at"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "status_pages",
+        "pages_by_verified_domain"
+      ],
+      "writes": [
+        "s|idx|public.pages_by_verified_domain",
+        "n|idx|public.pages_by_verified_domain",
+        "e|idx|public.pages_by_verified_domain",
+        "n|rel|public.pages_by_verified_domain"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public",
+        "n|col|public.status_pages.domain"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "domain",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "domain_token",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "domain_verified_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "pages_by_verified_domain",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "domain",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"status_pages\".\"domain_verified_at\" is not null",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

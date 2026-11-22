@@ -1,0 +1,349 @@
+import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
+import zlib from "node:zlib";
+
+/**
+ * Strangers choose what this server connects to, so every connection goes
+ * through here. A target is refused when it is, or resolves to, an address
+ * that is not on the public internet: loopback, private, link-local (the cloud
+ * metadata address 169.254.169.254 included), CGNAT, multicast, reserved, and
+ * the IPv6 counterparts, with IPv4 addresses embedded in IPv6 ones unwrapped.
+ *
+ * The address is checked where it is used. HTTP requests resolve the name in
+ * the socket's own `lookup`, so the address that was checked is the address
+ * that is connected to, and a name that answers differently the second time
+ * (DNS rebinding) is refused. TCP and TLS connect to the checked address itself.
+ */
+
+const V4_REFUSED = [
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+].map((cidr) => {
+    const [base, bits] = cidr.split("/") as [string, string];
+    return { base: v4Number(base), bits: Number(bits) };
+});
+
+function v4Number(address: string): number {
+    return address.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+}
+
+function refusedV4(address: string): boolean {
+    const n = v4Number(address);
+    return V4_REFUSED.some(({ base, bits }) => {
+        const size = 2 ** (32 - bits);
+        return Math.floor(n / size) === Math.floor(base / size);
+    });
+}
+
+/** The 16 bytes of an IPv6 address, or null when it is not one. */
+function v6Bytes(address: string): number[] | null {
+    let text = address.split("%")[0]!;
+    const dotted = text.match(/(\d+\.\d+\.\d+\.\d+)$/);
+    if (dotted) {
+        const n = v4Number(dotted[1]!);
+        text =
+            text.slice(0, -dotted[1]!.length) +
+            `${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`;
+    }
+    const halves = text.split("::");
+    if (halves.length > 2) return null;
+    const read = (part: string) => (part === "" ? [] : part.split(":"));
+    const head = read(halves[0]!);
+    const tail = halves.length === 2 ? read(halves[1]!) : [];
+    const missing = 8 - head.length - tail.length;
+    if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+    const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill("0"), ...tail];
+    const bytes: number[] = [];
+    for (const group of groups) {
+        if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
+        const value = parseInt(group, 16);
+        bytes.push(value >> 8, value & 0xff);
+    }
+    return bytes.length === 16 ? bytes : null;
+}
+
+const prefix = (bytes: number[], hex: number[], bits: number) => {
+    for (let i = 0; i < bits; i += 8) {
+        const keep = Math.min(8, bits - i);
+        const mask = (0xff << (8 - keep)) & 0xff;
+        if (((bytes[i / 8]! ^ (hex[i / 8] ?? 0)) & mask) !== 0) return false;
+    }
+    return true;
+};
+
+const dotted = (b: number[]) => b.join(".");
+
+/** Whether an address is one this server must not connect to. */
+export function isRefusedAddress(address: string): boolean {
+    const bare = address.replace(/^\[|\]$/g, "");
+    const family = isIP(bare);
+    if (family === 4) return refusedV4(bare);
+    if (family !== 6) return true;
+    const b = v6Bytes(bare);
+    if (!b) return true;
+    // IPv4 inside IPv6: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d), NAT64 and 6to4.
+    if (prefix(b, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff], 96))
+        return refusedV4(dotted(b.slice(12)));
+    if (prefix(b, [0x00, 0x64, 0xff, 0x9b], 96)) return refusedV4(dotted(b.slice(12)));
+    if (prefix(b, [0x20, 0x02], 16)) return refusedV4(dotted(b.slice(2, 6)));
+    if (prefix(b, [0], 96)) return true; // ::, ::1 and the deprecated IPv4-compatible range
+    return (
+        prefix(b, [0xfc], 7) || // unique local
+        prefix(b, [0xfe, 0x80], 10) || // link-local
+        prefix(b, [0xfe, 0xc0], 10) || // site-local, retired
+        prefix(b, [0xff], 8) || // multicast
+        prefix(b, [0x20, 0x01, 0x0d, 0xb8], 32) || // documentation
+        prefix(b, [0x20, 0x01, 0, 0], 32) || // Teredo
+        prefix(b, [0x01], 8) || // discard-only and other reserved space
+        prefix(b, [0x00, 0x64, 0xff, 0x9b, 0, 1], 48) // local-use NAT64
+    );
+}
+
+/** How the app reaches the network: how names resolve, and which addresses may be connected to. */
+export interface Net {
+    resolve(host: string): Promise<string[]>;
+    allowed(address: string): boolean;
+}
+
+/**
+ * The real network. `UPTIME_ALLOW_PRIVATE_TARGETS=1` (or `allowPrivate`) lifts
+ * the address check, for a self-hosted install that monitors its own network.
+ */
+export const defaultNet = (
+    allowPrivate = process.env.UPTIME_ALLOW_PRIVATE_TARGETS === "1",
+): Net => ({
+    resolve: async (host) =>
+        (await lookup(host, { all: true, verbatim: true })).map((a) => a.address),
+    allowed: allowPrivate ? () => true : (address) => !isRefusedAddress(address),
+});
+
+/** The target is not somewhere this server may connect. */
+export class TargetRefused extends Error {
+    override name = "TargetRefused";
+}
+
+const REFUSED = "that address is private or reserved, so it cannot be monitored";
+
+const bare = (host: string) => host.replace(/^\[|\]$/g, "");
+
+/** Names that only mean something inside a network: no dot, or an internal suffix. */
+const looksInternal = (host: string) => {
+    const name = bare(host).toLowerCase().replace(/\.$/, "");
+    return (
+        !isIP(name) &&
+        (!name.includes(".") ||
+            /\.(localhost|local|internal|localdomain|lan|home|corp)$/.test(name))
+    );
+};
+
+/**
+ * The addresses a host resolves to, all of them allowed.
+ * @throws {TargetRefused} When the host is, or resolves to, a refused address.
+ * @throws When it does not resolve at all.
+ */
+export async function resolveAllowed(net: Net, host: string): Promise<string[]> {
+    const name = bare(host);
+    const addresses = isIP(name) ? [name] : await net.resolve(name);
+    if (addresses.length === 0) throw new Error(`${name} did not resolve`);
+    if (!addresses.every((address) => net.allowed(address))) throw new TargetRefused(REFUSED);
+    return addresses;
+}
+
+/**
+ * The check at write time, for a form that wants a clear refusal: the scheme,
+ * and the host where it can be seen. A name that does not resolve yet passes,
+ * since a site may go live later; the probe checks again on every connection.
+ * @returns A reason to refuse, or null.
+ */
+export async function refuseTarget(
+    net: Net,
+    host: string,
+    url?: string,
+    protocols: string[] = ["http:", "https:"],
+): Promise<string | null> {
+    if (url !== undefined) {
+        try {
+            if (!protocols.includes(new URL(url).protocol))
+                return `Only ${protocols.map((p) => p.slice(0, -1)).join(" and ")} addresses can be monitored`;
+        } catch {
+            return "That is not a valid URL";
+        }
+    }
+    // The check that private addresses are not allowed: an internal-looking name is refused even if it does not resolve from here.
+    if (host !== "" && looksInternal(host) && !net.allowed("127.0.0.1")) return REFUSED;
+    try {
+        await resolveAllowed(net, host);
+    } catch (error) {
+        if (error instanceof TargetRefused) return REFUSED;
+    }
+    return null;
+}
+
+export const MAX_BODY = 1024 * 1024;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+export interface RequestOptions {
+    method?: string;
+    body?: string;
+    headers?: Record<string, string>;
+    /** Read the body (up to `maxBody` bytes) instead of dropping it. */
+    readBody?: boolean;
+    maxBody?: number;
+    /** Redirects to follow, each checked like the first request. Default none. */
+    redirects?: number;
+    /** Accept a certificate that does not verify. */
+    ignoreTls?: boolean;
+    signal?: AbortSignal;
+}
+export interface Answer {
+    status: number;
+    body: string;
+    /** The whole attempt, redirects included. */
+    latencyMs: number;
+}
+
+/** A socket's `lookup` that resolves through `net`, so the address checked is the address used. */
+export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
+    const callback = typeof a === "function" ? a : b;
+    const wantsAll = typeof a === "object" && a?.all === true;
+    resolveAllowed(net, host).then(
+        (addresses) =>
+            wantsAll
+                ? callback(
+                      null,
+                      addresses.map((address) => ({ address, family: isIP(address) })),
+                  )
+                : callback(null, addresses[0], isIP(addresses[0]!)),
+        (error) => callback(error),
+    );
+};
+
+/** One request, connecting only to an address `net` allows. */
+function once(net: Net, url: URL, options: RequestOptions) {
+    return new Promise<{ status: number; body: string; location?: string }>((resolve, reject) => {
+        const lib = url.protocol === "https:" ? https : http;
+        const cap = options.maxBody ?? MAX_BODY;
+        const guardedLookup = lookupVia(net);
+        const request = lib.request(
+            {
+                hostname: bare(url.hostname),
+                port: url.port || undefined,
+                path: url.pathname + url.search,
+                method: options.method ?? "GET",
+                headers: {
+                    "user-agent": "uptime-kit/1.0",
+                    "accept-encoding": "gzip, deflate, br",
+                    ...(options.body === undefined
+                        ? {}
+                        : { "content-length": String(Buffer.byteLength(options.body)) }),
+                    ...options.headers,
+                },
+                lookup: guardedLookup as never,
+                ...(options.ignoreTls ? { rejectUnauthorized: false } : {}),
+                signal: options.signal,
+            },
+            (response) => {
+                const status = response.statusCode ?? 0;
+                const location = response.headers.location;
+                if (REDIRECTS.has(status) && location) {
+                    response.destroy();
+                    return resolve({ status, body: "", location });
+                }
+                if (!options.readBody) {
+                    response.destroy();
+                    return resolve({ status, body: "" });
+                }
+                const encoding = String(response.headers["content-encoding"] ?? "");
+                const stream: Readable = /gzip/.test(encoding)
+                    ? response.pipe(zlib.createGunzip())
+                    : encoding === "deflate"
+                      ? response.pipe(zlib.createInflate())
+                      : encoding === "br"
+                        ? response.pipe(zlib.createBrotliDecompress())
+                        : response;
+                const chunks: Buffer[] = [];
+                let size = 0;
+                let done = false;
+                const finish = (error?: Error) => {
+                    if (done) return;
+                    done = true;
+                    response.destroy();
+                    stream.destroy();
+                    if (error) reject(error);
+                    else
+                        resolve({
+                            status,
+                            body: Buffer.concat(chunks).subarray(0, cap).toString("utf8"),
+                        });
+                };
+                stream.on("data", (chunk: Buffer) => {
+                    chunks.push(chunk);
+                    size += chunk.length;
+                    // Past the cap the rest is dropped: a keyword is looked for in what was read.
+                    if (size >= cap) finish();
+                });
+                stream.on("end", () => finish());
+                stream.on("error", (error) => finish(error));
+            },
+        );
+        request.on("error", reject);
+        request.end(options.body);
+    });
+}
+
+/**
+ * Request a URL from this server on behalf of a stranger: only to allowed
+ * addresses, over http or https, following a bounded number of redirects that
+ * are each checked on their own, and reading a bounded amount of body.
+ */
+export async function guardedRequest(
+    net: Net,
+    target: string,
+    options: RequestOptions = {},
+): Promise<Answer> {
+    const started = performance.now();
+    let url = new URL(target);
+    const limit = options.redirects ?? 0;
+    for (let hop = 0; ; hop++) {
+        if (url.protocol !== "http:" && url.protocol !== "https:")
+            throw new TargetRefused("only http and https addresses can be monitored");
+        // Checked before connecting too, so an address literal is refused without a socket.
+        await resolveAllowed(net, url.hostname);
+        const answer = await once(net, url, options);
+        if (answer.location === undefined)
+            return {
+                status: answer.status,
+                body: answer.body,
+                latencyMs: Math.round(performance.now() - started),
+            };
+        if (hop >= limit) {
+            if (limit > 0) throw new Error("too many redirects");
+            return {
+                status: answer.status,
+                body: "",
+                latencyMs: Math.round(performance.now() - started),
+            };
+        }
+        const next = new URL(answer.location, url);
+        // Request headers and body are for the address that was asked for, not wherever it redirects.
+        if (next.origin !== url.origin)
+            options = { ...options, headers: undefined, body: undefined };
+        url = next;
+    }
+}

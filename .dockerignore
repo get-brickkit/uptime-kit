@@ -1,0 +1,12 @@
+node_modules
+dist
+.tmp-build
+.brick
+_brick
+.data
+.env
+docker/.env
+.git
+*.log
+test
+docker-compose.yml

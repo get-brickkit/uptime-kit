@@ -1,0 +1,60 @@
+{
+    "name": "uptime-kit",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "brick dev src/app.ts --client _brick/contract.ts --frontend 'vite --host localhost --port 5179 --strictPort'",
+        "start": "brick start src/app.ts",
+        "test": "bun run contract && bun test test",
+        "contract": "brick gen client src/app.ts",
+        "typecheck": "bun run contract && tsc --noEmit",
+        "build": "bun run contract && vite build && cp scripts/install.sh docker/compose.yml dist/",
+        "deploy:site": "bun run build && bunx wrangler@4 deploy",
+        "lint": "oxlint .",
+        "lint:fix": "oxlint --fix .",
+        "format": "oxfmt .",
+        "format:check": "oxfmt --check .",
+        "db:generate": "bun --bun drizzle-kit generate",
+        "db:migrate": "bun --bun drizzle-kit migrate",
+        "db:up": "docker compose up -d db"
+    },
+    "dependencies": {
+        "@better-auth/api-key": "1.7.27",
+        "@better-auth/core": "1.7.27",
+        "@better-auth/drizzle-adapter": "^1.7.25",
+        "@better-auth/mcp": "1.7.27",
+        "@better-auth/oauth-provider": "1.7.27",
+        "@better-auth/passkey": "1.7.27",
+        "@brickkit/cli": "0.17.1",
+        "@brickkit/core": "0.17.1",
+        "@effect/platform-browser": "4.1.7",
+        "@effect/sql-pg": "4.1.7",
+        "@simplewebauthn/browser": "13.3.0",
+        "@ui-sdk/core": "0.1.0-beta.24",
+        "@ui-sdk/web": "0.1.0-beta.23",
+        "better-auth": "^1.7.25",
+        "drizzle-orm": "1.0.0-rc.6",
+        "effect": "4.1.7",
+        "foldkit": "0.171.0",
+        "marked": "18.2.1",
+        "nodemailer": "10.6.3",
+        "postgres": "^4.1.1",
+        "reflect-metadata": "0.2.2"
+    },
+    "devDependencies": {
+        "@tailwindcss/typography": "0.5.20",
+        "@tailwindcss/vite": "4.3.5",
+        "@types/bun": "^1.4.4",
+        "@types/nodemailer": "8.0.2",
+        "drizzle-kit": "1.0.0-rc.6",
+        "oxfmt": "^0.78.0",
+        "oxlint": "^1.93.0",
+        "tailwindcss": "4.3.5",
+        "typescript": "^7.0.2",
+        "vite": "^8.3.8"
+    },
+    "overrides": {
+        "@better-auth/oauth-provider": "1.7.27"
+    }
+}

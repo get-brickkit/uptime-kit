@@ -1,0 +1,53 @@
+# Uptime Kit for self-hosting: the app and its Postgres.
+#   curl -fsSL https://uptime.brickkit.dev/install.sh | sh
+# asks for the values below, saves them in .env next to this file and starts both.
+# Coolify, Dokploy and Openship deploy this file as it is: set the same values in their environment settings.
+# To run your own build instead: docker build -t ghcr.io/get-brickkit/uptime-kit:latest .
+name: uptime-kit
+services:
+  app:
+    image: ghcr.io/get-brickkit/uptime-kit:${UPTIME_KIT_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      UPTIME_EDITION: self-hosted
+      DATABASE_URL: postgresql://uptime:${POSTGRES_PASSWORD:-uptime}@db:5432/uptime_kit
+      # The origin you open the page at: it is the only origin Better Auth trusts.
+      BASE_URL: ${BASE_URL:-http://localhost:8080}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to 32 or more random characters}
+      # Used once, when there is no user yet.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_ORG_NAME: ${ADMIN_ORG_NAME:-My team}
+      # Optional: or enter the mail server in the app. A mail server on your network needs the next line.
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      UPTIME_ALLOW_PRIVATE_TARGETS: ${UPTIME_ALLOW_PRIVATE_TARGETS:-}
+      # Optional: a pg_dump every 6 hours to S3 or R2 (a bucket of its own), encrypted when the key is set.
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uptime
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uptime}
+      POSTGRES_DB: uptime_kit
+    volumes:
+      - uptime-kit-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uptime -d uptime_kit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  uptime-kit-data:

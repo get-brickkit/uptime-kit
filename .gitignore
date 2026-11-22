@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.brick/
+_brick/
+.data/
+.well-known/
+.tmp-build/
+*.log
+.wrangler/

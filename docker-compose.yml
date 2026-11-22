@@ -1,0 +1,22 @@
+# Postgres for local development. `bun run db:up` starts it; then
+# `DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit bun run db:migrate`.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: uptime
+      POSTGRES_PASSWORD: uptime
+      POSTGRES_DB: uptime_kit
+    ports:
+      # 5433 on the host, so it does not clash with a Postgres you already run on 5432.
+      - "5433:5432"
+    volumes:
+      - uptime-kit-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uptime -d uptime_kit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  uptime-kit-data:

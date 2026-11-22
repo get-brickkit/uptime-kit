@@ -1,0 +1,493 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "40d398ee-d92a-4c37-b29a-14d85826f5b2",
+  "prevIds": [
+    "40af2f7e-b6cc-48c2-904b-d951f80dbf89"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "channels",
+        "config"
+      ],
+      "writes": [
+        "s|col|public.channels.config",
+        "n|col|public.channels.config",
+        "e|col|public.channels.config"
+      ],
+      "reads": [
+        "n|tbl|public.channels",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "channels",
+        "send_on_recovery"
+      ],
+      "writes": [
+        "s|col|public.channels.send_on_recovery",
+        "n|col|public.channels.send_on_recovery",
+        "e|col|public.channels.send_on_recovery"
+      ],
+      "reads": [
+        "n|tbl|public.channels",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "kind"
+      ],
+      "writes": [
+        "s|col|public.maintenance.kind",
+        "n|col|public.maintenance.kind",
+        "e|col|public.maintenance.kind"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "start_time"
+      ],
+      "writes": [
+        "s|col|public.maintenance.start_time",
+        "n|col|public.maintenance.start_time",
+        "e|col|public.maintenance.start_time"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "duration_min"
+      ],
+      "writes": [
+        "s|col|public.maintenance.duration_min",
+        "n|col|public.maintenance.duration_min",
+        "e|col|public.maintenance.duration_min"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "timezone"
+      ],
+      "writes": [
+        "s|col|public.maintenance.timezone",
+        "n|col|public.maintenance.timezone",
+        "e|col|public.maintenance.timezone"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "weekdays"
+      ],
+      "writes": [
+        "s|col|public.maintenance.weekdays",
+        "n|col|public.maintenance.weekdays",
+        "e|col|public.maintenance.weekdays"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "month_days"
+      ],
+      "writes": [
+        "s|col|public.maintenance.month_days",
+        "n|col|public.maintenance.month_days",
+        "e|col|public.maintenance.month_days"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "active_from"
+      ],
+      "writes": [
+        "s|col|public.maintenance.active_from",
+        "n|col|public.maintenance.active_from",
+        "e|col|public.maintenance.active_from"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "active_until"
+      ],
+      "writes": [
+        "s|col|public.maintenance.active_until",
+        "n|col|public.maintenance.active_until",
+        "e|col|public.maintenance.active_until"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "active"
+      ],
+      "writes": [
+        "s|col|public.maintenance.active",
+        "n|col|public.maintenance.active",
+        "e|col|public.maintenance.active"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "activated_at"
+      ],
+      "writes": [
+        "s|col|public.maintenance.activated_at",
+        "n|col|public.maintenance.activated_at",
+        "e|col|public.maintenance.activated_at"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "channels",
+        "target"
+      ],
+      "writes": [
+        "s|col|public.channels.target",
+        "n|col|public.channels.target",
+        "e|col|public.channels.target"
+      ],
+      "reads": [
+        "n|tbl|public.channels",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "starts_at"
+      ],
+      "writes": [
+        "s|colprop|public.maintenance.starts_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public",
+        "n|col|public.maintenance.starts_at"
+      ],
+      "sqlHash": "3b80361c41efbba3"
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "maintenance",
+        "ends_at"
+      ],
+      "writes": [
+        "s|colprop|public.maintenance.ends_at.default"
+      ],
+      "reads": [
+        "n|tbl|public.maintenance",
+        "n|sch|public",
+        "n|col|public.maintenance.ends_at"
+      ],
+      "sqlHash": "bf192855dc4fc2f6"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "channels",
+        "name": "config",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "channels",
+        "name": "send_on_recovery",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'once'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "start_time",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'00:00'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "duration_min",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "60",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "timezone",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'UTC'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "weekdays",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "month_days",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "active_from",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "active_until",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "active",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "maintenance",
+        "name": "activated_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"channels\",\"target\"]"
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"maintenance\",\"starts_at\"]",
+      "set": {
+        "default": "0"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"maintenance\",\"ends_at\"]",
+      "set": {
+        "default": "0"
+      }
+    }
+  ]
+}

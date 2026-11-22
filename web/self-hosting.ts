@@ -1,0 +1,109 @@
+/** The self-hosting guide, as Markdown: drawn by `view/guides.ts` under its own header. */
+export const SELF_HOST_MD = `## Sign in and invite your team
+
+1. Open \`BASE_URL\` and sign in with \`ADMIN_EMAIL\`.
+2. Sign-up is closed on a self-hosted server: people join by invitation. Open Settings, Team and invite them by email.
+3. An invited person signs up with the invited address and joins your team as a member or admin.
+
+## Set up mail
+
+Without a mail server, invitation and reset links are only written to the log. Owners and admins can enter the server under Settings, Mail and send a test email from there. Or set \`SMTP_URL\` and \`MAIL_FROM\` before starting.
+
+A relay on your own network (10.x, 192.168.x) also needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`.
+
+## Monitor your own network
+
+By default, monitors cannot reach private and internal addresses. On your own server you can lift that with \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`, so it can watch routers, internal services and anything else behind your firewall.
+
+## Settings
+
+The install script writes these to \`~/uptime-kit/.env\`. On a platform, set them in its environment settings.
+
+| Variable | Needed | What it does |
+| --- | --- | --- |
+| \`AUTH_SECRET\` | Yes | 32 or more random characters. It signs sessions and seals the saved mail password, so keep it with your backups. |
+| \`BASE_URL\` | Yes, unless \`http://localhost:8080\` | The address you open in the browser. Sign-in is refused from any other origin. Use the https:// address of your proxy. |
+| \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | First run | The first account, made when there is none. Ignored afterwards: change the password in the app. |
+| \`ADMIN_ORG_NAME\` | No | The first team's name. My team by default. |
+| \`SMTP_URL\`, \`MAIL_FROM\` | No | A mail server, such as \`smtps://user:pass@smtp.example.com:465\`. Or enter it in the app under Settings, Mail. |
+| \`UPTIME_ALLOW_PRIVATE_TARGETS\` | No | 1 to monitor addresses on your own network, and to use a mail server on a private address. |
+| \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\`, \`BACKUP_S3_ENDPOINT\` | No | A bucket for a database backup every 6 hours. The endpoint is for R2 or MinIO; leave it out for AWS. |
+| \`BACKUP_ENCRYPTION_KEY\` | No | Encrypts the backups (\`openssl rand -base64 32\`). Keep a copy: without it they cannot be read. |
+| \`BACKUP_KEEP_DAILY\`, \`BACKUP_KEEP_MONTHLY\` | No | How many daily and monthly backups to keep, 30 and 12 by default. |
+| \`PORT\` | No | The port the app is published on, 8080 by default. |
+
+## Backups
+
+Everything lives in Postgres. Give the install script an S3 or R2 bucket (or set the \`BACKUP_\` settings above) and Uptime Kit saves an encrypted backup there every 6 hours, keeping one a day for 30 days and one a month for a year. Keep \`~/uptime-kit/.env\` somewhere safe as well: it holds the key that decrypts the backups and \`AUTH_SECRET\`.
+
+To restore, download a backup, decrypt it, and load it into an empty database:
+
+\`\`\`bash
+BACKUP_ENCRYPTION_KEY=... bun scripts/decrypt-backup.ts backup.dump.enc backup.dump
+pg_restore --no-owner --clean --if-exists --dbname "$DATABASE_URL" backup.dump
+\`\`\`
+
+Without a bucket, take a dump yourself:
+
+\`\`\`bash
+docker compose -f docker/compose.yml exec db pg_dump -U uptime -Fc uptime_kit > uptime-kit.dump
+\`\`\`
+
+## Coming from another tool?
+
+Your server can import monitors from other tools. See the guides for [Uptime Kuma](/guides/uptime-kuma), [Gatus](/guides/gatus) and [Checkmate](/guides/checkmate).`;
+
+/** Running it on any machine with Docker: the install script, HTTPS and upgrades. */
+export const DOCKER_MD = `## What you need
+
+- A Linux server, or any machine with Docker and Docker Compose.
+- A host name pointing at the server, if you want HTTPS (you should).
+- A mail server for invitations, password resets and email alerts. It can be added later.
+
+## Run the install script
+
+On the server, run:
+
+\`\`\`bash
+curl -fsSL https://uptime.brickkit.dev/install.sh | sh
+\`\`\`
+
+It asks for the address you will open, your email and password, and an optional mail server. It makes the secrets itself and saves everything in \`~/uptime-kit\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image and starts the app with Postgres 17 on a named volume. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
+
+Set \`UPTIME_KIT_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`ADMIN_EMAIL\` and \`BASE_URL\`.
+
+On start the container applies the database migrations, creates the first account from \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`, then serves the app and its API on port 8080.
+
+## Put HTTPS in front
+
+Run a reverse proxy such as Caddy in front of port 8080, and set \`BASE_URL\` to its https:// address. This Caddyfile also serves status pages on your own domains, and only asks for certificates for domains a team has verified.
+
+\`\`\`Caddyfile
+{
+	on_demand_tls {
+		ask http://localhost:8080/_domains/allowed
+	}
+}
+
+uptime.example.com {
+	reverse_proxy localhost:8080
+}
+
+# Status pages on your customers' own domains, once verified.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy localhost:8080
+}
+\`\`\`
+
+Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so sign-in rate limits apply per visitor.
+
+## Upgrading
+
+Run the install command again. It keeps your answers and secrets, fetches the latest compose file, pulls the new image and restarts. Migrations run on every start and are safe to repeat. Or, in \`~/uptime-kit\`:
+
+\`\`\`bash
+docker compose pull && docker compose up -d
+\`\`\``;

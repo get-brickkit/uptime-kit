@@ -1,0 +1,367 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { Context, Data, Effect, Layer } from "effect";
+import { SIGNING_FIELD } from "./channel-kinds";
+import { parseHeaderLines, renderTemplate, type ChannelConfig, type ChannelKind } from "./channels";
+import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
+
+export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
+    readonly reason: string;
+}> {}
+
+/** What a notification says, before a channel decides how to word it. */
+export interface Notice {
+    event: "monitor.down" | "monitor.up" | "test";
+    title: string;
+    text: string;
+    monitor?: { id: string; name: string; url?: string };
+    at: number;
+}
+
+export interface Mail {
+    to: string;
+    subject: string;
+    text: string;
+}
+
+/**
+ * How email leaves the app. `MailerConsole` only logs, so development needs no
+ * mail server. To send for real, provide a layer built on your SMTP client:
+ *
+ *     Layer.succeed(Mailer, {
+ *       send: (mail) =>
+ *         Effect.tryPromise({
+ *           try: () => transporter.sendMail({ from, ...mail }),
+ *           catch: (cause) => new NotifyFailed({ reason: String(cause) }),
+ *         }).pipe(Effect.asVoid),
+ *     })
+ *
+ * and pass it as `mailer` to `createMonitorApp`.
+ */
+export class Mailer extends Context.Service<
+    Mailer,
+    { readonly send: (mail: Mail) => Effect.Effect<void, NotifyFailed> }
+>()("Mailer") {}
+
+export const MailerConsole = Layer.succeed(Mailer, {
+    send: (mail) =>
+        Effect.sync(() => console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`)),
+});
+
+/** What a channel is, as the notifier needs it. */
+export interface ChannelTarget {
+    kind: ChannelKind;
+    config: ChannelConfig;
+}
+
+/** Sends one notice to one channel. Tests swap it for a fake that records what it was asked to send. */
+export class Notifier extends Context.Service<
+    Notifier,
+    {
+        readonly send: (
+            channel: ChannelTarget,
+            notice: Notice,
+        ) => Effect.Effect<void, NotifyFailed>;
+    }
+>()("Notifier") {}
+
+/** One HTTP request a notice turns into. */
+export interface Outgoing {
+    url: string;
+    method: "POST" | "PUT";
+    headers: Record<string, string>;
+    body: string;
+}
+
+const JSON_HEADERS = { "content-type": "application/json" };
+const json = (url: string, body: unknown, headers: Record<string, string> = {}): Outgoing => ({
+    url,
+    method: "POST",
+    headers: { ...JSON_HEADERS, ...headers },
+    body: JSON.stringify(body),
+});
+
+const statusOf = (notice: Notice) =>
+    notice.event === "monitor.down" ? "down" : notice.event === "monitor.up" ? "up" : "test";
+
+/** The key a notice's incident goes by in PagerDuty and Opsgenie, so an up resolves what a down opened. */
+const dedupKey = (notice: Notice) =>
+    notice.event === "test" ? "uptime-kit:test" : `uptime-kit:${notice.monitor?.id}`;
+
+/** A standard-webhooks signature: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body` under the secret's key. */
+export function signWebhook(secret: string, id: string, timestamp: number, body: string) {
+    const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+    return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+}
+export const newSigningSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+
+/** The requests that carry a notice to a channel, in order. Pure: nothing is sent here. */
+export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
+    const c = channel.config;
+    const text = `${notice.title}\n${notice.text}`;
+    const status = statusOf(notice);
+    const down = notice.event === "monitor.down";
+    const test = notice.event === "test";
+    switch (channel.kind) {
+        case "webhook": {
+            const body = c.bodyTemplate
+                ? renderTemplate(c.bodyTemplate, {
+                      "monitor.name": notice.monitor?.name ?? "",
+                      "monitor.url": notice.monitor?.url ?? "",
+                      event: notice.event,
+                      status,
+                      message: notice.text,
+                      time: new Date(notice.at).toISOString(),
+                  })
+                : JSON.stringify(notice);
+            const headers: Record<string, string> = { ...JSON_HEADERS };
+            for (const [name, value] of parseHeaderLines(c.headers ?? "") ?? [])
+                headers[name.toLowerCase()] = value;
+            if (c[SIGNING_FIELD]) {
+                const id = `${notice.event}-${notice.monitor?.id ?? "test"}-${notice.at}`;
+                const timestamp = Math.floor(notice.at / 1000);
+                headers["webhook-id"] = id;
+                headers["webhook-timestamp"] = String(timestamp);
+                headers["webhook-signature"] = signWebhook(c[SIGNING_FIELD], id, timestamp, body);
+            }
+            return [{ url: c.url!, method: "POST", headers, body }];
+        }
+        case "slack":
+        case "mattermost":
+        case "rocketchat":
+        case "google_chat":
+            return [json(c.url!, { text })];
+        case "discord":
+            return [json(c.url!, { content: text })];
+        case "teams":
+            return [
+                json(c.url!, {
+                    type: "message",
+                    attachments: [
+                        {
+                            contentType: "application/vnd.microsoft.card.adaptive",
+                            contentUrl: null,
+                            content: {
+                                $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+                                type: "AdaptiveCard",
+                                version: "1.4",
+                                body: [
+                                    {
+                                        type: "TextBlock",
+                                        text: notice.title,
+                                        weight: "Bolder",
+                                        wrap: true,
+                                    },
+                                    { type: "TextBlock", text: notice.text, wrap: true },
+                                ],
+                            },
+                        },
+                    ],
+                }),
+            ];
+        case "telegram":
+            return [
+                json(`https://api.telegram.org/bot${c.botToken}/sendMessage`, {
+                    chat_id: c.chatId,
+                    text,
+                    ...(c.threadId ? { message_thread_id: Number(c.threadId) || c.threadId } : {}),
+                }),
+            ];
+        case "pagerduty": {
+            const events = "https://events.pagerduty.com/v2/enqueue";
+            const key = dedupKey(notice);
+            const trigger = json(events, {
+                routing_key: c.routingKey,
+                event_action: "trigger",
+                dedup_key: key,
+                payload: {
+                    summary: notice.text.slice(0, 1000),
+                    source: notice.monitor?.name ?? "uptime-kit",
+                    severity: test ? "info" : "critical",
+                    timestamp: new Date(notice.at).toISOString(),
+                },
+            });
+            const resolve = json(events, {
+                routing_key: c.routingKey,
+                event_action: "resolve",
+                dedup_key: key,
+            });
+            // A test opens an incident and closes it again, so it never pages anyone for long.
+            return down ? [trigger] : test ? [trigger, resolve] : [resolve];
+        }
+        case "pushover": {
+            const priority = Number(c.priority ?? "0");
+            // Recovery is never an emergency.
+            const effective = down || test ? priority : Math.min(priority, 0);
+            return [
+                {
+                    url: "https://api.pushover.net/1/messages.json",
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: new URLSearchParams({
+                        token: c.appToken!,
+                        user: c.userKey!,
+                        title: notice.title,
+                        message: notice.text,
+                        priority: String(effective),
+                        ...(effective === 2 ? { retry: "60", expire: "3600" } : {}),
+                    }).toString(),
+                },
+            ];
+        }
+        case "ntfy":
+            return [
+                json(
+                    c.server!,
+                    {
+                        topic: c.topic,
+                        title: notice.title,
+                        message: notice.text,
+                        priority: Number(c.priority ?? "3"),
+                        tags: [down ? "rotating_light" : "white_check_mark"],
+                    },
+                    c.token ? { authorization: `Bearer ${c.token}` } : {},
+                ),
+            ];
+        case "gotify":
+            return [
+                json(
+                    `${c.server}/message`,
+                    {
+                        title: notice.title,
+                        message: notice.text,
+                        priority: Number(c.priority ?? "5"),
+                    },
+                    { "x-gotify-key": c.appToken! },
+                ),
+            ];
+        case "matrix": {
+            // The transaction id is the notice's own, so a retried delivery is one message, not two.
+            const txn = encodeURIComponent(
+                `uk-${notice.event}-${notice.monitor?.id ?? "test"}-${notice.at}`,
+            );
+            return [
+                {
+                    url: `${c.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(c.roomId!)}/send/m.room.message/${txn}`,
+                    method: "PUT",
+                    headers: { ...JSON_HEADERS, authorization: `Bearer ${c.accessToken}` },
+                    body: JSON.stringify({ msgtype: "m.text", body: text }),
+                },
+            ];
+        }
+        case "opsgenie": {
+            const api =
+                c.region === "eu" ? "https://api.eu.opsgenie.com" : "https://api.opsgenie.com";
+            const alias = dedupKey(notice);
+            const auth = { authorization: `GenieKey ${c.apiKey}` };
+            const create = json(
+                `${api}/v2/alerts`,
+                {
+                    message: notice.title.slice(0, 130),
+                    alias,
+                    description: notice.text,
+                    priority: "P1",
+                },
+                auth,
+            );
+            const close = json(
+                `${api}/v2/alerts/${encodeURIComponent(alias)}/close?identifierType=alias`,
+                { note: notice.text },
+                auth,
+            );
+            return down ? [create] : test ? [create, close] : [close];
+        }
+        case "email":
+            return [];
+    }
+}
+
+type Requester = (net: Net, url: string, options: RequestOptions) => Promise<{ status: number }>;
+
+/** Sends a request and fails on a non-2xx answer. Secrets sit in URLs and headers, so no error mentions them. Addresses are the owner's to choose, so they go through the same check as probes. */
+const post = (net: Net, request: Requester, out: Outgoing) =>
+    Effect.tryPromise({
+        try: async (signal) => {
+            const answer = await request(net, out.url, {
+                method: out.method,
+                body: out.body,
+                headers: out.headers,
+                signal,
+            });
+            if (answer.status < 200 || answer.status > 299)
+                throw new Error(`answered HTTP ${answer.status}`);
+        },
+        catch: (cause) =>
+            new NotifyFailed({
+                reason:
+                    cause instanceof TargetRefused ||
+                    (cause instanceof Error && cause.message.startsWith("answered"))
+                        ? cause.message
+                        : "the request failed",
+            }),
+    }).pipe(
+        Effect.timeout(10_000),
+        Effect.catchTag("TimeoutError", () =>
+            Effect.fail(new NotifyFailed({ reason: "timed out after 10s" })),
+        ),
+    );
+
+/** `request` is how a request leaves; tests swap it to see what would have been sent. */
+export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
+    Layer.effect(
+        Notifier,
+        Effect.gen(function* () {
+            const mailer = yield* Mailer;
+            return {
+                send: (channel, notice) =>
+                    channel.kind === "email"
+                        ? mailer.send({
+                              to: channel.config.email!,
+                              subject: notice.title,
+                              text: notice.text,
+                          })
+                        : Effect.forEach(
+                              outgoing(channel, notice),
+                              (out) => post(net, request, out),
+                              { discard: true },
+                          ),
+            };
+        }),
+    );
+
+const duration = (ms: number) => {
+    const minutes = Math.round(ms / 60_000);
+    if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
+    if (minutes < 120) return `${minutes} min`;
+    return `${Math.round(minutes / 60)} h`;
+};
+
+export const downNotice = (
+    monitor: { id: string; name: string; url?: string },
+    reason: string,
+    at: number,
+): Notice => ({
+    event: "monitor.down",
+    title: `[DOWN] ${monitor.name}`,
+    text: `${monitor.name} is down: ${reason}`,
+    monitor,
+    at,
+});
+
+export const upNotice = (
+    monitor: { id: string; name: string; url?: string },
+    durationMs: number,
+    at: number,
+): Notice => ({
+    event: "monitor.up",
+    title: `[UP] ${monitor.name}`,
+    text: `${monitor.name} is back up after ${duration(durationMs)}.`,
+    monitor,
+    at,
+});
+
+export const testNotice = (at: number): Notice => ({
+    event: "test",
+    title: "[TEST] Brick uptime",
+    text: "This is a test notification. If you can read it, the channel works.",
+    at,
+});

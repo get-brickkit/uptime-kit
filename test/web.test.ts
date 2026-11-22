@@ -1,0 +1,1522 @@
+import { describe, expect, it } from "bun:test";
+import { Option } from "effect";
+import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
+import { AppRoute, settingsTab, urlToRoute } from "../web/route";
+import {
+    chartGeometry,
+    formatPct,
+    stats,
+    statusOf,
+    summarize,
+    toLocalInput,
+    fromLocalInput,
+} from "../web/domain";
+import {
+    channelPayload,
+    monitorPayload,
+    windowPayload,
+    settingsFields,
+    smtpPayload,
+} from "../web/forms";
+import { badgeSnippets, certNote } from "../web/domain";
+import { pageSettingsPayload } from "../web/forms";
+import type { MonitorView, StatusPage } from "../web/schemas";
+
+const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
+    id,
+    name: id,
+    type: "http",
+    target: `https://${id}.test/`,
+    host: "",
+    port: 0,
+    intervalSec: 60,
+    timeoutMs: 10_000,
+    acceptedStatus: "200-399",
+    method: "GET",
+    headerNames: [],
+    body: "",
+    ignoreTls: false,
+    followRedirects: true,
+    invert: false,
+    maxResponseMs: 0,
+    jsonPath: "",
+    jsonOp: "==",
+    jsonExpected: "",
+    dnsType: "A",
+    dnsServer: "",
+    pushToken: "",
+    badgeToken: "",
+    retryIntervalSec: 0,
+    resendMinutes: 0,
+    description: "",
+    tags: [],
+    group: "",
+    keyword: "",
+    keywordMode: "include",
+    certWarnDays: 14,
+    channelIds: [],
+    paused: false,
+    state: "up",
+    failures: 0,
+    retries: 1,
+    maintenance: false,
+    downSince: null,
+    last: { ok: true, status: 200, latencyMs: 120, certDaysLeft: null, error: null, at: 1000 },
+    heartbeats: [],
+    uptime24h: 100,
+    uptime30d: 100,
+    avgLatencyMs: 120,
+    ...extra,
+});
+
+const signedIn = (extra: Partial<ModelType> = {}): ModelType => ({
+    ...emptyModel(AppRoute.Home(), 5000),
+    session: SESSION.SignedIn,
+    user: { id: "u1", email: "ada@example.com", name: "ada" },
+    ...extra,
+});
+const names = (r: { commands?: readonly { name: string }[] }) =>
+    r.commands?.map((c) => c.name) ?? [];
+const url = (pathname: string) => ({
+    protocol: "http:",
+    host: "localhost",
+    port: Option.none(),
+    pathname,
+    search: Option.none(),
+    hash: Option.none(),
+});
+
+describe("routes and the first screen", () => {
+    it("parses the app's addresses, and the public status page by slug", () => {
+        expect(urlToRoute(url("/"))._tag).toBe("Home");
+        expect(urlToRoute(url("/signin"))._tag).toBe("SignIn");
+        expect(urlToRoute(url("/monitors/abc"))).toMatchObject({ _tag: "Monitor", id: "abc" });
+        expect(urlToRoute(url("/status/acme"))).toMatchObject({ _tag: "Status", slug: "acme" });
+        expect(urlToRoute(url("/nope/at/all"))).toMatchObject({
+            _tag: "NotFound",
+            path: "/nope/at/all",
+        });
+    });
+
+    it("starts by looking up the session, except on a public status page, which needs no account", () => {
+        const home = init(url("/"));
+        expect(names(home)).toEqual(["LoadSession", "LoadInstance"]);
+        expect(home.model.session).toBe(SESSION.Loading);
+        const status = init(url("/status/acme"));
+        expect(names(status)).toEqual(["LoadPublic"]);
+        expect(status.model.publicState).toBe("loading");
+    });
+
+    it("shows the landing page to a signed-out visitor, the dashboard to a signed-in one, and asks for sign-in on a private route", () => {
+        const out = {
+            ...emptyModel(AppRoute.Home(), 0),
+            session: SESSION.SignedOut,
+            instance: {
+                edition: "cloud",
+                signUpOpen: true,
+                appUrl: "https://app.test",
+                domainSlug: null,
+            },
+        };
+        expect(screenOf(out)).toBe("Home");
+        expect(screenOf({ ...out, route: AppRoute.Notifications() })).toBe("signIn");
+        expect(screenOf({ ...out, route: AppRoute.Status({ slug: "x" }) })).toBe("Status");
+        expect(screenOf({ ...emptyModel(AppRoute.Monitor({ id: "m" }), 0) })).toBe("loading");
+        expect(screenOf(signedIn({ route: AppRoute.Notifications() }))).toBe("Notifications");
+    });
+
+    it("opens a self-hosted server on sign-in, and waits for the edition before showing either", () => {
+        const out = { ...emptyModel(AppRoute.Home(), 0), session: SESSION.SignedOut };
+        expect(screenOf(out)).toBe("loading");
+        expect(screenOf({ ...out, errors: { instance: "down" } })).toBe("Home");
+        const selfHosted = {
+            ...out,
+            instance: {
+                edition: "self-hosted",
+                signUpOpen: false,
+                appUrl: "https://app.test",
+                domainSlug: null,
+            },
+        };
+        expect(screenOf(selfHosted)).toBe("SignIn");
+        expect(screenOf({ ...selfHosted, session: SESSION.SignedIn })).toBe("Home");
+    });
+});
+
+describe("custom domains", () => {
+    it("shows the domain's status page at the root of a custom domain", () => {
+        const model = { ...emptyModel(AppRoute.Home(), 0), session: SESSION.SignedOut };
+        const out = update(
+            model,
+            Message.LoadedInstance({
+                instance: {
+                    edition: "cloud",
+                    signUpOpen: true,
+                    appUrl: "https://app.test",
+                    domainSlug: "acme",
+                },
+            }),
+        );
+        expect(out.model.route).toMatchObject({ _tag: "Status", slug: "acme" });
+        expect(names(out)).toEqual(["LoadPublic"]);
+        expect(screenOf(out.model)).toBe("Status");
+    });
+
+    it("shows the landing page at /home even when signed in, but not on a self-hosted server", () => {
+        const route = urlToRoute(url("/home"));
+        expect(route._tag).toBe("Landing");
+        const instance = (edition: "cloud" | "self-hosted") => ({
+            edition,
+            signUpOpen: true,
+            appUrl: "http://localhost",
+            domainSlug: null,
+        });
+        expect(screenOf(signedIn({ route, instance: instance("cloud") }))).toBe("Landing");
+        expect(screenOf(signedIn({ route, instance: instance("self-hosted") }))).toBe("Home");
+    });
+
+    it("asks before signing out, and signs out only once confirmed", () => {
+        const asked = update(
+            signedIn(),
+            Message.ClickedAskDelete({ kind: "signout", id: "", name: "" }),
+        );
+        expect(names(asked)).toEqual([]);
+        expect(asked.model.confirm).toMatchObject({ kind: "signout" });
+        expect(names(update(asked.model, Message.ClickedCancelConfirm()))).toEqual([]);
+        const done = update(asked.model, Message.ConfirmedDelete());
+        expect(names(done)).toEqual(["SignOut"]);
+        expect(done.model.confirm).toBeNull();
+    });
+
+    it("loads server paths like the RSS feed for real instead of routing them in the app", () => {
+        const click = (pathname: string) =>
+            names(
+                update(
+                    signedIn(),
+                    Message.ClickedLink({
+                        request: {
+                            _tag: "Internal",
+                            url: {
+                                protocol: "http:",
+                                host: "localhost",
+                                port: Option.none(),
+                                pathname,
+                                search: Option.none(),
+                                hash: Option.none(),
+                            },
+                        },
+                    }),
+                ),
+            );
+        expect(click("/status/acme/rss")).toEqual(["LoadHref"]);
+        expect(click("/badge/abc/status.svg")).toEqual(["LoadHref"]);
+        expect(click("/status/acme")).toEqual(["Navigate"]);
+        expect(click("/status-pages/p1")).toEqual(["Navigate"]);
+    });
+
+    it("saves the domain through one mutation and reloads the pages once verified", () => {
+        const model = signedIn({ fields: { "domain.p1": " status.acme.com " } });
+        const saved = update(model, Message.SubmittedDomain({ pageId: "p1" }));
+        expect(names(saved)).toEqual(["RunMutation"]);
+        expect(names(update(model, Message.ClickedVerifyDomain({ pageId: "p1" })))).toEqual([
+            "VerifyDomain",
+        ]);
+        const missed = update(
+            model,
+            Message.VerifiedDomain({ pageId: "p1", verified: false, error: "No record" }),
+        );
+        expect(missed.model.tests["domain:p1"]).toBe("No record");
+        expect(names(missed)).toEqual([]);
+        expect(
+            names(
+                update(
+                    model,
+                    Message.VerifiedDomain({ pageId: "p1", verified: true, error: null }),
+                ),
+            ),
+        ).toEqual(["LoadAdmin"]);
+    });
+});
+
+describe("mail settings", () => {
+    const stored = { host: "smtp.test", port: 465, secure: true, user: "u", from: "a@b.test" };
+
+    it("keeps the stored values and password when nothing is typed", () => {
+        expect(smtpPayload({}, stored)).toEqual({
+            ok: true,
+            value: { host: "smtp.test", port: 465, secure: true, user: "u", from: "a@b.test" },
+        });
+    });
+
+    it("sends a typed password and checks the required fields", () => {
+        const built = smtpPayload({ "smtp.password": "pw", "smtp.secure": "starttls" }, stored);
+        expect(built).toMatchObject({ ok: true, value: { password: "pw", secure: false } });
+        expect(smtpPayload({}, null).ok).toBe(false);
+        expect(
+            smtpPayload({ "smtp.host": "h", "smtp.from": "a@b.test", "smtp.port": "0" }, null),
+        ).toMatchObject({ ok: false });
+    });
+
+    it("loads the settings on the Mail tab for an admin, and saves through one mutation", () => {
+        const model = signedIn({ route: AppRoute.Settings({ tab: "mail" }) });
+        const loaded = update(
+            model,
+            Message.LoadedWorkspace({
+                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "owner", orgs: [] },
+            }),
+        );
+        expect(names(loaded)).toContain("LoadSmtp");
+        const member = update(
+            model,
+            Message.LoadedWorkspace({
+                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "member", orgs: [] },
+            }),
+        );
+        expect(names(member)).not.toContain("LoadSmtp");
+        const saved = update(
+            { ...model, smtp: { ...stored, hasPassword: false, updatedAt: null } },
+            Message.SubmittedSmtp(),
+        );
+        expect(names(saved)).toEqual(["RunMutation"]);
+        expect(saved.model.busy).toContain("form:smtp");
+    });
+});
+
+describe("account recovery and passkeys", () => {
+    it("asks for an email before sending a reset link, and confirms without saying whether the account exists", () => {
+        const out = { ...emptyModel(AppRoute.ForgotPassword(), 0), session: SESSION.SignedOut };
+        expect(update(out, Message.SubmittedForgotPassword()).model.errors["form:forgot"]).toBe(
+            "Enter your email",
+        );
+        const asked = update(
+            { ...out, fields: { "forgot.email": " ada@example.com " } },
+            Message.SubmittedForgotPassword(),
+        );
+        expect(names(asked)).toEqual(["RequestPasswordReset"]);
+        const sent = update(asked.model, Message.SentPasswordReset()).model;
+        expect(sent.busy).not.toContain("form:forgot");
+        expect(sent.notice).toContain("If that address has an account");
+    });
+
+    it("refuses a short new password, and sends the visitor to sign in once it is changed", () => {
+        const at = { ...emptyModel(AppRoute.ResetPassword(), 0), session: SESSION.SignedOut };
+        const short = update(
+            { ...at, fields: { "reset.password": "short" } },
+            Message.SubmittedResetPassword(),
+        );
+        expect(names(short)).toEqual([]);
+        const done = update(at, Message.CompletedPasswordReset());
+        expect(names(done)).toEqual(["Navigate"]);
+        expect(done.model.notice).toContain("Password changed");
+    });
+
+    it("starts a passkey sign-in, and reports a passkey added", () => {
+        const out = { ...emptyModel(AppRoute.SignIn(), 0), session: SESSION.SignedOut };
+        expect(names(update(out, Message.ClickedPasskeySignIn()))).toEqual(["SignInWithPasskey"]);
+        const adding = update(signedIn(), Message.ClickedAddPasskey());
+        expect(names(adding)).toEqual(["AddPasskey"]);
+        const added = update(adding.model, Message.CompletedAddPasskey()).model;
+        expect(added.busy).not.toContain("passkey");
+        expect(added.done.passkey).toContain("Passkey added");
+    });
+});
+
+describe("landing demo", () => {
+    it("takes the example monitor down, then brings it back", () => {
+        const idle = emptyModel(AppRoute.Home(), 0);
+        expect(idle.demo).toBe("idle");
+        const down = update(idle, Message.ClickedDemo()).model;
+        expect(down.demo).toBe("down");
+        expect(update(down, Message.ClickedDemo()).model.demo).toBe("recovered");
+    });
+});
+
+describe("session", () => {
+    it("loads the account's data once a session is found, and clears it when there is none", () => {
+        const user = { id: "u1", email: "ada@example.com", name: "ada" };
+        const found = update(emptyModel(AppRoute.Home(), 0), Message.LoadedSession({ user }));
+        expect(found.model).toMatchObject({ session: SESSION.SignedIn, user });
+        expect(names(found)).toEqual(["LoadWorkspace", "LoadMonitors", "LoadAdmin"]);
+        const none = update(
+            signedIn({ monitors: [monitor("a")] }),
+            Message.LoadedSession({ user: null }),
+        );
+        expect(none.model).toMatchObject({ session: SESSION.SignedOut, user: null, monitors: [] });
+    });
+
+    it("sends a signed-in visitor away from the sign-in page, and loads the detail of the monitor in the address", () => {
+        const m = signedIn();
+        expect(names(update(m, Message.ChangedUrl({ url: url("/signin") })))).toEqual(["Navigate"]);
+        const detail = update(m, Message.ChangedUrl({ url: url("/monitors/abc") }));
+        expect(names(detail)).toEqual(["LoadDetail"]);
+        expect(detail.commands![0]!.args).toEqual({ id: "abc" });
+        const pub = update(
+            emptyModel(AppRoute.Home(), 0),
+            Message.ChangedUrl({ url: url("/status/acme") }),
+        );
+        expect(pub.model).toMatchObject({
+            publicState: "loading",
+            route: { _tag: "Status", slug: "acme" },
+        });
+        expect(names(pub)).toEqual(["LoadPublic"]);
+    });
+
+    it("answers a bad sign-in form in place, and runs the Command for a good one", () => {
+        const m = emptyModel(AppRoute.SignIn(), 0);
+        const bad = update(m, Message.SubmittedSignIn());
+        expect(bad.commands).toBeUndefined();
+        expect(bad.model.errors["form:signin"]).toBe("Enter your email and password");
+        const filled = {
+            ...m,
+            fields: { "signin.email": " ada@example.com ", "signin.password": "hunter2hunter2" },
+        };
+        const good = update(filled, Message.SubmittedSignIn());
+        expect(names(good)).toEqual(["SignIn"]);
+        expect(good.commands![0]!.args).toEqual({
+            email: "ada@example.com",
+            password: "hunter2hunter2",
+        });
+        expect(good.model.busy).toEqual(["form:signin"]);
+    });
+
+    it("checks a sign-up form: a real email and a password of eight characters", () => {
+        const m = emptyModel(AppRoute.SignUp(), 0);
+        const short = update(
+            { ...m, fields: { "signup.email": "a@b.co", "signup.password": "short" } },
+            Message.SubmittedSignUp(),
+        );
+        expect(short.model.errors["form:signup"]).toMatch(/8 characters/);
+        const ok = update(
+            {
+                ...m,
+                fields: { "signup.email": "ada@example.com", "signup.password": "longenough1" },
+            },
+            Message.SubmittedSignUp(),
+        );
+        expect(ok.commands![0]!.args).toEqual({
+            name: "ada",
+            email: "ada@example.com",
+            password: "longenough1",
+        });
+    });
+
+    it("signs out to the landing page and forgets the account's data", () => {
+        const done = update(
+            signedIn({ monitors: [monitor("a")], monitorsLoaded: true }),
+            Message.CompletedSignOut(),
+        );
+        expect(done.model).toMatchObject({
+            session: SESSION.SignedOut,
+            user: null,
+            monitors: [],
+            monitorsLoaded: false,
+            route: { _tag: "Home" },
+        });
+    });
+
+    it("treats an unauthorized answer as a lost session", () => {
+        const lost = update(
+            signedIn({ monitors: [monitor("a")] }),
+            Message.FailedRequest({
+                scope: "overview",
+                error: "Access denied",
+                unauthorized: true,
+            }),
+        );
+        expect(lost.model).toMatchObject({ session: SESSION.SignedOut, monitors: [] });
+    });
+});
+
+describe("failed requests", () => {
+    it("shows the landing page, not an endless spinner, when the server cannot be reached", () => {
+        let m = init(url("/")).model;
+        for (const scope of ["instance", "session"])
+            m = update(
+                m,
+                Message.FailedRequest({ scope, error: "Bad Gateway", unauthorized: false }),
+            ).model;
+        expect(m.session).toBe(SESSION.SignedOut);
+        expect(screenOf(m)).toBe("Home");
+    });
+
+    it("marks only the request that failed: one check failing leaves the others checking", () => {
+        let m = signedIn({ monitors: [monitor("a"), monitor("b")], monitorsLoaded: true });
+        m = update(m, Message.ClickedCheck({ id: "a" })).model;
+        m = update(m, Message.ClickedCheck({ id: "b" })).model;
+        expect(m.busy).toEqual(["check:a", "check:b"]);
+        const failed = update(
+            m,
+            Message.FailedRequest({
+                scope: "check:a",
+                error: "The probe timed out",
+                unauthorized: false,
+            }),
+        );
+        expect(failed.model.busy).toEqual(["check:b"]);
+        expect(failed.model.errors).toEqual({ "check:a": "The probe timed out" });
+        // What was on screen stays.
+        expect(failed.model.monitors.map((x) => x.id)).toEqual(["a", "b"]);
+        const done = update(failed.model, Message.SucceededCheck({ id: "b" }));
+        expect(done.model.busy).toEqual([]);
+        expect(names(done)).toEqual(["LoadMonitors"]);
+    });
+
+    it("does not turn a failed refresh into 'never checked' or an empty list", () => {
+        const fresh = update(
+            signedIn(),
+            Message.FailedRequest({
+                scope: "overview",
+                error: "Network error",
+                unauthorized: false,
+            }),
+        );
+        expect(fresh.model.monitorsLoaded).toBe(false);
+        expect(fresh.model.errors.overview).toBe("Network error");
+        const loaded = signedIn({ monitors: [monitor("a")], monitorsLoaded: true });
+        const stale = update(
+            loaded,
+            Message.FailedRequest({
+                scope: "overview",
+                error: "Network error",
+                unauthorized: false,
+            }),
+        );
+        expect(stale.model).toMatchObject({ monitorsLoaded: true, monitors: [{ id: "a" }] });
+        expect(stale.model.errors.overview).toBe("Network error");
+        // A good refresh clears the error.
+        const back = update(stale.model, Message.LoadedMonitors({ monitors: [monitor("a")] }));
+        expect(back.model.errors.overview).toBeUndefined();
+    });
+
+    it("shows a public page that failed to refresh as it was, and a missing one as missing", () => {
+        const page = {
+            title: "t",
+            description: "",
+            logoUrl: "",
+            footer: "",
+            customCss: "",
+            theme: "auto",
+            locked: false,
+            overall: "operational",
+            groups: [],
+            incidents: [],
+            maintenance: [],
+            posts: [],
+        };
+        const ready = update(
+            emptyModel(AppRoute.Status({ slug: "x" }), 0),
+            Message.LoadedPublic({ page }),
+        );
+        expect(ready.model.publicState).toBe("ready");
+        expect(
+            update(ready.model, Message.FailedPublic({ notFound: false })).model.publicState,
+        ).toBe("ready");
+        expect(
+            update(
+                emptyModel(AppRoute.Status({ slug: "x" }), 0),
+                Message.FailedPublic({ notFound: true }),
+            ).model.publicState,
+        ).toBe("notFound");
+    });
+});
+
+describe("refreshing", () => {
+    it("reloads the dashboard on each tick, and the public page on its own", () => {
+        expect(names(update(signedIn(), Message.Ticked({ now: 9 })))).toEqual(["LoadMonitors"]);
+        expect(
+            names(
+                update(
+                    signedIn({ route: AppRoute.Monitor({ id: "m" }) }),
+                    Message.Ticked({ now: 9 }),
+                ),
+            ),
+        ).toEqual(["LoadMonitors", "LoadDetail"]);
+        expect(
+            names(
+                update(emptyModel(AppRoute.Status({ slug: "x" }), 0), Message.Ticked({ now: 9 })),
+            ),
+        ).toEqual(["LoadPublic"]);
+        const out = update(
+            { ...emptyModel(AppRoute.Home(), 0), session: SESSION.SignedOut },
+            Message.Ticked({ now: 9 }),
+        );
+        expect(out.commands).toBeUndefined();
+        expect(out.model.now).toBe(9);
+    });
+});
+
+describe("forms", () => {
+    it("toggles a checkbox in and out of its group", () => {
+        let m = signedIn();
+        m = update(m, Message.ToggledPick({ key: "win.monitors", value: "a" })).model;
+        m = update(m, Message.ToggledPick({ key: "win.monitors", value: "b" })).model;
+        expect(m.picks["win.monitors"]).toEqual(["a", "b"]);
+        expect(
+            update(m, Message.ToggledPick({ key: "win.monitors", value: "a" })).model.picks[
+                "win.monitors"
+            ],
+        ).toEqual(["b"]);
+    });
+
+    it("builds a new monitor from the form, converting seconds, and refuses what the server would", () => {
+        const fields = {
+            "monitor.new.name": "Site",
+            "monitor.new.url": "https://example.com",
+            "monitor.new.interval": "120",
+            "monitor.new.retries": "2",
+            "monitor.new.timeout": "5",
+        };
+        const m = signedIn({ fields, picks: { "monitor.new.channels": ["c1"] } });
+        const sent = update(m, Message.SubmittedNewMonitor());
+        expect(names(sent)).toEqual(["RunMutation"]);
+        expect(sent.commands![0]!.args).toMatchObject({
+            op: "createMonitor",
+            scope: "form:monitor",
+            payload: {
+                name: "Site",
+                type: "http",
+                url: "https://example.com",
+                intervalSec: 120,
+                retries: 2,
+                timeoutMs: 5000,
+                channelIds: ["c1"],
+            },
+        });
+        const tooFast = update(
+            { ...m, fields: { ...fields, "monitor.new.interval": "10" } },
+            Message.SubmittedNewMonitor(),
+        );
+        expect(tooFast.commands).toBeUndefined();
+        expect(tooFast.model.errors["form:monitor"]).toMatch(
+            /Interval must be a whole number from 20/,
+        );
+        expect(
+            update(
+                { ...m, fields: { ...fields, "monitor.new.url": "" } },
+                Message.SubmittedNewMonitor(),
+            ).model.errors["form:monitor"],
+        ).toMatch(/address/);
+    });
+
+    it("needs a host and port for a TCP monitor, and a status range that makes sense for HTTP", () => {
+        const base = { creating: true };
+        expect(
+            monitorPayload(
+                "m",
+                { "m.name": "db", "m.type": "tcp", "m.host": "db.example.com", "m.port": "5432" },
+                {},
+                base,
+            ),
+        ).toMatchObject({
+            ok: true,
+            value: { type: "tcp", host: "db.example.com", port: 5432 },
+        });
+        expect(
+            monitorPayload(
+                "m",
+                { "m.name": "db", "m.type": "tcp", "m.host": "db.example.com", "m.port": "99999" },
+                {},
+                base,
+            ).ok,
+        ).toBe(false);
+        expect(
+            monitorPayload(
+                "m",
+                {
+                    "m.name": "s",
+                    "m.url": "https://x.test",
+                    "m.statusCodes": "500-200x",
+                },
+                {},
+                base,
+            ).ok,
+        ).toBe(false);
+        expect(
+            monitorPayload(
+                "m",
+                { "m.name": "c", "m.type": "cert", "m.url": "https://x.test", "m.certWarn": "30" },
+                {},
+                base,
+            ),
+        ).toMatchObject({ ok: true, value: { certWarnDays: 30 } });
+    });
+
+    it("reads the options of each monitor type and only those", () => {
+        const base = { creating: true };
+        const http = monitorPayload(
+            "m",
+            {
+                "m.name": "api",
+                "m.url": "https://x.test",
+                "m.method": "POST",
+                "m.statusCodes": "200-299, 301",
+                "m.headers": "Authorization: Bearer abc\nX-Env: prod",
+                "m.body": '{"a":1}',
+                "m.ignoreTls": "true",
+                "m.followRedirects": "false",
+                "m.invert": "true",
+                "m.maxResponse": "800",
+                "m.jsonPath": "data.ok",
+                "m.jsonOp": "contains",
+                "m.jsonExpected": "yes",
+                "m.retryInterval": "15",
+                "m.resend": "30",
+                "m.group": "Prod",
+                "m.tags": "api, eu:#1d9bf0",
+                "m.description": "the api",
+            },
+            {},
+            base,
+        );
+        expect(http).toMatchObject({
+            ok: true,
+            value: {
+                method: "POST",
+                acceptedStatus: "200-299,301",
+                headers: [
+                    { name: "Authorization", value: "Bearer abc" },
+                    { name: "X-Env", value: "prod" },
+                ],
+                body: '{"a":1}',
+                ignoreTls: true,
+                followRedirects: false,
+                invert: true,
+                maxResponseMs: 800,
+                jsonPath: "data.ok",
+                jsonOp: "contains",
+                jsonExpected: "yes",
+                retryIntervalSec: 15,
+                resendMinutes: 30,
+                group: "Prod",
+                tags: [
+                    { name: "api", color: "#64748b" },
+                    { name: "eu", color: "#1d9bf0" },
+                ],
+                description: "the api",
+            },
+        });
+        expect(
+            monitorPayload("m", { "m.name": "p", "m.type": "ping", "m.host": "x.test" }, {}, base),
+        ).toMatchObject({ ok: true, value: { type: "ping", host: "x.test" } });
+        const dns = monitorPayload(
+            "m",
+            {
+                "m.name": "d",
+                "m.type": "dns",
+                "m.host": "x.test",
+                "m.dnsType": "MX",
+                "m.dnsServer": "1.1.1.1",
+                "m.keyword": "mail",
+            },
+            {},
+            base,
+        );
+        expect(dns).toMatchObject({
+            ok: true,
+            value: { dnsType: "MX", dnsServer: "1.1.1.1", keyword: "mail" },
+        });
+        const push = monitorPayload(
+            "m",
+            { "m.name": "job", "m.type": "push", "m.invert": "true" },
+            {},
+            base,
+        );
+        expect(push).toMatchObject({ ok: true, value: { type: "push" } });
+        expect("invert" in (push as any).value).toBe(false);
+        expect("url" in (push as any).value).toBe(false);
+        expect(
+            monitorPayload(
+                "m",
+                { "m.name": "w", "m.type": "websocket", "m.url": "wss://x.test/s" },
+                {},
+                base,
+            ),
+        ).toMatchObject({ ok: true, value: { type: "websocket", url: "wss://x.test/s" } });
+        for (const bad of [
+            { "m.headers": "no colon here" },
+            { "m.tags": "x:red" },
+            { "m.jsonPath": "a.b" },
+            { "m.maxResponse": "-1" },
+        ] as Record<string, string>[])
+            expect(
+                monitorPayload("m", { "m.name": "s", "m.url": "https://x.test", ...bad }, {}, base)
+                    .ok,
+            ).toBe(false);
+    });
+
+    it("keeps a saved header value by sending the name with an empty value", () => {
+        const m = monitor("h", {
+            headerNames: ["Authorization"],
+            tags: [{ name: "eu", color: "#1d9bf0" }],
+        });
+        expect(settingsFields(m)["set.headers"]).toBe("Authorization: ");
+        expect(settingsFields(m)["set.tags"]).toBe("eu:#1d9bf0");
+        const open = update(signedIn({ monitors: [m] }), Message.ClickedEditMonitor({ id: "h" }));
+        const saved = update(open.model, Message.SubmittedSettings({ id: "h" }));
+        const data = (saved.commands![0]!.args as any).payload.data;
+        expect(data.headers).toEqual([{ name: "Authorization", value: "" }]);
+    });
+
+    it("edits a monitor starting from its values, and leaves the address alone when it is not retyped", () => {
+        const m = monitor("a", { keyword: "ok", intervalSec: 90, timeoutMs: 8000 });
+        const open = update(signedIn({ monitors: [m] }), Message.ClickedEditMonitor({ id: "a" }));
+        expect(open.model.editing).toBe("a");
+        expect(open.model.fields).toMatchObject({
+            "set.name": "a",
+            "set.interval": "90",
+            "set.timeout": "8",
+            "set.keyword": "ok",
+            "set.url": "",
+        });
+        const saved = update(open.model, Message.SubmittedSettings({ id: "a" }));
+        const payload = (
+            saved.commands![0]!.args as { payload: { id: string; data: Record<string, unknown> } }
+        ).payload;
+        expect(payload.id).toBe("a");
+        expect(payload.data).toMatchObject({ intervalSec: 90, timeoutMs: 8000, keyword: "ok" });
+        expect("url" in payload.data).toBe(false);
+        expect(settingsFields(m)["set.type"]).toBe("http");
+    });
+
+    it("clears a form and reloads the data when a write goes through", () => {
+        const m = signedIn({
+            busy: ["form:channel"],
+            fields: { "channel.name": "x", "channel.url": "y", "signin.email": "keep" },
+        });
+        const done = update(
+            m,
+            Message.SucceededMutation({ op: "createChannel", scope: "form:channel" }),
+        );
+        expect(done.model.busy).toEqual([]);
+        expect(done.model.fields).toEqual({ "signin.email": "keep" });
+        expect(names(done)).toEqual(["LoadWorkspace", "LoadMonitors", "LoadAdmin"]);
+    });
+
+    it("opens the channel dialog on the kind picked from the Add channel menu", () => {
+        const { model } = update(signedIn(), Message.ClickedAddChannel({ kind: "ntfy" }));
+        expect(model.creating).toBe("channel");
+        expect(model.fields["channel.kind"]).toBe("ntfy");
+        expect(
+            channelPayload({ ...model.fields, "channel.name": "n", "channel.topic": "t" }),
+        ).toMatchObject({ ok: true, value: { kind: "ntfy" } });
+    });
+
+    it("validates a channel, a status page address and a maintenance window", () => {
+        expect(update(signedIn(), Message.SubmittedChannel()).model.errors["form:channel"]).toMatch(
+            /name/,
+        );
+        const page = (slug: string) =>
+            update(
+                signedIn({ fields: { "page.slug": slug, "page.title": "T" } }),
+                Message.SubmittedPage(),
+            );
+        expect(page("Bad Slug").model.errors["form:page"]).toMatch(/lowercase/);
+        expect(names(page("acme"))).toEqual(["RunMutation"]);
+        const start = toLocalInput(Date.UTC(2026, 11, 1, 10));
+        const end = toLocalInput(Date.UTC(2026, 11, 1, 12));
+        expect(
+            windowPayload(
+                { "win.title": "t", "win.start": start, "win.end": end },
+                { "win.monitors": ["a"] },
+            ),
+        ).toMatchObject({ ok: true });
+        expect(
+            windowPayload(
+                { "win.title": "t", "win.start": end, "win.end": start },
+                { "win.monitors": ["a"] },
+            ),
+        ).toMatchObject({ ok: false });
+        expect(
+            windowPayload({ "win.title": "t", "win.start": start, "win.end": end }, {}),
+        ).toMatchObject({ ok: false });
+        expect(fromLocalInput(toLocalInput(1_700_000_000_000))).toBe(
+            Math.floor(1_700_000_000_000 / 60_000) * 60_000,
+        );
+    });
+
+    it("builds a channel from the settings of its kind, and a repeating window from its schedule", () => {
+        expect(
+            channelPayload({
+                "channel.name": "n",
+                "channel.kind": "ntfy",
+                "channel.topic": " t ",
+                "channel.recovery": "no",
+            }),
+        ).toEqual({
+            ok: true,
+            value: { name: "n", kind: "ntfy", config: { topic: "t" }, sendOnRecovery: false },
+        });
+        expect(channelPayload({ "channel.name": "n", "channel.kind": "telegram" })).toMatchObject({
+            ok: false,
+            error: "Bot token is required",
+        });
+        const monitors = { "win.monitors": ["a"], "win.weekdays": ["1", "3"] };
+        expect(
+            windowPayload(
+                {
+                    "win.title": "t",
+                    "win.kind": "weekly",
+                    "win.time": "03:15",
+                    "win.tz": "Europe/Berlin",
+                },
+                monitors,
+            ),
+        ).toEqual({
+            ok: true,
+            value: {
+                title: "t",
+                kind: "weekly",
+                monitorIds: ["a"],
+                startTime: "03:15",
+                durationMin: 60,
+                timezone: "Europe/Berlin",
+                activeFrom: null,
+                activeUntil: null,
+                weekdays: [1, 3],
+            },
+        });
+        expect(
+            windowPayload(
+                { "win.title": "t", "win.kind": "monthly", "win.monthDays": "1, 15" },
+                monitors,
+            ),
+        ).toMatchObject({ ok: true, value: { monthDays: [1, 15] } });
+        expect(
+            windowPayload(
+                { "win.title": "t", "win.kind": "monthly", "win.monthDays": "40" },
+                monitors,
+            ),
+        ).toMatchObject({ ok: false });
+        expect(windowPayload({ "win.title": "t", "win.kind": "manual" }, monitors)).toEqual({
+            ok: true,
+            value: { title: "t", kind: "manual", monitorIds: ["a"] },
+        });
+    });
+
+    it("builds the page and delete writes the right way", () => {
+        const withPage = signedIn({
+            pages: [
+                {
+                    id: "p1",
+                    slug: "s",
+                    title: "S",
+                    description: "",
+                    domain: null,
+                    domainToken: null,
+                    domainVerifiedAt: null,
+                    logoUrl: "",
+                    footer: "",
+                    customCss: "",
+                    theme: "auto",
+                    showCertExpiry: false,
+                    noindex: false,
+                    locked: false,
+                    groups: [{ name: "A", monitorIds: ["a"] }],
+                },
+            ],
+            fields: { "group.p1.name": "B" },
+            picks: { "group.p1.monitors": ["b"] },
+        });
+        const add = update(withPage, Message.SubmittedGroup({ pageId: "p1" }));
+        expect(add.commands![0]!.args).toMatchObject({
+            op: "updatePage",
+            payload: {
+                id: "p1",
+                data: {
+                    groups: [
+                        { name: "A", monitorIds: ["a"] },
+                        { name: "B", monitorIds: ["b"] },
+                    ],
+                },
+            },
+        });
+        const remove = update(withPage, Message.ClickedRemoveGroup({ pageId: "p1", index: 0 }));
+        expect(remove.commands![0]!.args).toMatchObject({ payload: { data: { groups: [] } } });
+        expect(
+            update(signedIn(), Message.ClickedDelete({ kind: "monitor", id: "a" })).commands![0]!
+                .args,
+        ).toMatchObject({ op: "deleteMonitor", payload: { id: "a" } });
+        expect(
+            update(signedIn(), Message.ClickedPause({ id: "a", paused: true })).commands![0]!.args,
+        ).toMatchObject({ op: "updateMonitor", payload: { id: "a", data: { paused: true } } });
+    });
+});
+
+describe("what the screens say", () => {
+    it("names each state in words, with maintenance and pause ahead of the last check", () => {
+        expect(statusOf(monitor("a"))).toEqual({ tone: "up", label: "Up" });
+        expect(statusOf(monitor("a", { state: "down" }))).toEqual({ tone: "down", label: "Down" });
+        expect(statusOf(monitor("a", { failures: 1 }))).toEqual({
+            tone: "warn",
+            label: "Retrying 1/1",
+        });
+        expect(statusOf(monitor("a", { state: "down", maintenance: true }))).toEqual({
+            tone: "maintenance",
+            label: "Maintenance",
+        });
+        expect(statusOf(monitor("a", { paused: true }))).toEqual({ tone: "idle", label: "Paused" });
+        expect(statusOf(monitor("a", { state: "pending", last: null }))).toEqual({
+            tone: "idle",
+            label: "Waiting",
+        });
+        expect(statusOf(monitor("a"), true).label).toBe("Checking");
+    });
+
+    it("headlines the board, and counts only live monitors in the strip", () => {
+        expect(summarize([])).toEqual({ tone: "idle", text: "Nothing to watch yet" });
+        expect(summarize([monitor("a"), monitor("b")])).toEqual({
+            tone: "up",
+            text: "All systems operational",
+        });
+        expect(summarize([monitor("a"), monitor("b", { state: "down" })])).toEqual({
+            tone: "down",
+            text: "1 monitor is down",
+        });
+        expect(summarize([monitor("a", { paused: true })]).tone).toBe("idle");
+        expect(summarize([monitor("a", { maintenance: true })]).tone).toBe("maintenance");
+        expect(
+            stats([
+                monitor("a", { avgLatencyMs: 100, uptime24h: 100 }),
+                monitor("b", { avgLatencyMs: 300, uptime24h: 99 }),
+                monitor("c", { paused: true }),
+            ]),
+        ).toMatchObject({
+            total: 3,
+            up: 2,
+            down: 0,
+            avgLatencyMs: 200,
+            uptime24h: 99.5,
+        });
+        expect(formatPct(99.95)).toBe("99.95%");
+        expect(formatPct(100)).toBe("100%");
+        expect(formatPct(null)).toBe("n/a");
+    });
+
+    it("draws the response chart: a line over the answers, a break at a gap, a mark at an outage", () => {
+        const now = 100 * 3_600_000;
+        const t = (hoursAgo: number) => now - hoursAgo * 3_600_000;
+        const g = chartGeometry(
+            [
+                { t: t(20), latencyMs: 100, down: false },
+                { t: t(19), latencyMs: 200, down: false },
+                { t: t(10), latencyMs: null, down: true },
+                { t: t(5), latencyMs: 150, down: false },
+                { t: t(4), latencyMs: 120, down: false },
+            ],
+            now,
+        );
+        expect(g.max).toBe(200);
+        expect(g.line.match(/M/g)).toHaveLength(2);
+        expect(g.area.match(/Z/g)).toHaveLength(2);
+        expect(g.downs).toHaveLength(1);
+        expect(g.yTicks.map((x) => x.label)).toEqual(["0", "100", "200"]);
+        expect(g.xTicks.at(-1)).toMatchObject({ label: "now" });
+        expect(chartGeometry([], now).line).toBe("");
+    });
+});
+
+describe("dithered background", () => {
+    it("reports its mount without changing the Model or running a Command", () => {
+        const model = signedIn();
+        const result = update(model, Message.CompletedMountBackdrop());
+        expect(result.model).toBe(model);
+        expect(names(result)).toEqual([]);
+    });
+});
+
+describe("teams", () => {
+    const workspace = {
+        userId: "u1",
+        org: { id: "o1", name: "ada's team" },
+        role: "owner",
+        orgs: [{ id: "o1", name: "ada's team" }],
+    };
+    const inTeam = (extra: Partial<ModelType> = {}) =>
+        signedIn({ route: AppRoute.Settings({ tab: "team" }), workspace, ...extra });
+
+    it("parses /team and /invite/:id, and an invitation page is open to anyone once the session is known", () => {
+        expect(urlToRoute(url("/team"))._tag).toBe("Team");
+        expect(urlToRoute(url("/settings/security"))).toMatchObject({
+            _tag: "Settings",
+            tab: "security",
+        });
+        expect(urlToRoute(url("/invite/inv1"))).toMatchObject({ _tag: "Invite", id: "inv1" });
+        const out = { ...emptyModel(AppRoute.Invite({ id: "i" }), 0), session: SESSION.SignedOut };
+        expect(screenOf(out)).toBe("Invite");
+        expect(screenOf(emptyModel(AppRoute.Invite({ id: "i" }), 0))).toBe("loading");
+        expect(screenOf({ ...out, route: AppRoute.Settings({ tab: "team" }) })).toBe("signIn");
+    });
+
+    it("loads the workspace, then the team of that organization", () => {
+        const r = update(inTeam({ workspace: null }), Message.LoadedWorkspace({ workspace }));
+        expect(r.model.workspace).toEqual(workspace);
+        expect(r.commands?.[0]).toMatchObject({ name: "LoadTeam", args: { orgId: "o1" } });
+        expect(
+            names(update(signedIn({ workspace: null }), Message.LoadedWorkspace({ workspace }))),
+        ).toEqual([]);
+    });
+
+    it("keeps the invitation a signed-out visitor came for, and returns to it after signing in", () => {
+        const first = init(url("/invite/inv1"));
+        expect(first.model.returnTo).toBe("/invite/inv1");
+        const out = update(first.model, Message.LoadedSession({ user: null })).model;
+        expect(out.returnTo).toBe("/invite/inv1");
+        const atSignIn = update(out, Message.ChangedUrl({ url: url("/signin") })).model;
+        const user = { id: "u2", email: "eve@example.com", name: "eve" };
+        const r = update(atSignIn, Message.SucceededAuth({ user }));
+        expect(r.model.returnTo).toBeNull();
+        expect(r.commands?.find((c) => c.name === "Navigate")).toMatchObject({
+            args: { href: "/invite/inv1" },
+        });
+    });
+
+    it("checks the invite form, then sends the address and role for the active organization", () => {
+        const bad = update(inTeam({ fields: { "team.email": "nope" } }), Message.SubmittedInvite());
+        expect(names(bad)).toEqual([]);
+        expect(bad.model.errors["form:team"]).toBeDefined();
+        const r = update(
+            inTeam({ fields: { "team.email": " eve@example.com ", "team.role": "admin" } }),
+            Message.SubmittedInvite(),
+        );
+        expect(r.commands?.[0]).toMatchObject({
+            name: "RunMutation",
+            args: {
+                op: "inviteMember",
+                payload: { email: "eve@example.com", role: "admin", organizationId: "o1" },
+            },
+        });
+        const done = update(
+            inTeam({ fields: { "team.email": "eve@example.com" } }),
+            Message.SucceededMutation({ op: "inviteMember", scope: "form:team" }),
+        );
+        expect(done.model.fields["team.email"]).toBeUndefined();
+        expect(names(done)).toContain("LoadWorkspace");
+    });
+
+    it("sends role changes, removals and cancellations to Better Auth's routes", () => {
+        const op = (message: Message) => update(inTeam(), message).commands?.[0];
+        expect(op(Message.ChangedMemberRole({ memberId: "m2", role: "admin" }))).toMatchObject({
+            args: {
+                op: "updateRole",
+                payload: { memberId: "m2", role: "admin", organizationId: "o1" },
+            },
+        });
+        expect(op(Message.ClickedRemoveMember({ memberId: "m2" }))).toMatchObject({
+            args: { op: "removeMember", payload: { memberIdOrEmail: "m2", organizationId: "o1" } },
+        });
+        expect(op(Message.ClickedCancelInvitation({ id: "i1" }))).toMatchObject({
+            args: { op: "cancelInvitation", payload: { invitationId: "i1" } },
+        });
+    });
+
+    it("accepting an invitation empties the old organization's data, reloads, and goes to the dashboard", () => {
+        const stale = signedIn({
+            route: AppRoute.Invite({ id: "i1" }),
+            workspace,
+            monitors: [monitor("a")],
+            monitorsLoaded: true,
+            invite: { id: "i1", orgName: "Acme", email: "ada@example.com", role: "member" },
+        });
+        const r = update(stale, Message.ClickedAcceptInvite({ id: "i1" }));
+        expect(r.commands?.[0]).toMatchObject({
+            args: { op: "acceptInvite", payload: { id: "i1" } },
+        });
+        const done = update(
+            r.model,
+            Message.SucceededMutation({ op: "acceptInvite", scope: "invite:answer" }),
+        );
+        expect(done.model.monitors).toEqual([]);
+        expect(done.model.monitorsLoaded).toBe(false);
+        expect(done.model.workspace).toBeNull();
+        expect(names(done)).toEqual(
+            expect.arrayContaining(["LoadWorkspace", "LoadMonitors", "LoadAdmin", "Navigate"]),
+        );
+        expect(names(done)).not.toContain("LoadInvite");
+    });
+
+    it("declining goes home without reloading, and switching organization reloads the new one's data", () => {
+        const decline = update(
+            signedIn({ route: AppRoute.Invite({ id: "i1" }) }),
+            Message.SucceededMutation({ op: "declineInvite", scope: "invite:answer" }),
+        );
+        expect(names(decline)).toEqual(["Navigate"]);
+        const two = { ...workspace, orgs: [...workspace.orgs, { id: "o2", name: "Acme" }] };
+        const model = signedIn({ workspace: two, monitors: [monitor("a")] });
+        expect(names(update(model, Message.ChangedOrg({ id: "o1" })))).toEqual([]);
+        const picked = update(model, Message.ChangedOrg({ id: "o2" }));
+        expect(picked.commands?.[0]).toMatchObject({
+            args: { op: "switchOrg", payload: { id: "o2" } },
+        });
+        const done = update(
+            picked.model,
+            Message.SucceededMutation({ op: "switchOrg", scope: "org:switch" }),
+        );
+        expect(done.model.monitors).toEqual([]);
+        expect(names(done)).toEqual(expect.arrayContaining(["LoadWorkspace", "LoadMonitors"]));
+    });
+});
+
+describe("settings pages and the app frame", () => {
+    const at = (path: string, m = signedIn()) =>
+        update(m, Message.ChangedUrl({ url: { ...url(path) } }));
+
+    it("loads what each settings tab needs when it opens", () => {
+        const open = at("/settings/security", at("/monitors/m1").model);
+        expect(open.model.route).toMatchObject({ _tag: "Settings", tab: "security" });
+        expect(names(open)).toEqual(["LoadWorkspace", "LoadPasskeys"]);
+        expect(names(at("/settings/profile", open.model))).toEqual(["LoadWorkspace"]);
+    });
+
+    it("sends /team to the Team tab and treats an unknown tab as the first", () => {
+        expect(names(at("/team"))).toEqual(["Replace"]);
+        expect(settingsTab(AppRoute.Settings({ tab: "nope" }))).toBe("profile");
+        expect(settingsTab(AppRoute.Settings({ tab: "team" }))).toBe("team");
+    });
+
+    it("saves the profile name: refuses an empty one, then updates the account chip", () => {
+        const bad = update(
+            signedIn({ fields: { "profile.name": "  " } }),
+            Message.SubmittedProfile(),
+        );
+        expect(bad.model.errors["form:profile"]).toBeDefined();
+        expect(names(bad)).toEqual([]);
+        const ok = update(
+            signedIn({ fields: { "profile.name": " Ada L " } }),
+            Message.SubmittedProfile(),
+        );
+        expect(ok.commands?.[0]).toMatchObject({
+            name: "RunMutation",
+            args: { op: "updateProfile", scope: "form:profile", payload: { name: "Ada L" } },
+        });
+        const done = update(
+            ok.model,
+            Message.SucceededMutation({ op: "updateProfile", scope: "form:profile" }),
+        );
+        expect(done.model.user?.name).toBe("Ada L");
+        expect(done.model.done["form:profile"]).toBe("Name saved.");
+        expect(done.model.busy).not.toContain("form:profile");
+    });
+
+    it("checks the new password before asking, and signs other devices out with it", () => {
+        const submit = (fields: Record<string, string>) =>
+            update(signedIn({ fields }), Message.SubmittedPassword());
+        expect(submit({}).model.errors["form:password"]).toContain("current");
+        expect(submit({ "pw.current": "old" }).model.errors["form:password"]).toContain("8");
+        expect(
+            submit({ "pw.current": "old", "pw.next": "longenough", "pw.confirm": "other" }).model
+                .errors["form:password"],
+        ).toContain("match");
+        const ok = submit({
+            "pw.current": "old",
+            "pw.next": "longenough",
+            "pw.confirm": "longenough",
+        });
+        expect(ok.commands?.[0]).toMatchObject({
+            args: {
+                op: "changePassword",
+                payload: {
+                    currentPassword: "old",
+                    newPassword: "longenough",
+                    revokeOtherSessions: true,
+                },
+            },
+        });
+        const done = update(
+            ok.model,
+            Message.SucceededMutation({ op: "changePassword", scope: "form:password" }),
+        );
+        expect(done.model.fields["pw.next"]).toBeUndefined();
+        expect(done.model.done["form:password"]).toContain("Password changed");
+    });
+
+    it("lists, deletes and reloads passkeys, and signs out other sessions", () => {
+        const listed = update(
+            signedIn(),
+            Message.LoadedPasskeys({
+                passkeys: [{ id: "p1", name: null, createdAt: "2026-01-01" }],
+            }),
+        );
+        expect(listed.model.passkeys).toHaveLength(1);
+        const del = update(listed.model, Message.ClickedDeletePasskey({ id: "p1" }));
+        expect(del.commands?.[0]).toMatchObject({
+            args: { op: "deletePasskey", scope: "passkeys:list", payload: { id: "p1" } },
+        });
+        const onSecurity = { ...del.model, route: AppRoute.Settings({ tab: "security" }) };
+        const gone = update(
+            onSecurity,
+            Message.SucceededMutation({ op: "deletePasskey", scope: "passkeys:list" }),
+        );
+        expect(names(gone)).toContain("LoadPasskeys");
+        expect(gone.model.busy).not.toContain("passkeys:list");
+        expect(update(signedIn(), Message.ClickedRevokeOthers()).commands?.[0]).toMatchObject({
+            args: { op: "revokeOthers", scope: "form:sessions" },
+        });
+    });
+
+    it("folds the sidebar and keeps the choice, and the drawer closes on navigation", () => {
+        const folded = update(signedIn(), Message.ToggledSidebar());
+        expect(folded.model.collapsed).toBe(true);
+        expect(folded.commands?.[0]).toMatchObject({
+            name: "SaveSidebar",
+            args: { collapsed: true },
+        });
+        const open = update(signedIn(), Message.SetNav({ open: true })).model;
+        expect(open.navOpen).toBe(true);
+        expect(at("/notifications", open).model.navOpen).toBe(false);
+    });
+});
+
+describe("API keys and agents", () => {
+    const workspace = {
+        userId: "u1",
+        org: { id: "o1", name: "ada's team" },
+        role: "owner",
+        orgs: [{ id: "o1", name: "ada's team" }],
+    };
+    const onKeys = (extra: Partial<ModelType> = {}) =>
+        signedIn({ route: AppRoute.Settings({ tab: "api-keys" }), workspace, ...extra });
+
+    it("parses the API keys tab and the consent screen, which needs an account", () => {
+        expect(urlToRoute(url("/settings/api-keys"))).toMatchObject({
+            _tag: "Settings",
+            tab: "api-keys",
+        });
+        expect(urlToRoute(url("/oauth/consent"))._tag).toBe("OAuthConsent");
+        const out = { ...emptyModel(AppRoute.OAuthConsent(), 0), session: SESSION.SignedOut };
+        expect(screenOf(out)).toBe("signIn");
+        expect(screenOf({ ...out, session: SESSION.SignedIn })).toBe("OAuthConsent");
+    });
+
+    it("lists the keys for owners and admins only", () => {
+        const owner = update(onKeys({ workspace: null }), Message.LoadedWorkspace({ workspace }));
+        expect(owner.commands?.[0]).toMatchObject({ name: "LoadApiKeys", args: { orgId: "o1" } });
+        const member = update(
+            onKeys({ workspace: null }),
+            Message.LoadedWorkspace({ workspace: { ...workspace, role: "member" } }),
+        );
+        expect(names(member)).toEqual([]);
+    });
+
+    it("names the key, then asks for it with its access and expiry in days", () => {
+        const bad = update(onKeys({ fields: { "apikey.name": "  " } }), Message.SubmittedApiKey());
+        expect(names(bad)).toEqual([]);
+        expect(bad.model.errors["form:apikey"]).toBeDefined();
+        const never = update(
+            onKeys({ fields: { "apikey.name": " ci " } }),
+            Message.SubmittedApiKey(),
+        );
+        expect(never.commands?.[0]).toMatchObject({
+            name: "CreateApiKey",
+            args: { payload: { name: "ci", access: "read" } },
+        });
+        expect((never.commands![0] as any).args.payload).not.toHaveProperty("expiresInDays");
+        const days = update(
+            onKeys({ fields: { "apikey.name": "ci", "apikey.expiry": "30" } }),
+            Message.SubmittedApiKey(),
+        );
+        expect((days.commands![0] as any).args.payload.expiresInDays).toBe(30);
+        const write = update(
+            onKeys({ fields: { "apikey.name": "ci", "apikey.access": "write" } }),
+            Message.SubmittedApiKey(),
+        );
+        expect((write.commands![0] as any).args.payload.access).toBe("write");
+    });
+
+    it("shows a new secret until the person leaves the tab, and reloads the list", () => {
+        const made = update(
+            onKeys({ fields: { "apikey.name": "ci" }, busy: ["form:apikey"] }),
+            Message.CreatedApiKey({ name: "ci", secret: "uk_secret" }),
+        );
+        expect(made.model.newKey).toEqual({ name: "ci", secret: "uk_secret" });
+        expect(made.model.fields["apikey.name"]).toBeUndefined();
+        expect(made.model.busy).toEqual([]);
+        expect(names(made)).toEqual(["LoadApiKeys"]);
+        const left = update(made.model, Message.ChangedUrl({ url: url("/settings/profile") }));
+        expect(left.model.newKey).toBeNull();
+        expect(update(made.model, Message.DismissedNewKey()).model.newKey).toBeNull();
+    });
+
+    it("revokes only after a second press", () => {
+        const first = update(onKeys(), Message.ClickedRevokeKey({ id: "k1" }));
+        expect(first.model.revoking).toBe("k1");
+        expect(names(first)).toEqual([]);
+        expect(update(first.model, Message.ClickedCancelRevoke()).model.revoking).toBeNull();
+        const sure = update(first.model, Message.ClickedConfirmRevoke({ id: "k1" }));
+        expect(sure.model.revoking).toBeNull();
+        expect(sure.commands?.[0]).toMatchObject({
+            name: "RunMutation",
+            args: { op: "revokeKey", payload: { id: "k1" } },
+        });
+    });
+
+    it("copies a snippet and says so", () => {
+        const r = update(onKeys(), Message.ClickedCopy({ id: "curl", text: "curl ..." }));
+        expect(r.commands?.[0]).toMatchObject({
+            name: "CopyText",
+            args: { id: "curl", text: "curl ..." },
+        });
+        expect(update(r.model, Message.CompletedCopy({ id: "curl" })).model.done["copy:curl"]).toBe(
+            "Copied",
+        );
+    });
+
+    it("answers a client's consent request, then follows Better Auth back to it", () => {
+        const model = signedIn({ route: AppRoute.OAuthConsent() });
+        const asked = update(model, Message.ClickedConsent({ accept: true }));
+        expect(asked.commands?.[0]).toMatchObject({
+            name: "AnswerConsent",
+            args: { accept: true },
+        });
+        expect(asked.model.busy).toContain("oauth");
+        const followed = update(
+            asked.model,
+            Message.CompletedOAuthStep({ href: "http://localhost:1/cb?code=x" }),
+        );
+        expect(followed.commands?.[0]).toMatchObject({
+            name: "LoadHref",
+            args: { href: "http://localhost:1/cb?code=x" },
+        });
+        expect(update(model, Message.LoadedOAuthClient({ name: "Claude" })).model.oauthClient).toBe(
+            "Claude",
+        );
+    });
+});
+
+describe("status page settings, passwords and badges", () => {
+    const page: StatusPage = {
+        id: "p1",
+        slug: "s",
+        title: "S",
+        description: "",
+        groups: [],
+        domain: null,
+        domainToken: null,
+        domainVerifiedAt: null,
+        logoUrl: "",
+        footer: "saved footer",
+        customCss: "",
+        theme: "auto",
+        showCertExpiry: false,
+        noindex: false,
+        locked: false,
+    };
+
+    it("sends what was typed, keeps what was not, and refuses a logo that is not https", () => {
+        expect(
+            pageSettingsPayload(page, { "pageset.p1.theme": "dark", "pageset.p1.noindex": "yes" }),
+        ).toEqual({
+            ok: true,
+            value: {
+                id: "p1",
+                data: {
+                    title: "S",
+                    slug: "s",
+                    description: "",
+                    logoUrl: "",
+                    footer: "saved footer",
+                    customCss: "",
+                    theme: "dark",
+                    showCertExpiry: false,
+                    noindex: true,
+                },
+            },
+        });
+        expect(
+            pageSettingsPayload(page, { "pageset.p1.logo": "http://x.test/a.png" }),
+        ).toMatchObject({
+            ok: false,
+        });
+        expect(pageSettingsPayload(page, { "pageset.p1.slug": "Not an address!" })).toMatchObject({
+            ok: false,
+        });
+        expect(pageSettingsPayload(page, { "pageset.p1.title": " " })).toMatchObject({ ok: false });
+        expect(pageSettingsPayload(page, { "pageset.p1.css": "a".repeat(10241) })).toMatchObject({
+            ok: false,
+        });
+        expect(pageSettingsPayload(page, { "pageset.p1.footer": "x".repeat(501) })).toMatchObject({
+            ok: false,
+        });
+    });
+
+    it("refuses a short password in place, and saves or removes one through one mutation", () => {
+        const model = signedIn({ pages: [page] });
+        const short = update(
+            { ...model, fields: { "pagepw.p1": "abc" } },
+            Message.SubmittedPagePassword({ pageId: "p1", clear: false }),
+        );
+        expect(short.commands).toBeUndefined();
+        expect(short.model.errors["form:pagepw"]).toBeDefined();
+        const set = update(
+            { ...model, fields: { "pagepw.p1": "hunter22" } },
+            Message.SubmittedPagePassword({ pageId: "p1", clear: false }),
+        );
+        expect(set.commands?.[0]).toMatchObject({
+            name: "RunMutation",
+            args: { op: "setPagePassword", payload: { id: "p1", password: "hunter22" } },
+        });
+        const cleared = update(model, Message.SubmittedPagePassword({ pageId: "p1", clear: true }));
+        expect(cleared.commands?.[0]).toMatchObject({
+            args: { payload: { id: "p1", password: "" } },
+        });
+        // The typed password does not stay in the model once it is saved.
+        const done = update(
+            { ...set.model, busy: ["form:pagepw"] },
+            Message.SucceededMutation({ op: "setPagePassword", scope: "form:pagepw" }),
+        );
+        expect(done.model.fields["pagepw.p1"]).toBeUndefined();
+    });
+
+    it("asks a locked page's visitor for the password, then loads the page again", () => {
+        const model = emptyModel(AppRoute.Status({ slug: "s" }), 0);
+        const empty = update(model, Message.SubmittedUnlock({ slug: "s" }));
+        expect(empty.commands).toBeUndefined();
+        expect(empty.model.errors.unlock).toBeDefined();
+        const sent = update(
+            { ...model, fields: { "unlock.password": "hunter22" } },
+            Message.SubmittedUnlock({ slug: "s" }),
+        );
+        expect(sent.commands?.[0]).toMatchObject({
+            name: "UnlockPage",
+            args: { slug: "s", password: "hunter22" },
+        });
+        const opened = update(sent.model, Message.UnlockedPage({ slug: "s" }));
+        expect(opened.commands?.[0]).toMatchObject({ name: "LoadPublic", args: { slug: "s" } });
+        expect(opened.model.fields["unlock.password"]).toBeUndefined();
+        expect(opened.model.busy).not.toContain("unlock");
+    });
+
+    it("turns badges on, rotates them and turns them off through one mutation", () => {
+        const model = signedIn({});
+        for (const [enabled, rotate] of [
+            [true, false],
+            [true, true],
+            [false, false],
+        ] as const)
+            expect(
+                update(model, Message.ClickedBadges({ id: "m", enabled, rotate })).commands?.[0],
+            ).toMatchObject({
+                args: { op: "setMonitorBadges", payload: { id: "m", enabled, rotate } },
+            });
+    });
+
+    it("writes badge snippets for each figure, and words certificate days", () => {
+        const snippets = badgeSnippets("https://up.test", "tok", "My <site>");
+        expect(snippets.map((b) => b.url)).toEqual([
+            "https://up.test/badge/tok/status.svg",
+            "https://up.test/badge/tok/uptime/24h.svg",
+            "https://up.test/badge/tok/uptime/7d.svg",
+            "https://up.test/badge/tok/uptime/30d.svg",
+            "https://up.test/badge/tok/response-time.svg",
+        ]);
+        expect(snippets[0]!.markdown).toBe(
+            "![My <site> status](https://up.test/badge/tok/status.svg)",
+        );
+        expect(snippets[0]!.html).toBe(
+            '<img src="https://up.test/badge/tok/status.svg" alt="My site status">',
+        );
+        expect(certNote(1)).toBe("Certificate expires in 1 day");
+        expect(certNote(40)).toBe("Certificate expires in 40 days");
+        expect(certNote(-2)).toBe("Certificate expired");
+        expect(certNote(null)).toBeNull();
+    });
+});

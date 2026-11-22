@@ -1,0 +1,152 @@
+{
+    "version": "1.23.13",
+    "notificationList": [
+        {
+            "id": 1,
+            "name": "Ops Discord",
+            "active": true,
+            "isDefault": true,
+            "config": "{\"name\":\"Ops Discord\",\"type\":\"discord\",\"isDefault\":true,\"discordWebhookUrl\":\"https://discord.com/api/webhooks/1/abc\"}"
+        },
+        {
+            "id": 2,
+            "name": "Pager",
+            "active": true,
+            "isDefault": false,
+            "config": "{\"name\":\"Pager\",\"type\":\"PagerDuty\",\"pagerdutyIntegrationKey\":\"R0UTINGKEY1234567890\"}"
+        },
+        {
+            "id": 3,
+            "name": "Phone",
+            "active": true,
+            "isDefault": false,
+            "config": "{\"name\":\"Phone\",\"type\":\"signal\",\"signalNumber\":\"+1\"}"
+        },
+        {
+            "id": 4,
+            "name": "Hooks",
+            "active": true,
+            "isDefault": false,
+            "config": "{\"name\":\"Hooks\",\"type\":\"webhook\",\"webhookURL\":\"https://hooks.example.com/in\",\"webhookContentType\":\"json\",\"webhookAdditionalHeaders\":\"{\\\"X-Token\\\":\\\"s3cret\\\"}\"}"
+        }
+    ],
+    "monitorList": [
+        {
+            "id": 10,
+            "name": "Production",
+            "type": "group",
+            "active": true
+        },
+        {
+            "id": 11,
+            "name": "Website",
+            "type": "http",
+            "url": "https://example.com/",
+            "method": "GET",
+            "interval": 60,
+            "retryInterval": 30,
+            "resendInterval": 10,
+            "maxretries": 2,
+            "timeout": 48,
+            "maxredirects": 10,
+            "accepted_statuscodes": ["200-299", "301"],
+            "ignoreTls": false,
+            "upsideDown": false,
+            "expiryNotification": true,
+            "headers": "{\"X-Env\":\"prod\"}",
+            "parent": 10,
+            "active": true,
+            "tags": [{ "name": "web", "color": "#059669", "value": "" }],
+            "notificationIDList": { "1": true, "2": true, "3": true }
+        },
+        {
+            "id": 12,
+            "name": "Landing keyword",
+            "type": "keyword",
+            "url": "https://example.com/about",
+            "keyword": "Welcome",
+            "invertKeyword": true,
+            "interval": 120,
+            "maxretries": 0,
+            "maxredirects": 0,
+            "accepted_statuscodes": ["200-299"],
+            "active": true,
+            "tags": [],
+            "notificationIDList": { "4": true }
+        },
+        {
+            "id": 13,
+            "name": "API health",
+            "type": "json-query",
+            "url": "https://api.example.com/health",
+            "jsonPath": "status",
+            "expectedValue": "ok",
+            "interval": 30,
+            "accepted_statuscodes": ["200-299"],
+            "active": false,
+            "tags": [{ "name": "api", "color": "#2563eb", "value": "v1" }],
+            "notificationIDList": {}
+        },
+        {
+            "id": 14,
+            "name": "Postgres port",
+            "type": "port",
+            "hostname": "db.example.com",
+            "port": 5432,
+            "interval": 60,
+            "active": true,
+            "tags": [],
+            "notificationIDList": {}
+        },
+        {
+            "id": 15,
+            "name": "Gateway ping",
+            "type": "ping",
+            "hostname": "gw.example.com",
+            "interval": 60,
+            "active": true,
+            "tags": [],
+            "notificationIDList": {}
+        },
+        {
+            "id": 16,
+            "name": "MX records",
+            "type": "dns",
+            "hostname": "example.com",
+            "dns_resolve_type": "MX",
+            "dns_resolve_server": "1.1.1.1",
+            "interval": 300,
+            "active": true,
+            "tags": [],
+            "notificationIDList": {}
+        },
+        {
+            "id": 17,
+            "name": "Nightly backup",
+            "type": "push",
+            "pushToken": "abcdefghijklmnopqrstuvwxyz012345",
+            "interval": 86400,
+            "active": true,
+            "tags": [],
+            "notificationIDList": { "1": true }
+        },
+        {
+            "id": 18,
+            "name": "Redis",
+            "type": "redis",
+            "interval": 60,
+            "active": true,
+            "tags": [],
+            "notificationIDList": {}
+        },
+        {
+            "id": 19,
+            "name": "Container",
+            "type": "docker",
+            "interval": 60,
+            "active": true,
+            "tags": [],
+            "notificationIDList": {}
+        }
+    ]
+}

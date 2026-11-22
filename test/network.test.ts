@@ -1,0 +1,413 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Effect, Layer } from "effect";
+import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
+import { Probe, probeLayer } from "../src/probe";
+import { MAX_BODY, defaultNet, isRefusedAddress, refuseTarget, resolveAllowed } from "../src/ssrf";
+import { fakeNet } from "./helpers";
+
+const probe = <A>(
+    net: ReturnType<typeof defaultNet>,
+    use: (p: Probe["Service"]) => Effect.Effect<A, any>,
+) =>
+    Effect.runPromise(
+        Effect.gen(function* () {
+            return yield* use(yield* Probe);
+        }).pipe(Effect.provide(probeLayer(net)), Effect.result),
+    );
+
+/** The local network is open to a test that wants to reach its own servers. */
+const open = defaultNet(true);
+/** A public-only network: what a hosted install uses. */
+const hosted = defaultNet(false);
+
+const servers: { stop(close?: boolean): unknown }[] = [];
+afterAll(() => servers.forEach((s) => s.stop(true)));
+const serve = (fetch: (request: Request) => Response | Promise<Response>) => {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch });
+    servers.push(server);
+    return server;
+};
+
+describe("which addresses are refused", () => {
+    it.each([
+        "0.0.0.0",
+        "10.1.2.3",
+        "100.64.0.1",
+        "100.127.255.255",
+        "127.0.0.1",
+        "127.1.1.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "172.31.255.255",
+        "192.168.1.1",
+        "198.18.0.1",
+        "224.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "[::1]",
+        "fc00::1",
+        "fd12:3456::1",
+        "fe80::1",
+        "ff02::1",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        "::ffff:169.254.169.254",
+        "64:ff9b::a9fe:a9fe",
+        "2002:7f00:1::1",
+        "2001:db8::1",
+        "not an address",
+    ])("refuses %s", (address) => {
+        expect(isRefusedAddress(address)).toBe(true);
+    });
+
+    it.each([
+        "8.8.8.8",
+        "93.184.216.34",
+        "172.15.255.255",
+        "172.32.0.1",
+        "100.63.255.255",
+        "100.128.0.1",
+        "192.169.0.1",
+        "2606:4700:4700::1111",
+        "2001:4860:4860::8888",
+        "::ffff:8.8.8.8",
+        "64:ff9b::808:808",
+    ])("allows %s", (address) => {
+        expect(isRefusedAddress(address)).toBe(false);
+    });
+
+    it("refuses a name that resolves to one, even among public answers", async () => {
+        const net = fakeNet(
+            { "mixed.test": ["93.184.216.34", "10.0.0.5"] },
+            (a) => !isRefusedAddress(a),
+        );
+        await expect(resolveAllowed(net, "mixed.test")).rejects.toThrow(/private or reserved/);
+        expect(
+            await resolveAllowed(
+                fakeNet({ "ok.test": ["93.184.216.34"] }, (a) => !isRefusedAddress(a)),
+                "ok.test",
+            ),
+        ).toEqual(["93.184.216.34"]);
+    });
+
+    it("refuses at write time: scheme, literal and resolving names, and lets an unknown name pass", async () => {
+        const net = fakeNet({ "internal.test": ["10.0.0.5"] }, (a) => !isRefusedAddress(a));
+        expect(await refuseTarget(net, "127.0.0.1", "http://127.0.0.1/")).toMatch(
+            /private or reserved/,
+        );
+        expect(
+            await refuseTarget(net, "169.254.169.254", "http://169.254.169.254/latest/meta-data/"),
+        ).toMatch(/private or reserved/);
+        expect(await refuseTarget(net, "internal.test", "https://internal.test/")).toMatch(
+            /private or reserved/,
+        );
+        for (const name of ["localhost", "redis", "db.internal", "printer.local", "app.localhost"])
+            expect(await refuseTarget(net, name, `http://${name}/`)).toMatch(/private or reserved/);
+        expect(await refuseTarget(defaultNet(true), "redis", "http://redis/")).toBeNull();
+        expect(await refuseTarget(net, "x", "file:///etc/passwd")).toMatch(/Only http and https/);
+        expect(await refuseTarget(net, "x", "ftp://x.test/")).toMatch(/Only http and https/);
+        expect(await refuseTarget(net, "x", "not a url")).toMatch(/not a valid URL/);
+        expect(
+            await refuseTarget(net, "not-live-yet.test", "https://not-live-yet.test/"),
+        ).toBeNull();
+        expect(await refuseTarget(defaultNet(true), "127.0.0.1", "http://127.0.0.1/")).toBeNull();
+    });
+
+    it("is lifted as a whole by the self-hosting switch", () => {
+        process.env.UPTIME_ALLOW_PRIVATE_TARGETS = "1";
+        try {
+            expect(defaultNet().allowed("127.0.0.1")).toBe(true);
+        } finally {
+            delete process.env.UPTIME_ALLOW_PRIVATE_TARGETS;
+        }
+        expect(defaultNet().allowed("127.0.0.1")).toBe(false);
+    });
+});
+
+describe("http probe", () => {
+    it("reads the status and body of a real server, and times only the attempt", async () => {
+        const server = serve(() => new Response("hello keyword", { status: 201 }));
+        const result = await probe(open, (p) =>
+            p.http({ url: `http://127.0.0.1:${server.port}/`, timeoutMs: 2000, wantBody: true }),
+        );
+        expect(result).toMatchObject({
+            _tag: "Success",
+            success: { status: 201, body: "hello keyword" },
+        });
+        expect((result as any).success.latencyMs).toBeLessThan(1000);
+    });
+
+    it("drops the body unless a keyword needs it", async () => {
+        const server = serve(() => new Response("body"));
+        const result = await probe(open, (p) =>
+            p.http({ url: `http://127.0.0.1:${server.port}/`, timeoutMs: 2000, wantBody: false }),
+        );
+        expect((result as any).success).toMatchObject({ status: 200, body: "" });
+    });
+
+    it("fails with a reason when the port is closed, and when the answer is too slow", async () => {
+        const closed = serve(() => new Response("x"));
+        const port = closed.port;
+        closed.stop(true);
+        const refused = await probe(open, (p) =>
+            p.http({ url: `http://127.0.0.1:${port}/`, timeoutMs: 2000, wantBody: false }),
+        );
+        expect(refused._tag).toBe("Failure");
+        const slow = serve(async () => {
+            await Bun.sleep(600);
+            return new Response("late");
+        });
+        const late = await probe(open, (p) =>
+            p.http({ url: `http://127.0.0.1:${slow.port}/`, timeoutMs: 100, wantBody: false }),
+        );
+        expect(String((late as any).failure.reason)).toBe("timed out after 0.1s");
+    });
+
+    it("follows redirects, up to a limit", async () => {
+        const server = serve((request) => {
+            const { pathname } = new URL(request.url);
+            if (pathname === "/final") return new Response("arrived");
+            if (pathname === "/loop")
+                return new Response(null, { status: 302, headers: { location: "/loop" } });
+            return new Response(null, { status: 302, headers: { location: "/final" } });
+        });
+        const base = `http://127.0.0.1:${server.port}`;
+        const ok = await probe(open, (p) =>
+            p.http({ url: `${base}/start`, timeoutMs: 2000, wantBody: true }),
+        );
+        expect((ok as any).success).toMatchObject({ status: 200, body: "arrived" });
+        const loop = await probe(open, (p) =>
+            p.http({ url: `${base}/loop`, timeoutMs: 2000, wantBody: false }),
+        );
+        expect(String((loop as any).failure.reason)).toBe("too many redirects");
+    });
+
+    it("reads at most 1 MB of a body, even a compressed one that inflates past it", async () => {
+        const big = "a".repeat(3 * MAX_BODY) + "NEEDLE";
+        const plain = serve(() => new Response(big));
+        const zipped = serve(
+            () => new Response(Bun.gzipSync(big), { headers: { "content-encoding": "gzip" } }),
+        );
+        for (const server of [plain, zipped]) {
+            const result = await probe(open, (p) =>
+                p.http({
+                    url: `http://127.0.0.1:${server.port}/`,
+                    timeoutMs: 5000,
+                    wantBody: true,
+                }),
+            );
+            const body = (result as any).success.body as string;
+            expect(body.length).toBeLessThanOrEqual(MAX_BODY);
+            expect(body).not.toContain("NEEDLE");
+        }
+    });
+});
+
+describe("http probe against a hosted install: nothing private is reached", () => {
+    it("refuses loopback addresses, literal or by name, without sending a request", async () => {
+        let seen = 0;
+        const server = serve(() => (seen++, new Response("secret")));
+        for (const url of [
+            `http://127.0.0.1:${server.port}/`,
+            `http://localhost:${server.port}/`,
+            `http://[::1]:${server.port}/`,
+            `http://0x7f.1:${server.port}/`,
+            `http://2130706433:${server.port}/`,
+        ]) {
+            const result = await probe(hosted, (p) =>
+                p.http({ url, timeoutMs: 2000, wantBody: true }),
+            );
+            expect(result._tag).toBe("Failure");
+        }
+        const one = await probe(hosted, (p) =>
+            p.http({ url: `http://127.0.0.1:${server.port}/`, timeoutMs: 2000, wantBody: true }),
+        );
+        expect(String((one as any).failure.reason)).toMatch(/private or reserved/);
+        expect(seen).toBe(0);
+    });
+
+    it("refuses a name that answers with a public address once and a private one when connecting (DNS rebinding)", async () => {
+        let seen = 0;
+        const server = serve(() => (seen++, new Response("secret")));
+        let calls = 0;
+        const net = {
+            resolve: async () => (++calls === 1 ? ["93.184.216.34"] : ["127.0.0.1"]),
+            allowed: hosted.allowed,
+        };
+        const result = await probe(net, (p) =>
+            p.http({ url: `http://rebind.test:${server.port}/`, timeoutMs: 2000, wantBody: true }),
+        );
+        expect(String((result as any).failure.reason)).toMatch(/private or reserved/);
+        expect(calls).toBeGreaterThanOrEqual(2);
+        expect(seen).toBe(0);
+    });
+
+    it("does not follow a redirect to an address it refuses, the metadata address included", async () => {
+        const net = fakeNet(
+            { "first.test": ["127.0.0.1"], "second.test": ["169.254.169.254"] },
+            (address) => address === "127.0.0.1",
+        );
+        for (const location of [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://second.test/latest/meta-data/",
+            "http://[::ffff:a9fe:a9fe]/",
+            "file:///etc/passwd",
+        ]) {
+            const server = serve(() => new Response(null, { status: 302, headers: { location } }));
+            const result = await probe(net, (p) =>
+                p.http({
+                    url: `http://first.test:${server.port}/`,
+                    timeoutMs: 2000,
+                    wantBody: true,
+                }),
+            );
+            expect(result._tag).toBe("Failure");
+            expect(String((result as any).failure.reason)).toMatch(
+                /private or reserved|only http and https/,
+            );
+        }
+    });
+
+    it("refuses non-http schemes", async () => {
+        const result = await probe(open, (p) =>
+            p.http({ url: "file:///etc/passwd", timeoutMs: 1000, wantBody: true }),
+        );
+        expect(String((result as any).failure.reason)).toMatch(/only http and https/);
+    });
+});
+
+describe("tcp probe", () => {
+    it("connects to a real listening socket, and fails against a closed port", async () => {
+        const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        const up = await probe(open, (p) =>
+            p.tcp({ host: "127.0.0.1", port: listener.port, timeoutMs: 2000 }),
+        );
+        expect(up._tag).toBe("Success");
+        expect((up as any).success.latencyMs).toBeGreaterThanOrEqual(0);
+        const port = listener.port;
+        listener.stop(true);
+        const down = await probe(open, (p) => p.tcp({ host: "127.0.0.1", port, timeoutMs: 2000 }));
+        expect(down._tag).toBe("Failure");
+    });
+
+    it("refuses a private host on a hosted install, by address or by name", async () => {
+        const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        for (const host of ["127.0.0.1", "localhost", "169.254.169.254", "10.0.0.1"]) {
+            const result = await probe(hosted, (p) =>
+                p.tcp({ host, port: listener.port, timeoutMs: 1000 }),
+            );
+            expect(String((result as any).failure.reason)).toMatch(/private or reserved/);
+        }
+        listener.stop(true);
+    });
+});
+
+describe("cert probe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uptime-cert-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const made = spawnSync("openssl", [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        join(dir, "k.pem"),
+        "-out",
+        join(dir, "c.pem"),
+        "-days",
+        "40",
+        "-subj",
+        "/CN=localhost",
+    ]);
+
+    it.skipIf(made.status !== 0)(
+        "reads the days left from the certificate a server presents",
+        async () => {
+            const server = Bun.serve({
+                port: 0,
+                hostname: "127.0.0.1",
+                tls: {
+                    key: readFileSync(join(dir, "k.pem"), "utf8"),
+                    cert: readFileSync(join(dir, "c.pem"), "utf8"),
+                },
+                fetch: () => new Response("secure"),
+            });
+            servers.push(server);
+            const result = await probe(open, (p) =>
+                p.cert({ host: "127.0.0.1", port: server.port!, timeoutMs: 3000 }),
+            );
+            const days = (result as any).success.daysLeft as number;
+            expect(days).toBeGreaterThanOrEqual(38);
+            expect(days).toBeLessThanOrEqual(40);
+        },
+    );
+});
+
+describe("notifier", () => {
+    const mails: unknown[] = [];
+    const MailerFake = Layer.succeed(Mailer, {
+        send: (mail) => Effect.sync(() => void mails.push(mail)),
+    });
+    const notice: Notice = {
+        event: "monitor.down",
+        title: "[DOWN] api",
+        text: "api is down: boom",
+        monitor: { id: "m1", name: "api" },
+        at: 1,
+    };
+    const send = (net: ReturnType<typeof defaultNet>, kind: any, target: string) =>
+        Effect.runPromise(
+            Effect.gen(function* () {
+                const config: Record<string, string> =
+                    kind === "email" ? { email: target } : { url: target };
+                return yield* (yield* Notifier).send({ kind, config }, notice);
+            }).pipe(
+                Effect.provide(notifierLayer(net).pipe(Layer.provide(MailerFake))),
+                Effect.result,
+            ),
+        );
+
+    it("posts JSON to a webhook, text to Slack, content to Discord, and mails through the Mailer", async () => {
+        const bodies: unknown[] = [];
+        const server = serve(async (request) => {
+            bodies.push({ type: request.headers.get("content-type"), body: await request.json() });
+            return new Response("ok");
+        });
+        const url = `http://127.0.0.1:${server.port}/hook`;
+        for (const kind of ["webhook", "slack", "discord"])
+            expect((await send(open, kind, url))._tag).toBe("Success");
+        expect(bodies).toEqual([
+            { type: "application/json", body: notice },
+            { type: "application/json", body: { text: "[DOWN] api\napi is down: boom" } },
+            { type: "application/json", body: { content: "[DOWN] api\napi is down: boom" } },
+        ]);
+        expect((await send(open, "email", "ops@example.com"))._tag).toBe("Success");
+        expect(mails).toEqual([
+            { to: "ops@example.com", subject: "[DOWN] api", text: "api is down: boom" },
+        ]);
+    });
+
+    it("fails on a non-2xx answer without putting the URL in the reason", async () => {
+        const server = serve(() => new Response("no", { status: 500 }));
+        const url = `http://127.0.0.1:${server.port}/services/T0/B0/SECRET`;
+        const result = await send(open, "slack", url);
+        expect(result._tag).toBe("Failure");
+        const reason = ((result as any).failure as NotifyFailed).reason;
+        expect(reason).toBe("answered HTTP 500");
+        expect(reason).not.toContain("SECRET");
+    });
+
+    it("does not post to a private address on a hosted install", async () => {
+        let seen = 0;
+        const server = serve(() => (seen++, new Response("ok")));
+        const result = await send(hosted, "webhook", `http://127.0.0.1:${server.port}/`);
+        expect(((result as any).failure as NotifyFailed).reason).toMatch(/private or reserved/);
+        expect(seen).toBe(0);
+    });
+});

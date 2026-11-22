@@ -1,0 +1,26 @@
+// The public site (landing, docs, guides, /demo, /install.sh) as static assets on Cloudflare Workers.
+// Deploy: bun run deploy:site
+{
+    "name": "uptime-kit-site",
+    "main": "site/worker.ts",
+    "compatibility_date": "2026-12-01",
+    // The address install.sh and the docs use; brickkit.dev is a zone on the same account.
+    "routes": [{ "pattern": "uptime.brickkit.dev", "custom_domain": true }],
+    "workers_dev": true,
+    "preview_urls": true,
+    "assets": {
+        "directory": "./dist",
+        // Every other path is a page of the app, which routes in the browser.
+        "not_found_handling": "single-page-application",
+        // The app's server routes go to the worker, which answers 404, instead of getting index.html.
+        "run_worker_first": [
+            "/api/*",
+            "/mcp",
+            "/mcp/*",
+            "/.well-known/*",
+            "/badge/*",
+            "/status/*/rss",
+            "/_health",
+        ],
+    },
+}
