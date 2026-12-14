@@ -1,25 +1,74 @@
-# A v1.2.3 tag becomes a GitHub release; the image workflow publishes ghcr.io/get-brickkit/uptime-kit:1.2.3 for it.
+# Run by hand (Actions → release → Run workflow). The top "## <version>" section of CHANGELOG.md is the release:
+# if v<version> is already released nothing runs; otherwise the image is built and pushed, then the release is made.
 name: release
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
+  packages: write
 jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      notes: ${{ steps.read.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^## v\{0,1\}\([0-9][0-9A-Za-z.+-]*\).*/\1/p' CHANGELOG.md | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::CHANGELOG.md needs a '## 1.2.3' heading at the top"
+            exit 1
+          fi
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::v$version is already released. Add a new section to CHANGELOG.md to release again."
+            exit 0
+          fi
+          {
+            echo "version=$version"
+            echo "notes<<CHANGELOG_NOTES"
+            awk '/^## /{n++; next} n==1' CHANGELOG.md
+            echo "CHANGELOG_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: changelog
+    if: needs.changelog.outputs.version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # docker/build-push-action adds provenance and SBOM manifests by default, each a separate digest.
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/get-brickkit/uptime-kit:latest
+            ghcr.io/get-brickkit/uptime-kit:${{ needs.changelog.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release:
+    needs: [changelog, image]
     runs-on: ubuntu-latest
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.changelog.outputs.version }}
+          NOTES: ${{ needs.changelog.outputs.notes }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$(cat <<NOTES
-          Install or upgrade:
-
-          \`\`\`sh
-          curl -fsSL https://uptime.brickkit.dev/install.sh | sh
-          \`\`\`
-
-          Image: \`ghcr.io/get-brickkit/uptime-kit:${TAG#v}\`. To stay on this version, set \`UPTIME_KIT_VERSION=${TAG#v}\` in \`~/uptime-kit/.env\`.
-          NOTES
-          )"
+          printf '%s\n\n## Install or upgrade\n\n```sh\ncurl -fsSL https://uptime.brickkit.dev/install.sh | sh\n```\n\nImage: `ghcr.io/get-brickkit/uptime-kit:%s`\n' "$NOTES" "$VERSION" > notes.md
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
