@@ -104,4 +104,6 @@ Run the install command again. It keeps your answers and secrets, fetches the la
 
 \`\`\`bash
 docker compose pull && docker compose up -d
-\`\`\``;
+\`\`\`
+
+It follows the latest release. To stay on one, set \`UPTIME_KIT_VERSION\` in \`~/uptime-kit/.env\`, such as \`UPTIME_KIT_VERSION='0.1.0'\`, or pass it to the install command: \`curl -fsSL https://uptime.brickkit.dev/install.sh | UPTIME_KIT_VERSION=0.1.0 sh\`. Running the install command again keeps it. The [releases](https://github.com/get-brickkit/uptime-kit/releases) list the versions.`;
