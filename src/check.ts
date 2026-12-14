@@ -20,7 +20,6 @@ import { checks, dailyStats, maintenance, monitors, notificationLog } from "./sc
 
 export type MonitorRow = typeof monitors.$inferSelect;
 
-/** What one check found, in the terms the app records. */
 export interface Outcome {
     ok: boolean;
     status: number | null;
@@ -37,7 +36,6 @@ const failed = (error: string): Outcome => ({
     error,
 });
 
-/** The host and port of an https address, for the certificate probe. */
 const tlsTarget = (url: string) => {
     const parsed = new URL(url);
     return { host: parsed.hostname, port: Number(parsed.port) || 443 };
@@ -69,7 +67,6 @@ type Target = Pick<
     | "intervalSec"
 >;
 
-/** The keyword rule on a text: the error, or null when it holds (or none is set). */
 const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) => {
     if (m.keyword === "") return null;
     const found = text.includes(m.keyword);
@@ -78,7 +75,6 @@ const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) 
     return null;
 };
 
-/** What a monitor that answered at all still has to satisfy. */
 const answered = (
     m: Target,
     seen: { status?: number; latencyMs: number },
@@ -98,7 +94,6 @@ const answered = (
     };
 };
 
-/** Upside down: a result that would be up is down, and the other way round. */
 const upsideDown = (o: Outcome): Outcome =>
     o.ok
         ? { ...o, ok: false, error: "up, but the monitor expects it to be down" }
@@ -155,7 +150,6 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
                 };
             }
             case "push":
-                // Only judged when no heartbeat arrived in time: a push that did arrive is recorded where it comes in.
                 return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
             default: {
                 const seen = yield* probe.http({
@@ -181,22 +175,16 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
         }
     });
 
-/**
- * Probe a monitor and judge what came back. A failed probe is a result, not an
- * error: this Effect cannot fail, so one broken monitor never stops a sweep.
- */
 export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
     probeIt(m).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
         Effect.map((o) => (m.invert && m.type !== "push" ? upsideDown(o) : o)),
     );
 
-/** Everything that reads or writes the database for a check. `db` is the service's own database, which events are recorded through. */
 export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEvents> }) {
     const { db, events } = deps;
     const q = <A>(run: () => PromiseLike<A>) => Effect.tryPromise(run);
 
-    /** The maintenance windows of one account: another account's window never silences this one's monitors. */
     const windows = (orgId: string) =>
         q(
             () =>
@@ -205,17 +193,11 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
                 >,
         );
 
-    /**
-     * Probe one monitor, record the check, and move its state. A monitor that
-     * goes down or comes back records an event first and updates its row after,
-     * so a crash in between repeats the event rather than losing it.
-     */
     const checkMonitor = (m: MonitorRow, now = Date.now()) =>
         Effect.gen(function* () {
             return yield* record(m, yield* judge(m), now);
         });
 
-    /** Record what a check found: the check row, the day's totals, and the monitor's state, with the events a change raises. */
     const record = (m: MonitorRow, outcome: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
@@ -232,7 +214,6 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
                     checkedAt: now,
                 }),
             );
-            // Time under maintenance is left out of uptime.
             if (!quiet) {
                 const day = utcDay(now);
                 const up = outcome.ok ? 1 : 0;
@@ -326,7 +307,6 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
             return outcome;
         });
 
-    /** Check every monitor that is due, a few at a time. One that breaks is logged and does not stop the rest. */
     const checkDue = (now = Date.now()) =>
         Effect.gen(function* () {
             const all = (yield* q(() =>
@@ -345,14 +325,12 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
                             ),
                         ),
                     ),
-                // Checks mostly wait on the network; 32 at once keeps a few 60-second timeouts from holding up the rest.
                 // Brick leases the schedule, so a long sweep delays the next one instead of overlapping it.
                 { concurrency: 32 },
             );
             return due.length;
         });
 
-    /** Drop what is old: raw checks after a week, daily totals after four months. */
     const prune = (now = Date.now()) =>
         Effect.gen(function* () {
             yield* q(() => db.delete(checks).where(lt(checks.checkedAt, now - 7 * DAY_MS)));

@@ -19,15 +19,11 @@ import {
 import * as schema from "./auth-schema";
 import { invitation } from "./auth-schema";
 
-/** The MCP endpoint: the protected resource its access tokens are bound to. */
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
-/** The scope every MCP client needs: reading. */
 export const MCP_SCOPE = "monitors:read";
-/** The scope that also lets an MCP client create, change and delete monitors, channels and status pages. */
 export const MCP_WRITE_SCOPE = "monitors:write";
 
-/** API keys are an organization's, managed by owners and admins; a member has no say over them. */
 const statements = {
     ...defaultStatements,
     apiKey: ["create", "read", "update", "delete"],
@@ -40,26 +36,14 @@ const roles = {
 };
 
 export interface AuthOptions {
-    /** The service's Drizzle database, which holds the auth tables. */
     db: unknown;
-    /** Signs sessions. At least 32 characters. */
     secret: string;
-    /** Where the page is served: the origin that may call the auth routes, and the base of their URLs. */
     baseURL: string;
-    /** Sends an email: the password reset link and team invitations. */
-    /** Self-hosted: no personal organizations, and sign-up needs an invitation. */
     selfHosted?: boolean;
     sendMail: (mail: { to: string; subject: string; text: string }) => Promise<void>;
 }
 
-/**
- * Email and password accounts with Better Auth, as `examples/pages` does it,
- * on SQLite instead of Postgres: the Drizzle adapter with `provider: "pg"`.
- * Passkeys sign in an account that has added one. A forgotten password is reset by
- * a link sent by email. Sign-up, sign-in and reset requests are rate limited per address.
- */
 function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOptions) {
-    // Raised only around the first-user bootstrap, which runs before the server listens.
     let signUpOpen = false;
     const auth = betterAuth({
         baseURL,
@@ -84,9 +68,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             organization({
                 ac,
                 roles,
-                // Every account gets its team at sign-up; more are not needed.
                 allowUserToCreateOrganization: false,
-                // Built-in roles only (owner, admin, member). Custom roles would plug in here with `dynamicAccessControl`, a licensed feature.
                 sendInvitationEmail: async ({ id, email, organization, inviter }) => {
                     await sendMail({
                         to: email,
@@ -100,15 +82,12 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 defaultPrefix: "uk_",
                 requireName: true,
                 maximumNameLength: 60,
-                // Shown in the list to tell keys apart: the prefix and a few characters.
                 startingCharactersConfig: { charactersLength: 8 },
                 keyExpiration: { minExpiresIn: 1, maxExpiresIn: 365 },
-                // Per key; a leaked key cannot hammer the server. The window is in milliseconds.
+                // The window is in milliseconds.
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
-                // A key made any other way can only read; `createApiKey` (create-app.ts) is what grants write. The routes verify these permissions.
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            // Signs the OAuth access tokens that MCP clients use.
             jwt(),
             mcp({
                 loginPage: "/signin",
@@ -119,7 +98,6 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 clientRegistrationAllowedScopes: [MCP_SCOPE, MCP_WRITE_SCOPE, "offline_access"],
                 // Agents on a laptop register a loopback redirect (http://localhost:port); "infer" reads that as a native app.
                 clientRegistrationDefaultApplicationType: "infer",
-                // MCP clients register themselves; every client still needs the person's consent.
                 allowDynamicClientRegistration: true,
                 allowUnauthenticatedClientRegistration: true,
                 rateLimit: { register: { window: 3600, max: 10 } },
@@ -152,7 +130,6 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
         databaseHooks: {
             user: {
                 create: {
-                    // Every account has a team: its own, with the person as owner. Self-hosted accounts join the inviter's team instead.
                     after: async (user) => {
                         if (selfHosted) return;
                         await createTeam(
@@ -165,7 +142,6 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             },
             session: {
                 create: {
-                    // Work starts in the person's first team unless they chose another.
                     before: async (session, context) => {
                         if ((session as { activeOrganizationId?: string }).activeOrganizationId)
                             return;
@@ -199,7 +175,6 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
         },
     });
     return Object.assign(auth, {
-        /** Runs `fn` with the invitation rule lifted: the first user of a self-hosted server. */
         bootstrapping: async <T>(fn: () => Promise<T>) => {
             signUpOpen = true;
             try {
@@ -222,7 +197,6 @@ export function createAuth(options: AuthOptions): Auth {
     });
 }
 
-/** Makes an organization with `userId` as its owner. The slug is the name plus a random suffix, so names may repeat. */
 export async function createTeam(auth: { api: any }, name: string, userId: string) {
     const base = name
         .toLowerCase()
@@ -235,11 +209,6 @@ export async function createTeam(auth: { api: any }, name: string, userId: strin
 
 export type Auth = ReturnType<typeof buildAuth>;
 
-/**
- * The signing secret: `AUTH_SECRET`, or in development one made once and kept
- * next to the database, so sessions survive a restart and nothing guessable
- * ships in the source. Production must set `AUTH_SECRET`.
- */
 export function authSecret(file = ".data/auth-secret"): string {
     const fromEnv = process.env.AUTH_SECRET;
     if (fromEnv) return fromEnv;
@@ -248,15 +217,11 @@ export function authSecret(file = ".data/auth-secret"): string {
     try {
         const stored = readFileSync(file, "utf8").trim();
         if (stored.length >= 32) return stored;
-    } catch {
-        // Not made yet.
-    }
+    } catch {}
     const made = randomBytes(32).toString("hex");
     try {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, made, { mode: 0o600 });
-    } catch {
-        // Unwritable: sessions last until this process restarts.
-    }
+    } catch {}
     return made;
 }

@@ -5,16 +5,11 @@ import { ditherPath, fillTile, SCENES, startShader } from "../dither";
 import { Message } from "../model";
 import type { H } from "./ui";
 
-/** The dithered pieces the screens share: the animated background, status textures, charts and loader. Built on web/dither. */
-
-// BACKGROUND: the one WebGL canvas of a page
-
 export const Backdrop = Mount.define("DitherBackdrop", {
     args: { scene: Schema.Literals(["hero", "panel"]) },
     messages: [Message.CompletedMountBackdrop],
     execute: ({ element, scene }) =>
         Effect.gen(function* () {
-            // The stop function removes the canvas, the observers and the frame loop, and releases the GL context.
             yield* Effect.acquireRelease(
                 Effect.sync(() => startShader(element as HTMLElement, SCENES[scene])),
                 (stop) => Effect.sync(stop),
@@ -23,7 +18,6 @@ export const Backdrop = Mount.define("DitherBackdrop", {
         }),
 });
 
-/** A decorative animated dither filling its (positioned) parent. Draw at most one per page. */
 export const backdrop = (h: H, scene: "hero" | "panel"): Html =>
     // Keyed, so another page never reuses this div with the canvas still in it: it is replaced, and the canvas stops.
     h.keyed("div")(
@@ -31,8 +25,6 @@ export const backdrop = (h: H, scene: "hero" | "panel"): Html =>
         [h.Class("dither-stage"), h.AriaHidden(true), h.OnMount(Backdrop({ scene }))],
         [],
     );
-
-// STATUS TEXTURES: a status is a colour, a texture and a word
 
 export type Kind = "up" | "warn" | "down" | "maint" | "none";
 
@@ -44,14 +36,11 @@ const KIND_TONE: Record<Kind, string> = {
     none: "none",
 };
 
-/** The class pair that paints a cell: its colour (`tone-*`) and its texture (`k-*`, defined in web/dither/sheet.ts). */
 export const kindClass = (kind: Kind): string => `tone-${KIND_TONE[kind]} k-${kind}`;
 
-/** One sample of a bar. */
 export const tick = (h: H, kind: Kind, title?: string): Html =>
     h.span([h.Class(`tick ${kindClass(kind)}`), ...(title ? [h.Title(title)] : [])], []);
 
-/** One day of a bar. */
 export const dayCell = (h: H, kind: Kind, title: string): Html =>
     h.span([h.Class(`day ${kindClass(kind)}`), h.Title(title)], []);
 
@@ -69,7 +58,6 @@ export const LEGEND_DAYS = [
     ["none", "No data"],
 ] as const satisfies readonly (readonly [Kind, string])[];
 
-/** What each texture means, in words, beside a swatch of it. */
 export const legend = (h: H, items: readonly (readonly [Kind, string])[]): Html =>
     h.ul(
         [h.Class("legend muted small"), h.AriaLabel("How to read the bars")],
@@ -84,16 +72,8 @@ export const legend = (h: H, items: readonly (readonly [Kind, string])[]): Html 
         ),
     );
 
-// SVG FILLS: dithered area under a line
-
 const num = (n: number) => String(Math.round(n * 10) / 10);
 
-/**
- * A dithered area under a line: three layers of one shape, thin everywhere and denser near the
- * line. The layers are SVG patterns of Bayer levels, so the dots stay crisp at any width.
- * `area` is the closed path, `bands` are how far below the line (in user units) each denser
- * layer reaches.
- */
 const areaFill = (
     h: H,
     uid: string,
@@ -159,7 +139,6 @@ const areaFill = (
     ];
 };
 
-/** A hatched fill for outage bars: diagonal lines, so an outage is not only red. */
 const outageFill = (h: H, id: string, cell: number): Html => {
     const { size, path } = fillTile("hatched");
     return h.pattern(
@@ -212,9 +191,6 @@ export const sparkline = (h: H, uid: string, values: readonly number[], label: s
     );
 };
 
-// LOADER
-
-/** A dithered bar with a bright head sweeping over a faint track, and the words beside it. */
 export const loader = (h: H, label: string): Html =>
     h.p(
         [h.Class("loader muted"), h.Role("status")],

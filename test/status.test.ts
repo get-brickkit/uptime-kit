@@ -7,7 +7,6 @@ import { crudOf, expectStatus, open } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
 
-/** Every key that appears anywhere in a JSON value. */
 const keysOf = (value: unknown): Set<string> => {
     const keys = new Set<string>();
     const walk = (v: unknown) => {
@@ -79,7 +78,6 @@ suite("the public status page", () => {
         expect(days).toHaveLength(90);
         expect(days.at(-1)).toMatchObject({ uptime: 100 });
         expect(days[0].uptime).toBeNull();
-        // The open incident, by the monitor's name, and only what is on the page.
         expect(body.incidents).toEqual([{ monitor: "API", since: expect.any(Number) }]);
     });
 
@@ -141,7 +139,6 @@ suite("the public status page", () => {
             "severity",
             "resolved",
             "createdAt",
-            // The page's own look, and the certificate days it chose to show.
             "logoUrl",
             "footer",
             "customCss",
@@ -177,7 +174,6 @@ suite("the public status page", () => {
             ]),
         );
         expect(body.posts.some((p: any) => p.title === "Long ago")).toBe(false);
-        // Resolving a post updates it.
         await crudOf(a, "status-post").update(open.id, { resolved: true });
         expect(
             ((await (await get()).json()) as any).posts.find((p: any) => p.title === "Ongoing")
@@ -222,7 +218,6 @@ suite("the public status page", () => {
         const body = (await (await get()).json()) as any;
         expect(body.groups).toHaveLength(1);
         expect(body.groups[0].monitors[0].name).toBe("Marketing site");
-        // Deleting the page takes its posts and its address with it.
         await crudOf(a, "status-page").remove(page.id);
         await expectStatus(await get(), 404);
     });

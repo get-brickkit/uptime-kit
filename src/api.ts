@@ -10,7 +10,6 @@ type Queries = ReturnType<typeof createQueries>;
 const iso = (ms: number) => new Date(ms).toISOString();
 const isoOrNull = (ms: number | null) => (ms === null ? null : iso(ms));
 
-/** A failure the caller can read: the HTTP status, a stable code and a sentence. */
 export class ApiError extends Error {
     constructor(
         readonly status: number,
@@ -31,7 +30,6 @@ export const errorResponse = (
     headers?: HeadersInit,
 ) => jsonResponse({ error: { code, message } }, status, headers);
 
-/** The monitor as the API shows it: the same redacted target as the dashboard, times as ISO strings. */
 const monitorSummary = (m: typeof MonitorView.Type) => ({
     id: m.id,
     name: m.name,
@@ -69,10 +67,6 @@ const since = (value: string | null | undefined): number | null => {
     return ms;
 };
 
-/**
- * What an organization's data looks like to an API key or an agent. Every call is scoped to `orgId`,
- * which the caller's credential names; another organization's ids are as good as missing (404).
- */
 export function createReadApi(queries: Queries, baseURL = "") {
     const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect);
 
@@ -123,7 +117,6 @@ export function createReadApi(queries: Queries, baseURL = "") {
             const detail = await run(queries.detail(orgId, id, now));
             return {
                 ...monitorSummary(found),
-                // Public badge addresses, while the owner has badges on for this monitor.
                 badges: found.badgeToken ? badgeUrls(baseURL, found.badgeToken) : null,
                 recentChecks: found.heartbeats
                     .map((b) => ({
@@ -133,7 +126,6 @@ export function createReadApi(queries: Queries, baseURL = "") {
                         maintenance: b.maintenance,
                     }))
                     .reverse(),
-                // Ten minute buckets over the last 24 hours, oldest first.
                 responseTimes: (detail?.series ?? []).map((s) => ({
                     at: iso(s.t),
                     avgResponseMs: s.latencyMs,
@@ -200,21 +192,17 @@ export function createReadApi(queries: Queries, baseURL = "") {
 }
 export type ReadApi = ReturnType<typeof createReadApi>;
 
-/** Who is calling an API route: the organization whose data they may read, and whether they may also change it. */
 export interface Caller {
     orgId: string;
     write: boolean;
-    /** Who the changes are made as: the person an OAuth token was issued to, or `key:<id>`. */
     actor: string;
 }
 
-/** The key sent as `Authorization: Bearer` or `x-api-key`, or null. */
 export const credentialOf = (request: Request): string | null => {
     const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
     return bearer?.[1] ?? request.headers.get("x-api-key")?.trim() ?? null;
 };
 
-/** The API key's organization and whether it may write, or the refusal to send: 401 for a missing, unknown, disabled or expired key, 429 over its rate limit. */
 export async function authenticateKey(auth: Auth, key: string): Promise<Caller> {
     const result = await auth.api.verifyApiKey({
         body: { key, permissions: { monitors: ["read"] } },
@@ -238,7 +226,6 @@ export async function authenticateKey(auth: Auth, key: string): Promise<Caller> 
     throw new ApiError(401, "unauthorized", "Missing, invalid or expired API key");
 }
 
-/** The organization a signed-in person works in over OAuth, where no session picks one: their oldest team. */
 export async function firstOrgOf(db: any, userId: string): Promise<string | null> {
     const [first] = await db
         .select({ orgId: member.organizationId })
@@ -249,7 +236,6 @@ export async function firstOrgOf(db: any, userId: string): Promise<string | null
     return first?.orgId ?? null;
 }
 
-/** `GET /api/v1/...`: the read API. `caller` was found by the route that mounts it. */
 export async function readRoute(api: ReadApi, caller: Caller, request: Request): Promise<Response> {
     try {
         if (request.method !== "GET")

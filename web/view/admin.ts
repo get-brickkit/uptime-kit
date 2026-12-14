@@ -39,7 +39,6 @@ import {
     type H,
 } from "./ui";
 
-/** A page header whose one primary action opens that page's create dialog. */
 const heading = (
     h: H,
     title: string,
@@ -63,11 +62,8 @@ const loading = (h: H, model: Model): Html | null =>
 const monitorChoices = (model: Model) =>
     model.monitors.map((m) => ({ value: m.id, label: m.name }));
 
-// NOTIFICATIONS
-
 const KINDS = CHANNEL_KINDS.map((k) => [k, CHANNEL_SPECS[k].label] as const);
 
-/** One setting of a channel kind as a form control. */
 const settingField = (h: H, model: Model, f: FieldSpec): Html => {
     const key = `channel.${f.name}`;
     if (f.input === "select")
@@ -90,7 +86,6 @@ const settingField = (h: H, model: Model, f: FieldSpec): Html => {
     });
 };
 
-/** What a saved channel shows of its settings: the hints the server sends, never a secret. */
 const configLine = (config: Readonly<Record<string, string>>): string =>
     Object.entries(config)
         .filter(([name, value]) => value !== "" && name !== "bodyTemplate")
@@ -162,7 +157,6 @@ const channelDialog = (h: H, model: Model, kind: ChannelKind): Html =>
         ],
     });
 
-/** "Add channel": a menu of the kinds, each with its brand mark; picking one opens the dialog on that kind. */
 const addChannelMenu = (h: H): Html => {
     const k = sdk(h);
     return k.menu(
@@ -281,9 +275,6 @@ export const notifications = (h: H, model: Model): Html => {
     );
 };
 
-// STATUS PAGES
-
-/** The DNS records a domain needs: one to send its visitors here, one to prove it is the organization's. */
 const dnsRecords = (h: H, rows: readonly (readonly [string, string, string])[]): Html =>
     h.table(
         [h.Class("dns")],
@@ -323,7 +314,6 @@ const YES_NO = [
     ["yes", "Yes"],
 ] as const;
 
-/** Title, address, description and look: the one form the page's Save sends. */
 const pageForm = (h: H, model: Model, page: StatusPage): Html => {
     const key = (name: string) => `pageset.${page.id}.${name}`;
     return h.form(
@@ -729,7 +719,6 @@ const postDialog = (h: H, model: Model, page: StatusPage): Html =>
         ],
     });
 
-/** One status page's editor, on its own route: General and Appearance share the one Save, the rest save themselves. */
 export const statusPageEditor = (h: H, model: Model, id: string): Html => {
     const page = model.pages.find((p) => p.id === id);
     const crumbs = [
@@ -876,8 +865,6 @@ export const statusPages = (h: H, model: Model): Html => {
         ].filter((x): x is Html => x !== null),
     );
 };
-
-// MAINTENANCE
 
 const windowDialog = (h: H, model: Model, kind: string): Html =>
     dialog(h, {

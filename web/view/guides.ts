@@ -7,7 +7,6 @@ import { SELF_HOST_MD } from "../self-hosting";
 import { marketingBar, notFound, siteFooter } from "./site";
 import { link, type H } from "./ui";
 
-/** The landing page's frame: side lines from bar to footer, one section per band. */
 export const page = (h: H, model: Model, sections: readonly Html[]): Html =>
     h.div(
         [h.Class("site dark guide-page")],

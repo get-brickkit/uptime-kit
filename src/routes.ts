@@ -24,7 +24,6 @@ const refuse = (cause: unknown) => {
     throw cause;
 };
 
-/** The two ways in from outside the page: the REST read API and the MCP endpoint. Both answer for one organization. */
 export function createApiRoutes({
     auth,
     db,
@@ -35,13 +34,10 @@ export function createApiRoutes({
     auth: Auth;
     db: unknown;
     api: ReadApi;
-    /** Brick's MCP handler, run in the app's runtime. */
     mcp: (request: Request) => Promise<Response>;
     baseURL: string;
 }) {
-    // Room for `import_config`, which carries a whole backup or config file as text.
     const MAX_BODY_BYTES = 2 * 1024 * 1024;
-    /** Brick's MCP handler for an authenticated caller. The body is read here so its size is capped first. */
     const serveMcp = async (request: Request, caller: Caller): Promise<Response> => {
         const text = request.method === "POST" ? await request.text() : "";
         if (text.length > MAX_BODY_BYTES)
@@ -50,14 +46,12 @@ export function createApiRoutes({
             request.method === "POST"
                 ? new Request(request.url, { method: "POST", headers: request.headers, body: text })
                 : request;
-        // The service's middleware reads the caller back off this exact request. Role "member": the key or token decides what it may do.
         mcpCallers.set(forward, {
             user: { id: caller.actor, write: caller.write },
             org: { id: caller.orgId, role: "member" },
         });
         return handleMcp(forward);
     };
-    /** `/api/v1/*`: an API key, as a bearer token or `x-api-key`. */
     const rest = async (request: Request): Promise<Response> => {
         try {
             const key = credentialOf(request);
@@ -73,12 +67,10 @@ export function createApiRoutes({
         }
     };
 
-    // An OAuth access token from the MCP plugin: the person it was issued to, in their first team.
     const withToken = requireMcpAuth(
         auth,
         async (request, claims) => {
             const orgId = typeof claims.sub === "string" ? await firstOrgOf(db, claims.sub) : null;
-            // The token's scope is a space separated string.
             const scopes = String(claims.scope ?? "").split(" ");
             return orgId
                 ? serveMcp(request, {
@@ -91,7 +83,6 @@ export function createApiRoutes({
         { resource: mcpResource(baseURL), requiredScopes: [MCP_SCOPE] },
     );
 
-    /** `/mcp`: an API key (`uk_...`) or an OAuth access token. Without either, the 401 tells an MCP client where to sign in. */
     const mcp = async (request: Request): Promise<Response> => {
         const key = credentialOf(request);
         if (!key?.startsWith(KEY_PREFIX)) return withToken(request);

@@ -12,7 +12,6 @@ import {
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const canDump = Boolean(databaseUrl && Bun.which("pg_dump"));
 
-// An S3-compatible store in memory, as R2 or MinIO would answer: put, multipart, list and delete.
 const objects = new Map<string, Uint8Array>();
 const parts = new Map<string, Uint8Array[]>();
 const store = Bun.serve({

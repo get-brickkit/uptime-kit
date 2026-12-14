@@ -19,9 +19,7 @@ const probe = <A>(
         }).pipe(Effect.provide(probeLayer(net)), Effect.result),
     );
 
-/** The local network is open to a test that wants to reach its own servers. */
 const open = defaultNet(true);
-/** A public-only network: what a hosted install uses. */
 const hosted = defaultNet(false);
 
 const servers: { stop(close?: boolean): unknown }[] = [];

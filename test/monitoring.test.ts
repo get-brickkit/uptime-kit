@@ -8,7 +8,6 @@ import { crudOf, open } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
 
-/** One account with one monitor, the usual starting point. */
 async function start(monitor: Record<string, unknown> = {}) {
     const x = await open();
     const a = await x.signUp();
@@ -51,7 +50,6 @@ suite("a check", () => {
         x.world.down.clear();
         x.world.latencyMs = 9;
         await a.call("/api/uptime/check", { id: m.id });
-        // Failures count for uptime but not for latency.
         expect(await overview()).toMatchObject({ avgLatencyMs: 8, last: { latencyMs: 9 } });
     });
 });
@@ -125,7 +123,7 @@ suite("due-ness, pause and the schedule", () => {
         const base = Math.ceil(Date.now() / 5000) * 5000;
         try {
             setSystemTime(new Date(base - 1000));
-            await schedules.drain(); // writes the row: next due at the next 5 second mark
+            await schedules.drain();
             setSystemTime(new Date(base + 100));
             await schedules.drain();
             expect(await overview()).toMatchObject({ state: "up", last: { ok: true } });
@@ -183,7 +181,6 @@ suite("incidents from events", () => {
         await x.app.runPromise(emitEvent("uptime.monitorDown", down));
         await x.settle();
         expect(await x.rows(incidents)).toHaveLength(1);
-        // The recovery arrives before the outage it ends, as a retry can make it.
         await x.app.runPromise(emitEvent("uptime.monitorUp", { ...up, incidentId: "inc-2" }));
         await x.settle();
         await x.app.runPromise(emitEvent("uptime.monitorDown", { ...down, incidentId: "inc-2" }));
@@ -310,9 +307,7 @@ suite("maintenance", () => {
         expect(await overview()).toMatchObject({ state: "up", failures: 0, maintenance: true });
         const rows = (await x.rows(checks)) as any[];
         expect(rows.filter((r) => r.maintenance)).toHaveLength(2);
-        // Time under maintenance is not counted against uptime.
         expect(await overview()).toMatchObject({ uptime24h: 100 });
-        // Once the window is over, the same failure opens an incident.
         await crudOf(a, "maintenance").update(window.id, { endsAt: Date.now() - 1 });
         await a.call("/api/uptime/check", { id: m.id });
         await x.settle();
@@ -342,7 +337,6 @@ suite("uptime and the heartbeat bar", () => {
             await a.call("/api/uptime/check", { id: m.id });
         }
         expect(await overview()).toMatchObject({ uptime24h: 75, uptime30d: 75 });
-        // Earlier days live only in the daily totals, as after old checks are pruned.
         await (x.db as any).insert(dailyStats).values({
             id: `${m.id}:${utcDay(Date.now() - 3 * DAY_MS)}`,
             monitorId: m.id,
@@ -351,7 +345,6 @@ suite("uptime and the heartbeat bar", () => {
             up: 90,
             latencySum: 0,
         });
-        // (3 + 90) of (4 + 100)
         expect(await overview()).toMatchObject({ uptime24h: 75, uptime30d: 89.42 });
     });
 

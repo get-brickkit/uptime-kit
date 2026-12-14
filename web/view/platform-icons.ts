@@ -2,9 +2,8 @@ import type { Html } from "foldkit/html";
 import type { H } from "./ui";
 
 /**
- * Marks of the places Uptime Kit deploys to. Coolify, Railway, Render and Docker are from Simple Icons
- * 16.40.0 (CC0); Dokploy is its own icon (apps/dokploy/public/icon.svg); Openship's ring is redrawn from
- * its app icon. Black marks use the text colour so they show on dark and light.
+ * Coolify, Railway, Render and Docker are from Simple Icons 16.40.0 (CC0); Dokploy is its own icon
+ * (apps/dokploy/public/icon.svg).
  */
 export type Platform = "coolify" | "dokploy" | "openship" | "railway" | "render" | "docker";
 

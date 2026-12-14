@@ -34,7 +34,6 @@ const NOT_SUPPORTED: Record<string, string> = {
     grpc: "gRPC monitors are not supported",
 };
 
-/** A Checkmate notification as one of our channels. A string is the problem. */
 function channel(n: Obj): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(n.type)
         .toLowerCase()
@@ -86,7 +85,6 @@ const MATCH: Record<string, "==" | "contains" | "regex"> = {
     regex: "regex",
 };
 
-/** Checkmate's monitors (and, from a live pull, its notifications, status pages and maintenance windows) as a plan. */
 export function parseCheckmate(data: CheckmateData): Plan {
     const plan = emptyPlan("checkmate");
     for (const raw of data.notifications ?? []) {
@@ -246,7 +244,6 @@ export function parseCheckmate(data: CheckmateData): Plan {
     return plan;
 }
 
-/** `GET /api/v1/monitors/export/json`: `{ data: [...] }`, `{ data: { monitors } }` or a bare list. */
 export function parseCheckmateExport(json: unknown): Plan {
     const data = typeof json === "string" ? parseJson(json) : json;
     const list = listOf(data, "monitors");
@@ -265,7 +262,6 @@ const parseJson = (text: string): unknown => {
     }
 };
 
-/** The list in a Checkmate answer: the body, its `data`, or `data.<key>` / `<key>`. */
 const listOf = (body: unknown, key: string): unknown[] | null => {
     if (Array.isArray(body)) return body;
     if (!isObject(body)) return null;
@@ -282,10 +278,6 @@ export interface CheckmateLogin {
 
 const MAX_ANSWER = 5 * 1024 * 1024;
 
-/**
- * Logs in to a Checkmate server and reads its monitors, notifications, status pages and maintenance windows.
- * The address is the person's, so every request goes through the SSRF guard; the password is used once and not kept.
- */
 export async function pullCheckmate(net: Net, login: CheckmateLogin): Promise<Plan> {
     let base: URL;
     try {
@@ -324,9 +316,7 @@ export async function pullCheckmate(net: Net, login: CheckmateLogin): Promise<Pl
         let body: unknown = null;
         try {
             body = JSON.parse(answer.body);
-        } catch {
-            // Not JSON: the status says enough.
-        }
+        } catch {}
         return { status: answer.status, body };
     };
     const signed = await call("/auth/login", {

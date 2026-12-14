@@ -11,7 +11,6 @@ export type { ChannelConfig, ChannelKind };
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
-/** Headers the request line owns. */
 const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection"]);
 
 export const maskEmail = (value: string) => {
@@ -19,7 +18,6 @@ export const maskEmail = (value: string) => {
     return at < 1 ? "" : `${value[0]}***${value.slice(at)}`;
 };
 
-/** `Name: value` lines to pairs; null when a line is not one. */
 export function parseHeaderLines(text: string): [string, string][] | null {
     const out: [string, string][] = [];
     for (const line of text.split("\n")) {
@@ -34,13 +32,11 @@ export function parseHeaderLines(text: string): [string, string][] | null {
 
 const PLACEHOLDER = /\{\{\s*(monitor\.name|monitor\.url|event|status|message|time)\s*\}\}/g;
 
-/** Fills a JSON template: each value is escaped as the inside of a JSON string, so a name with a quote cannot break the body. */
 export const renderTemplate = (template: string, values: Record<string, string>) =>
     template.replace(PLACEHOLDER, (_, key: string) =>
         JSON.stringify(values[key] ?? "").slice(1, -1),
     );
 
-/** What a value looks like to a client: where it points, or its last four characters. Never enough to use it. */
 export function maskValue(name: string, value: string): string {
     if (value === "") return "";
     if (PUBLIC_FIELDS.has(name)) return value;
@@ -54,11 +50,6 @@ export function maskValue(name: string, value: string): string {
 export const maskConfig = (config: ChannelConfig): ChannelConfig =>
     Object.fromEntries(Object.entries(config).map(([k, v]) => [k, maskValue(k, String(v))]));
 
-/**
- * The settings a client sent, cleaned for one kind: unknown names dropped, text trimmed, defaults filled.
- * `keep` is what was saved: an empty value there keeps it, so a form that cannot show a secret can still save.
- * Returns the problem in words instead when something is missing or malformed. Addresses are checked by the caller.
- */
 export function normalizeConfig(
     kind: ChannelKind,
     input: Record<string, unknown>,
@@ -112,7 +103,6 @@ export function normalizeConfig(
     return { config, problem: null };
 }
 
-/** The addresses in a config that outgoing requests will use, to be checked against the SSRF guard. */
 export const addressesOf = (kind: ChannelKind, config: ChannelConfig): string[] =>
     CHANNEL_SPECS[kind].fields
         .filter((f) => f.input === "url")

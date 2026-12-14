@@ -87,7 +87,6 @@ describe("daily windows", () => {
             startTime: "00:00",
             durationMin: 3 * 1440,
         });
-        // Monday 2024-05-06 to Thursday 2024-05-09.
         expect(isActive(long, utc("2024-05-08T12:00:00"))).toBe(true);
         expect(isActive(long, utc("2024-05-09T00:00:00"))).toBe(false);
     });
@@ -129,7 +128,6 @@ describe("daily windows", () => {
 });
 
 describe("weekly windows", () => {
-    // 2024-05-05 is a Sunday.
     const w = win({ kind: "weekly", weekdays: [0, 3], startTime: "10:00", durationMin: 120 });
     it("is on only on its weekdays", () => {
         expect(isActive(w, utc("2024-05-05T11:00:00"))).toBe(true);
@@ -147,7 +145,6 @@ describe("weekly windows", () => {
             durationMin: 60,
         });
         expect(isActive(nz, utc("2024-05-05T11:30:00"))).toBe(true);
-        // The same instant is Saturday in UTC, and it still counts.
         expect(isActive(nz, utc("2024-05-04T11:30:00"))).toBe(false);
     });
 
@@ -297,7 +294,6 @@ describe.skipIf(!hasDatabase)("a repeating window in a running app", () => {
         const m = await x.addMonitor(a, { retries: 0 });
         return { x, a, m };
     };
-    /** A daily window that is on right now, whatever the time is: it started an hour ago and lasts two. */
     const aroundNow = (m: { id: string }, extra: Record<string, unknown> = {}) => {
         const start = new Date(Date.now() - HOUR);
         return {
@@ -365,7 +361,6 @@ describe.skipIf(!hasDatabase)("a repeating window in a running app", () => {
         expect(await bad({ activeFrom: "2024-05-02", activeUntil: "2024-05-01" })).toBe(400);
         expect(await bad({ kind: "once", startsAt: 5, endsAt: 4 })).toBe(400);
         expect(await bad({})).toBe(200);
-        // An update is checked against what is saved.
         const [row] = (await a.call("/api/uptime/maintenance/query", {})).items;
         expect((await crudOf(a, "maintenance").update(row.id, { kind: "weekly" })).status).toBe(
             400,
@@ -387,7 +382,6 @@ describe.skipIf(!hasDatabase)("a repeating window in a running app", () => {
             { title: "Nightly backup", startsAt: expect.any(Number), endsAt: expect.any(Number) },
         ]);
         expect(body.maintenance[0].endsAt - body.maintenance[0].startsAt).toBe(2 * HOUR);
-        // The run began an hour ago, so a feed from two hours ago has its start (and the earlier day's end is long past).
         const changes = await Effect.runPromise(
             createQueries(x.db).changes(a.orgId, Date.now() - 2 * HOUR),
         );

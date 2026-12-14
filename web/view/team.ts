@@ -21,7 +21,6 @@ import {
     type H,
 } from "./ui";
 
-/** Owners and admins manage the team; Better Auth refuses everyone else on the server too. */
 const canManage = (model: Model) =>
     model.workspace?.role === "owner" || model.workspace?.role === "admin";
 
@@ -75,7 +74,6 @@ const inviteDialog = (h: H, model: Model): Html =>
         ],
     });
 
-/** The Team settings page. */
 export const teamPanel = (h: H, model: Model): Html => {
     const manage = canManage(model);
     const members = model.team?.members ?? [];
@@ -123,7 +121,6 @@ export const teamPanel = (h: H, model: Model): Html => {
                                       title: m.name || m.email,
                                       meta: [meta(h, m.email)],
                                       end:
-                                          // The owner's role and one's own membership are not changed here.
                                           manage &&
                                           m.role !== "owner" &&
                                           m.userId !== model.workspace?.userId
@@ -191,7 +188,6 @@ export const teamPanel = (h: H, model: Model): Html => {
     );
 };
 
-/** /invite/:id. Public: a signed-out visitor is asked to sign in with the invited address and come back. */
 export const invite = (h: H, model: Model, id: string): Html => {
     const signedOut = model.session !== SESSION.SignedIn;
     const info = model.invite;

@@ -10,13 +10,11 @@ const SCOPES: Record<string, string> = {
     offline_access: "Stay connected without asking you again.",
 };
 
-/** The scopes the MCP client asked for, from the address Better Auth sent the browser to. */
 const requested = (): string[] =>
     typeof location === "undefined"
         ? []
         : (new URLSearchParams(location.search).get("scope") ?? "").split(" ").filter(Boolean);
 
-/** /oauth/consent: an MCP client asks to read the signed-in person's data. Better Auth sends the browser here. */
 export const oauthConsent = (h: H, model: Model): Html =>
     h.div(
         [h.Class("site dark")],

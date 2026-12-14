@@ -23,7 +23,6 @@ export const IMPORT_SOURCES = [
     ["checkmate", "Checkmate"],
 ] as const;
 
-/** What to upload for each tool, and what the file may be. */
 const HELP: Record<string, { accept: string; text: string; guide: string }> = {
     "uptime-kuma": {
         accept: ".json,.db,.sqlite,.sqlite3",
@@ -96,10 +95,6 @@ const list = (h: H, title: string, items: readonly string[], tone = "muted"): Ht
 /** "C:\\fakepath\\kuma.db" is what a file input reports; the name is the last part. */
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
-/**
- * The file picker as a drop area. The real input is stretched over the whole box and made
- * transparent, so a click, the keyboard and a dropped file all reach it the browser's own way.
- */
 const dropzone = (h: H, model: Model, source: string, accept: string, disabled: boolean): Html => {
     const key = `import.file.${source}`;
     const chosen = baseName(model.fields[key] ?? "");
@@ -111,7 +106,6 @@ const dropzone = (h: H, model: Model, source: string, accept: string, disabled: 
         [h.Class("field wide")],
         [
             h.span([h.Class("label")], ["File"]),
-            // One input per source, so changing the tool empties it.
             h.keyed("div")(
                 `file:${source}`,
                 [h.Class(`dropzone${chosen ? " chosen" : ""}${disabled ? " off" : ""}`)],

@@ -7,7 +7,6 @@ import { installDitherSheet } from "./dither";
 
 installDitherSheet();
 
-// Copy buttons come from rendered Markdown, so one listener handles them all.
 document.addEventListener("click", (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-copy-code]");
     const text = button?.closest(".code")?.querySelector("pre")?.textContent;

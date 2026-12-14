@@ -2,9 +2,6 @@ import { Schema } from "effect";
 import { CustomElement } from "foldkit";
 import type { H } from "./ui";
 
-/** UI SDK web components (https://ui-sdk.dev): behavior without styles. Their tags are registered in entry.ts. */
-
-// A part with no state of its own: the tag is all there is to say.
 const part = <T extends string>(tag: T) =>
     CustomElement.define({ tag, properties: {}, events: {} });
 
@@ -42,7 +39,6 @@ const parts = {
     selectItemIndicator: part("ui-select-item-indicator"),
 };
 
-/** The UI SDK elements this app uses, typed for the view's Message. */
 export const sdk = (h: H) => ({
     dialog: dialog.withMessage(h),
     menu: menu.withMessage(h),

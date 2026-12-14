@@ -7,7 +7,6 @@ import { crudOf, expectStatus, open, type Account } from "./helpers";
 
 type Opened = Awaited<ReturnType<typeof open>>;
 
-/** Makes a key the way the settings page does: as the signed-in owner, through Better Auth. Returns the secret once. */
 const makeKey = async (who: Account, body: Record<string, unknown> = {}) =>
     who.call<{ id: string; key: string; start: string; prefix: string }>(
         "/api/auth/api-key/create",
@@ -21,7 +20,6 @@ const makeKey = async (who: Account, body: Record<string, unknown> = {}) =>
 const get = (x: Opened, path: string, key?: string, headers: HeadersInit = {}) =>
     x.send(path, "GET", undefined, key ? { authorization: `Bearer ${key}`, ...headers } : headers);
 
-/** One MCP message over the stateless HTTP transport. */
 const rpc = async (x: Opened, key: string | null, method: string, params?: unknown, id = 1) => {
     const response = await x.send(
         "/mcp",
@@ -50,7 +48,6 @@ const tool = async (x: Opened, key: string, name: string, args: Record<string, u
     };
 };
 
-/** An organization with a monitor, and a second one with its own, so scoping can be checked both ways. */
 async function twoOrgs() {
     const x = await open();
     const a = await x.signUp("a@example.com");
@@ -110,7 +107,6 @@ describe.skipIf(!hasDatabase)("API keys", () => {
             "/api/auth/api-key/create",
             body,
         );
-        // A member can neither see the keys nor revoke one.
         await expectStatus(
             await member.raw(`/api/auth/api-key/list?organizationId=${owner.orgId}`),
             403,
@@ -133,7 +129,6 @@ describe.skipIf(!hasDatabase)("API keys", () => {
                 }),
                 400,
             );
-        // Expiry is bounded: a day to a year.
         await expectStatus(
             await a.raw("/api/auth/api-key/create", {
                 name: "x",
@@ -160,7 +155,6 @@ describe.skipIf(!hasDatabase)("REST API", () => {
             await get(x, "/api/v1/monitors"),
             await get(x, "/api/v1/monitors", "uk_nonsense"),
             await get(x, "/api/v1/monitors", "not-even-a-key"),
-            // The page's session cookie is not a credential here.
             await x.send("/api/v1/monitors", "GET", undefined, { cookie: a.cookie }),
         ]) {
             expect(response.status).toBe(401);
@@ -205,7 +199,6 @@ describe.skipIf(!hasDatabase)("REST API", () => {
         for (let i = 0; i < 4; i++)
             statuses.push((await get(x, "/api/v1/monitors", limited.key)).status);
         expect(statuses).toEqual([200, 200, 429, 429]);
-        // Another key of the same organization is not slowed by it.
         expect((await get(x, "/api/v1/monitors", keyA)).status).toBe(200);
     });
 
@@ -313,7 +306,6 @@ describe.skipIf(!hasDatabase)("MCP", () => {
         expect(init.json.result.serverInfo.name).toBe("uptime-kit");
         const list = await rpc(x, keyA, "tools/list");
         const names = list.json.result.tools.map((t: any) => t.name).sort();
-        // The writes are listed for every key and refused for a read-only one (see writes.test.ts).
         expect(names).toEqual([
             "check_monitor_now",
             "create_channel",
@@ -399,7 +391,6 @@ describe.skipIf(!hasDatabase)("MCP", () => {
         const since = new Date(t - 60_000).toISOString();
         const changes = await tool(x, keyA, "recent_changes", { since });
         expect(changes.data.changes.map((c: any) => c.monitor)).toEqual(["a-site"]);
-        // Bad input is the agent's to correct, not a crash.
         expect(await tool(x, keyA, "recent_changes", { since: "soon" })).toMatchObject({
             isError: true,
         });
@@ -567,7 +558,6 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
             resource: "http://localhost:5179/mcp",
             state: "xyz",
         });
-        // Signed out: sent to /signin with the signed request, which the sign-in then resumes.
         const toLogin = await x.send(`/api/auth/oauth2/authorize?${authorize}`, "GET");
         const login = new URL(toLogin.headers.get("location")!, "http://localhost:5179");
         const signIn = await x.send(
@@ -589,7 +579,6 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
         expect(next.redirect).toBe(true);
         const consentUrl = new URL(next.url, "http://localhost:5179");
         expect(consentUrl.pathname).toBe("/oauth/consent");
-        // The consent screen answers with the same signed query, and gets the client's redirect with a code.
         const consent = await x.send(
             "/api/auth/oauth2/consent",
             "POST",
@@ -632,7 +621,6 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
         expect(called.status).toBe(200);
         const text = (await called.json()).result.content[0].text;
         expect(JSON.parse(text).monitors.map((m: any) => m.name)).toEqual(["oauth-site"]);
-        // The token is for /mcp only: the REST API wants a key.
         await expectStatus(
             await x.send("/api/v1/monitors", "GET", undefined, {
                 authorization: `Bearer ${access_token}`,

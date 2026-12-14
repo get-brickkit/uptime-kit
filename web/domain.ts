@@ -1,7 +1,5 @@
 import type { MonitorView } from "./schemas";
 
-/** The rules of the screens, as pure functions: what to call a monitor's state, how to word numbers, where a chart's points go. */
-
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
 
 export interface Status {
@@ -9,11 +7,6 @@ export interface Status {
     label: string;
 }
 
-/**
- * What a monitor is, in a word a person reads: maintenance and pause win over
- * what the last check said, and a monitor that failed but is within its retries
- * is "Retrying", not up and not down.
- */
 export function statusOf(m: MonitorView, checking = false): Status {
     if (checking) return { tone: "idle", label: "Checking" };
     if (m.maintenance) return { tone: "maintenance", label: "Maintenance" };
@@ -25,7 +18,6 @@ export function statusOf(m: MonitorView, checking = false): Status {
     return { tone: "up", label: "Up" };
 }
 
-/** The headline over the board. */
 export function summarize(monitors: readonly MonitorView[]): { tone: Tone; text: string } {
     if (monitors.length === 0) return { tone: "idle", text: "Nothing to watch yet" };
     const live = monitors.filter((m) => !m.paused);
@@ -74,7 +66,6 @@ export function formatDuration(ms: number): string {
     return `${Math.round(h / 24)} d`;
 }
 
-/** "5 min ago", from two times in milliseconds. */
 export function ago(now: number, then: number | null): string {
     if (then === null) return "never";
     const s = Math.max(0, Math.round((now - then) / 1000));
@@ -85,7 +76,6 @@ export function ago(now: number, then: number | null): string {
 export const dateTime = (ms: number): string =>
     new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-/** The value of an `<input type="datetime-local">` for a time, in local time. */
 export const toLocalInput = (ms: number): string => {
     const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
     return d.toISOString().slice(0, 16);
@@ -97,7 +87,6 @@ export interface ChartGeometry {
     height: number;
     line: string;
     area: string;
-    /** Down buckets, as x positions. */
     downs: number[];
     yTicks: { y: number; label: string }[];
     xTicks: { x: number; label: string }[];
@@ -106,7 +95,6 @@ export interface ChartGeometry {
 
 const PAD = { left: 46, right: 10, top: 10, bottom: 22 };
 
-/** The response-time chart of a 24 hour series: a line and the area under it, gaps where a bucket had no answer. */
 export function chartGeometry(
     series: readonly { t: number; latencyMs: number | null; down: boolean }[],
     now: number,
@@ -180,7 +168,6 @@ export const OVERALL: Record<string, { tone: Tone; text: string }> = {
     unknown: { tone: "idle", text: "Status is not available yet" },
 };
 
-/** The cell colour of a 90 day bar: how much of the day was up. */
 export function dayTone(uptime: number | null): Tone | "none" {
     if (uptime === null) return "none";
     if (uptime >= 99.9) return "up";
@@ -188,7 +175,6 @@ export function dayTone(uptime: number | null): Tone | "none" {
     return "down";
 }
 
-/** The zone this browser is in, the sensible start for a maintenance window's clock. */
 export const browserZone = (): string => {
     try {
         return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -200,7 +186,6 @@ export const browserZone = (): string => {
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const WEEKDAY_CHOICES = WEEKDAYS.map((label, i) => ({ value: String(i), label }));
 
-/** A window's schedule in a sentence. */
 export const describeWindow = (w: {
     kind: string;
     startsAt: number;
@@ -229,7 +214,6 @@ export const describeWindow = (w: {
     return `${when} at ${w.startTime} for ${w.durationMin} min (${w.timezone})${range}`;
 };
 
-/** The badges of a monitor: a title, its address and the Markdown and HTML that show it. */
 export const BADGES = [
     ["Status", "status"],
     ["Uptime, 24 hours", "uptime/24h"],
@@ -250,7 +234,6 @@ export function badgeSnippets(origin: string, token: string, name: string) {
     });
 }
 
-/** How a certificate's remaining time reads on a status page. */
 export const certNote = (days: number | null): string | null =>
     days === null
         ? null

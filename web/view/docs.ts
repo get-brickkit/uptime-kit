@@ -6,7 +6,6 @@ import { page } from "./guides";
 import { notFound } from "./site";
 import { link, type H } from "./ui";
 
-/** The page list: a sidebar beside the text on a wide screen, a list above it on a phone. */
 const nav = (h: H, current?: string): Html =>
     h.nav(
         [h.Class("docs-nav"), h.AriaLabel("Docs")],

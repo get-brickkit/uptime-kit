@@ -33,7 +33,6 @@ describe("isDue", () => {
         const failing = { ...monitor, failures: 1 };
         expect(isDue(failing, 1_000_000 + 19_999)).toBe(false);
         expect(isDue(failing, 1_000_000 + 20_000)).toBe(true);
-        // Once down it goes back to its own interval.
         expect(isDue({ ...failing, state: "down" }, 1_000_000 + 20_000)).toBe(false);
     });
 });

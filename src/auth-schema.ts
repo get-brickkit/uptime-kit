@@ -1,10 +1,5 @@
 import { boolean, index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
-/**
- * The tables Better Auth keeps accounts in, as its Drizzle adapter expects them
- * (the shape `auth generate` writes for Postgres, as in `examples/pages` of the
- * Brick repository). `organization.id` is the `orgId` of everything a team creates.
- */
 export const user = pgTable("user", {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
@@ -76,7 +71,6 @@ export const verification = pgTable(
     (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
-/** A person's passkeys, as the `@better-auth/passkey` plugin expects them. */
 export const passkey = pgTable(
     "passkey",
     {
@@ -100,7 +94,6 @@ export const passkey = pgTable(
     ],
 );
 
-/** The `organization` plugin's tables (no teams, no dynamic roles: built-in owner, admin and member only). */
 export const organization = pgTable(
     "organization",
     {
@@ -155,7 +148,6 @@ export const invitation = pgTable(
     ],
 );
 
-/** The `@better-auth/api-key` plugin tables: one row per key, owned by an organization (`reference_id`). `key` is the hash; the secret is never stored. */
 export const apikey = pgTable(
     "apikey",
     {
@@ -189,7 +181,6 @@ export const apikey = pgTable(
     ],
 );
 
-/** The `jwt` plugin signing keys, and the OAuth provider tables (clients, tokens, consents) that `@better-auth/mcp` builds on. */
 export const jwks = pgTable("jwks", {
     id: text("id").primaryKey(),
     publicKey: text("public_key").notNull(),

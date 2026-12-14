@@ -15,7 +15,6 @@ const ADMIN = {
     ADMIN_ORG_NAME: "Acme",
 };
 
-/** A self-hosted server whose first user was made by the bootstrap. */
 async function server(options: Parameters<typeof open>[0] = {}) {
     const x = await open({ edition: "self-hosted", ...options });
     const db = x.db as any;
@@ -75,7 +74,6 @@ describe.skipIf(!hasDatabase)("editions", () => {
         expect(org.name).toBe("Acme");
         const [owner] = await db.select().from(member);
         expect(owner.role).toBe("owner");
-        // The bypass is closed again: sign-up is refused.
         const refused = await x.send("/api/auth/sign-up/email", "POST", {
             email: "late@example.com",
             password: "correct horse battery",
@@ -96,7 +94,6 @@ describe.skipIf(!hasDatabase)("editions", () => {
 
         const id = await invite("Bob@Example.com");
         const bob = await x.signUp("bob@example.com");
-        // No team of his own: he joins the inviter's by accepting.
         expect(await db.select().from(member).where(eq(member.userId, bob.id))).toHaveLength(0);
         expect(await db.select().from(organization)).toHaveLength(1);
         await expectStatus(
@@ -106,7 +103,6 @@ describe.skipIf(!hasDatabase)("editions", () => {
         const [joined] = await db.select().from(member).where(eq(member.userId, bob.id));
         expect(joined).toMatchObject({ organizationId: admin.orgId, role: "member" });
 
-        // An expired invitation does not open sign-up.
         await invite("old@example.com");
         await db
             .update(invitation)
@@ -141,7 +137,6 @@ describe.skipIf(!hasDatabase)("mail server settings", () => {
         expect(row.smtpPasswordEnc).not.toContain("hunter2");
         expect(decryptSecret("x".repeat(40), row.smtpPasswordEnc)).toBe("hunter2-secret");
 
-        // Absent keeps it, empty clears it.
         await admin.call("/api/uptime/save-smtp-settings", { ...smtp, port: 587 }, "PUT");
         expect((await admin.call("/api/uptime/smtp-settings")).hasPassword).toBe(true);
         await admin.call("/api/uptime/save-smtp-settings", { ...smtp, password: "" }, "PUT");

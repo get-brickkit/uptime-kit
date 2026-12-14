@@ -6,13 +6,8 @@ import { contract } from "../_brick/contract";
 import { Message } from "./model";
 import { ApiKey, Passkey } from "./schemas";
 
-// Every Command is an Effect over the typed client, or over Better Auth's routes, that ends in a Message.
-// A failure is a Message too, tagged with the `scope` that failed, so one failed request marks itself and nothing else.
-
-// Built on use, so tests can import this file without a browser.
 const api = () => createBrickClient({ baseUrl: location.origin, contract });
 
-/** What a failed call says, and whether it means the session is gone. */
 export function describe(cause: unknown): { error: string; unauthorized: boolean } {
     const e = ((cause as { cause?: unknown })?.cause ?? cause) as {
         name?: string;
@@ -39,7 +34,6 @@ const failed = (scope: string) => (cause: unknown) =>
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
-/** Better Auth answers `{ message }` with a 4xx status when it refuses. */
 async function authRequest(path: string, body?: unknown) {
     const response = await fetch(`/api/auth/${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -56,20 +50,16 @@ async function authRequest(path: string, body?: unknown) {
     return json;
 }
 
-/** The signed OAuth request an MCP client's browser trip put in the address, so sign-in and consent can finish it. */
 const oauthQuery = (): string | undefined => {
     const query = location.search.slice(1);
     return new URLSearchParams(query).has("sig") ? query : undefined;
 };
 
-/** Better Auth ends a step of that flow with `{ redirect: true, url }`. */
 const redirectOf = (json: { redirect?: boolean; url?: unknown } | null): string | null =>
     json?.redirect === true && typeof json.url === "string" ? json.url : null;
 
 const userOf = (json: { user?: { id: string; email: string; name: string } } | null) =>
     json?.user ? { id: json.user.id, email: json.user.email, name: json.user.name } : null;
-
-// SESSION
 
 export const LoadSession = Command.define("LoadSession", {
     messages: [Message.LoadedSession, Message.FailedRequest],
@@ -98,7 +88,6 @@ export const SignIn = Command.define("SignIn", {
                           unauthorized: false,
                       });
             }),
-            // A wrong password is a 401 here, but it is not a lost session.
             Effect.catch((cause) =>
                 Effect.succeed(
                     Message.FailedRequest({
@@ -153,7 +142,6 @@ const authError = (scope: string) => (cause: unknown) => {
     );
 };
 
-/** Asks the browser for a passkey of this site, and signs in with it. */
 export const SignInWithPasskey = Command.define("SignInWithPasskey", {
     messages: [Message.SucceededAuth, Message.CompletedOAuthStep, Message.FailedRequest],
     execute: call(async () => {
@@ -181,7 +169,6 @@ export const SignInWithPasskey = Command.define("SignInWithPasskey", {
     ),
 });
 
-/** Makes a passkey for the signed-in account, on this device or a security key. */
 export const AddPasskey = Command.define("AddPasskey", {
     messages: [Message.CompletedAddPasskey, Message.FailedRequest],
     execute: call(async () => {
@@ -191,7 +178,6 @@ export const AddPasskey = Command.define("AddPasskey", {
     }).pipe(Effect.as(Message.CompletedAddPasskey()), Effect.catch(authError("passkey"))),
 });
 
-/** Emails a reset link. The answer is the same whether or not the address has an account. */
 export const RequestPasswordReset = Command.define("RequestPasswordReset", {
     args: { email: Schema.String },
     messages: [Message.SentPasswordReset, Message.FailedRequest],
@@ -204,7 +190,6 @@ export const RequestPasswordReset = Command.define("RequestPasswordReset", {
         ).pipe(Effect.as(Message.SentPasswordReset()), Effect.catch(authError("form:forgot"))),
 });
 
-/** Sets a new password with the token the reset link put in the address. */
 export const ResetPassword = Command.define("ResetPassword", {
     args: { newPassword: Schema.String },
     messages: [Message.CompletedPasswordReset, Message.FailedRequest],
@@ -224,8 +209,6 @@ export const SignOut = Command.define("SignOut", {
     ),
 });
 
-// READS
-
 export const LoadMonitors = Command.define("LoadMonitors", {
     messages: [Message.LoadedMonitors, Message.FailedRequest],
     execute: call(() => api().uptime.overview()).pipe(
@@ -234,7 +217,6 @@ export const LoadMonitors = Command.define("LoadMonitors", {
     ),
 });
 
-/** The organization the caller works in, as the server resolves it: the session's choice while it is still theirs. */
 export const LoadWorkspace = Command.define("LoadWorkspace", {
     messages: [Message.LoadedWorkspace, Message.FailedRequest],
     execute: call(() => api().uptime.workspace()).pipe(
@@ -243,7 +225,6 @@ export const LoadWorkspace = Command.define("LoadWorkspace", {
     ),
 });
 
-/** Which edition the server is, so a self-hosted one opens on sign-in. Needs no account. */
 export const LoadInstance = Command.define("LoadInstance", {
     messages: [Message.LoadedInstance, Message.FailedRequest],
     execute: call(() => api().uptime.instance({ host: location.host })).pipe(
@@ -252,7 +233,6 @@ export const LoadInstance = Command.define("LoadInstance", {
     ),
 });
 
-/** Looks up the domain's TXT record on the server. A miss is an answer, not a failure. */
 export const VerifyDomain = Command.define("VerifyDomain", {
     args: { pageId: Schema.String },
     messages: [Message.VerifiedDomain, Message.FailedRequest],
@@ -271,7 +251,6 @@ export const LoadSmtp = Command.define("LoadSmtp", {
     ),
 });
 
-/** Sends a test email to the caller. Its answer is shown like a channel test, under the id `smtp`. */
 export const TestSmtp = Command.define("TestSmtp", {
     messages: [Message.SucceededTestChannel, Message.FailedRequest],
     execute: call(() => api().uptime.smtpTest({})).pipe(
@@ -313,7 +292,6 @@ export const LoadTeam = Command.define("LoadTeam", {
         ),
 });
 
-/** The signed-in account's passkeys. */
 export const LoadPasskeys = Command.define("LoadPasskeys", {
     messages: [Message.LoadedPasskeys, Message.FailedRequest],
     execute: call(() => authRequest("passkey/list-user-passkeys")).pipe(
@@ -330,7 +308,6 @@ export const LoadPasskeys = Command.define("LoadPasskeys", {
     ),
 });
 
-/** The organization's API keys. Better Auth refuses anyone who is not an owner or admin of it. */
 export const LoadApiKeys = Command.define("LoadApiKeys", {
     args: { orgId: Schema.String },
     messages: [Message.LoadedApiKeys, Message.FailedRequest],
@@ -355,7 +332,6 @@ export const LoadApiKeys = Command.define("LoadApiKeys", {
         ),
 });
 
-/** Makes a key. Its secret comes back once, here, and nowhere after. */
 export const CreateApiKey = Command.define("CreateApiKey", {
     args: { payload: Schema.Unknown },
     messages: [Message.CreatedApiKey, Message.FailedRequest],
@@ -376,7 +352,6 @@ export const CopyText = Command.define("CopyText", {
         ),
 });
 
-/** What the MCP client calls itself, for the consent screen. */
 export const LoadOAuthClient = Command.define("LoadOAuthClient", {
     messages: [Message.LoadedOAuthClient, Message.FailedRequest],
     execute: call(() => {
@@ -390,7 +365,6 @@ export const LoadOAuthClient = Command.define("LoadOAuthClient", {
     ),
 });
 
-/** Allows or refuses the MCP client, then follows Better Auth back to it. */
 export const AnswerConsent = Command.define("AnswerConsent", {
     args: { accept: Schema.Boolean },
     messages: [Message.CompletedOAuthStep, Message.FailedRequest],
@@ -412,7 +386,6 @@ export const AnswerConsent = Command.define("AnswerConsent", {
         ),
 });
 
-/** An invitation for the signed-in account. The server refuses one for another address. */
 export const LoadInvite = Command.define("LoadInvite", {
     args: { id: Schema.String },
     messages: [Message.LoadedInvite, Message.FailedRequest],
@@ -472,7 +445,6 @@ export const LoadAdmin = Command.define("LoadAdmin", {
 
 const unlockKey = (slug: string) => `uptime-kit.unlock.${slug}`;
 
-/** The token a right password bought, kept for this tab only. Blocked storage means asking again on reload. */
 const savedToken = (slug: string): string | undefined => {
     try {
         return sessionStorage.getItem(unlockKey(slug)) ?? undefined;
@@ -497,7 +469,6 @@ export const LoadPublic = Command.define("LoadPublic", {
         ),
 });
 
-/** Trades a locked page's password for a token, and keeps the token for this tab. */
 export const UnlockPage = Command.define("UnlockPage", {
     args: { slug: Schema.String, password: Schema.String },
     messages: [Message.UnlockedPage, Message.FailedRequest],
@@ -506,14 +477,10 @@ export const UnlockPage = Command.define("UnlockPage", {
             const { token } = await api().uptime.unlockPage({ slug, password });
             try {
                 sessionStorage.setItem(unlockKey(slug), token);
-            } catch {
-                // The page opens now and asks again after a reload.
-            }
+            } catch {}
             return Message.UnlockedPage({ slug });
         }).pipe(Effect.catch(failed("unlock"))),
 });
-
-// ACTIONS
 
 export const CheckMonitor = Command.define("CheckMonitor", {
     args: { id: Schema.String },
@@ -525,7 +492,6 @@ export const CheckMonitor = Command.define("CheckMonitor", {
         ),
 });
 
-/** Makes a webhook channel's signing secret. It comes back once, here, and nowhere after. */
 export const SignChannel = Command.define("SignChannel", {
     args: { id: Schema.String, name: Schema.String },
     messages: [Message.CreatedChannelSecret, Message.FailedRequest],
@@ -551,9 +517,6 @@ export const TestChannel = Command.define("TestChannel", {
         ),
 });
 
-// IMPORT
-
-/** Reads the chosen file (or the pasted text, or a Checkmate login) on the server and says what it holds. The file stays in the input, not the Model. */
 export const PreviewImport = Command.define("PreviewImport", {
     args: {
         source: Schema.String,
@@ -589,7 +552,6 @@ export const ApplyImport = Command.define("ApplyImport", {
         ),
 });
 
-/** Every write goes through this one Command: `op` names it, `scope` is the key a failure marks. */
 const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createMonitor: (p) => api().uptime.monitor.create(p),
     updateMonitor: ({ id, data }) => api().uptime.monitor.update({ id, data }),
@@ -605,7 +567,6 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createWindow: (p) => api().uptime.maintenance.create(p),
     updateWindow: ({ id, data }) => api().uptime.maintenance.update({ id, data }),
     deleteWindow: ({ id }) => api().uptime.maintenance.delete({ id }),
-    // Better Auth's organization routes check the caller's role themselves.
     inviteMember: (p) => authRequest("organization/invite-member", p),
     updateRole: (p) => authRequest("organization/update-member-role", p),
     removeMember: (p) => authRequest("organization/remove-member", p),
@@ -634,11 +595,8 @@ export const RunMutation = Command.define("RunMutation", {
         ),
 });
 
-// NAVIGATION
-
 const SIDEBAR_KEY = "uptime-kit.sidebar";
 
-/** The folded sidebar is kept per browser; storage can be blocked, so a failure only means it is forgotten. */
 export const readCollapsed = (): boolean => {
     try {
         return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
@@ -654,9 +612,7 @@ export const SaveSidebar = Command.define("SaveSidebar", {
         Effect.sync(() => {
             try {
                 localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
-            } catch {
-                // Blocked storage: the choice lasts until the page closes.
-            }
+            } catch {}
             return Message.SavedSidebar();
         }),
 });
@@ -666,7 +622,6 @@ export const Navigate = Command.define("Navigate", {
     messages: [Message.CompletedNavigate],
     execute: ({ href }) =>
         Navigation.pushUrl(href).pipe(
-            // A new page starts at its top; Back and Forward keep the browser's own restore.
             Effect.tap(() =>
                 Effect.sync(() => {
                     if (href.includes("#")) return;
@@ -678,7 +633,6 @@ export const Navigate = Command.define("Navigate", {
         ),
 });
 
-/** Swaps the current address for another, so Back skips the one that only redirects. */
 export const Replace = Command.define("Replace", {
     args: { href: Schema.String },
     messages: [Message.CompletedNavigate],

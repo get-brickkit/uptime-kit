@@ -32,18 +32,13 @@ import type { H } from "./view/ui";
 export { Model, Message, update, emptyModel, screenOf, AppRoute, SESSION };
 export type { Model as ModelType };
 
-// INIT
-
 export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const route = urlToRoute(url);
     const model = emptyModel(route, Date.now(), readCollapsed());
-    // A public status page needs no account, so it does not wait for one.
     return route._tag === "Status"
         ? { model, commands: [LoadPublic({ slug: route.slug })] }
         : { model, commands: [LoadSession(), LoadInstance()] };
 };
-
-// SUBSCRIPTIONS: one clock, which refreshes what is on screen. A public page refreshes more slowly than a dashboard.
 
 export const refreshEvery = (model: Model): number =>
     model.route._tag === "Status" ? 30_000 : model.session === SESSION.SignedIn ? 10_000 : 0;
@@ -63,9 +58,6 @@ export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
     ),
 }));
 
-// VIEW
-
-/** Each screen's name in the tab. Typed against every screen, so a new one cannot be left without. Null: just "Uptime Kit". */
 const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     loading: null,
     signIn: "Sign in",
@@ -128,7 +120,6 @@ export const view = (model: Model, h: H): Document => {
             [
                 h.a([h.Href("#main"), h.Class("skip")], ["Skip to content"]),
                 body(model, h, screen),
-                // On the public pages only: the signed-in app has its own chrome.
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||
@@ -185,7 +176,6 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
         case "Doc":
             return model.route._tag === "Doc" ? doc(h, model, model.route.slug) : home(h, model);
         case "Team":
-            // The old address: it redirects to Settings > Team.
             return home(h, model);
         case "Settings":
             return settingsPage(h, model);

@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-/** The shapes the server sends, as Schemas, so they can sit in the Model. Each mirrors an output schema in `src/queries.ts` or a CRUD resource in `src/create-app.ts`. */
 const NullNumber = Schema.NullOr(Schema.Number);
 
 export const User = Schema.Struct({
@@ -10,7 +9,6 @@ export const User = Schema.Struct({
 });
 export type User = typeof User.Type;
 
-/** The organization the caller works in, their role in it (owner, admin or member), and the others they belong to. */
 export const Workspace = Schema.Struct({
     userId: Schema.String,
     org: Schema.Struct({ id: Schema.String, name: Schema.String }),
@@ -19,18 +17,14 @@ export const Workspace = Schema.Struct({
 });
 export type Workspace = typeof Workspace.Type;
 
-/** Which edition this server is: a self-hosted one opens on sign-in and takes new accounts by invitation only. */
 export const Instance = Schema.Struct({
     edition: Schema.String,
     signUpOpen: Schema.Boolean,
-    /** Where the app lives, for links out of a status page on a custom domain. */
     appUrl: Schema.String,
-    /** The status page this host serves, when the visitor came in on a custom domain. */
     domainSlug: Schema.NullOr(Schema.String),
 });
 export type Instance = typeof Instance.Type;
 
-/** A self-hosted server's mail settings. The password never comes back, only whether one is stored. */
 export const Smtp = Schema.Struct({
     host: Schema.String,
     port: Schema.Number,
@@ -42,7 +36,6 @@ export const Smtp = Schema.Struct({
 });
 export type Smtp = typeof Smtp.Type;
 
-/** A passkey of the account, as Better Auth lists it. */
 export const Passkey = Schema.Struct({
     id: Schema.String,
     name: Schema.NullOr(Schema.String),
@@ -50,16 +43,13 @@ export const Passkey = Schema.Struct({
 });
 export type Passkey = typeof Passkey.Type;
 
-/** An API key of the organization, as Better Auth lists it. The secret is never part of it. */
 export const ApiKey = Schema.Struct({
     id: Schema.String,
     name: Schema.NullOr(Schema.String),
-    /** The first characters of the key, `uk_` included: enough to tell keys apart. */
     start: Schema.NullOr(Schema.String),
     createdAt: Schema.String,
     lastRequest: Schema.NullOr(Schema.String),
     expiresAt: Schema.NullOr(Schema.String),
-    /** Whether the key may also change things, not only read. */
     write: Schema.Boolean,
 });
 export type ApiKey = typeof ApiKey.Type;
@@ -82,7 +72,6 @@ export const Team = Schema.Struct({
 });
 export type Team = typeof Team.Type;
 
-/** An invitation as its recipient sees it. */
 export const InviteInfo = Schema.Struct({
     id: Schema.String,
     orgName: Schema.String,
@@ -121,7 +110,6 @@ export const MonitorView = Schema.Struct({
     dnsType: Schema.String,
     dnsServer: Schema.String,
     pushToken: Schema.String,
-    /** Set while badges are on for the monitor. */
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -178,7 +166,6 @@ export const Channel = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
     kind: Schema.String,
-    /** Secret settings arrive masked: a host, or the end of a token. */
     config: Schema.Record(Schema.String, Schema.String),
     sendOnRecovery: Schema.Boolean,
 });
@@ -205,7 +192,6 @@ export const StatusPage = Schema.Struct({
     theme: Schema.String,
     showCertExpiry: Schema.Boolean,
     noindex: Schema.Boolean,
-    /** Whether a password is set. The password itself never comes back. */
     locked: Schema.Boolean,
 });
 export type StatusPage = typeof StatusPage.Type;
@@ -247,7 +233,6 @@ export const PublicPage = Schema.Struct({
     footer: Schema.String,
     customCss: Schema.String,
     theme: Schema.String,
-    /** The page asks for its password: nothing else is filled in. */
     locked: Schema.Boolean,
     overall: Schema.String,
     groups: Schema.Array(
@@ -284,7 +269,6 @@ export const PublicPage = Schema.Struct({
 });
 export type PublicPage = typeof PublicPage.Type;
 
-/** What an import would create, from `importPreview`: names and counts, never a secret. */
 export const ImportPreview = Schema.Struct({
     token: Schema.String,
     source: Schema.String,
@@ -315,7 +299,6 @@ export const ImportPreview = Schema.Struct({
 });
 export type ImportPreview = typeof ImportPreview.Type;
 
-/** What `importApply` did. */
 export const ImportReport = Schema.Struct({
     created: Schema.Struct({
         monitors: Schema.Number,

@@ -4,18 +4,14 @@ import { icon } from "./icons";
 import type { H } from "./ui";
 
 /**
- * Brand marks for the channel kinds, one filled path each on a 24x24 grid, in the brand's colour.
  * Paths are from Simple Icons (CC0, https://simpleicons.org): simple-icons@13.21.0 for all but Teams,
- * which later versions dropped, so that one is simple-icons@11.14.0. Pushover and Gotify were never in
- * Simple Icons: those two are drawn here as simple marks. Matrix is black in the brand, so it takes the
- * text colour to stay visible on a dark page. Email and webhook use the app's own icons.
+ * which later versions dropped, so that one is simple-icons@11.14.0.
  */
 type Mark =
     | { fill: string; d: string }
     | { parts: readonly (readonly [fill: string, d: string])[] };
 
 const MARKS: Partial<Record<ChannelKind, Mark>> = {
-    // Slack's four arms each have their colour: red, blue, green, yellow, clockwise from bottom left.
     slack: {
         parts: [
             [
@@ -76,19 +72,16 @@ const MARKS: Partial<Record<ChannelKind, Mark>> = {
         fill: "#57A143",
         d: "M12.597 13.693v2.156h6.205v-2.156ZM5.183 6.549v2.363l3.591 1.901.023.01-.023.009-3.591 1.901v2.35l.386-.211 5.456-2.969V9.729ZM3.659 2.037C1.915 2.037.42 3.41.42 5.154v.002L.438 18.73 0 21.963l5.956-1.583h14.806c1.744 0 3.238-1.374 3.238-3.118V5.154c0-1.744-1.493-3.116-3.237-3.117h-.001zm0 2.2h17.104c.613.001 1.037.447 1.037.917v12.108c0 .47-.424.916-1.038.916H5.633l-3.026.915.031-.179-.017-13.76c0-.47.424-.917 1.038-.917z",
     },
-    // Drawn here: the Pushover mark is a P in a circle.
     pushover: {
         fill: "#249DF1",
         d: "M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm-3.2 5.5h4.1a3.6 3.6 0 0 1 0 7.2h-1.6V17.5H8.8V6.5Zm2.5 2v3.2h1.6a1.6 1.6 0 0 0 0-3.2h-1.6Z",
     },
-    // Drawn here: a chat bubble.
     gotify: {
         fill: "#3CA3C8",
         d: "M12 2C6.5 2 2 5.9 2 10.7c0 2.5 1.2 4.7 3.2 6.3L4.5 21.5l4.6-2.2c.9.2 1.9.4 2.9.4 5.5 0 10-3.9 10-8.7S17.5 2 12 2Z",
     },
 };
 
-/** The kinds, most used first: the order of the Add channel menu and the landing page. */
 export const KINDS_BY_USE: readonly ChannelKind[] = [
     "email",
     "slack",
@@ -125,7 +118,6 @@ export const KIND_NAME: Record<ChannelKind, string> = {
     opsgenie: "Opsgenie / JSM",
 };
 
-/** The kind's mark in a rounded tile; email and webhook, which have no brand, use the app's own icons. */
 export const brandIcon = (h: H, kind: ChannelKind): Html => {
     const mark = MARKS[kind];
     return h.span(

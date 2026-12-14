@@ -13,7 +13,6 @@ import { fakeNet, open as openApp, type Account } from "./helpers";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
 const DAY = 86_400_000;
-// Heartbeats are kept for the last 90 days of the real clock, so the fixtures are laid out from it.
 const NOW = Date.now();
 const day = (daysAgo: number) => new Date(NOW - daysAgo * DAY).toISOString().slice(0, 10);
 
@@ -101,7 +100,6 @@ function kumaDb(version: 1 | 2): Uint8Array<ArrayBuffer> {
     db.run(
         "INSERT INTO monitor_group (monitor_id, group_id, weight) VALUES (2, 1, 1), (3, 1, 2), (4, 2, 1)",
     );
-    // Sunday 02:00 to 04:00 every week, and one window on a date.
     db.run(
         "INSERT INTO maintenance VALUES (1, 'Weekly', '', 1, 'recurring-weekday', 1, '2026-01-01 00:00:00', NULL, '02:00', '04:00', '[7,1]', '[]', 'Europe/Berlin')",
     );
@@ -119,7 +117,6 @@ function kumaDb(version: 1 | 2): Uint8Array<ArrayBuffer> {
         "INSERT INTO heartbeat (important, monitor_id, status, time, ping) VALUES (0, ?, ?, ?, ?)",
     );
     if (version === 1) {
-        // Day -1: three beats on the site (2 up at 100 and 300 ms, 1 down), one pending and one in maintenance, which are left out.
         const t = (n: number, h: number) => `${day(n)} ${String(h).padStart(2, "0")}:00:00.000`;
         beat.run(2, 1, t(1, 1), 100);
         beat.run(2, 1, t(1, 2), 300);
@@ -127,7 +124,6 @@ function kumaDb(version: 1 | 2): Uint8Array<ArrayBuffer> {
         beat.run(2, 2, t(1, 4), null);
         beat.run(2, 3, t(1, 5), null);
         beat.run(3, 1, t(2, 1), 20);
-        // Older than 90 days: not carried over.
         beat.run(2, 1, t(120, 1), 50);
     } else {
         const ts = (n: number) => Math.floor((NOW - n * DAY) / 1000 / 86_400) * 86_400;
@@ -170,7 +166,6 @@ describe("Uptime Kuma backup", () => {
         expect(spec("Website").spec).toMatchObject({
             retries: 2,
             retryIntervalSec: 30,
-            // Repeat after 10 beats of 60 s.
             resendMinutes: 10,
             timeoutMs: 48_000,
             acceptedStatus: "200-299,301",
@@ -240,7 +235,6 @@ describe("Uptime Kuma database", () => {
             startTime: "02:00",
             durationMin: 120,
             timezone: "Europe/Berlin",
-            // Kuma counts Monday as 1 and Sunday as 7.
             weekdays: [0, 1],
             monitorRefs: ["m:2"],
         });
@@ -253,7 +247,6 @@ describe("Uptime Kuma database", () => {
             { monitorRef: "m:3", day: day(2), total: 1, up: 1, latencySum: 20 },
             { monitorRef: "m:2", day: day(1), total: 3, up: 2, latencySum: 400 },
         ]);
-        // The temporary copy is gone.
         expect(readdirSync(tmpdir()).filter((f) => f.startsWith("uptime-kit-import-"))).toEqual([]);
     });
 
@@ -300,7 +293,6 @@ describe("Gatus config", () => {
             jsonPath: "status",
             jsonOp: "==",
             jsonExpected: "UP",
-            // The largest failure threshold (5) is the fifth failure: four retries.
             retries: 4,
         });
         expect(spec("api").spec).toMatchObject({
@@ -438,13 +430,10 @@ describe("Checkmate export", () => {
     });
 });
 
-// APPLY, over HTTP, MCP and a fake Checkmate
-
 const open = (options: Parameters<typeof openApp>[0] = {}) =>
     openApp({ maxConnections: 1, ...options });
 type Opened = Awaited<ReturnType<typeof open>>;
 
-/** The multipart request the page sends: the client turns a call with a file into form data. */
 const upload = (
     x: Opened,
     who: Account,
@@ -504,7 +493,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
         );
         expect(preview.counts).toMatchObject({ monitors: 7, channels: 3, pages: 0, windows: 0 });
         expect(preview.skipped).toHaveLength(3);
-        // No secret leaves in a preview.
         expect(JSON.stringify(preview)).not.toContain("R0UTINGKEY");
         expect(await x.rows(monitors)).toHaveLength(0);
 
@@ -517,7 +505,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
         const made = await x.rows(monitors);
         const site = made.find((m: any) => m.name === "Website");
         const kinds = (await x.rows(channels)).map((c: any) => [c.id, c.kind]);
-        // Website was linked to Discord and PagerDuty; the unsupported Signal notification left no link.
         expect(
             site.channelIds.map((id: string) => kinds.find(([c]: any) => c === id)[1]).sort(),
         ).toEqual(["discord", "pagerduty"]);
@@ -529,7 +516,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
         });
         expect(made.find((m: any) => m.name === "API health").paused).toBe(true);
         expect(made.find((m: any) => m.name === "Nightly backup").pushToken).toBeTruthy();
-        // A preview is used once.
         const again = await ann.raw("/api/uptime/import-apply", { token: preview.token });
         expect(again.status).toBe(400);
     });
@@ -572,7 +558,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
         });
         expect(windows[0].monitorIds.length).toBe(report.created.monitors);
         const made = await x.rows(monitors);
-        // The API check ran every 30 s, above the 20 s floor, so it keeps that.
         expect(made.find((m: any) => m.name === "api").intervalSec).toBe(30);
         expect(report.warnings.some((w: string) => /slowed/.test(w))).toBe(false);
     });
@@ -604,7 +589,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
         const stats = await x.rows(dailyStats);
         expect(stats).toHaveLength(2);
         const site = made.find((m: any) => m.name === "Site");
-        // The history is on the monitor that was made, and the uptime figure follows from it.
         expect(stats.find((s: any) => s.monitorId === site.id)).toMatchObject({
             total: 3,
             up: 2,
@@ -629,9 +613,7 @@ describe.skipIf(!hasDatabase)("importing", () => {
         const report = await apply(bob);
         expect(report.created.pages).toBe(1);
         const slugs = (await x.rows(statusPages)).map((p: any) => p.slug).sort();
-        // Bob's page could not have "main": it took its address from the title.
         expect(slugs).toEqual(["acme-status", "main"]);
-        // Re-importing for the same organization keeps the first import's figures.
         const again = await apply(ann);
         expect(again.created.monitors).toBe(0);
         expect(await x.rows(dailyStats)).toHaveLength(4);
@@ -746,7 +728,6 @@ describe.skipIf(!hasDatabase)("importing", () => {
                 startTime: "01:00",
                 durationMin: 120,
             });
-            // Nothing about the password is kept anywhere the app writes.
             const stored = JSON.stringify([
                 await x.rows(monitors),
                 await x.rows(channels),

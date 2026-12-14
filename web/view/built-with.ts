@@ -1,7 +1,6 @@
 import type { Html } from "foldkit/html";
 import type { H } from "./ui";
 
-/** The corner badge on public pages, like Framer's and Lovable's. */
 export const builtWith = (h: H): Html =>
     h.a(
         [
@@ -11,7 +10,6 @@ export const builtWith = (h: H): Html =>
             h.Rel("noopener"),
         ],
         [
-            // The Brick angular knot from brickkit.dev/brand/logo.svg, its viewBox cropped to the visible mark.
             h.svg(
                 [h.Class("built-with-mark"), h.AriaHidden(true), h.ViewBox("183 150 888 923")],
                 [

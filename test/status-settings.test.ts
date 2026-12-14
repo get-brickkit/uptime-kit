@@ -211,7 +211,6 @@ suite("page passwords", () => {
         expect(open_.locked).toBe(false);
         expect(open_.groups[0].monitors[0].name).toBe("Secret Service Name");
 
-        // The organization's own reads need no password; a new password ends the old token.
         expect((await a.call("/api/uptime/overview")).monitors).toHaveLength(1);
         await a.call("/api/uptime/set-page-password", { id: page.id, password: "another-one" });
         expect(((await (await status(x, "acme", token)).json()) as any).locked).toBe(true);
@@ -230,7 +229,6 @@ suite("page passwords", () => {
         for (let i = 0; i < 32; i++) statuses.push((await unlock(x, `guess-${i}`)).status);
         expect(statuses.slice(0, 30).every((s) => s === 403)).toBe(true);
         expect(statuses.slice(30)).toEqual([429, 429]);
-        // Even the right one waits.
         await expectStatus(await unlock(x, "hunter22"), 429);
     }, 30_000);
 
@@ -299,7 +297,6 @@ suite("badges", () => {
             x.send(`/badge/${token}/${path}`, "GET");
         expect(((await a.call("/api/uptime/overview")).monitors[0] as any).badgeToken).toBe("");
         await expectStatus(await badge("a".repeat(24)), 404);
-        // Another account cannot turn them on.
         await expectStatus(
             await b.raw("/api/uptime/set-monitor-badges", { id: m.id, enabled: true }),
             404,
@@ -338,7 +335,6 @@ suite("badges", () => {
         for (const path of ["nope.svg", "uptime/1y.svg", "status.png", "../status.svg"])
             await expectStatus(await badge(token, path), 404);
 
-        // The state shows: down, then paused (figures are kept for a moment, so the cache is dropped by turning them off and on).
         x.world.down.add("https://site.test/");
         await a.call("/api/uptime/check", { id: m.id });
         await x.settle();
@@ -446,7 +442,6 @@ suite("MCP page settings and badges", () => {
         const [row] = await crudOf(a, "status-page").list();
         expect(row).toMatchObject({ theme: "light", footer: "hi", locked: true });
         expect(((await (await status(x, "t")).json()) as any).locked).toBe(true);
-        // The organization's own agent still reads it.
         expect(
             (await rpc(x, key, "get_status_page", { slug: "t" })).data.groups[0].monitors[0].name,
         ).toBe("Site");

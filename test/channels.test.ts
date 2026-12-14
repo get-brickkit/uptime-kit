@@ -164,7 +164,6 @@ describe("what each kind sends", () => {
         );
         expect(o.headers).toEqual({ ...JSON_TYPE, authorization: "Bearer syt" });
         expect(body(o)).toEqual({ msgtype: "m.text", body: text });
-        // The same notice again is the same transaction: a retry is not a second message.
         expect(only(c, down).url).toBe(o.url);
         expect(only(c, up).url).not.toBe(o.url);
     });
@@ -299,7 +298,6 @@ describe("the generic webhook", () => {
             .digest("base64");
         expect(o.headers["webhook-signature"]).toBe(`v1,${expected}`);
         expect(signWebhook(secret, id, Number(ts), o.body)).toBe(`v1,${expected}`);
-        // A changed body does not verify.
         expect(signWebhook(secret, id, Number(ts), o.body + " ")).not.toBe(`v1,${expected}`);
         expect(only(cfg("webhook", base), down).headers["webhook-signature"]).toBeUndefined();
     });
@@ -530,7 +528,6 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
                 }),
             ]),
         });
-        // The page sends the field back empty: the saved token stays, and the other setting changes.
         const res = await crudOf(a, "channel").update(made.id, {
             config: { botToken: "", chatId: "-200" },
         });
@@ -587,13 +584,11 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
         expect(read).toContain(secret.slice(-4));
         const [row] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
         expect(row.config.secret).toBe(secret);
-        // An update of the address keeps the key; a client cannot set it.
         await crudOf(a, "channel").update(hook.id, {
             config: { url: "https://w.test/other", secret: "whsec_mine" },
         });
         const [after] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
         expect(after.config).toEqual({ url: "https://w.test/other", secret });
-        // Only a webhook signs.
         const slack = await a.call("/api/uptime/channel", {
             name: "s",
             kind: "slack",
@@ -642,7 +637,6 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
             ["https://hooks.test/loud", "monitor.up"],
             ["https://hooks.test/quiet", "monitor.down"],
         ]);
-        // The notice carries the monitor's address, without credentials or query.
         expect(x.notifier.sent[0]!.notice.monitor).toMatchObject({ url: "https://site.test/" });
     });
 
@@ -691,7 +685,6 @@ describe.skipIf(!hasDatabase)("migration 0007", () => {
         const dir = mkdtempSync(join(tmpdir(), "uptime-migrations-"));
         try {
             cpSync(join(import.meta.dir, "../drizzle"), dir, { recursive: true });
-            // Everything before 0007 (the eighth migration folder) first, as an install before this change had it.
             const later = mkdtempSync(join(tmpdir(), "uptime-migrations-later-"));
             const held = readdirSync(dir).sort().slice(7);
             for (const folder of held) renameSync(join(dir, folder), join(later, folder));
@@ -716,7 +709,6 @@ describe.skipIf(!hasDatabase)("migration 0007", () => {
                 ["c2", { email: "ops@example.com" }, true],
                 ["c3", { url: "https://w.test/h" }, true],
             ]);
-            // What was migrated is a valid channel of its kind, and a one-off window is still one.
             for (const r of rows) expect(normalizeConfig(r.kind, r.config).problem).toBeNull();
             const [w] = await sql`SELECT kind, active, starts_at, ends_at FROM maintenance`;
             expect(w).toMatchObject({ kind: "once", active: true });

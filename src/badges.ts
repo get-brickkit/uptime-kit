@@ -8,7 +8,6 @@ export const BADGE_COLORS = {
     warn: "#c98a14",
 } as const;
 
-/** A shields-style badge, as SVG text. Widths are estimated from the text, as the font is the viewer's. */
 export const badgeSvg = (label: string, value: string, color: string) => {
     const w = (s: string) => Math.ceil(s.length * 6.4) + 12;
     const [lw, vw] = [w(label), w(value)];
@@ -16,7 +15,6 @@ export const badgeSvg = (label: string, value: string, color: string) => {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${lw + vw}" height="20" role="img" aria-label="${text}"><title>${text}</title><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient><clipPath id="r"><rect width="${lw + vw}" height="20" rx="3" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="${lw}" height="20" fill="#555"/><rect x="${lw}" width="${vw}" height="20" fill="${xml(color)}"/><rect width="${lw + vw}" height="20" fill="url(#s)"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11"><text x="${lw / 2}" y="14">${xml(label)}</text><text x="${lw + vw / 2}" y="14">${xml(value)}</text></g></svg>`;
 };
 
-/** The addresses of a monitor's badges. */
 export const badgeUrls = (baseURL: string, token: string) => ({
     status: `${baseURL}/badge/${token}/status.svg`,
     uptime24h: `${baseURL}/badge/${token}/uptime/24h.svg`,
@@ -37,7 +35,6 @@ export interface BadgeFigures {
     avgLatencyMs: number | null;
 }
 
-/** The label and value a badge of this kind shows for a monitor's figures. */
 export const badgeContent = (kind: BadgeKind, f: BadgeFigures, label?: string) => {
     const pct = (n: number | null) => (n === null ? "n/a" : `${Math.round(n * 100) / 100}%`);
     const percent = (n: number | null) => ({

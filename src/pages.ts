@@ -1,18 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** What a status page owner may set on the page itself, and what is done to it before the public sees it. */
-
 export const MAX_CSS_BYTES = 10 * 1024;
 export const MAX_FOOTER = 500;
-/** An https address with no spaces, or empty for none. */
 export const LOGO_PATTERN = "^(https://[^\\s\"'<>\\\\]{1,1980})?$";
 
-/**
- * Custom CSS made safe to put in a `<style>` on the public page. It cannot close the element, and it cannot pull in
- * anything from another site: `@import` is dropped and `url()` of a remote address is made empty. Backslash escapes are
- * removed first, because CSS reads `@\69mport` as `@import`; this means `content: "\201C"` style escapes do not work.
- * shortcut: this is a filter, not a CSS parser, so exotic remote loads (image-set strings) are cut by name; upgrade to a CSP if pages are not the owner's own.
- */
 export const safeCss = (css: string): string =>
     css
         .replace(/\\[0-9a-f]{1,6}\s?/gi, "")
@@ -22,7 +13,6 @@ export const safeCss = (css: string): string =>
         .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/)[^)]*\)/gi, "url()")
         .replace(/(?:-webkit-)?image-set\(/gi, "not-image-set(");
 
-/** What a password unlocks a page for. */
 export const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
 
 const sign = (secret: string, page: { id: string; passwordHash: string }, exp: number) =>
@@ -30,7 +20,6 @@ const sign = (secret: string, page: { id: string; passwordHash: string }, exp: n
         .update(`unlock\0${page.id}\0${exp}\0${page.passwordHash}`)
         .digest("base64url");
 
-/** A token that says the holder knew the page's password: it dies with the time limit, and with a new password. */
 export const unlockToken = (
     secret: string,
     page: { id: string; passwordHash: string },
@@ -66,7 +55,6 @@ export interface FeedItem {
     at: number;
 }
 
-/** RSS 2.0 of what a page says about itself: its posts and incidents, newest first. */
 export const rssFeed = (
     page: { title: string; description: string; link: string },
     items: FeedItem[],

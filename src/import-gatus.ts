@@ -19,11 +19,9 @@ import type { MonitorSpec } from "./writes";
 type Obj = Record<string, any>;
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-/** The text of a Gatus condition split into `[LEFT]`, an operator and the right side. */
 const CONDITION = /^(.+?)\s+(==|!=|<=|>=|<|>)\s+(.+)$/;
 const ENV = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/;
 
-/** A body template with Gatus's placeholders as ours. */
 const template = (body: string) =>
     body
         .replaceAll("[ENDPOINT_NAME]", "{{monitor.name}}")
@@ -33,14 +31,12 @@ const template = (body: string) =>
         .replaceAll("[ALERT_DESCRIPTION]", "{{message}}")
         .replaceAll("[RESULT_ERRORS]", "{{message}}");
 
-/** `pat(*x*)` and `any(a, b)` and quotes taken off a condition's right side. */
 const unwrap = (v: string) => v.trim().replace(/^"(.*)"$/s, "$1");
 const inner = (v: string, fn: string) => {
     const m = new RegExp(`^${fn}\\((.*)\\)$`, "s").exec(v.trim());
     return m ? m[1]! : null;
 };
 
-/** The channel settings a Gatus provider holds, by our kind. A string is the problem. */
 function provider(type: string, c: Obj): { kind: ChannelKind; config: ChannelConfig } | string {
     const get = (name: string) => str(c[name]).trim();
     const need = (kind: ChannelKind, values: Record<string, string>) => {
@@ -110,7 +106,6 @@ function provider(type: string, c: Obj): { kind: ChannelKind; config: ChannelCon
     }
 }
 
-/** Accepted statuses from `[STATUS]` conditions: `== 200`, `== any(200, 201)`, `< 300`, `>= 200`. */
 function acceptedStatus(plan: Plan, name: string, rules: [string, string][]): string | undefined {
     let lo = 0;
     let hi = 599;
@@ -135,14 +130,12 @@ function acceptedStatus(plan: Plan, name: string, rules: [string, string][]): st
 }
 
 const REGEX_CHARS = /[.+?^${}()|[\]\\]/g;
-/** `pat(a*b)` as a regular expression. */
 const patToRegex = (pat: string) =>
     `^${pat
         .split("*")
         .map((p) => p.replace(REGEX_CHARS, "\\$&"))
         .join(".*")}$`;
 
-/** One endpoint's conditions as monitor options, and the extra certificate monitor they may ask for. */
 function conditions(plan: Plan, name: string, spec: MonitorSpec, list: unknown[]) {
     const status: [string, string][] = [];
     let certDays: number | null = null;
@@ -193,7 +186,6 @@ function conditions(plan: Plan, name: string, spec: MonitorSpec, list: unknown[]
                 ).slice(0, 200);
                 spec.keywordMode = op === "==" ? "include" : "exclude";
             } else if (op === "==" || op === "!=") {
-                // A plain text on the body: a DNS answer, or an exact body that is approximated as "contains".
                 spec.keyword = unwrap(right).slice(0, 200);
                 spec.keywordMode = op === "==" ? "include" : "exclude";
                 if (spec.type !== "dns")
@@ -239,7 +231,6 @@ function conditions(plan: Plan, name: string, spec: MonitorSpec, list: unknown[]
     return { certDays };
 }
 
-/** Gatus's `config.yaml` (or a directory's worth, joined): endpoints, external endpoints, alerting and maintenance. */
 export function parseGatusConfig(yamlText: string): Plan {
     let config: unknown;
     try {
@@ -255,7 +246,6 @@ export function parseGatusConfig(yamlText: string): Plan {
     const plan = emptyPlan("gatus");
     const alerting = isObject(config.alerting) ? config.alerting : {};
 
-    /** One channel per provider and override, made when an endpoint first asks for it. */
     const channelFor = (name: string, type: string, override: unknown, recover: boolean) => {
         const base = isObject(alerting[type]) ? alerting[type] : null;
         if (!base) {
@@ -393,7 +383,6 @@ export function parseGatusConfig(yamlText: string): Plan {
             paused: e.enabled === false,
             channelRefs: refs,
         });
-        // A certificate condition on a web endpoint is a monitor of its own: Uptime Kit checks the certificate apart from the page.
         if (certDays !== null && spec.type === "http" && url.startsWith("https"))
             plan.monitors.push({
                 ref: `e:${i}:cert`,

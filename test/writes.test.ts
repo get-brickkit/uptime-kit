@@ -4,12 +4,10 @@ import { expectStatus, open as openApp, type Account } from "./helpers";
 import { channels } from "../src/schema";
 import { monitorFields, slugOf } from "../src/writes";
 
-/** A small pool: closing an app leaves its connections to the database idle, and a whole run has a limited number of them. */
 const open = (options: Parameters<typeof openApp>[0] = {}) =>
     openApp({ maxConnections: 1, ...options });
 type Opened = Awaited<ReturnType<typeof open>>;
 
-/** A key made the way the settings page makes it: through the `createApiKey` action. */
 const makeKey = (who: Account, access: "read" | "write", extra: Record<string, unknown> = {}) =>
     who.call<{ id: string; key: string }>("/api/uptime/create-api-key", {
         name: "agent",
@@ -26,7 +24,6 @@ const rpc = async (x: Opened, key: string, name: string, args: Record<string, un
     );
     return (await response.json()) as any;
 };
-/** A tool call that must have run: its answer parsed. */
 const tool = async (x: Opened, key: string, name: string, args: Record<string, unknown> = {}) => {
     const json = await rpc(x, key, name, args);
     const text = json.result.content[0].text as string;
@@ -89,9 +86,7 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
             ] as const)
                 expect((await tool(x, read, name, args)).isError).toBe(true);
             expect(await x.rows((await import("../src/schema")).monitors)).toHaveLength(0);
-            // Reading still works with it.
             expect((await tool(x, read, "list_channels")).data).toEqual({ channels: [] });
-            // A key made through Better Auth's own route is read-only whatever the page asked for.
             const viaAuth = await a.call<{ key: string }>("/api/auth/api-key/create", {
                 name: "plain",
                 organizationId: a.orgId,
@@ -118,7 +113,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
                 }),
                 200,
             );
-            // The member's session now works in the owner's team (the newest membership is not its first, so it stays in its own): ask for the owner's through the action.
             const key = await makeKey(owner, "write", { expiresInDays: 30 });
             expect(key.key).toStartWith("uk_");
             const list = await owner.call<{ apiKeys: any[] }>(
@@ -126,7 +120,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
             );
             expect(list.apiKeys[0].permissions).toEqual({ monitors: ["read", "write"] });
             expect(list.apiKeys[0].expiresAt).not.toBeNull();
-            // The browser still cannot set permissions itself.
             await expectStatus(
                 await owner.raw("/api/auth/api-key/create", {
                     name: "x",
@@ -197,7 +190,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
                 .isError,
         ).toBe(true);
 
-        // A real network: loopback is refused as a target.
         const strict = await open({ net: undefined });
         const b = await strict.signUp("b@example.com");
         const bKey = (await makeKey(b, "write")).key;
@@ -226,12 +218,10 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
         await tool(x, keyA, "pause_monitor", { id: mine.id, paused: false });
         const checked = await tool(x, keyA, "check_monitor_now", { id: mine.id });
         expect(checked.data).toMatchObject({ ok: true, status: 200 });
-        // A bad update is refused by the same hook as the page's.
         expect(
             (await tool(x, keyA, "update_monitor", { id: mine.id, intervalSec: 10 })).isError,
         ).toBe(true);
 
-        // Organization A's key meets B's monitor as a missing one, for every write.
         for (const [name, args] of [
             ["update_monitor", { id: theirs.id, name: "pwned" }],
             ["pause_monitor", { id: theirs.id }],
@@ -239,14 +229,12 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
             ["check_monitor_now", { id: theirs.id }],
         ] as const) {
             const refused = await tool(x, keyA, name, args);
-            // The CRUD updates and deletes of a missing row may answer ok; what matters is that B's row is untouched.
             if (refused.isError) expect(refused.text).toMatch(/No such|not found/i);
         }
         const bList = (await tool(x, keyB, "list_monitors")).data.monitors;
         expect(bList.map((m: any) => ({ name: m.name, paused: m.paused }))).toEqual([
             { name: "b-site", paused: false },
         ]);
-        // And A cannot attach B's channel.
         const bChannel = await tool(x, keyB, "create_channel", {
             kind: "email",
             target: "b@example.com",
@@ -293,7 +281,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
                 slug: "acme-status",
                 url: "http://localhost:5179/status/acme-status",
             });
-            // The address is global: a second page with the same title gets a suffix, an explicit one is refused.
             const b = await x.signUp("b@example.com");
             const keyB = (await makeKey(b, "write")).key;
             const other = (await tool(x, keyB, "create_status_page", { title: "Acme Status" }))
@@ -303,7 +290,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
                 (await tool(x, keyB, "create_status_page", { title: "x", slug: "acme-status" }))
                     .isError,
             ).toBe(true);
-            // A page cannot show another organization's monitor, nor can B edit A's page.
             expect(
                 (
                     await tool(x, keyB, "update_status_page", {
@@ -372,7 +358,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
             expect(rows).toHaveLength(2);
             const monitorRows = await tool(x, key, "list_monitors");
             expect(monitorRows.data.monitors).toHaveLength(3);
-            // Every monitor alerts both channels.
             const db = (await import("../src/schema")).monitors;
             for (const row of mine(await x.rows(db)))
                 expect(new Set(row.channelIds)).toEqual(new Set(rows.map((r: any) => r.id)));
@@ -432,7 +417,6 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
                 },
             ]),
         );
-        // Settings by kind in one call, and the same settings are the same channel.
         const alert = {
             pagerduty: "RK-123456",
             ntfy: { topic: "alerts", token: "tk_SECRETTOKEN9999" },
@@ -474,7 +458,6 @@ describe.skipIf(!hasDatabase)("an HTTP request cannot act as an agent", () => {
                 401,
             );
         }
-        // A signed-in person sending the headers gets their own organization, not the one named.
         const b = await x.signUp("b@example.com");
         const response = await b.raw("/api/uptime/overview");
         expect((await response.json()).monitors).toEqual([]);
@@ -486,7 +469,6 @@ describe.skipIf(!hasDatabase)("an HTTP request cannot act as an agent", () => {
     });
 });
 
-/** The OAuth dance of an MCP client, up to its access token, for the scopes it asks. */
 async function accessToken(x: Opened, user: Account, scope: string, ip: number) {
     const redirect = "http://localhost:33418/callback";
     const registered = await (
@@ -626,7 +608,6 @@ describe("monitorFields for the other types", () => {
             name: "backup",
             type: "push",
         });
-        // A bare host name stays an https monitor: push and dns are only ever explicit.
         expect(monitorFields({ url: "example.com" })).toMatchObject({ type: "http" });
         expect(() => monitorFields({ url: "https://example.com", type: "websocket" })).toThrow();
         expect(() => monitorFields({ type: "http" })).toThrow();

@@ -20,14 +20,12 @@ import {
     type H,
 } from "./ui";
 
-/** Better Auth refuses everyone else on the server too. */
 const canManage = (model: Model) =>
     model.workspace?.role === "owner" || model.workspace?.role === "admin";
 
 const origin = () =>
     typeof location === "undefined" ? "https://uptime.example.com" : location.origin;
 
-/** A block of text to copy: a command, a config file, a secret. */
 const snippet = (h: H, model: Model, id: string, title: string, text: string): Html =>
     h.div(
         [h.Class("snippet")],
@@ -233,7 +231,6 @@ const connect = (h: H, model: Model): Html => {
     );
 };
 
-/** The API keys settings page. */
 export const apiKeysPanel = (h: H, model: Model): Html =>
     h.div(
         [h.Class("panel-stack")],

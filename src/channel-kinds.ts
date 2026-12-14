@@ -1,5 +1,3 @@
-/** What each kind of notification channel is configured with. Pure data, shared by the server (validation, masking) and the page (the form). */
-
 export const CHANNEL_KINDS = [
     "webhook",
     "slack",
@@ -19,7 +17,6 @@ export const CHANNEL_KINDS = [
 ] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
-/** A channel's settings: every value is text, so one form and one column hold them all. Secret ones are masked on every read. */
 export type ChannelConfig = Record<string, string>;
 
 export interface FieldSpec {
@@ -27,9 +24,7 @@ export interface FieldSpec {
     label: string;
     input: "text" | "url" | "email" | "password" | "select" | "textarea";
     required?: boolean;
-    /** Never returned to a client: reads show a hint, and an update that leaves it empty keeps what was saved. */
     secret?: boolean;
-    /** Used when the field is left empty. */
     fallback?: string;
     choices?: readonly (readonly [string, string])[];
     placeholder?: string;
@@ -194,12 +189,10 @@ export const CHANNEL_SPECS: Record<ChannelKind, { label: string; fields: readonl
     },
 };
 
-/** The names of settings that may be shown to a client. Everything else is masked, including a name nobody knows. */
 export const PUBLIC_FIELDS: ReadonlySet<string> = new Set(
     Object.values(CHANNEL_SPECS).flatMap((s) =>
         s.fields.filter((f) => !f.secret).map((f) => f.name),
     ),
 );
 
-/** `webhook` only: the key the body is signed with. Set by the server, shown once, never accepted from a client. */
 export const SIGNING_FIELD = "secret";

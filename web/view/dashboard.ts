@@ -47,7 +47,6 @@ import {
     type Column,
 } from "./ui";
 
-/** What is down, as a banner with a link to the first monitor. Only shown when something is. */
 const downBanner = (h: H, model: Model): Html => {
     const s = summarize(model.monitors);
     const first = model.monitors.find((m) => m.state === "down" && !m.paused && !m.maintenance);
@@ -93,7 +92,6 @@ const COLUMNS: readonly Column[] = [
     { header: "Response", align: "right", className: "col-response" },
 ];
 
-/** One monitor in the list, as the cells of a table row. The name's link stretches over the whole row. */
 const row = (h: H, model: Model, m: MonitorView) => {
     const status = statusOf(m, isBusy(model, `check:${m.id}`));
     return {
@@ -131,7 +129,6 @@ const BUCKETS: readonly (readonly [Bucket | "", string])[] = [
     ["paused", "Paused"],
 ];
 
-/** A search box and a segmented status filter, both kept in the form fields; the tag filter joins them once any monitor has tags. */
 const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
     const status = model.fields["filter.status"] ?? "";
     return h.div(
@@ -188,7 +185,6 @@ const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
     );
 };
 
-/** The monitors under their group's name, the ungrouped first, narrowed by the search, status and tag filters. */
 const groupedBoard = (h: H, model: Model): Html => {
     const tag = model.fields["filter.tag"] ?? "";
     const status = model.fields["filter.status"] ?? "";
@@ -288,8 +284,6 @@ const list = (h: H, model: Model): Html => {
     );
 };
 
-// FORMS
-
 const TYPES = [
     ["http", "Website or API (HTTP)"],
     ["tcp", "TCP port"],
@@ -308,14 +302,12 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((x) => [x,
 const JSON_OPS = ["==", "!=", "contains", "<", ">", "regex"].map((x) => [x, x] as const);
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS"].map((x) => [x, x] as const);
 
-/** The address a push monitor's job calls. */
 export const pushUrl = (token: string) =>
     `${typeof location === "undefined" ? "https://uptime.example.com" : location.origin}/api/push/${token}`;
 
 const origin = () =>
     typeof location === "undefined" ? "https://uptime.example.com" : location.origin;
 
-/** Public badges of a monitor: off until turned on, then a token nobody can guess is in their addresses. */
 const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
     section(
         h,
@@ -394,10 +386,6 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
 const channelChoices = (model: Model) =>
     model.channels.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }));
 
-/**
- * The add and settings forms: what to check, how often, who to tell, and a closed Advanced
- * disclosure for the rest. The fields differ by monitor type; everything else is shared.
- */
 const monitorFields = (
     h: H,
     model: Model,
@@ -692,7 +680,6 @@ const monitorFields = (
     );
 };
 
-/** Add a monitor: opened from the page header, so the list is the first thing on the page. */
 const addDialog = (h: H, model: Model): Html => {
     const type = model.fields["monitor.new.type"] || "http";
     return dialog(h, {
@@ -715,8 +702,6 @@ const addDialog = (h: H, model: Model): Html => {
         ],
     });
 };
-
-// DETAIL
 
 const incidentList = (
     h: H,
@@ -756,7 +741,6 @@ const incidentList = (
         emptyState(h, "No incidents", "When a monitor goes down, it is listed here."),
     );
 
-/** The monitor's settings: its form in a dialog over the page, prefilled, with the badges below. */
 const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
     dialog(h, {
         open: model.editing === m.id,
@@ -812,7 +796,6 @@ const detailActions = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     ];
 };
 
-/** One shared key for the recent-checks bar and the daily bars. */
 const LEGEND_BARS = [
     ["up", "Up"],
     ["warn", "Degraded"],
@@ -821,7 +804,6 @@ const LEGEND_BARS = [
     ["none", "No data"],
 ] as const;
 
-/** The monitor's body, a section at a time, for the page's own grid to space. */
 const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const detail = model.detail?.id === m.id ? model.detail.data : null;
     return [

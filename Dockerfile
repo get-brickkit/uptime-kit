@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1
-# Self-hosted Uptime Kit: one executable serves the page and /api from one port.
 FROM oven/bun:1.4-alpine AS build
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
-# The page into dist/, and the server compiled to one executable of bytecode (it migrates the database at start).
 # Brick loads its SQLite driver and production dashboard only when an app asks for them; this one does not.
 RUN bun run build \
  && node_modules/.bin/brick build src/app.ts --outdir .tmp-build \
@@ -28,7 +26,6 @@ ENV NODE_ENV=production \
     UPTIME_STATIC_DIR=/app/dist \
     UPTIME_MIGRATIONS_DIR=/app/drizzle \
     PORT=8080
-# Not root. It writes nothing: state is in Postgres.
 USER uptime
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \

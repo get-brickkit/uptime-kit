@@ -302,7 +302,6 @@ const DESCRIPTIONS: Record<SettingsTab, (model: Model) => string> = {
         "The SMTP server this install sends password resets, invitations and alerts through.",
 };
 
-/** /settings/:tab: one tab of the account and team settings, as an ordinary page. */
 export const settingsPage = (h: H, model: Model): Html => {
     const tab = settingsTab(model.route);
     return shell(

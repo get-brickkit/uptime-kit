@@ -4,7 +4,6 @@ import { Mailer } from "../src/notify";
 import { crudOf, expectStatus, open, type Account } from "./helpers";
 import { hasDatabase } from "./db";
 
-/** A team of an owner and a member who accepted an invitation. Mail is captured, not sent. */
 async function team() {
     const mails: { to: string; text: string }[] = [];
     const mailer = Layer.succeed(Mailer, {
@@ -51,7 +50,6 @@ describe.skipIf(!hasDatabase)("teams", () => {
         const id = await accept(eve, "member");
         expect(mails.at(-1)).toMatchObject({ to: "eve@example.com" });
         expect(mails.at(-1)!.text).toContain(`/invite/${id}`);
-        // The accept made the team active; her own team is still hers.
         expect((await crudOf(eve, "monitor").list()).map((m) => m.name)).toEqual(["shared"]);
         const workspace = await eve.call("/api/uptime/workspace");
         expect(workspace).toMatchObject({ role: "member", org: { id: owner.orgId } });
@@ -108,7 +106,6 @@ describe.skipIf(!hasDatabase)("teams", () => {
             organizationId: owner.orgId,
         });
         expect(removal.status).toBeGreaterThanOrEqual(400);
-        // An admin may invite, and an outsider is no member at all.
         await expectStatus(
             await owner.raw("/api/auth/organization/update-member-role", {
                 memberId: her.id,
@@ -141,7 +138,6 @@ describe.skipIf(!hasDatabase)("teams", () => {
             }),
             200,
         );
-        // Her session still names the team, but it falls back to her own.
         expect(await crudOf(eve, "monitor").list()).toEqual([]);
         expect((await eve.call("/api/uptime/workspace")).org.id).toBe(eve.orgId);
     });

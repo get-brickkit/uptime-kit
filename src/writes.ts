@@ -5,11 +5,6 @@ import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "./channel-k
 import { normalizeConfig } from "./channels";
 import { channels, monitors } from "./schema";
 
-/**
- * Calls one of the service's own actions or resource operations in process, by name (`monitor.create`), as the
- * organization the caller acts for. The CRUD resources check everything a write needs (limits, public targets,
- * own ids), so the agent tools have no second set of rules.
- */
 export type Call = (name: string, input?: unknown) => Promise<any>;
 const tcpPort = /^([A-Za-z0-9.-]{1,253}):(\d{1,5})$/;
 
@@ -46,7 +41,6 @@ export type MonitorSpec = {
 
 const bareHost = /^[A-Za-z0-9.-]{1,253}$/;
 
-/** What a monitor needs from `https://site`, `tcp://host:port`, `host:port`, `ping://host`, `ws://host/path` or a bare host name. A push monitor needs no address, and a dns one needs its type said. Refuses what it cannot read. */
 export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
     const { url: raw = "", type, name, ...rest } = spec;
     const text = raw.trim();
@@ -124,7 +118,6 @@ export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
     };
 }
 
-/** The address a status page gets from its title: lower case words joined by dashes, at most 50 characters. */
 export const slugOf = (title: string) =>
     title
         .toLowerCase()
@@ -134,11 +127,9 @@ export const slugOf = (title: string) =>
         .replace(/-+$/, "") || "status";
 
 const channelName = (kind: string) => (kind[0]!.toUpperCase() + kind.slice(1)).replace("_", " ");
-/** A channel's settings, or the one value that kinds with a single setting (a URL, an address, a key) need. */
 export type ChannelInput = string | Record<string, string>;
 export type Alert = Partial<Record<ChannelKind, ChannelInput>>;
 
-/** The settings a tool call named: a string stands for the kind's first required setting. */
 export function configOf(kind: ChannelKind, input: ChannelInput): ChannelConfig {
     if (typeof input !== "string") return input;
     const first = CHANNEL_SPECS[kind].fields.find((f) => f.required);
@@ -147,7 +138,6 @@ export function configOf(kind: ChannelKind, input: ChannelInput): ChannelConfig 
     return { [first.name]: input };
 }
 
-/** The channel of this organization with the same kind and settings (cleaned for the kind, so order and defaults do not matter), if any. */
 export async function findChannel(
     db: any,
     orgId: string,
@@ -164,7 +154,6 @@ export async function findChannel(
     ).find((c: { config: ChannelConfig }) => wanted.config && key(c.config) === key(wanted.config));
 }
 
-/** The monitor of this organization that watches what `fields` (from `monitorFields`) says, if any. */
 export async function findMonitor(
     db: any,
     orgId: string,
@@ -185,8 +174,6 @@ export async function findMonitor(
     return existing;
 }
 
-/** Everything an agent may do to an organization's monitors, channels and status pages, each as the organization's own resources allow. */
-/** A page password is checked before anything is written, so a short one does not leave a half made page. */
 const checkPassword = (password: string | undefined) => {
     if (password && password.length < 6)
         throw new ApiError(400, "bad_request", "A page password needs 6 characters or more");
@@ -200,7 +187,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
                 id: made.id as string,
                 name: made.name as string,
                 type: made.type as string,
-                // The address the job calls to say it is alive.
                 ...(made.pushToken
                     ? { pushUrl: `${baseURL.replace(/\/$/, "")}/api/push/${made.pushToken}` }
                     : {}),
@@ -213,7 +199,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
     };
 
     const channel = {
-        /** Settings are masked, as on the dashboard: where a webhook points, the end of a token. */
         list: async (call: Call) =>
             ((await call("channel.list", {})).items as any[]).map((c) => ({
                 id: c.id,
@@ -228,7 +213,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
         ) => call("channel.create", data),
         remove: (call: Call, id: string) => call("channel.delete", { id }),
         test: (call: Call, id: string) => call("testChannel", { id }),
-        /** A webhook's signing secret: made here, in the answer once. */
         sign: async (call: Call, id: string) =>
             (await call("rotateChannelSecret", { id })).secret as string,
     };
@@ -240,7 +224,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
             if (!found) throw new ApiError(404, "not_found", "No such status page");
             return found;
         },
-        /** A slug taken from the title may be taken by someone else's page: try it, then with a suffix. */
         create: async (
             call: Call,
             data: {
@@ -293,7 +276,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
         },
     };
 
-    /** One-shot: channels for the alerts (reused when the same kind and target exist), monitors on them, a page over the monitors. */
     const setup = async (
         call: Call,
         orgId: string,
@@ -373,7 +355,6 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
 }
 export type WriteApi = ReturnType<typeof createWriteApi>;
 
-/** The HTTP status a failure answers with: Brick's own (`Conflict`, `BrickError`) through `toWireError`, an `ApiError` its own. */
 export const statusOf = (cause: unknown): number | undefined =>
     cause instanceof ApiError
         ? cause.status

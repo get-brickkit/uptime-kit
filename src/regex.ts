@@ -16,7 +16,6 @@ let workerUrl: string | undefined;
 export const REGEX_TIMEOUT_MS = 250;
 export const MAX_PATTERN = 500;
 
-/** True or false when the pattern ran; "invalid" or "slow" when it could not answer. */
 export function testRegex(
     pattern: string,
     text: string,

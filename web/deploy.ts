@@ -1,4 +1,3 @@
-/** One page per place to run Uptime Kit, linked from the self-hosting guide. */
 import { DOCKER_MD } from "./self-hosting";
 
 export const REPO_URL = "https://github.com/get-brickkit/uptime-kit";
@@ -7,9 +6,7 @@ export interface Deploy {
     slug: string;
     name: string;
     summary: string;
-    /** The page's heading. */
     title: string;
-    /** A one-click start, where the platform has one. */
     button?: { label: string; href: string };
     md: string;
 }

@@ -127,31 +127,18 @@ import {
 import { registerTools } from "./tools";
 
 export interface MonitorAppOptions {
-    /** The Postgres database. Default: `DATABASE_URL`. */
     databaseUrl?: string;
-    /** Most connections the app opens. Default 10. */
     maxConnections?: number;
-    /** Unique per app in one process. */
     serviceName?: string;
-    /** Tests pass `{ timer: false }` so deliveries and schedules run only when drained. */
     dispatch?: DispatchOptions;
-    /** Signs sessions (32 or more characters). Default: `AUTH_SECRET`, or one made once in development. */
     authSecret?: string;
-    /** Where the page is served. Default: `BASE_URL`, or `http://localhost:5179`. */
     baseURL?: string;
-    /** How names resolve and which addresses may be connected to. Default: the real network, refusing private and reserved addresses unless `UPTIME_ALLOW_PRIVATE_TARGETS=1`. */
     net?: Net;
-    /** TXT lookups that verify custom domains. Default: the system resolver. */
     txt?: TxtLookup;
-    /** Where probes go out. Tests pass a fake. */
     probe?: Layer.Layer<Probe>;
-    /** How notifications are sent. Tests pass a fake. */
     notifier?: Layer.Layer<Notifier>;
-    /** How email leaves, when `notifier` is the real one. Default: SMTP from the instance settings or `SMTP_URL`, else the console. */
     mailer?: Layer.Layer<Mailer>;
-    /** `cloud` (open sign-up, a team per account) or `self-hosted` (sign-up by invitation). Default: `UPTIME_EDITION`, else `cloud`. */
     edition?: Edition;
-    /** A folder of the built page to serve, with `index.html` for every other path. Default: `UPTIME_STATIC_DIR`, else none. */
     staticDir?: string;
 }
 
@@ -173,22 +160,14 @@ const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
 const HOST = /^[A-Za-z0-9.:\-[\]]{1,253}$/;
 const Ids = Schema.Array(Schema.String).check(Schema.isMaxLength(100));
 
-/** The signed-in account and the organization it works in, as the `Signed` middleware resolves them. */
 export type Caller = {
     user: { id: string; write?: boolean };
     org: { id: string; role: string };
 };
-/** The caller of every action that is not `public`: read it with `yield* Actor`. */
 export class Actor extends Context.Service<Actor, Caller>()("uptime/Actor") {}
 
-/** The caller the `/mcp` route authenticated, by the request it hands Brick's MCP handler, which runs the middleware on that request. */
 export const mcpCallers = new WeakMap<Request, Caller>();
 
-/**
- * Refusals as 0.16's `error.CODE(message)`: they throw, so they also work in plain helpers and
- * statements. A thrown `BrickError` answers with its status and code. In a generator prefer
- * `return yield* new NotFound({ message })`.
- */
 const refuse =
     (code: string, status: number) =>
     (message: string): never => {
@@ -201,7 +180,6 @@ export const error = {
     CONFLICT: refuse("CONFLICT", 409),
 };
 
-/** Files of the built page, and its `index.html` for every other path. Built assets are named by their content, so they never change. */
 function staticHandler(dir: string, noindex: (request: Request) => Promise<boolean>) {
     const root = normalize(join(dir, sep));
     return async (request: Request) => {
@@ -215,7 +193,6 @@ function staticHandler(dir: string, noindex: (request: Request) => Promise<boole
                     ? { "cache-control": "public, max-age=31536000, immutable" }
                     : {},
             });
-        // A page that asks not to be listed says so in the header and in the document, for crawlers that read either.
         if (await noindex(request))
             return new Response(
                 (await Bun.file(join(root, "index.html")).text()).replace(
@@ -240,9 +217,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const edition = options.edition ?? editionFromEnv();
     const net = options.net ?? defaultNet();
     const secret = options.authSecret ?? developmentSecret();
-    // Brick runs an Effect as it is, so every service it needs is provided here,
-    // once. An Effect that still needs one is a type error where it is returned.
-    // The counters of rate limits and the figures of badges. Redis when REDIS_URL is set, so every process shares them; memory otherwise.
     const cache = defineStorage({
         driver: process.env.REDIS_URL ? redis() : memory(),
     });
@@ -284,26 +258,21 @@ export function createMonitorApp(options: MonitorAppOptions) {
             schedules,
         },
     });
-    // Tables come from the migrations in `drizzle/` (`bun run db:migrate`), not from the app.
     // Brick's own `ctx.db` (and a CRUD hook's `tx`) runs queries as Effects. The app's code and Better Auth
     // await their queries, so they share a promise-based Drizzle client on a pool of their own.
     const client = postgres(databaseUrl, { max: options.maxConnections ?? 10 });
     const db: any = drizzle({ client });
 
-    // Mail is resolved on every send: settings row, then SMTP_URL, then the console.
     const smtp = options.mailer
         ? undefined
         : createMailer({ db, secret, net, selfHosted: edition === "self-hosted" });
     const mailer = options.mailer ?? smtp?.layer ?? MailerConsole;
-    // Brick runs an Effect as it is, so every service it needs is provided here,
-    // once. An Effect that still needs one is a type error where it is returned.
     const layer = Layer.mergeAll(
         options.probe ?? probeLayer(net),
         options.notifier ?? notifierLayer(net).pipe(Layer.provide(mailer)),
     );
     const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provide(effect, layer);
 
-    // Rejects with the mailer's own reason, not Effect's wrapper around it.
     const sendMail = (mail: { to: string; subject: string; text: string }) =>
         Effect.runPromise(
             Effect.gen(function* () {
@@ -319,7 +288,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const baseURL =
         options.baseURL ??
         (process.env.BASE_URL ||
-            // The address Railway and Render give the service, so a one-click deploy needs no BASE_URL.
             (railway && `https://${railway}`) ||
             process.env.RENDER_EXTERNAL_URL ||
             "http://localhost:5179");
@@ -330,23 +298,18 @@ export function createMonitorApp(options: MonitorAppOptions) {
         secret,
         baseURL,
         selfHosted: edition === "self-hosted",
-        // Password reset and invitation links go out through the same Mailer as email alerts.
         sendMail,
     });
 
-    // Who is calling: the account in the session cookie and the organization it works in. A call without a session
-    // is refused (401) before anything runs, and a session with no organization too (403); `public` actions skip this.
     const Signed = defineMiddleware({
         provides: Actor,
         resolve: function* ({ request }) {
-            // The MCP tools run for the account or key the `/mcp` route authenticated.
             const named = mcpCallers.get(request);
             if (named) return named;
             const found = yield* Effect.promise(() =>
                 auth.api.getSession({ headers: request.headers }).catch(() => null),
             );
             if (!found) return yield* new Unauthorized({ message: "Sign in first" });
-            // Membership is read on every call, so a removed member loses access at once; the session's choice is used only while it is still theirs.
             const memberships = yield* Effect.promise(
                 (): Promise<{ orgId: string; role: string }[]> =>
                     db
@@ -365,16 +328,10 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const service = defineService(options.serviceName ?? "uptime", {
         database,
         events: uptimeEvents,
-        // The counters of rate limits.
         storage: cache,
         middleware: [Signed],
     });
 
-    /**
-     * Rows are the organization's alone: a row of another is missing (404) to every read, update and delete.
-     * Every role (owner, admin, member) may read and write them; managing members is Better Auth's, which checks the role itself.
-     * The middleware already refused a caller without an organization.
-     */
     const inOrg = (table: { orgId: any }) => ({
         guard: () => Effect.void,
         scope: function* ({ operation }: { operation: string }) {
@@ -385,8 +342,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const checking = createChecks({ db, events: service.events });
     const queries = createQueries(db);
 
-    // Checks that the ids a write names are the organization's own. An id of another's is refused as unknown, so it is neither attached nor shown.
-    // `tx` is a CRUD hook's transaction, whose queries are Effects.
     const ownIds = (
         tx: any,
         table: typeof monitors | typeof channels,
@@ -403,8 +358,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             return rows.length === list.length;
         });
 
-    // MONITORS
-
     type Shape = {
         type: string;
         url: string;
@@ -415,7 +368,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         jsonOp?: string;
         jsonExpected?: string;
     };
-    /** What a monitor of each type needs to point at, and that it points somewhere public. */
     const monitorProblem = async (m: Shape): Promise<string | null> => {
         if (m.type === "push") return null;
         if (m.type === "tcp")
@@ -429,7 +381,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         if (m.type === "dns") {
             if (!HOST.test(m.host.trim())) return "A DNS monitor needs a name to resolve";
             const server = (m.dnsServer ?? "").trim();
-            // The resolver is connected to, so it must be a public address like any other target.
             return server !== "" && (!isIP(server) || !net.allowed(server))
                 ? "The resolver must be a public IP address"
                 : null;
@@ -437,9 +388,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         let host = "";
         try {
             host = new URL(m.url).hostname;
-        } catch {
-            // refuseTarget names the problem.
-        }
+        } catch {}
         if (m.type === "http") {
             if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
                 return "Accepted status codes look like 200-299,301";
@@ -483,7 +432,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 create: true,
                 update: true,
                 schema: Schema.String.check(Schema.isMaxLength(2048)),
-                // Credentials, the query string and the fragment never leave the server.
                 scrub: ({ value }) => Effect.sync(() => redactUrl(String(value))),
             },
             host: {
@@ -546,7 +494,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                         value: Schema.String.check(Schema.isMaxLength(2000)),
                     }),
                 ).check(Schema.isMaxLength(20)),
-                // Values are secrets (tokens): only the names leave the server. Saving a name with an empty value keeps the stored one.
                 scrub: ({ value }) =>
                     Effect.sync(() =>
                         ((value ?? []) as { name: string }[]).map((h) => ({
@@ -594,7 +541,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 schema: Schema.String.check(Schema.isMaxLength(45)),
             },
             pushToken: { read: true },
-            // Set through setMonitorBadges.
             badgeToken: { read: true },
             retryIntervalSec: {
                 read: true,
@@ -660,7 +606,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 ),
             },
             channelIds: { read: true, create: true, update: true, schema: Ids },
-            // Written by checks only.
             state: { read: true },
             failures: { read: true },
             lastCheckedAt: { read: true },
@@ -698,7 +643,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .from(monitors)
                     .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
                 if (!row) return;
-                // A header saved with an empty value keeps the value it had.
                 if (data.headers !== undefined)
                     data.headers = (data.headers as { name: string; value: string }[]).map((h) => ({
                         name: h.name,
@@ -746,9 +690,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // NOTIFICATION CHANNELS
-
-    /** Cleans a channel's settings for its kind and refuses any address the server may not call. */
     const channelConfig = async (
         kind: ChannelKind,
         input: unknown,
@@ -760,9 +701,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
             let host = "";
             try {
                 host = new URL(address).hostname;
-            } catch {
-                // refuseTarget names the problem.
-            }
+            } catch {}
             const problem = await refuseTarget(net, host, address, ["https:", "http:"]);
             if (problem) return { config: null, problem };
         }
@@ -790,7 +729,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 schema: Schema.Record(Schema.String, Schema.String).check(
                     Schema.isMaxProperties(20),
                 ),
-                // Keys, tokens and webhook URLs are secrets: show where they point or their last characters, never the value.
                 scrub: ({ value }) => Effect.sync(() => maskConfig((value ?? {}) as ChannelConfig)),
             },
             sendOnRecovery: { read: true, create: true, update: true },
@@ -812,7 +750,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .from(channels)
                     .where(and(eq(channels.id, String(id)), eq(channels.orgId, org)));
                 if (!row) return;
-                // A value left empty keeps what was saved: the page never has the secrets to send back.
                 const made = yield* Effect.promise(() =>
                     channelConfig(row.kind, data.config, row.config),
                 );
@@ -822,13 +759,10 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // STATUS PAGES, THEIR POSTS AND MAINTENANCE
-
     const monitorIdsOf = (groups: unknown) => [
         ...new Set(((groups ?? []) as { monitorIds: string[] }[]).flatMap((g) => g.monitorIds)),
     ];
 
-    /** The page's CSS, within its size and with what loads other sites taken out. */
     const cleanCss = (data: Record<string, unknown>) => {
         if (typeof data.customCss !== "string") return;
         if (Buffer.byteLength(data.customCss) > MAX_CSS_BYTES)
@@ -896,9 +830,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
             theme: { read: true, create: true, update: true, schema: oneOf(PAGE_THEMES) },
             showCertExpiry: { read: true, create: true, update: true },
             noindex: { read: true, create: true, update: true },
-            // Whether a password is set. The password itself is set through setPagePassword, and its hash is never read.
             locked: { read: true },
-            // Set through setPageDomain and verifyPageDomain, which check the name and the DNS.
             domain: { read: true },
             domainToken: { read: true },
             domainVerifiedAt: { read: true },
@@ -912,7 +844,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .from(statusPages)
                     .where(eq(statusPages.slug, String(data.slug)));
                 if (taken.length) error.CONFLICT("That address is taken");
-                // A page may only show monitors its organization has.
                 if (!(yield* ownIds(tx, monitors, monitorIdsOf(data.groups), org)))
                     error.BAD_REQUEST("Unknown monitor");
                 cleanCss(data);
@@ -979,7 +910,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .where(
                         and(eq(statusPages.id, String(data.pageId)), eq(statusPages.orgId, org)),
                     );
-                // A post goes on a page of its author's, or nowhere.
                 if (page.length === 0) error.NOT_FOUND("No such status page");
             },
         },
@@ -1081,7 +1011,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 if (row) {
                     const problem = windowProblem({ ...row, ...data });
                     if (problem) error.BAD_REQUEST(problem);
-                    // A manual window began when it was switched on.
                     if (
                         (data.active === true && !row.active) ||
                         (data.kind === "manual" && row.kind !== "manual")
@@ -1096,8 +1025,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             },
         },
     });
-
-    // ACTIONS
 
     service.action({
         name: "workspace",
@@ -1157,7 +1084,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             latencyMs: Schema.Number,
             error: Schema.NullOr(Schema.String),
         }),
-        // A check connects out, so a caller may only ask for so many.
         rateLimit: { per: "actor", max: 30, windowMs: 60_000 },
         execute: ({ input }) =>
             run(
@@ -1175,7 +1101,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                         return yield* new BadRequest({
                             message: "A push monitor is checked when it is pushed to",
                         });
-                    // A database failure inside the check is a 500, logged.
                     const outcome = yield* checking.checkMonitor(found).pipe(Effect.orDie);
                     return {
                         ok: outcome.ok,
@@ -1247,8 +1172,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // API KEYS
-
     service.action({
         name: "createApiKey",
         description:
@@ -1285,7 +1208,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     }),
                 catch: (cause) => cause,
             }).pipe(
-                // Better Auth checks that the caller is an owner or admin of the organization.
                 Effect.catch((cause: any) =>
                     Effect.fail<Forbidden | BadRequest>(
                         cause?.statusCode === 403 || cause?.status === "FORBIDDEN"
@@ -1307,8 +1229,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // INSTANCE
-
     service.action({
         name: "instance",
         description:
@@ -1321,9 +1241,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         output: Schema.Struct({
             edition: oneOf(EDITIONS),
             signUpOpen: Schema.Boolean,
-            /** Where the app lives, for links out of a status page served on a custom domain. */
             appUrl: Schema.String,
-            /** The status page `host` serves, when it is a verified custom domain. */
             domainSlug: Schema.NullOr(Schema.String),
         }),
         execute: function* ({ input }) {
@@ -1337,8 +1255,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             };
         },
     });
-
-    // CUSTOM DOMAINS: a status page served on a host name the organization owns.
 
     const pageForDomain = (domain: string) =>
         Effect.promise(async () => {
@@ -1393,7 +1309,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 return yield* new Conflict({
                     message: "That domain already serves another status page",
                 });
-            // The same name keeps its token and verification; a new one starts over.
             if (page.domain === domain) return { domain, token: page.domainToken };
             const token = newDomainToken();
             yield* Effect.promise(() =>
@@ -1432,7 +1347,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     verified: false,
                     error: `No TXT record at ${txtName(page.domain)} holds the token yet. DNS can take a few minutes to update.`,
                 };
-            // shortcut: verified once and kept even if the TXT record goes, re-check on a schedule when that matters.
             const done = yield* Effect.tryPromise(() =>
                 db
                     .update(statusPages)
@@ -1440,7 +1354,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .where(eq(statusPages.id, page.id)),
             ).pipe(
                 Effect.as(true),
-                // The unique index: another page verified the same name first.
                 Effect.catch(() => Effect.succeed(false)),
             );
             return done
@@ -1449,7 +1362,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // The mail server of a self-hosted install: for its owners and admins, and not found on a hosted service.
     const mailAdmin = Effect.gen(function* () {
         if (edition !== "self-hosted") return yield* new NotFound({ message: "Not found" });
         if (!(yield* Actor).org.role.split(",").some((r) => r === "owner" || r === "admin"))
@@ -1523,7 +1435,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     message: "From must be an address, or Name <address>",
                 });
             const host = input.host.trim();
-            // The mail server is reached from here, so it passes the same address rule as every other target.
             const refused = yield* Effect.promise(() => refuseTarget(net, host));
             if (refused)
                 return yield* new BadRequest({
@@ -1538,7 +1449,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 mailFrom: from,
                 updatedAt: Date.now(),
                 updatedBy: (yield* Actor).user.id,
-                // Absent keeps the stored password; empty clears it.
                 ...(input.password === undefined
                     ? {}
                     : {
@@ -1590,9 +1500,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             );
         },
     });
-
-    // PAGE PASSWORDS: the password is hashed with Bun.password. A right one buys a signed token that expires, which the page sends back;
-    // nothing about a locked page is returned without it.
 
     const lockRow = (slug: string) =>
         Effect.promise(async () => {
@@ -1662,7 +1569,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             password: Schema.String.check(Schema.isMaxLength(200)),
         }),
         output: Schema.Struct({ token: Schema.String }),
-        // One address cannot try many, and nobody can try a page's password many times however many addresses they use.
         rateLimit: [
             { per: "ip", max: 10, windowMs: 60_000 },
             { per: ({ input }) => `page:${input.slug}`, max: 30, windowMs: 60_000 },
@@ -1680,7 +1586,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // The only call that needs no account: what an organization put on a page.
     service.action({
         name: "publicStatus",
         description:
@@ -1718,8 +1623,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
             return page;
         },
     });
-
-    // BADGES: a monitor shows a badge only once its owner turns badges on, which gives it a token nobody could guess.
 
     const BADGE_TTL_MS = 30_000;
     const dropBadge = (token: string) => cache.delete(`badge:${token}`).pipe(Effect.ignore);
@@ -1759,11 +1662,8 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // IMPORT from Uptime Kuma, Gatus or Checkmate: upload, preview, then apply what the preview showed.
-
     const importer = createImporter({ db, net, baseURL, store: cache });
     let uptime: any;
-    /** Runs one of the service's own operations as the caller, so an import meets the limits and checks a hand-made monitor does. */
     const asCaller = (caller: Caller) => (name: string, args?: unknown) =>
         app.runPromise(
             name
@@ -1774,7 +1674,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 )(args)
                 .pipe(Effect.provideService(Actor, caller)),
         );
-    /** An unreadable file or an expired preview is the person's to fix: a 400 with the sentence, not a crash. */
     const refusal = async <A>(run: () => Promise<A>) =>
         run().then(
             (value) => ({ ok: true as const, value }),
@@ -1831,7 +1730,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 Schema.Struct({ kind: Schema.String, name: Schema.String, reason: Schema.String }),
             ),
         }),
-        // Parsing and a live pull cost something, so only a few a minute.
         rateLimit: { per: "actor", max: 10, windowMs: 60_000 },
         execute: function* ({ input }) {
             const org = (yield* Actor).org.id;
@@ -1890,7 +1788,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         rateLimit: { per: "actor", max: 3, windowMs: 60_000 },
         execute: function* ({ input }) {
             const caller = yield* Actor;
-            // An import is a bulk write, so it needs the people who run the organization.
             if (!caller.org.role.split(",").some((r) => r === "owner" || r === "admin"))
                 return yield* new Forbidden({ message: "Only an owner or admin can import" });
             const done = yield* Effect.promise(() =>
@@ -1903,11 +1800,8 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    // SCHEDULES
-
     const checkDue = defineSchedule({
         name: "check-due",
-        // Six fields, seconds first: look every 5 seconds for monitors that are due.
         cron: "*/5 * * * * *",
         catchUp: "skip",
         run: () => run(checking.checkDue().pipe(Effect.asVoid)),
@@ -1929,7 +1823,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         docs: false,
     });
 
-    /** A plain route for every method, as 0.16's `all` was; a HEAD request is served by the GET one. */
     const mount = (path: string, handler: (request: Request) => Response | Promise<Response>) => {
         for (const method of ALL_METHODS)
             app.endpoint({
@@ -1939,14 +1832,11 @@ export function createMonitorApp(options: MonitorAppOptions) {
             });
     };
 
-    // Sign up, sign in, sign out and the session: Better Auth's own routes.
     mount("/api/auth/*", (request) => auth.handler(request));
     // OAuth discovery for MCP clients, which looks for these at the origin root: the authorization server's and the /mcp resource's.
     mount("/.well-known/*", (request) => auth.handler(request));
 
-    // Access for scripts and agents: the REST API and the MCP endpoint, by API key or (MCP) OAuth token.
     const api = createReadApi(queries, baseURL);
-    // Every MCP tool, reads and writes, is a Brick tool of the service; the route authenticates, then hands the handler the caller.
     registerTools({ service, api, db, baseURL, importer, run: (effect) => app.runPromise(effect) });
     const mcpHandler = createMcpHandler({
         registry: createMcpRegistry({ services: [service] }),
@@ -1962,8 +1852,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
     mount("/api/v1/*", apiRoutes.rest);
     mount("/mcp", apiRoutes.mcp);
 
-    // The heartbeat of a push monitor: the secret in the address says which one. A job calls it as it runs, GET or POST.
-    // `?status=down&msg=...` reports a failure, `?ping=<ms>` the time it took.
     const pushedAt = new Map<string, number>();
     mount("/api/push/*", async (request) => {
         const reply = (status: number, body: unknown) => Response.json(body, { status });
@@ -1982,7 +1870,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         if (!found) return reply(404, { ok: false, error: "no such monitor" });
         if (found.paused) return reply(200, { ok: true, paused: true });
         const now = Date.now();
-        // One a second is plenty for a heartbeat; a loop that hammers the address is told to slow down.
         if (now - (pushedAt.get(token) ?? 0) < 1000)
             return reply(429, { ok: false, error: "one push a second" });
         pushedAt.set(token, now);
@@ -2016,10 +1903,8 @@ export function createMonitorApp(options: MonitorAppOptions) {
         return new Response(null, { status: slug === null ? 404 : 200 });
     });
 
-    // The built page, served from the same origin as the API (the session cookie needs one).
     // Always registered: a compiled server only runs the routes that existed when it was built.
     const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
-    /** Whether the page this address shows asks search engines to skip it. */
     const hidden = async (request: Request) => {
         const { pathname } = new URL(request.url);
         const slug = /^\/status\/([^/]+)\/?$/.exec(pathname)?.[1];
@@ -2041,7 +1926,6 @@ export function createMonitorApp(options: MonitorAppOptions) {
         ? staticHandler(staticDir, hidden)
         : async () => new Response("Not found", { status: 404 });
 
-    // A page's feed: RSS 2.0 of its posts and incidents. A page with a password has none.
     const feedOf = async (slug: string | null) => {
         const found = slug ? await Effect.runPromise(queries.feed(slug)) : null;
         if (!found || found.page.passwordHash)
@@ -2071,14 +1955,12 @@ export function createMonitorApp(options: MonitorAppOptions) {
         )?.[1];
         return slug ? feedOf(slug) : serve(request);
     });
-    // On a custom domain the feed is at the root, as the page is.
     mount("/rss", async (request) =>
         hostOf(request) === appHost
             ? serve(request)
             : feedOf(await Effect.runPromise(pageForDomain(hostOf(request)))),
     );
 
-    // Badges: SVG, `/badge/<token>/status.svg`, `/uptime/<24h|7d|30d>.svg` and `/response-time.svg`. The figures are kept for a short while.
     mount("/badge/*", async (request) => {
         const url = new URL(request.url);
         const found =
@@ -2130,9 +2012,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         auth,
         edition,
         database,
-        /** The app's promise-based Drizzle client (Better Auth's too). Tests read and seed rows through it. */
         db,
-        /** Check what is due now, as the `check-due` schedule does. For tests and scripts. In the app's runtime, so its events record. */
         checkDue: (now?: number) => app.runPromise(run(checking.checkDue(now))),
     };
 }

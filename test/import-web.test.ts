@@ -17,7 +17,6 @@ const url = (pathname: string) => ({
 const names = (r: { commands?: readonly { name: string }[] }) =>
     r.commands?.map((c) => c.name) ?? [];
 
-/** Every piece of text a screen shows, in order: enough to say what a page tells a reader. */
 const textOf = (model: ModelType): { title: string; text: string } => {
     const doc = view(model, Html.inertHtml as never);
     const out: string[] = [];
@@ -93,7 +92,6 @@ describe("guides", () => {
     it("say how to export, what does not carry over and how to point a domain, in every guide", () => {
         for (const g of GUIDES) {
             const page = textOf(out(AppRoute.Guide({ slug: g.slug })));
-            // The page body is rendered Markdown, so its text is checked at the source.
             page.text += guideMarkdown(g);
             expect(page.title).toBe(`Switch from ${g.name} · Uptime Kit`);
             for (const heading of [

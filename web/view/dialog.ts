@@ -5,9 +5,7 @@ import { sdk } from "./sdk";
 import { button, type H } from "./ui";
 
 /**
- * A dialog over the page: a title and note, a scrolling body, and a footer of buttons at the right.
- * With `onSubmit` the body and footer are one form. The Close button comes last in the markup, so
- * focus starts on the first field and not on it.
+ * The Close button comes last in the markup, so focus starts on the first field and not on it.
  */
 export const dialog = (
     h: H,
@@ -84,7 +82,6 @@ const WORDS: Record<string, string> = {
     passkey: "passkey",
 };
 
-/** The question behind every row menu's Delete, Remove and Revoke: what it will do, and the button that does it. */
 const asked = (model: Model) => {
     const c = model.confirm;
     if (c === null) return null;
@@ -110,7 +107,6 @@ const asked = (model: Model) => {
         : { title: `${verb} ${c.name || (WORDS[c.kind] ?? c.kind)}?`, verb, body };
 };
 
-/** The confirmation every destructive row action asks, once, for the whole app. */
 export const confirmDialog = (h: H, model: Model): Html => {
     const q = asked(model);
     return dialog(h, {

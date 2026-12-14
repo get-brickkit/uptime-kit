@@ -11,7 +11,6 @@ export const SETTINGS_ID = "instance";
 const key = (secret: string) =>
     Buffer.from(hkdfSync("sha256", secret, "uptime-kit/instance-settings", "smtp-password", 32));
 
-/** AES-256-GCM with a key derived from the auth secret. Format: v1.iv.tag.ciphertext, base64. */
 export function encryptSecret(secret: string, plain: string): string {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key(secret), iv);
@@ -21,7 +20,6 @@ export function encryptSecret(secret: string, plain: string): string {
         .join(".");
 }
 
-/** @throws When the value was not made with this secret. */
 export function decryptSecret(secret: string, sealed: string): string {
     const [version, iv, tag, body] = sealed.split(".");
     if (version !== "v1" || !iv || !tag || !body) throw new Error("unknown format");
@@ -41,7 +39,6 @@ export interface Smtp {
     from: string;
 }
 
-/** `smtps://user:pass@host:465` (implicit TLS) or `smtp://...:587` (STARTTLS when offered). Null when it is not one. */
 export function parseSmtpUrl(url: string, from: string): Smtp | null {
     try {
         const u = new URL(url);
@@ -62,23 +59,15 @@ export function parseSmtpUrl(url: string, from: string): Smtp | null {
 
 export interface MailerOptions {
     db: any;
-    /** The auth secret: the settings password is sealed with a key derived from it. */
     secret: string;
     net: Net;
-    /** The database row is read only on a self-hosted install. */
     selfHosted: boolean;
     env?: Record<string, string | undefined>;
-    /** Tests replace nodemailer. */
     createTransport?: typeof nodemailer.createTransport;
 }
 
 const TTL_MS = 30_000;
 
-/**
- * The mailer, resolved on every send so a change of settings needs no restart:
- * the settings row (self-hosted), else `SMTP_URL` + `MAIL_FROM`, else the console.
- * The answer is cached for a short while and dropped by `invalidate`.
- */
 export function createMailer({
     db,
     secret,
@@ -120,7 +109,6 @@ export function createMailer({
     };
 
     const deliver = async (smtp: Smtp, mail: Mail) => {
-        // Connect to the address that was checked, as probes do, so a name cannot answer differently between check and use.
         const [address] = await resolveAllowed(net, smtp.host);
         const transport = createTransport({
             host: address,
@@ -144,7 +132,6 @@ export function createMailer({
             try: async () => {
                 const { config, error } = await load();
                 if (error) throw new Error(error);
-                // No server configured: development logs the mail, as MailerConsole does.
                 if (!config)
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
                 await deliver(config, mail);
@@ -156,7 +143,6 @@ export function createMailer({
         });
     return {
         layer: Layer.succeed(Mailer, { send }),
-        /** Whether a real mail server is configured right now. */
         configured: async () => (await load()).config !== null,
         invalidate: () => void (cached = undefined),
     };

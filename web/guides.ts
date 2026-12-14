@@ -1,14 +1,10 @@
-/** The migration guides, as data: one page each. `guideMarkdown` turns a guide into the Markdown that `view/guides.ts` renders. */
-
 export type Support = "yes" | "partly" | "no";
 
 export interface Guide {
     slug: string;
     name: string;
-    /** One sentence under the title and in the index. */
     summary: string;
     why: readonly string[];
-    /** Their feature, ours, and whether it carries over. */
     mapping: readonly (readonly [theirs: string, ours: string, support: Support])[];
     exporting: readonly { title: string; steps: readonly string[]; code?: string }[];
     importing: readonly string[];
@@ -278,13 +274,11 @@ export const GUIDES: readonly Guide[] = [
 export const guideBySlug = (slug: string) => GUIDES.find((g) => g.slug === slug);
 
 const WORD: Record<Support, string> = { yes: "Yes", partly: "Partly", no: "No" };
-/** A table cell is text, not Markdown: keep its asterisks, pipes and angle brackets literal. */
 const cell = (s: string) => s.replace(/[\\|*_<`]/g, "\\$&");
 const bullets = (items: readonly string[]) => items.map((i) => `- ${i}`).join("\n");
 const steps = (items: readonly string[]) => items.map((i, n) => `${n + 1}. ${i}`).join("\n");
 const fence = (code: string) => `\`\`\`bash\n${code}\n\`\`\``;
 
-/** One guide as a Markdown document: the sections the page shows under its header. */
 export const guideMarkdown = (g: Guide): string =>
     [
         `## Why switch\n\n${bullets(g.why)}`,

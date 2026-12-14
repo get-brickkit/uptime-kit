@@ -1,9 +1,4 @@
 #!/bin/sh
-# Installs Uptime Kit with Docker Compose:
-#   curl -fsSL https://uptime.brickkit.dev/install.sh | sh
-# It asks for what Uptime Kit needs, writes compose.yml and .env into ~/uptime-kit (or $UPTIME_KIT_DIR), then starts it.
-# Run it again to change a value or to upgrade: the secrets in .env are kept, so sessions and the database survive.
-# Without a terminal (CI, a provisioning script), values come from the environment and the defaults.
 set -eu
 
 SOURCE=${UPTIME_KIT_URL:-https://uptime.brickkit.dev}
@@ -12,7 +7,6 @@ mkdir -p "$DIR"
 cd "$DIR"
 ENV_FILE=.env
 
-# Earlier answers become the defaults; the environment wins over both.
 for key in BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
     BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_ENCRYPTION_KEY; do
@@ -27,7 +21,7 @@ done
 interactive=false
 if (: </dev/tty) 2>/dev/null; then interactive=true; fi
 
-ask() { # ask VAR "Question" default
+ask() {
     current=$(eval "printf %s \"\${$1:-}\"")
     [ -n "$current" ] || current=$3
     if $interactive; then
@@ -88,13 +82,11 @@ if [ -n "$BACKUP_S3_BUCKET" ]; then
     ask BACKUP_S3_ENDPOINT "Its endpoint, like https://<account>.r2.cloudflarestorage.com (Enter for AWS)" ""
     ask BACKUP_S3_ACCESS_KEY_ID "Access key ID" ""
     ask BACKUP_S3_SECRET_ACCESS_KEY "Secret access key" ""
-    # Encrypted with a key that stays here: keep .env, or the backups cannot be read.
     [ -n "$BACKUP_ENCRYPTION_KEY" ] || BACKUP_ENCRYPTION_KEY=$(secret)
 fi
 
 [ -n "$AUTH_SECRET" ] || AUTH_SECRET=$(secret)
 if [ -z "$POSTGRES_PASSWORD" ] && docker volume ls -q | grep -qx 'uptime-kit_uptime-kit-data'; then
-    # A database made before this script used the old fixed password.
     POSTGRES_PASSWORD=uptime
 fi
 [ -n "$POSTGRES_PASSWORD" ] || POSTGRES_PASSWORD=$(secret)
@@ -124,7 +116,6 @@ BACKUP_ENCRYPTION_KEY='$BACKUP_ENCRYPTION_KEY'
 EOF
 echo "Saved $DIR/$ENV_FILE."
 
-# The compose file is fetched each run, so running this again also upgrades.
 curl -fsSL "$SOURCE/compose.yml" -o compose.yml.new
 mv compose.yml.new compose.yml
 

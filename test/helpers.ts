@@ -11,17 +11,13 @@ import { prepareDatabase } from "./db";
 
 const ORIGIN = "http://localhost:5179";
 
-/** What the fake network answers. Change it between checks. */
 export interface World {
-    /** Addresses (urls, or `host:port`) that refuse the connection. */
     down: Set<string>;
     status: number;
     body: string;
     certDays: number;
     latencyMs: number;
-    /** What a DNS lookup returns. */
     records: string[];
-    /** The last request an http probe was handed. */
     lastHttp?: unknown;
 }
 export const world = (): World => ({
@@ -33,7 +29,6 @@ export const world = (): World => ({
     records: ["93.184.216.34"],
 });
 
-/** A probe with no network, driven by a `World`. */
 export const fakeProbe = (w: World) =>
     Layer.succeed(Probe, {
         http: (target) =>
@@ -66,7 +61,6 @@ export const fakeProbe = (w: World) =>
                 : Effect.succeed({ daysLeft: w.certDays, latencyMs: w.latencyMs }),
     });
 
-/** A network where these names resolve to these addresses, and nothing else does. */
 export const fakeNet = (
     hosts: Record<string, string[]>,
     allowed: (address: string) => boolean,
@@ -86,12 +80,10 @@ export const fakeNet = (
 
 export interface Sent {
     kind: string;
-    /** The address or email the channel points at, for short assertions. */
     target: string;
     config: Record<string, string>;
     notice: Notice;
 }
-/** A notifier that records what it was asked to send. Targets in `failing` refuse. */
 export const fakeNotifier = () => {
     const sent: Sent[] = [];
     const failing = new Set<string>();
@@ -123,16 +115,12 @@ afterEach(async () => {
     resetGlobalRegistry();
 });
 
-/** An account: its session cookie, and calls made as it. */
 export interface Account {
     email: string;
     id: string;
-    /** The organization every account is made with, and works in. */
     orgId: string;
     cookie: string;
-    /** A call that must succeed. */
     call: <T = any>(path: string, body?: unknown, method?: string) => Promise<T>;
-    /** A call whose response is returned as it is. */
     raw: (path: string, body?: unknown, method?: string) => Promise<Response>;
 }
 
@@ -142,10 +130,8 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
     const databaseUrl = await prepareDatabase();
     const w = world();
     const notifier = fakeNotifier();
-    // Fakes need no network; probes and notifications that do are refused unless a test says so.
     const made = createMonitorApp({
         databaseUrl,
-        // Closing an app leaves its pool's connections idle, so a small pool keeps a whole run under Postgres's limit.
         maxConnections: 2,
         authSecret: "x".repeat(40),
         baseURL: ORIGIN,
@@ -165,9 +151,7 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
         );
     let n = 0;
     let ip = Math.floor(Math.random() * 60_000);
-    /** Sign up a new account and return it. */
     const signUp = async (email = `user${++n}@example.com`): Promise<Account> => {
-        // Each sign-up comes from its own address, as separate people's would, so the per-address limit does not trip.
         const response = await send(
             "/api/auth/sign-up/email",
             "POST",
@@ -178,7 +162,6 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
             throw new Error(`sign-up answered ${response.status}: ${await response.text()}`);
         return account(email, response);
     };
-    /** Sign in an existing account (one made by the first-user bootstrap, or by accepting an invitation). */
     const signIn = async (email: string, password: string): Promise<Account> => {
         const response = await send(
             "/api/auth/sign-in/email",
@@ -219,7 +202,6 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
             url: "https://site.test/",
             ...fields,
         });
-    /** Run the delivery of recorded events (and retries) until nothing is pending. */
     const settle = async () => {
         for (let i = 0; i < 20; i++) {
             await made.app.events!.drain();
@@ -243,7 +225,6 @@ export const expectStatus = async (response: Response, status: number) => {
     }).toEqual({ status, text: "" });
 };
 
-/** The generated CRUD routes of a resource, called as an account. */
 export const crudOf = (account: Account, resource: string) => ({
     create: (body: unknown) => account.raw(`/api/uptime/${resource}`, body),
     list: async (where?: unknown) =>

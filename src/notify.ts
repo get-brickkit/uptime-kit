@@ -8,7 +8,6 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
 }> {}
 
-/** What a notification says, before a channel decides how to word it. */
 export interface Notice {
     event: "monitor.down" | "monitor.up" | "test";
     title: string;
@@ -23,20 +22,6 @@ export interface Mail {
     text: string;
 }
 
-/**
- * How email leaves the app. `MailerConsole` only logs, so development needs no
- * mail server. To send for real, provide a layer built on your SMTP client:
- *
- *     Layer.succeed(Mailer, {
- *       send: (mail) =>
- *         Effect.tryPromise({
- *           try: () => transporter.sendMail({ from, ...mail }),
- *           catch: (cause) => new NotifyFailed({ reason: String(cause) }),
- *         }).pipe(Effect.asVoid),
- *     })
- *
- * and pass it as `mailer` to `createMonitorApp`.
- */
 export class Mailer extends Context.Service<
     Mailer,
     { readonly send: (mail: Mail) => Effect.Effect<void, NotifyFailed> }
@@ -47,13 +32,11 @@ export const MailerConsole = Layer.succeed(Mailer, {
         Effect.sync(() => console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`)),
 });
 
-/** What a channel is, as the notifier needs it. */
 export interface ChannelTarget {
     kind: ChannelKind;
     config: ChannelConfig;
 }
 
-/** Sends one notice to one channel. Tests swap it for a fake that records what it was asked to send. */
 export class Notifier extends Context.Service<
     Notifier,
     {
@@ -64,7 +47,6 @@ export class Notifier extends Context.Service<
     }
 >()("Notifier") {}
 
-/** One HTTP request a notice turns into. */
 export interface Outgoing {
     url: string;
     method: "POST" | "PUT";
@@ -94,7 +76,6 @@ export function signWebhook(secret: string, id: string, timestamp: number, body:
 }
 export const newSigningSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
 
-/** The requests that carry a notice to a channel, in order. Pure: nothing is sent here. */
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
@@ -185,12 +166,10 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 event_action: "resolve",
                 dedup_key: key,
             });
-            // A test opens an incident and closes it again, so it never pages anyone for long.
             return down ? [trigger] : test ? [trigger, resolve] : [resolve];
         }
         case "pushover": {
             const priority = Number(c.priority ?? "0");
-            // Recovery is never an emergency.
             const effective = down || test ? priority : Math.min(priority, 0);
             return [
                 {
@@ -277,7 +256,6 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
 
 type Requester = (net: Net, url: string, options: RequestOptions) => Promise<{ status: number }>;
 
-/** Sends a request and fails on a non-2xx answer. Secrets sit in URLs and headers, so no error mentions them. Addresses are the owner's to choose, so they go through the same check as probes. */
 const post = (net: Net, request: Requester, out: Outgoing) =>
     Effect.tryPromise({
         try: async (signal) => {
@@ -305,7 +283,6 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
         ),
     );
 
-/** `request` is how a request leaves; tests swap it to see what would have been sent. */
 export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
     Layer.effect(
         Notifier,

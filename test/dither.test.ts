@@ -18,7 +18,6 @@ import {
 
 const MATRICES: DitherMatrix[] = ["bayer2", "bayer4", "bayer8"];
 
-/** How many cells of one tile are inked for a tone. */
 const inkedCells = (matrix: DitherMatrix, size: number, tone: number) => {
     let count = 0;
     for (let y = 0; y < size; y++)
@@ -97,7 +96,6 @@ describe("static masks", () => {
     });
 
     it("turns any tone function into cells", () => {
-        // A diagonal ramp: the bottom-right cells are denser than the top-left ones.
         const path = cellsPath(8, 8, (x, y) => isInked("bayer4", x, y, (x + y) / 14));
         const cells = (path.match(/M/g) ?? []).length;
         expect(cells).toBeGreaterThan(0);

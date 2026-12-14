@@ -6,12 +6,6 @@ import { PgTable } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 import * as tables from "../src/db-schema";
 
-/**
- * Tests that touch the database run on Postgres, and only against a database
- * named for tests: `TEST_DATABASE_URL`, or `DATABASE_URL` when its name
- * contains "test". Every table is emptied before each test, so nothing else
- * may live there. Without one, those tests are skipped and the pure ones run.
- */
 const candidate = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 const nameOf = (url: string) => new URL(url).pathname.replace(/^\//, "");
 export const TEST_DATABASE_URL =
@@ -20,7 +14,6 @@ export const TEST_DATABASE_URL =
         : undefined;
 export const hasDatabase = TEST_DATABASE_URL !== undefined;
 
-/** Apply a migrations folder to a database, through Brick's own migrator. */
 export async function migrate(url: string, dir: string): Promise<void> {
     const database = defineDatabase({ postgres: url, max: 1, tables: {} });
     const runtime = ManagedRuntime.make(database.layer);
@@ -33,7 +26,6 @@ export async function migrate(url: string, dir: string): Promise<void> {
 
 let migrated = false;
 
-/** Create the database if it is missing, apply the migrations once per run, and empty every table. */
 export async function prepareDatabase(): Promise<string> {
     const url = TEST_DATABASE_URL!;
     if (!migrated) {

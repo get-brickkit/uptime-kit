@@ -46,7 +46,6 @@ describe.skipIf(!hasDatabase)("custom domains", () => {
             await a.raw("/api/uptime/set-page-domain", { id: page.id, domain: "localhost" }),
             400,
         );
-        // Someone else's page cannot be given a domain.
         await expectStatus(
             await b.raw("/api/uptime/set-page-domain", { id: page.id, domain: "status.acme.com" }),
             404,
@@ -57,7 +56,6 @@ describe.skipIf(!hasDatabase)("custom domains", () => {
         });
         expect(set.domain).toBe("status.acme.com");
 
-        // Not yet: no record, no page and no certificate.
         expect((await a.call("/api/uptime/verify-page-domain", { id: page.id })).verified).toBe(
             false,
         );
@@ -72,13 +70,11 @@ describe.skipIf(!hasDatabase)("custom domains", () => {
         expect(await host("status.acme.com:443")).toBe("acme");
         expect(await allowed("status.acme.com")).toBe(200);
 
-        // Another organization cannot take a verified domain.
         await expectStatus(
             await b.raw("/api/uptime/set-page-domain", { id: other.id, domain: "status.acme.com" }),
             409,
         );
 
-        // Clearing it stops serving it.
         await a.call("/api/uptime/set-page-domain", { id: page.id, domain: "" });
         expect(await host("status.acme.com")).toBeNull();
     });

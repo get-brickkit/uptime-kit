@@ -4,7 +4,6 @@ import { checks, maintenance, monitors, statusPages } from "../src/schema";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
-/** Two accounts side by side. Everything `a` makes must be out of `b`'s reach. */
 async function twoAccounts() {
     const x = await open();
     const a = await x.signUp("a@example.com");
@@ -49,7 +48,6 @@ describe.skipIf(!hasDatabase)("signed out", () => {
         ];
         for (const [method, path, body] of calls)
             await expectStatus(await x.send(path, method, body), 401);
-        // A cookie that names no session is no better.
         await expectStatus(
             await x.send("/api/uptime/overview", "GET", undefined, {
                 cookie: "better-auth.session_token=forged.value",
@@ -66,7 +64,6 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
         await x.addMonitor(b, { name: "b-site" });
         for (const resource of ["monitor", "channel", "status-page", "maintenance"]) {
             const rows = await crudOf(b, resource).list();
-            // Everything `a` made is named a-<something>; nothing of it shows up for `b`.
             expect(
                 rows.filter((row) => String(row.name ?? row.title ?? row.slug).startsWith("a-")),
             ).toEqual([]);
@@ -91,7 +88,6 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
             await expectStatus(await crud.get(id), 404);
             await expectStatus(await crud.update(id, patch), 404);
             await expectStatus(await crud.remove(id), 404);
-            // Still there, still untouched, for its owner.
             const own = await crudOf(a, resource).get(id);
             expect(own.status).toBe(200);
             expect(JSON.stringify(await own.json())).not.toContain("hijacked");
@@ -120,7 +116,6 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
     it("refuses to attach, show or silence another account's things by id", async () => {
         const { x, a, b, monitor, channel } = await twoAccounts();
         const mine = await x.addMonitor(b, { name: "b-site" });
-        // Another account's channel on my monitor, at creation and on update.
         await expectStatus(
             await b.raw("/api/uptime/monitor", {
                 name: "n",
@@ -133,7 +128,6 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
             await crudOf(b, "monitor").update(mine.id, { channelIds: [channel.id] }),
             400,
         );
-        // Another account's monitor on my status page, or in my maintenance window.
         await expectStatus(
             await b.raw("/api/uptime/status-page", {
                 slug: "b-status",
@@ -162,7 +156,6 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
             }),
             400,
         );
-        // The slug is global: a taken one is refused, not overwritten.
         await expectStatus(
             await b.raw("/api/uptime/status-page", { slug: "a-status", title: "B", groups: [] }),
             409,
@@ -191,7 +184,6 @@ describe.skipIf(!hasDatabase)("events and checks stay inside an account", () => 
     it("never notifies through a channel of another account, even when an id was planted", async () => {
         const { x, a, b, channel } = await twoAccounts();
         const mine = await x.addMonitor(b, { name: "b-site", retries: 0 });
-        // Planted past the API: B's monitor lists A's channel.
         await (x.db as any)
             .update(monitors)
             .set({ channelIds: [channel.id] })
@@ -200,7 +192,6 @@ describe.skipIf(!hasDatabase)("events and checks stay inside an account", () => 
         await b.call("/api/uptime/check", { id: mine.id });
         await x.settle();
         expect(x.notifier.sent).toEqual([]);
-        // ...and A's own monitor still notifies A's channel.
         const own = await x.addMonitor(a, { name: "a2", retries: 0, channelIds: [channel.id] });
         await a.call("/api/uptime/check", { id: own.id });
         await x.settle();
@@ -225,7 +216,6 @@ describe.skipIf(!hasDatabase)("events and checks stay inside an account", () => 
 
     it("opens an incident under the monitor's owner, and only the owner sees it", async () => {
         const { x, a, b } = await twoAccounts();
-        // Not the monitor in the window the helper made.
         const open = await x.addMonitor(a, { name: "a3", url: "https://a3.test/", retries: 0 });
         x.world.down.add("https://a3.test/");
         await a.call("/api/uptime/check", { id: open.id });
@@ -241,7 +231,6 @@ describe.skipIf(!hasDatabase)("events and checks stay inside an account", () => 
     it("shows a public page only the monitors of the page's owner, even when its groups name others", async () => {
         const { x, monitor, page, b } = await twoAccounts();
         const mine = await x.addMonitor(b, { name: "b-site" });
-        // Planted past the API: A's page lists B's monitor.
         await (x.db as any)
             .update(statusPages)
             .set({ groups: [{ name: "g", monitorIds: [monitor.id, mine.id] }] })

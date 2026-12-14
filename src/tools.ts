@@ -21,7 +21,6 @@ const ids = (description: string) =>
         .annotate({ description });
 const oneOf = (values: readonly string[]) => Schema.Literals(values);
 
-/** Each kind's settings in a sentence, for the tool descriptions: `ntfy (server, topic, token?, priority?)`. */
 const CHANNEL_HELP = CHANNEL_KINDS.map(
     (kind) =>
         `${kind} (${CHANNEL_SPECS[kind].fields
@@ -168,7 +167,6 @@ const GROUPS = Schema.optional(
         .check(Schema.isMaxLength(50))
         .annotate({ description: "Groups of monitors, each with a name, shown in this order" }),
 );
-/** What a page's owner sets on its look and access; the same for create and update. */
 const PAGE_SETTINGS = {
     logoUrl: Schema.optional(
         Schema.String.check(
@@ -209,14 +207,6 @@ const writing = { readOnlyHint: false, destructiveHint: false, openWorldHint: fa
 const destructive = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 const reading = { readOnlyHint: true, openWorldHint: false };
 
-/**
- * The MCP tools of the uptime service, one stack for reading and writing. Every tool needs a caller with an
- * organization (the `Signed` middleware refuses anyone else). The tools that change things also need `user.write`,
- * which the `/mcp` route sets for a key with write access or a token with the `monitors:write` scope.
- *
- * A write is not reimplemented here: it calls the service's own resource operations in process (`monitor.create`...),
- * as the caller, so the address checks and own-ids checks of the page apply to an agent too.
- */
 export function registerTools({
     service,
     api,
@@ -230,14 +220,12 @@ export function registerTools({
     db: unknown;
     baseURL: string;
     importer: Importer;
-    /** Runs an in-process call in the app's runtime: `(effect) => app.runPromise(effect)`. Read only when a tool runs. */
     run: <A>(effect: Effect.Effect<A, unknown, any>) => Promise<A>;
 }) {
     const writes = createWriteApi({ db, baseURL });
     const uptime: any = useService(service as any, { from: "mcp" });
     const READ_ONLY = `This connection is read-only. Use an API key with read and write access, or sign in again and allow the ${MCP_WRITE_SCOPE} scope`;
 
-    /** An `ApiError` (a missing monitor, a bad time) as the error the agent is shown, not an internal one. Brick's own failures keep their status. */
     const guard = (work: () => Promise<unknown>) =>
         Effect.tryPromise({
             try: work,
@@ -251,7 +239,6 @@ export function registerTools({
                     : cause,
         }).pipe(Effect.orDie);
 
-    /** Runs one of the service's operations (`monitor.create`) as the caller. */
     const callOf =
         (caller: Caller): Call =>
         (name, args) =>
@@ -265,7 +252,6 @@ export function registerTools({
                     .pipe(Effect.provideService(Actor, caller)),
             );
 
-    /** A tool that only reads. */
     const read = (config: {
         name: string;
         description: string;
@@ -285,13 +271,11 @@ export function registerTools({
             },
         } as any);
 
-    /** A tool that changes things, for a caller that may. `call` runs one of the service's operations as the caller. */
     const write = (config: {
         name: string;
         description: string;
         input: any;
         annotations?: Record<string, boolean>;
-        /** Calls per minute and caller. */
         perMinute?: number;
         execute: (args: { input: any; call: Call; orgId: string }) => Promise<unknown>;
     }) =>
@@ -310,8 +294,6 @@ export function registerTools({
                 );
             },
         } as any);
-
-    // READING
 
     read({
         name: "list_monitors",
@@ -370,8 +352,6 @@ export function registerTools({
         execute: async ({ call }) => ({ channels: await writes.channel.list(call) }),
     });
 
-    // WRITING
-
     write({
         name: "create_monitors",
         description:
@@ -397,7 +377,6 @@ export function registerTools({
         }),
         perMinute: 20,
         execute: async ({ input, call }) => {
-            // One at a time, so a failure names its own item.
             const results: Record<string, unknown>[] = [];
             for (const spec of input.monitors)
                 try {

@@ -1,4 +1,3 @@
-/** The product docs: one Markdown page each, drawn by `view/docs.ts` under its own header. */
 export interface Doc {
     slug: string;
     title: string;

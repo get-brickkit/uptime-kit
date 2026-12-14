@@ -27,25 +27,19 @@ import {
 export { ImportError, SOURCES } from "./import-plan";
 export type { ImportReport, ImportSource, Plan } from "./import-plan";
 
-/** The most a kuma.db may weigh, and any other upload or pasted text. */
 export const MAX_DB_BYTES = 50 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
-/** How long a parsed file waits for the person to agree. */
 const PLAN_TTL_MS = 30 * 60_000;
 
 export interface ImportInput {
     source: ImportSource;
-    /** A backup JSON, a config.yaml or an export JSON. */
     text?: string;
-    /** The same as bytes, or a kuma.db. */
     bytes?: Uint8Array;
-    /** Checkmate only: read it from a running server instead. */
     login?: CheckmateLogin;
 }
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 
-/** What a file or text from one of the three tools holds, as a plan. Throws `ImportError` with a sentence when it is not theirs. */
 export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
     const { source } = input;
     if (source === "checkmate" && input.login) return pullCheckmate(net, input.login);
@@ -75,11 +69,6 @@ export interface ApplyContext {
 const INTERVAL_NOTE = (min: number) =>
     `Some monitors checked more often than every ${min} seconds. They were slowed to that.`;
 
-/**
- * Creates what a plan holds through the same calls the agent tools use, so the interval floor, the public-address checks and the
- * own-id checks apply. One failing item is reported and the rest go on. Monitors already there (same target) are kept
- * and used for the channels, pages and windows that point at them.
- */
 export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
     const writes = createWriteApi({ db, baseURL });
 
@@ -123,7 +112,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
         }
 
         const monitorIds = new Map<string, string>();
-        /** Monitors made now: only these get history, so a monitor that was already there keeps its own. */
         const fresh = new Set<string>();
         let slowed = false;
         for (const m of plan.monitors) {
@@ -193,7 +181,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                 try {
                     made = await writes.pages.create(call, { ...data, slug: p.slug });
                 } catch (cause) {
-                    // The address is somebody's: take one from the title, with a suffix if it is taken too.
                     if (p.slug === undefined || statusOf(cause) !== 409) throw cause;
                     made = await writes.pages.create(call, data);
                 }
@@ -248,7 +235,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
             }
         }
 
-        // History goes straight into the daily figures of the monitors made now.
         const days = plan.history
             .filter((d) => fresh.has(d.monitorRef))
             .map((d) => {
@@ -276,7 +262,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
     };
 }
 
-/** Parsed plans wait here, by an unguessable token, until the person who made them agrees. */
 export interface PlanStore {
     get(key: string): Effect.Effect<string | null, unknown>;
     put(key: string, value: string, ttlMs: number): Effect.Effect<void, unknown>;
@@ -299,7 +284,6 @@ export function createImporter({
     return {
         parse: (input: ImportInput) => parseImport(input, net),
         apply,
-        /** Parses, keeps the plan for the person's confirmation and answers with what is in it. */
         preview: async (orgId: string, input: ImportInput) => {
             const plan = await parseImport(input, net);
             const token = randomBytes(24).toString("base64url");
@@ -308,7 +292,6 @@ export function createImporter({
             );
             return { token, ...previewOf(plan) };
         },
-        /** Applies the plan a preview kept. One use only. */
         confirm: async (ctx: ApplyContext, token: string) => {
             const kept = await Effect.runPromise(store.get(key(ctx.orgId, token)));
             if (!kept)

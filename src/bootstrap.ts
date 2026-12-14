@@ -1,10 +1,6 @@
 import { createTeam, type Auth } from "./auth";
 import { user } from "./auth-schema";
 
-/**
- * Self-hosted first run: with no user yet, make the admin from `ADMIN_EMAIL` and
- * `ADMIN_PASSWORD`, owner of a team named `ADMIN_ORG_NAME`. Does nothing once any user exists.
- */
 export async function bootstrapAdmin(
     auth: Auth,
     db: any,

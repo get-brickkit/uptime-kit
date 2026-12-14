@@ -3,7 +3,6 @@ import { Marked } from "marked";
 const escapeHtml = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** Our own static text, but raw HTML in it is shown as text, never passed through. */
 const marked = new Marked({
     gfm: true,
     renderer: {
@@ -15,7 +14,6 @@ const marked = new Marked({
     },
 });
 
-/** Wide tables scroll inside their own box, not the page. Code is escaped, so these tags are real tables. */
 export const renderMarkdown = (source: string): string =>
     marked
         .parse(source, { async: false })

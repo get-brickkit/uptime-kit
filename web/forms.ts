@@ -3,8 +3,6 @@ import type { StatusPage } from "./schemas";
 import { MIN_INTERVAL_SEC } from "../src/logic";
 import { browserZone, fromLocalInput } from "./domain";
 
-/** Turning what is typed into what the server takes: pure, so the rules are tested without a page. */
-
 export type Fields = Readonly<Record<string, string>>;
 export type Picks = Readonly<Record<string, readonly string[]>>;
 export type Built<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -18,7 +16,6 @@ const int = (raw: string | undefined, label: string, min: number, max: number) =
         : ({ ok: true, value: n } as const);
 };
 
-/** The invite form: an address and a built-in role. */
 export function invitePayload(
     fields: Fields,
     organizationId: string,
@@ -28,20 +25,17 @@ export function invitePayload(
     return { ok: true, value: { email, role: fields["team.role"] || "member", organizationId } };
 }
 
-/** What a new API key may do. Read and write is the choice to make on purpose. */
 export const KEY_ACCESS = [
     ["read", "Read only"],
     ["write", "Read and write"],
 ] as const;
 
-/** How long a new API key lives: forever, or a number of days. */
 export const KEY_EXPIRY = [
     ["never", "Never"],
     ["30", "30 days"],
     ["90", "90 days"],
 ] as const;
 
-/** The new-key form: a name, what the key may do and when it expires. The server fixes everything else (rate limit, prefix). */
 export function apiKeyPayload(
     fields: Fields,
 ): Built<{ name: string; access: "read" | "write"; expiresInDays?: number }> {
@@ -60,13 +54,11 @@ export function apiKeyPayload(
     };
 }
 
-/** The profile form: a name, trimmed. */
 export function profilePayload(fields: Fields, current: string): Built<{ name: string }> {
     const name = (fields["profile.name"] ?? current).trim();
     return name === "" ? fail("Enter your name") : { ok: true, value: { name } };
 }
 
-/** The change-password form. Other devices are signed out, so a leaked old password stops working. */
 export function passwordPayload(fields: Fields): Built<Record<string, unknown>> {
     const currentPassword = fields["pw.current"] ?? "";
     const newPassword = fields["pw.next"] ?? "";
@@ -79,7 +71,6 @@ export function passwordPayload(fields: Fields): Built<Record<string, unknown>> 
 const STATUS_CODES = /^\s*\d{3}(\s*-\s*\d{3})?(\s*,\s*\d{3}(\s*-\s*\d{3})?)*\s*$/;
 const DEFAULT_TAG_COLOR = "#64748b";
 
-/** `Name: value` per line. A value left empty on an existing header keeps the saved one. */
 function parseHeaders(text: string): Built<{ name: string; value: string }[]> {
     const headers: { name: string; value: string }[] = [];
     for (const line of text.split("\n")) {
@@ -93,7 +84,6 @@ function parseHeaders(text: string): Built<{ name: string; value: string }[]> {
     return headers.length > 20 ? fail("Use at most 20 headers") : { ok: true, value: headers };
 }
 
-/** `name` or `name:#rrggbb`, separated by commas. */
 function parseTags(text: string): Built<{ name: string; color: string }[]> {
     const tags: { name: string; color: string }[] = [];
     for (const part of text.split(",")) {
@@ -110,7 +100,6 @@ function parseTags(text: string): Built<{ name: string; color: string }[]> {
 const tagsText = (tags: readonly { name: string; color: string }[]) =>
     tags.map((x) => `${x.name}:${x.color}`).join(", ");
 
-/** The fields of the add and settings forms share names after their prefix: `monitor.new.name`, `set.name`. Only the fields of the chosen type are read. */
 export function monitorPayload(
     prefix: string,
     fields: Fields,
@@ -143,7 +132,6 @@ export function monitorPayload(
     if (["http", "cert", "websocket", ""].includes(effectiveType)) {
         const url = f("url");
         if (options.creating && url === "") return fail("Enter the address to check");
-        // Left empty when editing, the address stays as it was: it is never sent back to the page.
         if (url !== "") data.url = url;
     }
 
@@ -241,7 +229,6 @@ export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     };
 }
 
-/** What a status page's one Save writes: its title, address and description, and its look. A field left alone keeps what the page has. */
 export function pageSettingsPayload(
     page: StatusPage,
     fields: Fields,
@@ -352,7 +339,6 @@ export function signInPayload(fields: Fields): Built<{ email: string; password: 
     return { ok: true, value: { email, password } };
 }
 
-/** The values the settings form starts from, for a monitor. Header values are never sent to the page, so they start empty and keep what is saved. */
 export function settingsFields(m: {
     name: string;
     type: string;
@@ -416,7 +402,6 @@ export function settingsFields(m: {
     };
 }
 
-/** The mail server form. A blank password keeps the stored one; there is no way to clear it from here. */
 export function smtpPayload(
     fields: Fields,
     saved: { host: string; port: number; secure: boolean; user: string; from: string } | null,

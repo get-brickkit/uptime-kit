@@ -1,5 +1,3 @@
-/* Uptime Kit. Tokens first; components after. Light and dark follow the system. */
-
 :root {
     color-scheme: light dark;
 
@@ -13,7 +11,6 @@
     --accent: #2745d9;
     --on-ink: #ffffff;
     --btn-ink: #15171c;
-    /* The frame around the page panel: the sidebar and the top bar sit on it. */
     --frame: #ebe9e1;
     --sidebar-w: 240px;
     --rail-w: 56px;
@@ -31,9 +28,7 @@
 
     --radius: 6px;
     --radius-sm: 4px;
-    /* Rules inside a surface: lighter than --line, which draws the surface's own edge. */
     --faint: color-mix(in srgb, var(--ink) 8%, transparent);
-    /* Layered: a hairline edge, a contact shadow and a long soft drop. */
     --shadow: 0 1px 2px rgb(20 22 30 / 0.04), 0 26px 60px -30px rgb(20 22 30 / 0.22);
     --shadow-xs: 0 1px 2px rgb(20 22 30 / 0.05);
     --shadow-pop: 0 0 0 1px var(--line), 0 18px 48px -12px rgb(20 22 30 / 0.3);
@@ -45,8 +40,6 @@
         Arial, sans-serif;
     --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
-    /* Type: hints and pills 12, labels and meta 13, body 14, dialog title 16, page title 20, figures 24.
-       Section titles are --t-base at 600. --t-display is for marketing, auth and public pages only. */
     --t-xs: 12px;
     --t-sm: 13px;
     --t-base: 14px;
@@ -55,7 +48,6 @@
     --t-xl: 24px;
     --t-display: clamp(32px, 4vw, 48px);
 
-    /* Spacing, 4px base. Every padding, gap and margin is one of these; 6px is the label-to-control gap only. */
     --s-1: 4px;
     --s-1-5: 6px;
     --s-2: 8px;
@@ -66,12 +58,10 @@
     --s-8: 32px;
     --s-12: 48px;
 
-    /* Controls: every button, input, select and tab trigger is --h-control. */
     --h-control: 29px;
     --h-control-md: 32px;
     --h-control-lg: 40px;
 
-    /* Widths: the page, a form column inside it, running text, and the two dialog sizes. */
     --w-page: 1120px;
     --w-form: 720px;
     --w-prose: 68ch;
@@ -80,8 +70,6 @@
 
     --gutter: clamp(16px, 4vw, 32px);
 
-    /* Dither: ink and paper follow the theme through the tokens above. The cell is the size of
-       one dot. Bars use a finer cell so a narrow bar still shows its texture. */
     --dither-ink: var(--ink);
     --dither-paper: var(--surface-2);
     --dither-cell: 3px;
@@ -141,7 +129,6 @@ body {
     background: color-mix(in srgb, var(--up) 22%, transparent);
 }
 
-/* Small muted labels: column names, figure labels, sidebar group names. */
 .stat dt,
 .data-table th,
 .dns th,
@@ -188,7 +175,6 @@ code {
     flex: 1;
 }
 
-/* Numbers line up. */
 .num,
 .stat dd,
 .mono,
@@ -215,8 +201,6 @@ time {
 .skip:focus {
     left: 8px;
 }
-
-/* ---------- Status colours: a tone sets --c and --cbg for whatever it wraps ---------- */
 
 .tone-up {
     --c: var(--up);
@@ -270,8 +254,6 @@ time {
     height: 6px;
 }
 
-/* ---------- Buttons and forms ---------- */
-
 .btn {
     display: inline-flex;
     align-items: center;
@@ -304,7 +286,6 @@ time {
     opacity: 0.55;
     cursor: progress;
 }
-/* Four variants. Secondary is the plain .btn; it needs no rule of its own. */
 .btn.primary {
     background: var(--btn-ink);
     border-color: var(--btn-ink);
@@ -328,7 +309,6 @@ time {
 .btn.danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--down) 88%, #000);
 }
-/* Auth, consent and marketing calls to action. */
 .btn.lg {
     height: var(--h-control-lg);
     padding: 0 var(--s-4);
@@ -338,7 +318,6 @@ time {
     display: grid;
     gap: var(--s-4);
 }
-/* A form's lone button keeps its own width instead of stretching across the grid. */
 .form > .btn,
 .form > button {
     justify-self: start;
@@ -354,12 +333,10 @@ time {
         grid-template-columns: 1fr;
     }
 }
-/* A form of several sections: 24px between them. */
 .form-sections {
     display: grid;
     gap: var(--s-6);
 }
-/* A closed disclosure for the fields most people leave alone. */
 .advanced > summary {
     width: fit-content;
     font-size: var(--t-sm);
@@ -388,7 +365,6 @@ legend {
     font-size: var(--t-xs);
     line-height: 1.4;
 }
-/* An error takes the hint's place. */
 .hint.error {
     color: var(--down);
 }
@@ -425,7 +401,6 @@ textarea {
     padding: var(--s-1-5) var(--s-2);
     resize: vertical;
 }
-/* The import file picker: a dashed drop area with the real, transparent input stretched over it. */
 .dropzone {
     position: relative;
     display: flex;
@@ -494,7 +469,6 @@ textarea {
     display: grid;
     gap: var(--s-1);
     font-size: var(--t-base);
-    /* The input above takes every pointer event; the words are only what it shows. */
     pointer-events: none;
 }
 .dropzone-text strong {
@@ -580,7 +554,6 @@ input.mono {
 .ok-text {
     color: var(--up);
 }
-/* A status line over a page: 40px, tinted by its tone, with an optional link at the right. */
 .banner {
     display: flex;
     align-items: center;
@@ -607,7 +580,6 @@ input.mono {
     color: var(--maintenance);
 }
 
-/* A surface for tables, lists, charts and the odd form. Sections are plain unless they ask for it. */
 .card {
     --pad: var(--s-5);
     background: var(--surface);
@@ -627,7 +599,6 @@ input.mono {
     align-content: start;
 }
 
-/* A section: a title and a note, then its content 16px below. */
 .section {
     display: grid;
     gap: var(--s-4);
@@ -668,7 +639,6 @@ input.mono {
     margin: 0;
 }
 
-/* A setting: text on the left, its control on the right, a faint rule between rows. */
 .settings-row {
     display: flex;
     align-items: center;
@@ -723,8 +693,6 @@ input.mono {
     }
 }
 
-/* ---------- Brand and bars ---------- */
-
 .logo {
     width: 28px;
     height: 28px;
@@ -761,8 +729,6 @@ input.mono {
     color: var(--ink);
 }
 
-/* ---------- App shell ---------- */
-
 .app {
     display: flex;
     height: 100dvh;
@@ -781,7 +747,6 @@ input.mono {
     height: 16px;
     flex: none;
 }
-/* The duotone layer: the icon's body, filled behind its strokes. */
 .icon .tone {
     fill: currentColor;
     opacity: 0.2;
@@ -793,7 +758,6 @@ input.mono {
     }
 }
 
-/* The sidebar: brand, sections, then the quota, organization and account. */
 .sidebar {
     width: var(--sidebar-w);
     flex: none;
@@ -832,7 +796,6 @@ input.mono {
     list-style: none;
     padding: 0;
 }
-/* One row style for links, menu triggers and the plain organization name. */
 .side-item {
     display: flex;
     align-items: center;
@@ -908,7 +871,6 @@ a.side-item > .side-text {
     color: var(--ink);
 }
 
-/* The page is a panel inset on the frame. It scrolls, so the top bar stays in view. */
 .app-body {
     flex: 1;
     min-width: 0;
@@ -930,7 +892,6 @@ a.side-item > .side-text {
     background: color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter: blur(10px);
 }
-/* Nested pages say where they are: Monitors / Broken API. */
 .crumbs {
     display: flex;
     align-items: center;
@@ -990,7 +951,6 @@ a.side-item > .side-text {
     position: relative;
 }
 
-/* Under 900px the sidebar is a drawer over the page. */
 @media (max-width: 899px) {
     .only-wide {
         display: none;
@@ -1031,7 +991,6 @@ a.side-item > .side-text {
     }
 }
 
-/* UI SDK parts are unstyled; these give the menus and dialogs our look. */
 ui-menu-content.menu {
     min-width: 220px;
     padding: var(--s-1);
@@ -1047,7 +1006,6 @@ ui-menu-content.menu {
         opacity 0.15s var(--ease-out),
         scale 0.15s var(--ease-out);
 }
-/* Popups and the dialog fade and scale in from where they open, and back out. */
 ui-menu-content.menu:is([data-starting-style], [data-ending-style]),
 ui-dialog-content.dialog:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
@@ -1090,7 +1048,6 @@ ui-menu-item > a {
     color: inherit;
     text-decoration: none;
 }
-/* Selects: UI SDK's ui-select, a trigger that looks like an input and a list like the menus. */
 ui-select {
     display: block;
     min-width: 0;
@@ -1194,7 +1151,6 @@ ui-dialog-backdrop {
 ui-dialog {
     display: contents;
 }
-/* Create and confirm dialogs: 512px, or 640px for the monitor form. Header, scrolling body, footer. */
 ui-dialog-content.dialog {
     position: fixed;
     inset: 0;
@@ -1281,7 +1237,6 @@ ui-dialog-content.dialog.lg {
     font-size: var(--t-sm);
     font-weight: 600;
 }
-/* The page template: one content width, one header, 24px between sections. */
 .page {
     max-width: var(--w-page);
     margin: 0 auto;
@@ -1289,7 +1244,6 @@ ui-dialog-content.dialog.lg {
     display: grid;
     gap: var(--s-6);
 }
-/* Settings pages keep the page's left edge and a form-width column. */
 .page.narrow > * {
     max-width: var(--w-form);
 }
@@ -1345,9 +1299,6 @@ ui-dialog-content.dialog.lg {
     }
 }
 
-/* ---------- Overview ---------- */
-
-/* One card of headline figures, divided into cells by faint rules. */
 .kpis {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1385,9 +1336,6 @@ ui-dialog-content.dialog.lg {
     }
 }
 
-/* ---------- Monitor list ---------- */
-
-/* The monitors: a card per group, the group's name above it. */
 .board {
     display: grid;
     gap: var(--s-6);
@@ -1425,7 +1373,6 @@ ui-dialog-content.dialog.lg {
     width: 100%;
     padding-left: var(--s-8);
 }
-/* One bordered strip of status buttons, each with its count. */
 .seg {
     display: inline-flex;
     gap: 2px;
@@ -1483,7 +1430,6 @@ ui-dialog-content.dialog.lg {
     font-size: var(--t-sm);
     font-weight: 600;
 }
-/* Every group's table shares the same columns. */
 .board .data-table {
     table-layout: fixed;
 }
@@ -1532,7 +1478,6 @@ ui-dialog-content.dialog.lg {
     width: 112px;
 }
 
-/* Tables: small muted column names, faint rules, no outer border. */
 .table-wrap {
     container-type: inline-size;
     min-width: 0;
@@ -1570,7 +1515,6 @@ ui-dialog-content.dialog.lg {
 .data-table .right {
     text-align: right;
 }
-/* A narrow table (a phone, the list beside a monitor) stacks each row into a block. */
 @container (max-width: 600px) {
     .data-table thead {
         position: absolute;
@@ -1637,7 +1581,6 @@ ui-dialog-content.dialog.lg {
     height: 26px;
     align-items: stretch;
 }
-/* In the monitor list the checks are plain thin bars, not the dithered textures. */
 .data-table .beats {
     gap: 2px;
     height: 24px;
@@ -1651,8 +1594,6 @@ ui-dialog-content.dialog.lg {
 .data-table .tick.k-none {
     background: var(--line);
 }
-/* The texture of a cell comes from its k-* class (web/dither/sheet.ts): up thins upward,
-   warn is a checkerboard, down is solid, maint is hatched, none is dotted. */
 .tick {
     flex: 1;
     min-width: 2px;
@@ -1695,7 +1636,6 @@ ui-dialog-content.dialog.lg {
 .empty > .btn {
     margin-top: var(--s-3);
 }
-/* A lit sphere drawn as dots (web/dither/sheet.ts). Decorative. */
 .empty::before {
     content: "";
     display: block;
@@ -1732,7 +1672,6 @@ ui-dialog-content.dialog.lg {
     left: 0;
     right: 0;
 }
-/* The head moves in whole cells, so its dots never shimmer. */
 .loader-bar::after {
     left: 0;
     width: calc(var(--dither-bar-cell) * 24);
@@ -1746,8 +1685,6 @@ ui-dialog-content.dialog.lg {
         transform: translateX(calc(var(--dither-bar-cell) * 48));
     }
 }
-
-/* ---------- Monitor detail ---------- */
 
 .detail-meta {
     display: flex;
@@ -1780,7 +1717,6 @@ ui-dialog-content.dialog.lg {
 .chart-svg.narrow {
     display: none;
 }
-/* The axis labels are 12px in viewBox units; each width draws them at about 12px on screen. */
 @container (max-width: 479px) {
     .chart-svg.wide {
         display: none;
@@ -1855,8 +1791,6 @@ ui-dialog-content.dialog.lg {
     }
 }
 
-/* ---------- Lists of records: channels, pages, windows, members, keys, incidents ---------- */
-
 .list-card {
     --pad: 0;
     overflow: hidden;
@@ -1921,8 +1855,6 @@ ui-menu-item.danger {
     color: var(--down);
 }
 
-/* ---------- Public site: landing, auth ---------- */
-
 .site {
     min-height: 100vh;
     display: flex;
@@ -1971,14 +1903,12 @@ ui-menu-item.danger {
     margin: var(--s-6) 0 var(--s-4);
 }
 
-/* The one animated dither of a page: a stage with the product preview on a solid card. */
 .dither-stage {
     position: absolute;
     inset: 0;
     overflow: hidden;
     --dither-ink: color-mix(in srgb, var(--accent) 72%, var(--surface-2));
     --dither-paper: var(--surface-2);
-    /* Shown until the first frame, and without WebGL. */
     background:
         radial-gradient(
             circle at 90% 0%,
@@ -2031,9 +1961,6 @@ ui-menu-item.danger {
     margin-top: 0;
 }
 
-/* The public pages (landing, guides, sign-in, sign-up, consent, invite) are dark whatever the system
-   theme, by decision: they are the brand's face, and the light scheme is ignored there. One green
-   signal colour. The app's components follow because only the tokens change. */
 .dark {
     color-scheme: dark;
     --bg: #090a0c;
@@ -2072,7 +1999,6 @@ ui-menu-item.danger {
 .dark .btn.secondary {
     background: transparent;
 }
-/* The frame's crosses poke 5px past the side lines, which sit at the screen edge on a phone. */
 .lp-page {
     overflow-x: clip;
 }
@@ -2084,11 +2010,6 @@ ui-menu-item.danger {
     position: relative;
     border-bottom: 1px solid var(--line);
 }
-/*
- * A small cross where each section line meets the frame, drawn as two 1px strokes.
- * The 9px box is centred on the crossing: the section's bottom border and the frame's side
- * border each sit 0.5px outside the section's padding box, so the box starts 5px out.
- */
 .lp > section::before,
 .lp > section::after {
     content: "";
@@ -2131,7 +2052,6 @@ ui-menu-item.danger {
 }
 .lp-hero .dither-stage {
     z-index: -1;
-    /* The glow sits behind the window, fading out before the headline. */
     -webkit-mask-image: linear-gradient(to bottom, transparent 58%, black 88%);
     mask-image: linear-gradient(to bottom, transparent 58%, black 88%);
     background:
@@ -2162,7 +2082,6 @@ ui-menu-item.danger {
 .lp-hero .cta-row {
     justify-content: center;
 }
-/* The product, in a window that sinks into the next section. */
 .lp-window {
     width: min(760px, 100%);
     margin-bottom: -1px;
@@ -2204,7 +2123,6 @@ ui-menu-item.danger {
 .lp-demo:hover {
     border-color: var(--c);
 }
-/* Each cell of a preview bar names its check on hover. */
 .lp-window .tip {
     position: relative;
     flex: 1;
@@ -2534,7 +2452,6 @@ ui-menu-item.danger {
 .lp-steps-block {
     display: grid;
     gap: var(--s-8);
-    /* The steps run to the frame, so their outer lines are the frame's. */
     padding: clamp(48px, 8vw, 96px) var(--gutter) 0;
 }
 .lp-steps {
@@ -2553,7 +2470,6 @@ ui-menu-item.danger {
     display: grid;
     gap: var(--s-3);
     align-content: start;
-    /* Text starts on the heading's line. */
     padding: var(--s-6) var(--gutter);
     background: var(--bg);
 }
@@ -2576,7 +2492,6 @@ ui-menu-item.danger {
     padding: clamp(56px, 10vw, 120px) var(--gutter);
     text-align: center;
 }
-/* A field of dots, larger and brighter toward the middle. */
 .lp-dots {
     position: absolute;
     inset: 0;
@@ -2627,7 +2542,6 @@ ui-menu-item.danger {
     gap: var(--s-3);
     padding: var(--s-5) var(--gutter);
 }
-/* The second row: the note on the left, the credit on the right, under a hairline. */
 .lp-foot-meta {
     border-top: 1px solid var(--line);
 }
@@ -2705,7 +2619,6 @@ ui-menu-item.danger {
 .auth-form .swap {
     margin-top: var(--s-1-5);
 }
-/* On a phone the form is the whole page; wide screens give the panel half of it. */
 .auth-methods {
     display: grid;
     gap: var(--s-4);
@@ -2799,8 +2712,6 @@ ui-menu-item.danger {
     box-shadow: var(--shadow);
 }
 
-/* ---------- The public status page: calm, one column ---------- */
-
 .pub {
     --pub-bg: #f3f5f8;
     min-height: 100vh;
@@ -2812,7 +2723,6 @@ ui-menu-item.danger {
         --pub-bg: #0f1216;
     }
 }
-/* A page's own theme overrides the system's: the same tokens, set on the page's root. */
 .pub[data-theme="light"],
 .pub[data-theme="dark"] {
     background: var(--pub-bg);
@@ -2870,7 +2780,6 @@ ui-menu-item.danger {
 .pub-footer {
     white-space: pre-line;
 }
-/* The note above the sample page at /demo. */
 .pub-demo {
     max-width: 740px;
     margin: 0 auto var(--s-5);
@@ -2884,7 +2793,6 @@ ui-menu-item.danger {
 .lp-more {
     color: var(--accent);
 }
-/* A dithered strip across the top, in the colour of the overall status. It holds no text. */
 .pub-band {
     height: calc(var(--dither-cell) * 20);
     margin: calc(-1 * clamp(24px, 6vw, 64px)) calc(-1 * var(--gutter)) 28px;
@@ -3002,8 +2910,6 @@ ui-menu-item.danger {
     }
 }
 
-/* ---------- API keys: text to copy ---------- */
-
 .snippet {
     min-width: 0;
     border: 1px solid var(--line);
@@ -3029,7 +2935,6 @@ ui-menu-item.danger {
     line-height: 1.5;
 }
 
-/* Custom domain: the DNS records to add, readable and copyable. */
 .domain-setup {
     display: grid;
     gap: var(--s-3);
@@ -3061,15 +2966,12 @@ ui-menu-item.danger {
     gap: var(--s-1);
 }
 
-/* ---------- Import ---------- */
-
 .import-list h3 {
     font-size: var(--t-sm);
     font-weight: 600;
     margin-bottom: var(--s-1-5);
 }
 
-/* Underline tabs: a bottom rule, the chosen tab in ink with a 2px bar over the rule. */
 .tab-bar {
     display: flex;
     gap: var(--s-5);
@@ -3128,11 +3030,7 @@ ui-menu-item.danger {
     text-decoration-color: currentColor;
 }
 
-/* ---------- Guides ---------- */
-
-/* The guides use the landing page's frame (.lp): one band per section, between the side lines. */
 .guide-page {
-    /* The frame's crosses poke 5px past the side lines, which sit at the screen edge on a phone. */
     overflow-x: clip;
 }
 .guide-band {
@@ -3197,7 +3095,6 @@ ui-menu-item.danger {
     margin: var(--s-4) 0 0;
     font-size: 13px;
 }
-/* Docs: the page list beside the text, above it on a phone. */
 .docs-inner {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
@@ -3264,7 +3161,6 @@ ui-menu-item.danger {
         border-bottom: 1px solid var(--line);
     }
 }
-/* Built with Brickkit: a small pill fixed to the corner of the public pages. */
 .built-with {
     position: fixed;
     right: 16px;
@@ -3292,7 +3188,6 @@ ui-menu-item.danger {
 .built-with:active {
     transform: scale(0.97);
 }
-/* Brick's brand rules: one colour, white on dark. */
 .built-with-mark {
     width: 18px;
     height: 19px;
@@ -3304,7 +3199,6 @@ ui-menu-item.danger {
     }
 }
 
-/* Brand marks of the channel kinds: a rounded tile that keeps dark logos visible on either theme. */
 .brand-icon {
     display: inline-flex;
     flex: none;
@@ -3327,7 +3221,6 @@ ui-menu-item.danger {
     margin-right: -4px;
     opacity: 0.8;
 }
-/* Icons inside the landing's chips: a smaller tile, so the chip keeps its height. */
 .lp-chips .brand-icon {
     width: 20px;
     height: 20px;

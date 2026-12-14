@@ -1,5 +1,3 @@
-// Turns an encrypted backup back into a pg_dump file for pg_restore:
-//   BACKUP_ENCRYPTION_KEY=... bun scripts/decrypt-backup.ts <name>.dump.enc <name>.dump
 import { decryptBackup, parseBackupKey } from "../src/backup";
 
 const [input, output] = process.argv.slice(2);

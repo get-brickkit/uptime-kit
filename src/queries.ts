@@ -17,8 +17,6 @@ const Num = Schema.NullOr(Schema.Number);
 
 export const HEARTBEATS = 50;
 
-// OUTPUT SCHEMAS: the typed client reads its types from these.
-
 export const Heartbeat = Schema.Struct({
     ok: Schema.Boolean,
     latencyMs: Schema.Number,
@@ -30,16 +28,13 @@ export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
     type: Schema.String,
-    /** The address without credentials, query or fragment, or `host:port`. */
     target: Schema.String,
-    /** What the settings form starts from. The address itself is never sent back: see `target`. */
     host: Schema.String,
     port: Schema.Number,
     intervalSec: Schema.Number,
     timeoutMs: Schema.Number,
     acceptedStatus: Schema.String,
     method: Schema.String,
-    /** Only the names: header values are secrets. */
     headerNames: Schema.Array(Schema.String),
     body: Schema.String,
     ignoreTls: Schema.Boolean,
@@ -51,9 +46,7 @@ export const MonitorView = Schema.Struct({
     jsonExpected: Schema.String,
     dnsType: Schema.String,
     dnsServer: Schema.String,
-    /** The secret in a push monitor's address; empty for the other types. */
     pushToken: Schema.String,
-    /** Set while badges are on for the monitor; empty otherwise. */
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -65,7 +58,6 @@ export const MonitorView = Schema.Struct({
     certWarnDays: Schema.Number,
     channelIds: Schema.Array(Schema.String),
     paused: Schema.Boolean,
-    /** `pending` until the first check; `up` and `down` after. */
     state: Schema.String,
     failures: Schema.Number,
     retries: Schema.Number,
@@ -108,10 +100,8 @@ export const Detail = Schema.Struct({
 
 const PublicMonitor = Schema.Struct({
     name: Schema.String,
-    /** `up`, `down`, `pending`, `paused` or `maintenance`. */
     state: Schema.String,
     uptime90d: Num,
-    /** Days left on the certificate, when the page shows them and the monitor checks one. */
     certDaysLeft: Num,
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
 });
@@ -122,11 +112,8 @@ export const PublicPage = Schema.Struct({
     logoUrl: Schema.String,
     footer: Schema.String,
     customCss: Schema.String,
-    /** `auto`, `light` or `dark`. */
     theme: Schema.String,
-    /** True when the page asks for its password: everything below is then empty. */
     locked: Schema.Boolean,
-    /** `operational`, `degraded`, `outage`, `maintenance` or `unknown`. */
     overall: Schema.String,
     groups: Schema.Array(
         Schema.Struct({ name: Schema.String, monitors: Schema.Array(PublicMonitor) }),
@@ -136,7 +123,6 @@ export const PublicPage = Schema.Struct({
         Schema.Struct({
             title: Schema.String,
             startsAt: Schema.Number,
-            /** Null while a manual window has no end. */
             endsAt: Schema.NullOr(Schema.Number),
         }),
     ),
@@ -153,9 +139,7 @@ export const PublicPage = Schema.Struct({
 
 type MonitorRow = typeof monitors.$inferSelect;
 
-/** Everything the screens read. `db` is the service's own database. */
 export function createQueries(db: any) {
-    // A failed query is a defect: logged, and a 500 to the caller.
     const q = <A>(run: () => PromiseLike<A>) => Effect.promise(run);
 
     const windows = (orgId: string) =>
@@ -166,7 +150,6 @@ export function createQueries(db: any) {
                 >,
         );
 
-    /** Up and total of the checks since `from`, left out of maintenance. */
     const recent = (id: string, from: number) =>
         q(async () => {
             const [row] = await db
@@ -188,7 +171,6 @@ export function createQueries(db: any) {
             return row as { total: number; up: number; latency: number | null };
         });
 
-    /** Daily uptime of the last `n` days, oldest first; a day with no checks has none. */
     const daily = (id: string, now: number, n: number) =>
         q(async () => {
             const days = lastDays(now, n);
@@ -287,7 +269,6 @@ export function createQueries(db: any) {
             };
         });
 
-    /** The monitors of one account. */
     const overview = (orgId: string, now = Date.now()) =>
         Effect.gen(function* () {
             const rows = (yield* q(() =>
@@ -304,7 +285,6 @@ export function createQueries(db: any) {
             return { now, monitors: list };
         });
 
-    /** The 24 hour chart in ten minute buckets, the last 30 days, and the latest incidents. */
     const detail = (orgId: string, id: string, now = Date.now()) =>
         Effect.gen(function* () {
             const [own] = (yield* q(() =>
@@ -313,7 +293,6 @@ export function createQueries(db: any) {
                     .from(monitors)
                     .where(and(eq(monitors.id, id), eq(monitors.orgId, orgId))),
             )) as { id: string }[];
-            // Someone else's monitor looks like one that does not exist.
             if (!own) return null;
             const since = now - DAY_MS;
             const rows = (yield* q(() =>
@@ -364,11 +343,6 @@ export function createQueries(db: any) {
             };
         });
 
-    /**
-     * One status page for the public. It carries names, states and figures, and
-     * nothing that says how the monitors are reached: no ids, addresses, hosts,
-     * error text or channels.
-     */
     const publicPage = (slug: string, now = Date.now()) =>
         Effect.gen(function* () {
             const [page] = (yield* q(() =>
@@ -381,7 +355,6 @@ export function createQueries(db: any) {
                       db
                           .select()
                           .from(monitors)
-                          // Only the page's organization's monitors, whatever ids its groups hold.
                           .where(and(inArray(monitors.id, ids), eq(monitors.orgId, page.orgId))),
                   )) as MonitorRow[])
                 : [];
@@ -466,7 +439,6 @@ export function createQueries(db: any) {
                 description: page.description,
                 logoUrl: page.logoUrl,
                 footer: page.footer,
-                // Cleaned when saved, and again here for a row written some other way.
                 customCss: safeCss(page.customCss),
                 theme: page.theme,
                 locked: false,
@@ -478,7 +450,6 @@ export function createQueries(db: any) {
                         ? [{ monitor: m.name, since: i.startedAt }]
                         : [];
                 }),
-                // What is on now or next, for each window: a repeating one is announced a run at a time.
                 maintenance: ws
                     .filter((w) => ids.some((id) => w.monitorIds.includes(id)))
                     .flatMap((w) => {
@@ -498,7 +469,6 @@ export function createQueries(db: any) {
             };
         });
 
-    /** One monitor of the organization, as the overview shows it; someone else's looks like one that does not exist. */
     const one = (orgId: string, id: string, now = Date.now()) =>
         Effect.gen(function* () {
             const [row] = (yield* q(() =>
@@ -510,7 +480,6 @@ export function createQueries(db: any) {
             return row ? yield* view(row, now, yield* windows(orgId)) : null;
         });
 
-    /** The organization's incidents, newest first: the open ones, or all of them that began or ended since `since`. */
     const incidentList = (
         orgId: string,
         filter: { open: boolean; since: number | null },
@@ -538,10 +507,6 @@ export function createQueries(db: any) {
             return rows.map(({ incident: i, name }) => ({ ...i, monitorName: name }));
         });
 
-    /**
-     * What changed state since `since`, newest first: a monitor going down or coming back,
-     * and a maintenance window beginning or ending for it. Windows still in the future are not changes yet.
-     */
     const changes = (orgId: string, since: number, now = Date.now(), limit = 200) =>
         Effect.gen(function* () {
             const list = yield* incidentList(orgId, { open: false, since }, limit);
@@ -596,7 +561,6 @@ export function createQueries(db: any) {
             return out.sort((a, b) => b.at - a.at).slice(0, limit);
         });
 
-    /** The organization's status pages, oldest first. */
     const pageList = (orgId: string) =>
         q(
             () =>
@@ -609,7 +573,6 @@ export function createQueries(db: any) {
                 >,
         );
 
-    /** What a badge shows for the monitor that holds this token, or null when no monitor does (badges off, or never on). */
     const badge = (token: string, now = Date.now()) =>
         Effect.gen(function* () {
             const [m] = (yield* q(() =>
@@ -631,10 +594,6 @@ export function createQueries(db: any) {
             };
         });
 
-    /**
-     * What a page says about itself, for its feed: the page's own row, its posts and the incidents of its monitors
-     * (named as the page names them, without the error text) from the last 14 days. Null for no such page.
-     */
     const feed = (slug: string, now = Date.now()) =>
         Effect.gen(function* () {
             const [page] = (yield* q(() =>

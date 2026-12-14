@@ -454,7 +454,6 @@ describe("failed requests", () => {
         );
         expect(failed.model.busy).toEqual(["check:b"]);
         expect(failed.model.errors).toEqual({ "check:a": "The probe timed out" });
-        // What was on screen stays.
         expect(failed.model.monitors.map((x) => x.id)).toEqual(["a", "b"]);
         const done = update(failed.model, Message.SucceededCheck({ id: "b" }));
         expect(done.model.busy).toEqual([]);
@@ -483,7 +482,6 @@ describe("failed requests", () => {
         );
         expect(stale.model).toMatchObject({ monitorsLoaded: true, monitors: [{ id: "a" }] });
         expect(stale.model.errors.overview).toBe("Network error");
-        // A good refresh clears the error.
         const back = update(stale.model, Message.LoadedMonitors({ monitors: [monitor("a")] }));
         expect(back.model.errors.overview).toBeUndefined();
     });
@@ -1458,7 +1456,6 @@ describe("status page settings, passwords and badges", () => {
         expect(cleared.commands?.[0]).toMatchObject({
             args: { payload: { id: "p1", password: "" } },
         });
-        // The typed password does not stay in the model once it is saved.
         const done = update(
             { ...set.model, busy: ["form:pagepw"] },
             Message.SucceededMutation({ op: "setPagePassword", scope: "form:pagepw" }),

@@ -11,7 +11,6 @@ const MAGIC = Buffer.from("UKBK1\n");
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** A bucket and a key of their own, so a leaked backup key reaches nothing else. R2 and MinIO also need the endpoint. */
 const s3Options = (env: Env) => ({
     bucket: env.BACKUP_S3_BUCKET,
     accessKeyId: env.BACKUP_S3_ACCESS_KEY_ID,
@@ -25,7 +24,6 @@ export const backupsOn = (env: Env = process.env) => {
     return Boolean(o.bucket && o.accessKeyId && o.secretAccessKey);
 };
 
-/** 32 bytes, as 64 hex characters or base64 (`openssl rand -base64 32`). */
 export function parseBackupKey(raw: string): Buffer {
     const text = raw.trim();
     const key = /^[0-9a-f]{64}$/i.test(text)
@@ -38,26 +36,24 @@ export function parseBackupKey(raw: string): Buffer {
     return key;
 }
 
-/** The object name of one backup: sortable by time, and free of characters some stores refuse. */
 export const backupName = (at: Date, encrypted: boolean) =>
     `${PREFIX}${at.toISOString().replace(/[:.]/g, "-")}${encrypted ? ".dump.enc" : ".dump"}`;
 
-/** The newest backup of each of the last `daily` days and `monthly` months stay; the rest go. */
 export function backupsToPrune(names: readonly string[], keep: { daily: number; monthly: number }) {
     const newestFirst = [...names].sort().reverse();
     const kept = new Set<string>();
-    const newestPer = (period: number, count: number) => {
+    const newestPer = (period: string, count: number) => {
         const seen = new Set<string>();
         for (const name of newestFirst) {
-            const key = name.slice(PREFIX.length, PREFIX.length + period);
+            const key = name.slice(PREFIX.length, PREFIX.length + period.length);
             if (seen.has(key)) continue;
             if (seen.size === count) break;
             seen.add(key);
             kept.add(name);
         }
     };
-    newestPer(10, keep.daily); // 2026-12-09
-    newestPer(7, keep.monthly); // 2026-12
+    newestPer("YYYY-MM-DD", keep.daily);
+    newestPer("YYYY-MM", keep.monthly);
     return newestFirst.filter((name) => !kept.has(name));
 }
 
@@ -75,7 +71,6 @@ export function pgEnv(url: string): Record<string, string> {
     };
 }
 
-/** Reverses the encryption: MAGIC, then the IV, the ciphertext and the GCM tag. */
 export function decryptBackup(key: Buffer, data: Uint8Array): Buffer {
     const bytes = Buffer.from(data);
     if (!bytes.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("Not an Uptime Kit backup");
@@ -93,7 +88,6 @@ const positive = (value: string | undefined, fallback: number) => {
     return Number.isInteger(n) && n > 0 ? n : fallback;
 };
 
-/** pg_dump to a file first, so a failed dump uploads nothing; then upload, encrypted when a key is set, and prune. */
 export async function backupDatabase(databaseUrl: string, env: Env = process.env, at = new Date()) {
     const client = new Bun.S3Client(s3Options(env));
     const key = env.BACKUP_ENCRYPTION_KEY ? parseBackupKey(env.BACKUP_ENCRYPTION_KEY) : null;
@@ -144,7 +138,7 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
     return name;
 }
 
-/** Every 6 hours when the backup bucket is set; one instance runs it, as Brick locks schedules. */
+/** One instance runs it, as Brick locks schedules. */
 export const backupSchedule = (databaseUrl: string) =>
     defineSchedule({
         name: "backup",

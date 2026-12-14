@@ -248,7 +248,6 @@ describe("scheduling", () => {
     });
 });
 
-// The real probes: they refuse private addresses, and reach public ones.
 const probeOf = <A>(
     net: ReturnType<typeof defaultNet>,
     use: (p: Probe["Service"]) => Effect.Effect<A, any>,

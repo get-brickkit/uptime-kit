@@ -1,11 +1,7 @@
 import type { Html } from "foldkit/html";
 import type { H } from "./ui";
 
-/**
- * Hugeicons (MIT, https://hugeicons.com), the free stroke-rounded set: 24x24, 1.5 stroke. Each icon is its
- * strokes plus a hand-drawn closed `tone` shape that .icon .tone fills at low opacity behind them.
- * Decorative: the label beside each one names it.
- */
+/** Hugeicons (MIT, https://hugeicons.com), the free stroke-rounded set. */
 type Def = { tone?: string; d: readonly string[] };
 
 const ICONS = {

@@ -20,7 +20,6 @@ suite("accounts", () => {
             await x.send("/api/auth/sign-out", "POST", {}, { cookie: a.cookie }),
             200,
         );
-        // The session is gone for good, even for the cookie it had.
         await expectStatus(await a.raw("/api/uptime/overview"), 401);
 
         const back = await x.send(
@@ -146,7 +145,6 @@ suite("limits per account", () => {
             statuses.push((await a.raw("/api/uptime/check", { id: m.id })).status);
         expect(statuses.filter((s) => s === 200)).toHaveLength(30);
         expect(statuses.slice(30)).toEqual([429, 429]);
-        // Another account has its own allowance.
         await expectStatus(await b.raw("/api/uptime/check", { id: mine.id }), 200);
         const c = await a.call<{ id: string }>("/api/uptime/channel", {
             name: "c",
@@ -223,7 +221,6 @@ suite("targets that are not on the public internet are refused when they are sav
             await a.raw("/api/uptime/monitor", { name: "n", url: "https://not-live-yet.test/" }),
             200,
         );
-        // Pointing a good monitor somewhere private later is refused too.
         const m = await x.addMonitor(a, { url: "https://public.test/" });
         await expectStatus(
             await crudOf(a, "monitor").update(m.id, { url: "http://169.254.169.254/" }),

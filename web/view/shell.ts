@@ -13,7 +13,6 @@ const tags =
     (r: AppRoute) =>
         names.includes(r._tag);
 
-// Import has no row of its own: its button is in the Monitors header.
 const MONITORING: readonly (Link & { on: (r: AppRoute) => boolean })[] = [
     { label: "Monitors", href: "/", icon: "monitors", on: tags("Home", "Monitor", "Import") },
     {
@@ -42,7 +41,6 @@ const TABS: Record<SettingsTab, readonly [string, IconName]> = {
 export const isAdmin = (model: Model) =>
     model.workspace?.role === "owner" || model.workspace?.role === "admin";
 
-/** The Mail tab is for the owners and admins of a self-hosted server; the hosted service sends mail itself. */
 export const settingsTabsFor = (model: Model): readonly SettingsTab[] =>
     SETTINGS_TABS.filter(
         (t) => t !== "mail" || (model.instance?.edition === "self-hosted" && isAdmin(model)),
@@ -72,7 +70,6 @@ const group = (h: H, label: string, rows: readonly Html[]): Html =>
         [h.p([h.Class("side-label")], [label]), h.ul([h.Class("side-list")], [...rows])],
     );
 
-/** The frame around every signed-in screen: a sidebar, a slim top bar and the page inset as a panel. */
 export const shell = (
     h: H,
     model: Model,
@@ -95,7 +92,6 @@ export const shell = (
                 [
                     h.Id("sidebar"),
                     h.Class("sidebar"),
-                    // Escape closes the drawer; the handler is only there while it is open.
                     ...(model.navOpen
                         ? [h.OnKeyDown((key) => Message.SetNav({ open: key !== "Escape" }))]
                         : []),

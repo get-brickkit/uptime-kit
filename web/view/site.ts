@@ -15,7 +15,6 @@ import { icon, type IconName } from "./icons";
 import { KINDS_BY_USE, KIND_NAME, brandIcon } from "./brand-icons";
 import { PLATFORM_NAME, platformIcon, type Platform } from "./platform-icons";
 
-/** The logo: three bars of different heights, the middle one with a live dot. */
 export const logo = (h: H): Html =>
     h.svg(
         [h.ViewBox("0 0 24 24"), h.Class("logo"), h.AriaHidden(true)],
@@ -68,12 +67,10 @@ export const brand = (h: H, href = "/"): Html =>
         "brand",
     );
 
-/** The bar across the top of the signed-out pages. A self-hosted server takes no sign-ups, so it offers sign-in only. */
 export const marketingBar = (h: H, model: Model): Html =>
     h.header(
         [h.Class("site-bar")],
         [
-            // On a public page, the logo means the landing page; for a signed-in visitor "/" is the dashboard.
             brand(
                 h,
                 model.session === SESSION.SignedIn && model.instance?.edition !== "self-hosted"
@@ -96,7 +93,6 @@ export const marketingBar = (h: H, model: Model): Html =>
         ],
     );
 
-/** What it checks and where it alerts, as one strip under the hero. */
 const COVERS = [
     "HTTP",
     "HTTPS",
@@ -127,7 +123,6 @@ const STEPS: readonly (readonly [string, string, string])[] = [
     ],
 ];
 
-/** Example data for the previews: real components, made-up numbers. */
 const SAMPLE_BEATS = (downs: readonly number[], maint: readonly number[]): Kind[] =>
     Array.from({ length: 44 }, (_, i) =>
         downs.includes(i) ? "down" : maint.includes(i) ? "maint" : "up",
@@ -151,7 +146,6 @@ const TIP: Record<Kind, (i: number) => string> = {
     none: () => "No data",
 };
 
-/** A bar whose cells say what they are on hover: one cell a minute, the newest on the right. */
 const liveBeats = (h: H, kinds: readonly Kind[]): Html =>
     h.div(
         [h.Class("beats")],
@@ -173,7 +167,6 @@ const liveBeats = (h: H, kinds: readonly Kind[]): Html =>
 const DEMO_DOWN = [40, 41, 42, 43];
 const DEMO_RECOVERED = [37, 38, 39, 40];
 
-/** The alert the demo outage would send, in the shape of a chat message. */
 const demoAlert = (h: H, demo: Model["demo"]): Html =>
     demo === "idle"
         ? h.empty
@@ -204,7 +197,6 @@ const demoAlert = (h: H, demo: Model["demo"]): Html =>
               ],
           );
 
-/** A preview of the dashboard, drawn with the same bars, badge and sparkline the dashboard uses. The first monitor can be taken down and brought back. */
 const sample = (h: H, demo: Model["demo"]): Html => {
     const down = demo === "down";
     return h.figure(
@@ -289,9 +281,6 @@ const sample = (h: H, demo: Model["demo"]): Html => {
         ],
     );
 };
-
-// The bento's small pictures: the app's own pieces with made-up data, hidden from assistive tech
-// because each cell's heading and text say the same thing.
 
 const checkLog = (h: H): Html =>
     h.ul(
@@ -414,8 +403,6 @@ const BENTO: readonly (readonly [string, string, string, (h: H) => Html, string?
     ],
 ];
 
-/** Every alert channel Uptime Kit sends to: the kinds in src/channel-kinds.ts, by their product names. */
-
 const FEATURES: readonly (readonly [IconName, string, string])[] = [
     [
         "monitors",
@@ -459,7 +446,6 @@ const FEATURES: readonly (readonly [IconName, string, string])[] = [
     ],
 ];
 
-/** Each tool with the icon of what it works on. */
 const MCP_READ: readonly (readonly [string, IconName])[] = [
     ["list_monitors", "monitors"],
     ["get_monitor", "monitors"],
@@ -497,7 +483,6 @@ const ctaRow = (h: H, model: Model): Html =>
               ],
     );
 
-/** The foot of the public pages: the brand, the guides for people coming from another tool, and the one limit worth knowing. */
 export const siteFooter = (h: H): Html =>
     h.footer(
         [h.Class("lp-foot")],
@@ -848,7 +833,6 @@ export const landing = (h: H, model: Model): Html =>
         ],
     );
 
-/** The side panel of the sign-in and sign-up pages: a dithered glow, a line about the product and a small preview. Decorative. */
 const authPanel = (h: H): Html =>
     h.aside(
         [h.Class("auth-panel"), h.AriaHidden(true)],
@@ -884,7 +868,6 @@ const authPanel = (h: H): Html =>
         ],
     );
 
-/** The confirmation of the last account step, such as "Password changed". */
 const notice = (h: H, model: Model): Html =>
     model.notice === null
         ? h.empty

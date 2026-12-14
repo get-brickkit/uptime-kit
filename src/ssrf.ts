@@ -5,19 +5,6 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-/**
- * Strangers choose what this server connects to, so every connection goes
- * through here. A target is refused when it is, or resolves to, an address
- * that is not on the public internet: loopback, private, link-local (the cloud
- * metadata address 169.254.169.254 included), CGNAT, multicast, reserved, and
- * the IPv6 counterparts, with IPv4 addresses embedded in IPv6 ones unwrapped.
- *
- * The address is checked where it is used. HTTP requests resolve the name in
- * the socket's own `lookup`, so the address that was checked is the address
- * that is connected to, and a name that answers differently the second time
- * (DNS rebinding) is refused. TCP and TLS connect to the checked address itself.
- */
-
 const V4_REFUSED = [
     "0.0.0.0/8",
     "10.0.0.0/8",
@@ -51,7 +38,6 @@ function refusedV4(address: string): boolean {
     });
 }
 
-/** The 16 bytes of an IPv6 address, or null when it is not one. */
 function v6Bytes(address: string): number[] | null {
     let text = address.split("%")[0]!;
     const dotted = text.match(/(\d+\.\d+\.\d+\.\d+)$/);
@@ -89,7 +75,6 @@ const prefix = (bytes: number[], hex: number[], bits: number) => {
 
 const dotted = (b: number[]) => b.join(".");
 
-/** Whether an address is one this server must not connect to. */
 export function isRefusedAddress(address: string): boolean {
     const bare = address.replace(/^\[|\]$/g, "");
     const family = isIP(bare);
@@ -115,16 +100,11 @@ export function isRefusedAddress(address: string): boolean {
     );
 }
 
-/** How the app reaches the network: how names resolve, and which addresses may be connected to. */
 export interface Net {
     resolve(host: string): Promise<string[]>;
     allowed(address: string): boolean;
 }
 
-/**
- * The real network. `UPTIME_ALLOW_PRIVATE_TARGETS=1` (or `allowPrivate`) lifts
- * the address check, for a self-hosted install that monitors its own network.
- */
 export const defaultNet = (
     allowPrivate = process.env.UPTIME_ALLOW_PRIVATE_TARGETS === "1",
 ): Net => ({
@@ -133,7 +113,6 @@ export const defaultNet = (
     allowed: allowPrivate ? () => true : (address) => !isRefusedAddress(address),
 });
 
-/** The target is not somewhere this server may connect. */
 export class TargetRefused extends Error {
     override name = "TargetRefused";
 }
@@ -142,7 +121,6 @@ const REFUSED = "that address is private or reserved, so it cannot be monitored"
 
 const bare = (host: string) => host.replace(/^\[|\]$/g, "");
 
-/** Names that only mean something inside a network: no dot, or an internal suffix. */
 const looksInternal = (host: string) => {
     const name = bare(host).toLowerCase().replace(/\.$/, "");
     return (
@@ -152,11 +130,6 @@ const looksInternal = (host: string) => {
     );
 };
 
-/**
- * The addresses a host resolves to, all of them allowed.
- * @throws {TargetRefused} When the host is, or resolves to, a refused address.
- * @throws When it does not resolve at all.
- */
 export async function resolveAllowed(net: Net, host: string): Promise<string[]> {
     const name = bare(host);
     const addresses = isIP(name) ? [name] : await net.resolve(name);
@@ -165,12 +138,6 @@ export async function resolveAllowed(net: Net, host: string): Promise<string[]> 
     return addresses;
 }
 
-/**
- * The check at write time, for a form that wants a clear refusal: the scheme,
- * and the host where it can be seen. A name that does not resolve yet passes,
- * since a site may go live later; the probe checks again on every connection.
- * @returns A reason to refuse, or null.
- */
 export async function refuseTarget(
     net: Net,
     host: string,
@@ -185,7 +152,6 @@ export async function refuseTarget(
             return "That is not a valid URL";
         }
     }
-    // The check that private addresses are not allowed: an internal-looking name is refused even if it does not resolve from here.
     if (host !== "" && looksInternal(host) && !net.allowed("127.0.0.1")) return REFUSED;
     try {
         await resolveAllowed(net, host);
@@ -202,23 +168,18 @@ export interface RequestOptions {
     method?: string;
     body?: string;
     headers?: Record<string, string>;
-    /** Read the body (up to `maxBody` bytes) instead of dropping it. */
     readBody?: boolean;
     maxBody?: number;
-    /** Redirects to follow, each checked like the first request. Default none. */
     redirects?: number;
-    /** Accept a certificate that does not verify. */
     ignoreTls?: boolean;
     signal?: AbortSignal;
 }
 export interface Answer {
     status: number;
     body: string;
-    /** The whole attempt, redirects included. */
     latencyMs: number;
 }
 
-/** A socket's `lookup` that resolves through `net`, so the address checked is the address used. */
 export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
     const callback = typeof a === "function" ? a : b;
     const wantsAll = typeof a === "object" && a?.all === true;
@@ -234,7 +195,6 @@ export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
     );
 };
 
-/** One request, connecting only to an address `net` allows. */
 function once(net: Net, url: URL, options: RequestOptions) {
     return new Promise<{ status: number; body: string; location?: string }>((resolve, reject) => {
         const lib = url.protocol === "https:" ? https : http;
@@ -295,7 +255,6 @@ function once(net: Net, url: URL, options: RequestOptions) {
                 stream.on("data", (chunk: Buffer) => {
                     chunks.push(chunk);
                     size += chunk.length;
-                    // Past the cap the rest is dropped: a keyword is looked for in what was read.
                     if (size >= cap) finish();
                 });
                 stream.on("end", () => finish());
@@ -307,11 +266,6 @@ function once(net: Net, url: URL, options: RequestOptions) {
     });
 }
 
-/**
- * Request a URL from this server on behalf of a stranger: only to allowed
- * addresses, over http or https, following a bounded number of redirects that
- * are each checked on their own, and reading a bounded amount of body.
- */
 export async function guardedRequest(
     net: Net,
     target: string,
@@ -341,7 +295,6 @@ export async function guardedRequest(
             };
         }
         const next = new URL(answer.location, url);
-        // Request headers and body are for the address that was asked for, not wherever it redirects.
         if (next.origin !== url.origin)
             options = { ...options, headers: undefined, body: undefined };
         url = next;

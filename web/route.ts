@@ -12,37 +12,25 @@ import {
 
 export const AppRoute = defineRouteUnion({
     Home: {},
-    /** The landing page at /home, shown even to a signed-in visitor. */
     Landing: {},
     SignIn: {},
     SignUp: {},
     ForgotPassword: {},
-    /** Where the emailed reset link lands, with `?token=` in the address. */
     ResetPassword: {},
     Monitor: { id: Schema.String },
     Notifications: {},
     StatusPages: {},
-    /** The editor of one status page. */
     StatusPage: { id: Schema.String },
     Maintenance: {},
-    /** Old address of the team screen: it redirects to the Team tab of the settings dialog. */
     Team: {},
-    /** The settings dialog, open over the app on one of its tabs. */
     Settings: { tab: Schema.String },
-    /** Where an emailed invitation lands. It is open to anyone: a signed-out visitor is told to sign in first. */
     Invite: { id: Schema.String },
-    /** Where an MCP client sends a signed-in person to allow it in: Better Auth's consent step. */
     OAuthConsent: {},
-    /** A public status page, open to anyone. */
     Status: { slug: Schema.String },
-    /** A sample status page with made-up data, so a visitor can see one before running a server. */
     Demo: {},
-    /** Bring monitors over from Uptime Kuma, Gatus or Checkmate. */
     Import: {},
-    /** The migration guides, open to anyone: the index, and one per tool. */
     Guides: {},
     Guide: { slug: Schema.String },
-    /** The product docs, open to anyone: the index, and one page per topic. */
     Docs: {},
     Doc: { slug: Schema.String },
     NotFound: { path: Schema.String },
@@ -119,7 +107,6 @@ export const urlToRoute = parseUrlWithFallback(
     AppRoute.NotFound,
 );
 
-/** Routes that need an account. A signed-out visitor who lands on one is asked to sign in. */
 export const needsAccount = (route: AppRoute): boolean =>
     route._tag === "Monitor" ||
     route._tag === "Notifications" ||
@@ -131,10 +118,8 @@ export const needsAccount = (route: AppRoute): boolean =>
     route._tag === "OAuthConsent" ||
     route._tag === "Settings";
 
-/** The tabs of the settings dialog. An organization tab joins this list later. */
 export const SETTINGS_TABS = ["profile", "team", "security", "api-keys", "mail"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
-/** The tab a settings route names; an unknown one shows the first. */
 export const settingsTab = (route: AppRoute): SettingsTab =>
     (route._tag === "Settings" && SETTINGS_TABS.find((t) => t === route.tab)) || "profile";

@@ -1,4 +1,3 @@
-/** The self-hosting guide, as Markdown: drawn by `view/guides.ts` under its own header. */
 export const SELF_HOST_MD = `## Sign in and invite your team
 
 1. Open \`BASE_URL\` and sign in with \`ADMIN_EMAIL\`.
@@ -53,7 +52,6 @@ docker compose -f docker/compose.yml exec db pg_dump -U uptime -Fc uptime_kit > 
 
 Your server can import monitors from other tools. See the guides for [Uptime Kuma](/guides/uptime-kuma), [Gatus](/guides/gatus) and [Checkmate](/guides/checkmate).`;
 
-/** Running it on any machine with Docker: the install script, HTTPS and upgrades. */
 export const DOCKER_MD = `## What you need
 
 - A Linux server, or any machine with Docker and Docker Compose.

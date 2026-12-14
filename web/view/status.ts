@@ -44,7 +44,6 @@ const monitorRow = (h: H, m: PublicPage["groups"][number]["monitors"][number]): 
     );
 };
 
-/** The page's own look: the theme on its root, and its custom CSS as the text of a style element (never as markup). */
 const root = (h: H, page: PublicPage, children: Html[]): Html =>
     h.div(
         [h.Class("pub"), h.DataAttribute("theme", page.theme)],
@@ -68,7 +67,6 @@ const heading = (h: H, page: PublicPage): Html =>
         ],
     );
 
-/** A page with a password shows only this, until the right one is typed. */
 const lockScreen = (h: H, model: Model, slug: string, page: PublicPage): Html =>
     root(h, page, [
         heading(h, page),
@@ -236,7 +234,6 @@ const ready = (h: H, model: Model, slug: string, page: PublicPage, demo = false)
                     [],
                     [
                         "Updated automatically. Powered by ",
-                        // On a custom domain "/" is this page, so the link names the app's own address.
                         h.a([h.Href(model.instance?.appUrl ?? "/")], ["Uptime Kit"]),
                         ", built on ",
                         h.a(
@@ -282,7 +279,6 @@ export const statusPage = (h: H, model: Model): Html => {
 
 const DAY_MS = 86_400_000;
 
-/** 90 days ending today, all up except the given days back from today. */
 const sampleDays = (now: number, dips: Readonly<Record<number, number>>) =>
     Array.from({ length: 90 }, (_, i) => {
         const back = 89 - i;
@@ -292,7 +288,6 @@ const sampleDays = (now: number, dips: Readonly<Record<number, number>>) =>
         };
     });
 
-/** The made-up page behind /demo: a recent outage on one monitor, a post about it, and maintenance tonight. */
 export const demoPage = (now: number): PublicPage => {
     const tonight = new Date(now);
     tonight.setHours(23, 0, 0, 0);
@@ -384,6 +379,5 @@ export const demoPage = (now: number): PublicPage => {
     };
 };
 
-/** /demo: the real status page view, filled with the sample above. */
 export const statusDemo = (h: H, model: Model): Html =>
     ready(h, model, "demo", demoPage(model.now), true);

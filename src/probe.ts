@@ -7,7 +7,6 @@ import { Context, Data, Effect, Layer } from "effect";
 import { DAY_MS, errorMessage } from "./logic";
 import { guardedRequest, lookupVia, resolveAllowed, TargetRefused, type Net } from "./ssrf";
 
-/** A probe could not get an answer: it was refused, it timed out, or the peer sent nothing usable. */
 export class ProbeFailed extends Data.TaggedError("ProbeFailed")<{
     readonly reason: string;
 }> {}
@@ -15,13 +14,11 @@ export class ProbeFailed extends Data.TaggedError("ProbeFailed")<{
 export interface HttpTarget {
     url: string;
     timeoutMs: number;
-    /** Read the body too, for a keyword or JSON check. */
     wantBody: boolean;
     method?: string;
     headers?: Record<string, string>;
     body?: string;
     ignoreTls?: boolean;
-    /** Follow redirects (a few); otherwise the redirect itself is the answer. */
     followRedirects?: boolean;
 }
 export interface PingTarget {
@@ -31,7 +28,6 @@ export interface PingTarget {
 export interface DnsTarget {
     host: string;
     type: string;
-    /** A resolver address; empty is the system's. */
     server: string;
     timeoutMs: number;
 }
@@ -45,7 +41,6 @@ export interface HostTarget {
     port: number;
     timeoutMs: number;
 }
-/** What came back from one attempt. `latencyMs` times that attempt alone. */
 export interface HttpObservation {
     status: number;
     body: string;
@@ -55,7 +50,6 @@ export interface TcpObservation {
     latencyMs: number;
 }
 export interface DnsObservation {
-    /** One line per record: `10 mail.example.com` for MX. */
     records: string[];
     latencyMs: number;
 }
@@ -64,11 +58,6 @@ export interface CertObservation {
     latencyMs: number;
 }
 
-/**
- * What the app needs from the network: one method per monitor type. A probe
- * reports what it saw and judges nothing; `src/check.ts` decides whether that is up.
- * Tests swap the layer for a fake, so they need no network.
- */
 export class Probe extends Context.Service<
     Probe,
     {
@@ -81,10 +70,6 @@ export class Probe extends Context.Service<
     }
 >()("Probe") {}
 
-/**
- * Run one attempt as an Effect that fails with `ProbeFailed`, however it ends:
- * an error, or the timeout, which also aborts the attempt through its signal.
- */
 const attempt = <A>(timeoutMs: number, run: (signal: AbortSignal) => Promise<A>) =>
     Effect.tryPromise({
         try: run,
@@ -98,7 +83,6 @@ const attempt = <A>(timeoutMs: number, run: (signal: AbortSignal) => Promise<A>)
 
 const elapsed = (started: number) => Math.round(performance.now() - started);
 
-/** The probes that go out over the network. Every connection goes only to an address `net` allows. */
 export const probeLayer = (net: Net) =>
     Layer.succeed(Probe, {
         http: ({ url, timeoutMs, wantBody, method, headers, body, ignoreTls, followRedirects }) =>
@@ -123,7 +107,6 @@ export const probeLayer = (net: Net) =>
             attempt(timeoutMs, async () => {
                 const [address] = await resolveAllowed(net, host);
                 const started = performance.now();
-                // A connect that outlives the timeout still ends its socket at once, so none is left open.
                 const socket = await Bun.connect({
                     hostname: address!,
                     port,
@@ -136,7 +119,6 @@ export const probeLayer = (net: Net) =>
 
         ping: ({ host, timeoutMs }) =>
             attempt(timeoutMs, async (signal) => {
-                // The address that passed the check is the one pinged. It is never an option to the binary.
                 const [address] = await resolveAllowed(net, host);
                 const wait = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
                 const argv =
@@ -157,7 +139,6 @@ export const probeLayer = (net: Net) =>
             attempt(timeoutMs, async () => {
                 const resolver = new Resolver({ timeout: timeoutMs, tries: 1 });
                 if (server !== "") {
-                    // The resolver is connected to, so it is held to the same address rule as any target.
                     if (!isIP(bare(server)) || !net.allowed(bare(server)))
                         throw new TargetRefused("that resolver is private or reserved");
                     resolver.setServers([server]);
@@ -188,7 +169,6 @@ export const probeLayer = (net: Net) =>
                                 crypto.getRandomValues(new Uint8Array(16)),
                             ).toString("base64"),
                         },
-                        // Resolved here, so the address checked is the address connected to.
                         lookup: lookupVia(net) as never,
                         ...(ignoreTls ? { rejectUnauthorized: false } : {}),
                         signal,
@@ -211,7 +191,6 @@ export const probeLayer = (net: Net) =>
                 const [address] = await resolveAllowed(net, host);
                 return new Promise<CertObservation>((resolve, reject) => {
                     const started = performance.now();
-                    // An expired or untrusted certificate must still be read, to report its days left.
                     const socket = tlsConnect(
                         {
                             host: address!,

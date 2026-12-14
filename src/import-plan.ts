@@ -2,10 +2,6 @@ import type { ChannelConfig, ChannelKind } from "./channel-kinds";
 import type { MaintenanceKind, PageTheme } from "./schema";
 import type { MonitorSpec } from "./writes";
 
-/**
- * What every importer produces: one normalized plan, free of the source's ids. Items point at each other by `ref`
- * (a monitor's channels, a page's groups, a window's monitors), and `applyImport` turns refs into new ids.
- */
 export const SOURCES = ["uptime-kuma", "gatus", "checkmate"] as const;
 export type ImportSource = (typeof SOURCES)[number];
 
@@ -49,7 +45,6 @@ export interface PlanWindow {
     active: boolean;
     monitorRefs: string[];
 }
-/** One monitor's day, as `daily_stats` holds it. */
 export interface PlanDay {
     monitorRef: string;
     day: string;
@@ -83,12 +78,10 @@ export const emptyPlan = (source: ImportSource): Plan => ({
     skipped: [],
 });
 
-/** Something the person must know about, said once however many items hit it. */
 export const warn = (plan: Plan, text: string) => {
     if (!plan.warnings.includes(text)) plan.warnings.push(text);
 };
 
-/** The file is not what the source writes: a sentence for the person, not a stack. */
 export class ImportError extends Error {}
 
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -100,7 +93,6 @@ export const toNumber = num;
 export const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
 export const isObject = (v: unknown): v is Record<string, any> =>
     typeof v === "object" && v !== null && !Array.isArray(v);
-/** A JSON text (or an object already) as an object; anything else is empty. */
 export const objectOf = (v: unknown): Record<string, any> => {
     if (isObject(v)) return v;
     if (typeof v !== "string" || v.trim() === "") return {};
@@ -114,7 +106,6 @@ export const objectOf = (v: unknown): Record<string, any> => {
 export const bool = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
 
 const UNITS: Record<string, number> = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86_400 };
-/** `30s`, `1m`, `1m30s`, `2h`, a bare number of seconds: seconds, or null when it is not a duration. */
 export const durationSec = (v: unknown): number | null => {
     if (typeof v === "number") return Number.isFinite(v) ? v : null;
     const text = str(v).trim();
@@ -141,7 +132,6 @@ export const tagColor = (color: unknown) => {
 };
 
 const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
-/** A header map or list as the pairs a monitor holds, without names the server would refuse. */
 export function headerList(
     plan: Plan,
     monitor: string,
@@ -157,7 +147,6 @@ export function headerList(
     return ok.slice(0, 20).map(([name, value]) => ({ name, value: value.slice(0, 2000) }));
 }
 
-/** What a person sees before agreeing: counts and names, never a secret. */
 export function previewOf(plan: Plan) {
     const target = (s: MonitorSpec) => s.url ?? (s.type === "push" ? "push" : "");
     return {
@@ -190,12 +179,9 @@ export type ImportPreview = ReturnType<typeof previewOf>;
 
 export interface ImportReport {
     created: { monitors: number; channels: number; pages: number; windows: number };
-    /** What was left as it was: a monitor already there, a channel that matched one, history of a monitor not made. */
     skipped: { kind: string; name: string; reason: string }[];
     errors: { kind: string; name: string; error: string }[];
     warnings: string[];
-    /** The address a push monitor's job must now call. */
     pushUrls: { name: string; url: string }[];
-    /** A custom domain still needs its TXT record before it serves the page. */
     domains: { page: string; domain: string; record: string; value: string }[];
 }

@@ -35,7 +35,6 @@ type Up = {
 export function createListeners(deps: {
     db: any;
     events: EventRefs<typeof uptimeEvents>;
-    /** Provides the services the Effects need: the app's layers. */
     run: <A, E>(effect: Effect.Effect<A, E, Notifier>) => Effect.Effect<A, E>;
 }) {
     const { db, events, run } = deps;
@@ -102,7 +101,6 @@ export function createListeners(deps: {
                         db
                             .select()
                             .from(channels)
-                            // Only the monitor's organization's channels: an id that names someone else's is ignored.
                             .where(
                                 and(
                                     inArray(channels.id, monitor.channelIds),
@@ -125,7 +123,6 @@ export function createListeners(deps: {
                     const recovered = delivery.name === events.monitorUp.name;
 
                     const problems = yield* Effect.forEach(
-                        // A channel that opted out of recovery notices hears nothing when the monitor is back up.
                         rows.filter((channel) => !recovered || channel.sendOnRecovery),
                         (channel) =>
                             Effect.gen(function* () {

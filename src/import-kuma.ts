@@ -37,7 +37,6 @@ const int = (row: Row, fallback: number, ...names: string[]) =>
 const DAY_MS = 86_400_000;
 export const HISTORY_DAYS = 90;
 
-/** Uptime Kuma's notification types, as the settings of ours they become. Null when a required value is missing. */
 function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(config.type).toLowerCase();
     const s = (...names: string[]) => text(config, ...names);
@@ -145,7 +144,6 @@ const NO_MONITOR: Record<string, string> = {
     "group-sla": "group",
 };
 
-/** The common step: monitors, channels and their links, from either shape of Uptime Kuma's data. */
 function kumaToPlan(plan: Plan, data: KumaData) {
     for (const n of data.notifications) {
         const made = kumaChannel(n.config);
@@ -304,7 +302,6 @@ function kumaToPlan(plan: Plan, data: KumaData) {
         );
 }
 
-/** Uptime Kuma 1.x `Settings > Backup > Export`: a JSON with `notificationList` and `monitorList`. */
 export function parseKumaBackup(json: unknown): Plan {
     const data = typeof json === "string" ? safeJson(json) : json;
     if (!isObject(data) || !Array.isArray(data.monitorList))
@@ -335,8 +332,6 @@ const safeJson = (text: string): unknown => {
     }
 };
 
-// SQLITE
-
 const SQLITE_MAGIC = "SQLite format 3\u0000";
 export const isSqlite = (bytes: Uint8Array) =>
     new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === SQLITE_MAGIC;
@@ -347,7 +342,6 @@ const civil = (s: string) => {
     return m ? { y: +m[1]!, m: +m[2]!, d: +m[3]!, hh: +m[4]!, mm: +m[5]! } : null;
 };
 
-/** Uptime Kuma's `kuma.db` (1.x and 2.x), read from a private temporary copy that is deleted afterwards. */
 export function parseKumaDb(bytes: Uint8Array, now = Date.now()): Plan {
     if (!isSqlite(bytes)) throw new ImportError("That file is not an SQLite database (kuma.db).");
     const dir = mkdtempSync(join(tmpdir(), "uptime-kit-import-"));
@@ -416,7 +410,6 @@ function readKumaDb(db: Database, now: number): Plan {
 
     const monitorRef = (id: unknown) => plan.monitors.find((m) => m.ref === `m:${id}`)?.ref;
 
-    // Status pages: their groups hold the monitors in order, and a page may have domains.
     const groups = all("group", "ORDER BY weight, id");
     const inGroup = all("monitor_group", "ORDER BY weight, id");
     const domains = all("status_page_cname");
@@ -446,7 +439,6 @@ function readKumaDb(db: Database, now: number): Plan {
         plan.statusPages.push(page);
     }
 
-    // Maintenance
     const forWindow = all("monitor_maintenance");
     for (const w of all("maintenance", "ORDER BY id")) {
         const title = str(w.title).slice(0, 200) || `Maintenance ${w.id}`;

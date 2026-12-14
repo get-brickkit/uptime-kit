@@ -8,24 +8,20 @@ import { sdk } from "./sdk";
 
 export type H = HtmlBuilder<Message>;
 
-/** A coloured dot, hidden from assistive tech: the word beside it carries the meaning. */
 export const dot = (h: H, tone: Tone): Html =>
     h.span([h.Class(`dot tone-${tone}`), h.AriaHidden(true)], []);
 
-/** A tinted status pill: a dot and a mono word, so colour is never the only signal. */
 export const pill = (h: H, tone: Tone | "neutral", label: string): Html =>
     h.span(
         [h.Class(`badge tone-${tone === "neutral" ? "idle" : tone}`)],
         [tone === "neutral" ? h.empty : dot(h, tone), h.span([], [label])],
     );
 
-/** A monitor's status as a pill. */
 export const badge = (h: H, status: Status): Html => pill(h, status.tone, status.label);
 
 export const link = (h: H, href: string, label: string | Html, className = ""): Html =>
     h.a([h.Href(href), h.Class(className)], [label]);
 
-/** The top of a screen: a title, one line of what it is for, and its actions on the right. */
 export const pageHeader = (
     h: H,
     title: string | Html,
@@ -43,11 +39,6 @@ export const pageHeader = (
         ],
     );
 
-/**
- * A titled block. Plain by default: a title, a note and its content, with no border. `variant: "card"`
- * puts the content on a card, for tables, lists and charts, or a form on a page with no other surface.
- * `actions` sit at the right of the title.
- */
 export const section = (
     h: H,
     options: {
@@ -87,7 +78,6 @@ export const section = (
         ],
     );
 
-/** A setting: what it is and what it does on the left, its control on the right. Rows divide by faint rules. */
 export const settingsRow = (
     h: H,
     title: string,
@@ -108,13 +98,11 @@ export const settingsRow = (
         ],
     );
 
-/** The action row at the bottom of a form, at its right. */
 export const formFooter = (h: H, children: readonly Html[]): Html =>
     h.div([h.Class("form-foot")], [...children]);
 
 export type MenuItem = { label: string; message: Message; danger?: boolean };
 
-/** The "…" button at the end of a row: its actions in a menu, so no row carries a button of its own. */
 export const rowMenu = (h: H, label: string, items: readonly MenuItem[]): Html => {
     const k = sdk(h);
     return k.menu(
@@ -146,13 +134,11 @@ export const rowMenu = (h: H, label: string, items: readonly MenuItem[]): Html =
     );
 };
 
-/** Records in one card, a 48px row each, divided by faint rules. With none, the empty state takes the card. */
 export const listCard = (h: H, label: string, rows: readonly Html[], empty: Html): Html =>
     rows.length === 0
         ? h.div([h.Class("card list-card")], [empty])
         : h.ul([h.Class("card list-card"), h.AriaLabel(label)], [...rows]);
 
-/** One record: a title and meta lines on the left, a pill and a row menu at the right. */
 export const listRow = (
     h: H,
     key: string,
@@ -171,11 +157,9 @@ export const listRow = (
         ],
     );
 
-/** A meta line under a row's title: 13px muted, or 12px mono for an address. */
 export const meta = (h: H, text: string | Html, mono = false): Html =>
     h.p([h.Class(`list-meta${mono ? " mono" : ""}`)], [text]);
 
-/** Nothing here yet: a dithered sphere, what is missing, what to do, and an optional action. */
 export const emptyState = (h: H, title: string, description?: string, action?: Html): Html =>
     h.div(
         [h.Class("empty")],
@@ -186,15 +170,10 @@ export const emptyState = (h: H, title: string, description?: string, action?: H
         ],
     );
 
-/** One long card of headline figures, divided into cells by faint rules. Cells are `stat`s. */
 export const kpiStrip = (h: H, cells: readonly Html[]): Html => h.dl([h.Class("kpis")], [...cells]);
 
 export type Column = { header: string; align?: "right"; className?: string };
 
-/**
- * A table with mono headers and faint dividers. On a narrow container (a phone, the split
- * view) each row stacks into a block and every cell shows its column's name.
- */
 export const dataTable = (
     h: H,
     label: string,
@@ -251,7 +230,6 @@ export const dataTable = (
         ],
     );
 
-/** A label above one control, with an optional hint under it. */
 export const field = (
     h: H,
     label: string,
@@ -306,7 +284,6 @@ export const problem = (h: H, model: Model, scope: string): Html => {
     return text === undefined ? h.empty : h.p([h.Class("problem"), h.Role("alert")], [text]);
 };
 
-/** The confirmation a write left for its scope, if any. */
 export const saved = (h: H, model: Model, scope: string): Html => {
     const text = model.done[scope];
     return text === undefined ? h.empty : h.p([h.Class("done"), h.Role("status")], [text]);
@@ -328,7 +305,6 @@ export const textField = (
         wide?: boolean;
         mono?: boolean;
         readonly?: boolean;
-        /** What the input shows until the visitor types: the saved value being edited. */
         fallback?: string;
     },
 ): Html =>
@@ -374,7 +350,6 @@ export const selectField = (
     );
 };
 
-/** A select built on UI SDK's `ui-select`, styled like our other controls. */
 export const choice = (
     h: H,
     o: {
@@ -420,7 +395,6 @@ export const choice = (
     );
 };
 
-/** A bare input for a settings row, which carries the label: the value is the field's, or `fallback`. */
 export const rowInput = (
     h: H,
     model: Model,
@@ -436,7 +410,6 @@ export const rowInput = (
         ...extra,
     ]);
 
-/** A bare select for a settings row. */
 export const rowSelect = (
     h: H,
     model: Model,
@@ -474,7 +447,6 @@ export const textArea = (
         { hint: options.hint, wide: true },
     );
 
-/** A group of checkboxes whose chosen values live in `model.picks[key]`. */
 export const checks = (
     h: H,
     model: Model,
@@ -512,7 +484,6 @@ export const checks = (
     );
 };
 
-/** The last checks as dithered ticks: up, down and maintenance each have their own texture. A text summary stands in for them for a screen reader. */
 export const heartbeatBar = (h: H, m: MonitorView, slots = 50): Html => {
     const beats = m.heartbeats;
     const maint = beats.filter((b) => b.maintenance).length;
@@ -551,7 +522,6 @@ const DAY_WORD: Record<Kind, string> = {
     none: "no data",
 };
 
-/** Daily uptime as one dithered cell per day, oldest first. Operational, degraded, outage and no data each have their own texture. */
 export const dayBars = (h: H, days: readonly { day: string; uptime: number | null }[]): Html => {
     const kinds = days.map((d): Kind => DAY_KIND[dayTone(d.uptime)] ?? "none");
     const count = (kind: Kind) => kinds.filter((k) => k === kind).length;
@@ -573,7 +543,6 @@ export const dayBars = (h: H, days: readonly { day: string; uptime: number | nul
     );
 };
 
-/** The 24 hour response-time chart, drawn from the series by hand in SVG. */
 export const responseChart = (
     h: H,
     series: readonly { t: number; latencyMs: number | null; down: boolean }[],
@@ -581,8 +550,6 @@ export const responseChart = (
 ): Html => {
     const seen = series.flatMap((p) => (p.latencyMs === null ? [] : [p.latencyMs]));
     const px = (n: number) => String(n);
-    // Drawn twice, at 640 and at 360 units wide, so each shows at about its own size: a phone
-    // gets the narrow one and its axis labels stay readable. CSS shows one of them.
     const plot = (width: number, uid: string, cls: string): Html => {
         const g = chartGeometry(series, now, width);
         const hasData = g.line !== "";
@@ -660,7 +627,6 @@ export const responseChart = (
     );
 };
 
-/** A figure with a label. The number is tabular, so a column of them lines up. */
 export const stat = (h: H, label: string, value: string, note?: string): Html =>
     h.div(
         [h.Class("stat")],

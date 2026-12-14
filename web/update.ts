@@ -56,8 +56,6 @@ import {
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
 
-// UPDATE: pure. Each branch says what the Model becomes and which Commands to run.
-
 type Result = Update.Return<Model, Message>;
 const same = <T>(a: readonly T[], x: T) => a.filter((y) => y !== x);
 
@@ -76,7 +74,6 @@ const clearPrefix = <T>(record: Readonly<Record<string, T>>, ...prefixes: string
         Object.entries(record).filter(([key]) => !prefixes.some((p) => key.startsWith(p))),
     );
 
-/** A signed-in visitor's data: what to fetch when they arrive or reload. */
 const reload = (model: Model) => [
     LoadWorkspace(),
     LoadMonitors(),
@@ -87,11 +84,9 @@ const reload = (model: Model) => [
     ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
 ];
 
-/** What to fetch for a route once the session is known. */
 const enter = (model: Model, route: AppRoute) => {
     if (route._tag === "Status") return [LoadPublic({ slug: route.slug })];
     if (model.session !== SESSION.SignedIn) return [];
-    // The old team address becomes the Team tab, replacing it in the history so Back does not bounce.
     if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
     if (route._tag === "Settings")
         return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
@@ -100,7 +95,6 @@ const enter = (model: Model, route: AppRoute) => {
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
-/** Run a write: a form that does not pass is answered in place, without a request. */
 const submit = <T>(model: Model, scope: string, op: string, built: Built<T>): Result =>
     built.ok
         ? {
@@ -118,7 +112,6 @@ const mutate = (model: Model, scope: string, op: string, payload: unknown): Resu
     commands: [RunMutation({ op, scope, payload })],
 });
 
-/** Everything that belongs to one organization, emptied when the account leaves it or signs out. */
 const noOrg = {
     workspace: null,
     team: null,
@@ -153,7 +146,6 @@ const signedOut = (model: Model): Model => ({
     errors: {},
 });
 
-/** Prefix of the form fields each write clears once it has gone through. */
 const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
@@ -169,7 +161,6 @@ const FORM_PREFIX: Record<string, string[]> = {
     setPageDomain: ["domain."],
 };
 
-/** The write each create dialog runs: its form scope, cleared when the dialog opens, and the op that closes it. */
 const CREATE: Record<string, { scope: string; op: string }> = {
     monitor: { scope: "form:monitor", op: "createMonitor" },
     channel: { scope: "form:channel", op: "createChannel" },
@@ -181,7 +172,6 @@ const CREATE: Record<string, { scope: string; op: string }> = {
     post: { scope: "form:post", op: "createPost" },
 };
 
-/** The message that carries out a confirmed delete, remove or revoke. */
 const confirmed = (c: { kind: string; id: string }): Message => {
     switch (c.kind) {
         case "signout":
@@ -203,10 +193,8 @@ const confirmed = (c: { kind: string; id: string }): Message => {
     }
 };
 
-/** Writes that change which organization the account works in. */
 const SWITCHES = ["acceptInvite", "switchOrg"];
 
-/** What each write says when it succeeds, for the forms that show a confirmation. */
 const DONE: Record<string, string> = {
     updateProfile: "Name saved.",
     changePassword: "Password changed. Other devices are signed out.",
@@ -215,7 +203,6 @@ const DONE: Record<string, string> = {
     updatePage: "Saved.",
 };
 
-/** Paths the server answers itself (feeds, badges, the API, MCP): a link to one loads the page for real. */
 const SERVER_PATH = /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$/;
 
 export const update = (model: Model, message: Message): Result =>
@@ -225,14 +212,12 @@ export const update = (model: Model, message: Message): Result =>
             const next: Model = {
                 ...model,
                 route,
-                // A signed-out visitor who followed an invitation comes back to it after signing in.
                 returnTo:
                     route._tag === "Invite" && model.session !== SESSION.SignedIn
                         ? `/invite/${route.id}`
                         : model.returnTo,
                 navOpen: false,
                 editing: null,
-                // A secret is shown until the person leaves the API keys tab.
                 newKey:
                     (route._tag === "Settings" && settingsTab(route) === "api-keys") ||
                     route._tag === "Notifications"
@@ -321,7 +306,6 @@ export const update = (model: Model, message: Message): Result =>
                 ...(settingsTab(model.route) === "team"
                     ? [LoadTeam({ orgId: workspace.org.id })]
                     : []),
-                // Only owners and admins may list keys; a member sees an explanation instead.
                 ...(settingsTab(model.route) === "api-keys" && workspace.role !== "member"
                     ? [LoadApiKeys({ orgId: workspace.org.id })]
                     : []),
@@ -330,7 +314,6 @@ export const update = (model: Model, message: Message): Result =>
                     : []),
             ],
         }),
-        // On a custom domain the root is that status page, at the same address.
         LoadedInstance: ({ instance }) =>
             instance.domainSlug !== null && model.route._tag === "Home"
                 ? {
@@ -363,7 +346,6 @@ export const update = (model: Model, message: Message): Result =>
                     ...model,
                     busy: [...model.busy, "import:preview"],
                     errors: withError(model, "import:preview", null),
-                    // The password is sent once and not kept.
                     fields: withoutKey(model.fields, "import.password"),
                 },
                 commands: [
@@ -719,10 +701,8 @@ export const update = (model: Model, message: Message): Result =>
             unauthorized
                 ? { model: signedOut(model) }
                 : {
-                      // Only the request that failed is marked: other checks keep their spinners and the data on screen stays.
                       model: {
                           ...model,
-                          // An unreachable server is not a session: show the public pages, not a spinner that never ends.
                           session:
                               scope === "session" && model.session === SESSION.Loading
                                   ? SESSION.SignedOut
@@ -958,14 +938,12 @@ export const update = (model: Model, message: Message): Result =>
         SucceededMutation: ({ op, scope }) => {
             const prefixes = FORM_PREFIX[op] ?? [];
             const switched = SWITCHES.includes(op);
-            // Answering an invitation is done with its page, and a new organization's screens are not the old one's.
             const leaves = switched || op === "declineInvite";
             const next: Model = {
                 ...(switched ? { ...model, ...noOrg } : model),
                 busy: same(model.busy, scope),
                 errors: withError(model, scope, null),
                 done: DONE[op] ? { ...model.done, [scope]: DONE[op] } : model.done,
-                // The session holds the name, so the account chip shows the new one at once.
                 user:
                     op === "updateProfile" && model.user
                         ? {
@@ -978,13 +956,11 @@ export const update = (model: Model, message: Message): Result =>
                 editing: op === "updateMonitor" ? null : model.editing,
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
-            // Deleting the monitor whose page is open, or leaving an invite, takes you back to the overview.
             const where =
                 (leaves && (model.route._tag === "Invite" || model.route._tag === "Monitor")) ||
                 (op === "deleteMonitor" && model.route._tag === "Monitor");
             return {
                 model: next,
-                // A write can change the list, the quota and the pages that show it: fetch them again.
                 commands: [
                     ...(op === "declineInvite"
                         ? []
@@ -1032,9 +1008,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     notice: null,
 });
 
-/** Which screen a visitor sees: the route, unless it needs an account they have not signed in to. */
 export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] {
-    // An invitation page is open to anyone, but waits for the session to know which of the two it is.
     if (model.route._tag === "Invite" && model.session === SESSION.Loading) return "loading";
     if (needsAccount(model.route)) {
         if (model.session === SESSION.Loading) return "loading";
@@ -1042,11 +1016,9 @@ export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] 
     }
     if (model.route._tag === "Landing") {
         if (model.instance === null && model.errors.instance === undefined) return "loading";
-        // A self-hosted server has no landing page: /home is the root there.
         if (model.instance?.edition !== "self-hosted") return "Landing";
         return model.session === SESSION.SignedIn ? "Home" : "SignIn";
     }
-    // A self-hosted server has no landing page: a signed-out visitor at the root gets sign-in.
     if (model.route._tag === "Home" && model.session === SESSION.SignedOut) {
         if (model.instance === null && model.errors.instance === undefined) return "loading";
         if (model.instance?.edition === "self-hosted") return "SignIn";
