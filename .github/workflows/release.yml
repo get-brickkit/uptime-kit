@@ -1,0 +1,25 @@
+# A v1.2.3 tag becomes a GitHub release; the image workflow publishes ghcr.io/get-brickkit/uptime-kit:1.2.3 for it.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$(cat <<NOTES
+          Install or upgrade:
+
+          \`\`\`sh
+          curl -fsSL https://uptime.brickkit.dev/install.sh | sh
+          \`\`\`
+
+          Image: \`ghcr.io/get-brickkit/uptime-kit:${TAG#v}\`. To stay on this version, set \`UPTIME_KIT_VERSION=${TAG#v}\` in \`~/uptime-kit/.env\`.
+          NOTES
+          )"
