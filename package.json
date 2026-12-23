@@ -10,7 +10,7 @@
         "contract": "brick gen client src/app.ts",
         "typecheck": "bun run contract && tsc --noEmit",
         "build": "bun run contract && vite build && cp scripts/install.sh docker/compose.yml dist/",
-        "deploy:site": "bun run build && bunx wrangler@4 deploy",
+        "deploy:site": "WORKERS_CI=1 bun run build && bunx wrangler@4 deploy",
         "lint": "oxlint .",
         "lint:fix": "oxlint --fix .",
         "format": "oxfmt .",
