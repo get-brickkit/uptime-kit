@@ -10,3 +10,4 @@ docker/.env
 *.log
 test
 docker-compose.yml
+site

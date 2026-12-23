@@ -1,6 +1,7 @@
 {
     "name": "uptime-kit-site",
     "main": "site/worker.ts",
+    "build": { "command": "bun site/analytics.ts" },
     "compatibility_date": "2026-12-01",
     "routes": [{ "pattern": "uptime.brickkit.dev", "custom_domain": true }],
     "workers_dev": true,
