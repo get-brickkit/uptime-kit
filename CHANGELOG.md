@@ -4,6 +4,33 @@ Write the next release as a new section at the top, then run the release workflo
 Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
 already released is skipped.
 
+## 0.1.3
+
+**The tidy-up. We went back for the things 0.1.2 left on the floor.**
+
+### 🧹 Stuck incidents, finally closed
+
+In 0.1.2 we said that incidents already stuck open would stay open, and we said sorry. That bothered us. So this update
+closes them for you, at the moment your site came back. If something is down right now, its incident stays open, as it
+should.
+
+### 🔑 One guesser no longer locks everyone out
+
+Does your status page have a password, and does Uptime Kit sit behind a proxy such as Caddy? Then ten tries by any one
+person kept every visitor out for up to a minute. Now each visitor gets their own ten tries.
+
+Your proxy has to pass on the visitor's address in `x-forwarded-for`. Caddy already does. For others, see
+[the docs](https://uptime.brickkit.dev/docs).
+
+### 🥦 Vegetables
+
+Brick, the framework that Uptime Kit runs on, fixed three security problems. Uptime Kit does not use the parts that had
+them, but you get the fixed version anyway.
+
+### Before you upgrade
+
+Nothing to prepare. The stuck incidents close by themselves the first time the new version starts.
+
 ## 0.1.2
 
 **Uptime Kit went on a diet, and learned to count to one.**
