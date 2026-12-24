@@ -7,7 +7,7 @@ import { bootstrapAdmin } from "./bootstrap";
 import { mountEndpoints } from "./endpoints";
 import { migrate } from "./migrate";
 import { Auth, Db, Settings } from "./services/uptime/context";
-import { databaseUrl, uptime } from "./services/uptime/uptime.service";
+import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
 
 const migrations = process.env.UPTIME_MIGRATIONS_DIR;
 if (migrations) await migrate(process.env.DATABASE_URL ?? "", migrations);
@@ -30,6 +30,7 @@ const firstUser = Layer.effectDiscard(
 
 const app = Brick.App({
     services: [uptime],
+    storage: cache,
     layer: Layer.provideMerge(firstUser, live),
     config: { databaseUrl },
     events: { dispatch: { intervalMs: 500 } },

@@ -47,7 +47,6 @@ function staticHandler(dir: string, noindex: (request: Request) => Promise<boole
 const BADGE_TTL_MS = 30_000;
 const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
 
-/** The plain HTTP routes beside the actions: sign-in, the REST API, MCP, push heartbeats, badges, feeds and the web app. */
 export function mountEndpoints(app: Brick.App, options: { staticDir?: string } = {}) {
     const mount = (
         path: string,
@@ -155,7 +154,6 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
         }),
     );
 
-    // Always registered: a compiled server only runs the routes that existed when it was built.
     const hidden = (db: any, appHost: string) => async (request: Request) => {
         const { pathname } = new URL(request.url);
         const slug = /^\/status\/([^/]+)\/?$/.exec(pathname)?.[1];

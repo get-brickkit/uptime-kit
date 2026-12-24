@@ -5,8 +5,7 @@ import { pageForDomain } from "../helpers";
 import { uptime } from "../uptime.service";
 
 export const instance = uptime.action({
-    // Public status pages ask this on every visit, and many visitors share one address during an outage,
-    // so a per-address limit would lock them out when the page matters most.
+    // Brick's "ip" limit counts the socket peer: behind a proxy, all visitors share one counter.
     // oxlint-disable-next-line brick/public-rate-limit
     name: "instance",
     description: "Which edition this server is, and whether anyone may sign up. Nothing secret.",

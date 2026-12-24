@@ -1,5 +1,3 @@
-// Checks the built Docker image, because some code works from source and breaks once it is compiled:
-//   docker build -t uptime-kit:smoke . && bun scripts/smoke.ts uptime-kit:smoke
 import { strict as assert } from "node:assert";
 import { $ } from "bun";
 

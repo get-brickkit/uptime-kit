@@ -120,7 +120,6 @@ const Signed = Brick.Middleware({
 export const uptime = Brick.Service("uptime", {
     database,
     events: uptimeEvents,
-    storage: cache,
     middleware: [Signed],
     uses: [
         Db,

@@ -4,7 +4,6 @@ import type { Call } from "../../writes";
 import { Actor, type Caller } from "./actor";
 import { uptime } from "./uptime.service";
 
-/** Runs the actions of the uptime service as `caller`, as a client of its own: for the MCP tools and the importer. */
 export const callAs = (from: string, caller: Caller) =>
     Effect.gen(function* () {
         const run = Effect.runPromiseWith(yield* Effect.context<never>());

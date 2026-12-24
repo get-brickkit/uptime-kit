@@ -8,8 +8,7 @@ import { lockRow } from "../helpers";
 import { uptime } from "../uptime.service";
 
 export const publicStatus = uptime.action({
-    // Many visitors share one address during an outage, and this is the page they come to read,
-    // so a per-address limit would lock them out when the page matters most.
+    // Brick's "ip" limit counts the socket peer: behind a proxy, all visitors share one counter.
     // oxlint-disable-next-line brick/public-rate-limit
     name: "publicStatus",
     description:

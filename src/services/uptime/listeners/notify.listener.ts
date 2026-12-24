@@ -31,9 +31,8 @@ type Up = {
 const { events } = uptime;
 
 /**
- * Tells the channels of a monitor about a down, a reminder while still down, or an up. Delivery is at least once,
- * so it is safe to run twice for the same event: a notification is logged under `<delivery id>:<channel id>`
- * once it is sent, and a retry skips what is logged.
+ * Tells the channels of a monitor about a down, a reminder while still down, or an up. Delivery is at least once:
+ * a notification is logged under `<delivery id>:<channel id>` once it is sent, and a retry skips what is logged.
  */
 export const notify = uptime.listener({
     name: "notify",

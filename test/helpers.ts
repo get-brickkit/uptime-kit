@@ -107,7 +107,6 @@ const closeApps = async (keep?: string) => {
     for (const made of opened.filter((m) => m.test !== keep)) {
         opened.splice(opened.indexOf(made), 1);
         await made.app.events?.stop();
-        // Stopping the app releases its layer, which closes the promise client of the app's own code.
         await made.app.stop();
     }
 };
@@ -137,10 +136,9 @@ export async function open(
     const w = world();
     const notifier = fakeNotifier();
     const { dispatch, staticDir, ...layerOptions } = options;
-    // The service is defined once per process, so its rate-limit counters would outlive the test that made them. A fresh memory storage gives each app the counters it would have had alone.
-    Object.assign(uptime, { storage: Brick.Storage({ driver: Brick.memory() }) });
     const app = Brick.App({
         services: [uptime],
+        storage: Brick.Storage({ driver: Brick.memory() }),
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,

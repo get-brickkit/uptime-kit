@@ -47,7 +47,6 @@ export const editionFromEnv = (): Edition => {
     return value as Edition;
 };
 
-/** What the actions, listeners, schedules, tools and endpoints of the uptime service read with `yield*`. */
 export function appLayer(options: MonitorAppOptions = {}) {
     const settings = Layer.effect(Settings)(
         Effect.gen(function* () {
