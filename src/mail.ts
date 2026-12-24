@@ -8,6 +8,7 @@ import { resolveAllowed, type Net } from "./ssrf";
 
 export const SETTINGS_ID = "instance";
 
+// The app's first name, kept: it is part of the key that opens passwords already saved.
 const key = (secret: string) =>
     Buffer.from(hkdfSync("sha256", secret, "uptime-kit/instance-settings", "smtp-password", 32));
 

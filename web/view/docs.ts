@@ -52,7 +52,7 @@ export const docsIndex = (h: H, model: Model): Html =>
                 h.p(
                     [h.Class("lede")],
                     [
-                        "How to monitor sites, APIs and servers, get alerted, publish a status page and run Uptime Kit yourself.",
+                        "How to monitor sites, APIs and servers, get alerted, publish a status page and run Wakebird yourself.",
                     ],
                 ),
             ],

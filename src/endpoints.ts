@@ -72,7 +72,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
 
     const mcpHandler = Brick.createMcpHandler({
         registry: Brick.createMcpRegistry({ services: [uptime] }),
-        serverInfo: { name: "uptime-kit", version: "1.0.0" },
+        serverInfo: { name: "wakebird", version: "1.0.0" },
     });
     const apiRoutes = Effect.gen(function* () {
         const { baseURL } = yield* Settings;

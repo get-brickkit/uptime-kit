@@ -82,5 +82,5 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: docker build -t uptime-kit:smoke .
-      - run: bun scripts/smoke.ts uptime-kit:smoke
+      - run: docker build -t wakebird:smoke .
+      - run: bun scripts/smoke.ts wakebird:smoke

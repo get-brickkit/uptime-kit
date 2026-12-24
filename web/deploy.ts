@@ -1,6 +1,6 @@
 import { DOCKER_MD } from "./self-hosting";
 
-export const REPO_URL = "https://github.com/get-brickkit/uptime-kit";
+export const REPO_URL = "https://github.com/get-brickkit/wakebird";
 
 export interface Deploy {
     slug: string;
@@ -13,7 +13,7 @@ export interface Deploy {
 
 const BACKUPS = `## Backups (optional)
 
-Add \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\` and, for R2 or MinIO, \`BACKUP_S3_ENDPOINT\`. Uptime Kit then saves a database backup to the bucket every 6 hours. Set \`BACKUP_ENCRYPTION_KEY\` (\`openssl rand -base64 32\`) to encrypt them, and keep a copy of the key: without it they cannot be read.`;
+Add \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\` and, for R2 or MinIO, \`BACKUP_S3_ENDPOINT\`. Wakebird then saves a database backup to the bucket every 6 hours. Set \`BACKUP_ENCRYPTION_KEY\` (\`openssl rand -base64 32\`) to encrypt them, and keep a copy of the key: without it they cannot be read.`;
 
 const SECRET = `\`AUTH_SECRET\`: 32 or more random characters, such as the output of \`openssl rand -hex 32\`.`;
 
@@ -21,14 +21,14 @@ export const DEPLOYS: readonly Deploy[] = [
     {
         slug: "docker",
         name: "Your own server",
-        title: "Run Uptime Kit with Docker",
+        title: "Run Wakebird with Docker",
         summary: "Any machine with Docker: one script asks the questions and starts it.",
         md: DOCKER_MD,
     },
     {
         slug: "render",
         name: "Render",
-        title: "Run Uptime Kit on Render",
+        title: "Run Wakebird on Render",
         summary: "One click: the Blueprint makes the app and its database.",
         button: { label: "Deploy to Render", href: `https://render.com/deploy?repo=${REPO_URL}` },
         md: `## Steps
@@ -48,7 +48,7 @@ ${BACKUPS}`,
     {
         slug: "railway",
         name: "Railway",
-        title: "Run Uptime Kit on Railway",
+        title: "Run Wakebird on Railway",
         summary: "The app from the repository, next to a Railway Postgres.",
         md: `## Steps
 
@@ -67,7 +67,7 @@ ${BACKUPS}`,
     {
         slug: "coolify",
         name: "Coolify",
-        title: "Run Uptime Kit on Coolify",
+        title: "Run Wakebird on Coolify",
         summary: "A Docker Compose resource on your Coolify server.",
         md: `## Steps
 
@@ -85,7 +85,7 @@ ${BACKUPS}`,
     {
         slug: "dokploy",
         name: "Dokploy",
-        title: "Run Uptime Kit on Dokploy",
+        title: "Run Wakebird on Dokploy",
         summary: "A Compose service on your Dokploy server.",
         md: `## Steps
 
@@ -103,7 +103,7 @@ ${BACKUPS}`,
     {
         slug: "openship",
         name: "Openship",
-        title: "Run Uptime Kit on Openship",
+        title: "Run Wakebird on Openship",
         summary: "A Compose project on your Openship server.",
         md: `## Steps
 

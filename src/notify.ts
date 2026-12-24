@@ -156,7 +156,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 dedup_key: key,
                 payload: {
                     summary: notice.text.slice(0, 1000),
-                    source: notice.monitor?.name ?? "uptime-kit",
+                    source: notice.monitor?.name ?? "wakebird",
                     severity: test ? "info" : "critical",
                     timestamp: new Date(notice.at).toISOString(),
                 },

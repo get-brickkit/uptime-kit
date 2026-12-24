@@ -71,7 +71,7 @@ export function pgEnv(url: string): Record<string, string> {
 
 export function decryptBackup(key: Buffer, data: Uint8Array): Buffer {
     const bytes = Buffer.from(data);
-    if (!bytes.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("Not an Uptime Kit backup");
+    if (!bytes.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("Not a Wakebird backup");
     const iv = bytes.subarray(MAGIC.length, MAGIC.length + IV_BYTES);
     const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
     decipher.setAuthTag(bytes.subarray(bytes.length - TAG_BYTES));
@@ -89,7 +89,7 @@ const positive = (value: string | undefined, fallback: number) => {
 export async function backupDatabase(databaseUrl: string, env: Env = process.env, at = new Date()) {
     const client = new Bun.S3Client(s3Options(env));
     const key = env.BACKUP_ENCRYPTION_KEY ? parseBackupKey(env.BACKUP_ENCRYPTION_KEY) : null;
-    const path = join(tmpdir(), `uptime-kit-${at.getTime()}.dump`);
+    const path = join(tmpdir(), `wakebird-${at.getTime()}.dump`);
     const name = backupName(at, key !== null);
     try {
         const dump = Bun.spawn(

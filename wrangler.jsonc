@@ -3,7 +3,11 @@
     "main": "site/worker.ts",
     "build": { "command": "bun site/analytics.ts" },
     "compatibility_date": "2026-12-01",
-    "routes": [{ "pattern": "uptime.brickkit.dev", "custom_domain": true }],
+    // uptime.brickkit.dev is the first name; a redirect rule on the zone sends it to the new one.
+    "routes": [
+        { "pattern": "wakebird.dev", "custom_domain": true },
+        { "pattern": "uptime.brickkit.dev", "custom_domain": true },
+    ],
     "workers_dev": true,
     "preview_urls": true,
     "assets": {

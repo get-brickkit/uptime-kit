@@ -194,7 +194,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                         report.domains.push({
                             page: p.title,
                             domain: set.domain,
-                            record: `_uptime-kit.${set.domain}`,
+                            record: `_wakebird.${set.domain}`,
                             value: set.token,
                         });
                     else

@@ -27,7 +27,7 @@ export const smtpTest = uptime.action({
         return yield* mailer
             .send({
                 to: me!.email,
-                subject: "Uptime Kit test email",
+                subject: "Wakebird test email",
                 text: "If you can read this, the mail server settings work.",
             })
             .pipe(

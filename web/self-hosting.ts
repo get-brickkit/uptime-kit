@@ -16,7 +16,7 @@ By default, monitors cannot reach private and internal addresses. On your own se
 
 ## Settings
 
-The install script writes these to \`~/uptime-kit/.env\`. On a platform, set them in its environment settings.
+The install script writes these to \`~/wakebird/.env\`. On a platform, set them in its environment settings.
 
 | Variable | Needed | What it does |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ The install script writes these to \`~/uptime-kit/.env\`. On a platform, set the
 
 ## Backups
 
-Everything lives in Postgres. Give the install script an S3 or R2 bucket (or set the \`BACKUP_\` settings above) and Uptime Kit saves an encrypted backup there every 6 hours, keeping one a day for 30 days and one a month for a year. Keep \`~/uptime-kit/.env\` somewhere safe as well: it holds the key that decrypts the backups and \`AUTH_SECRET\`.
+Everything lives in Postgres. Give the install script an S3 or R2 bucket (or set the \`BACKUP_\` settings above) and Wakebird saves an encrypted backup there every 6 hours, keeping one a day for 30 days and one a month for a year. Keep \`~/wakebird/.env\` somewhere safe as well: it holds the key that decrypts the backups and \`AUTH_SECRET\`.
 
 To restore, download a backup, decrypt it, and load it into an empty database:
 
@@ -45,7 +45,7 @@ pg_restore --no-owner --clean --if-exists --dbname "$DATABASE_URL" backup.dump
 Without a bucket, take a dump yourself:
 
 \`\`\`bash
-docker compose -f docker/compose.yml exec db pg_dump -U uptime -Fc uptime_kit > uptime-kit.dump
+docker compose -f docker/compose.yml exec db pg_dump -U uptime -Fc uptime_kit > wakebird.dump
 \`\`\`
 
 ## Coming from another tool?
@@ -63,12 +63,12 @@ export const DOCKER_MD = `## What you need
 On the server, run:
 
 \`\`\`bash
-curl -fsSL https://uptime.brickkit.dev/install.sh | sh
+curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It asks for the address you will open, your email and password, and an optional mail server. It makes the secrets itself and saves everything in \`~/uptime-kit\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image and starts the app with Postgres 17 on a named volume. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
+It asks for the address you will open, your email and password, and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image and starts the app with Postgres 17 on a named volume. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
 
-Set \`UPTIME_KIT_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`ADMIN_EMAIL\` and \`BASE_URL\`.
+Set \`WAKEBIRD_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`ADMIN_EMAIL\` and \`BASE_URL\`.
 
 On start the container applies the database migrations, creates the first account from \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`, then serves the app and its API on port 8080.
 
@@ -100,10 +100,14 @@ Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so the 
 
 ## Upgrading
 
-Run the install command again. It keeps your answers and secrets, fetches the latest compose file, pulls the new image and restarts. Migrations run on every start and are safe to repeat. Or, in \`~/uptime-kit\`:
+Run the install command again. It keeps your answers and secrets, fetches the latest compose file, pulls the new image and restarts. Migrations run on every start and are safe to repeat. Or, in \`~/wakebird\`:
 
 \`\`\`bash
 docker compose pull && docker compose up -d
 \`\`\`
 
-It follows the latest release. To stay on one, set \`UPTIME_KIT_VERSION\` in \`~/uptime-kit/.env\`, such as \`UPTIME_KIT_VERSION='0.1.0'\`, or pass it to the install command: \`curl -fsSL https://uptime.brickkit.dev/install.sh | UPTIME_KIT_VERSION=0.1.0 sh\`. Running the install command again keeps it. The [releases](https://github.com/get-brickkit/uptime-kit/releases) list the versions.`;
+It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [releases](https://github.com/get-brickkit/wakebird/releases) list the versions.
+
+### From Uptime Kit
+
+Wakebird was called Uptime Kit until version 0.1.4. Run the install command: it finds \`~/uptime-kit\` and upgrades it in place, with your accounts, monitors and history. If you had pinned a version with \`UPTIME_KIT_VERSION\`, it stops and asks you to choose one with \`WAKEBIRD_VERSION\`, because Wakebird starts at 0.1.4. On Coolify, Dokploy or Openship, set \`WAKEBIRD_VERSION\` before you deploy again: the old variable is no longer read. If you wrote your own compose file, change the image to \`ghcr.io/get-brickkit/wakebird\` and keep the volume and database names as they are.`;

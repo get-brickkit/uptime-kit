@@ -1,13 +1,16 @@
 #!/bin/sh
 set -eu
 
-SOURCE=${UPTIME_KIT_URL:-https://uptime.brickkit.dev}
-DIR=${UPTIME_KIT_DIR:-$HOME/uptime-kit}
+SOURCE=${WAKEBIRD_URL:-https://wakebird.dev}
+# Wakebird was called Uptime Kit until 0.1.4: an install from then stays in its folder.
+DEFAULT_DIR=$HOME/wakebird
+if [ -f "$HOME/uptime-kit/.env" ] && [ ! -d "$DEFAULT_DIR" ]; then DEFAULT_DIR=$HOME/uptime-kit; fi
+DIR=${WAKEBIRD_DIR:-${UPTIME_KIT_DIR:-$DEFAULT_DIR}}
 mkdir -p "$DIR"
 cd "$DIR"
 ENV_FILE=.env
 
-for key in UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
+for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
     BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_ENCRYPTION_KEY; do
     eval "env_value=\${$key:-}"
@@ -16,6 +19,12 @@ for key in UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG
     fi
     eval "$key=\$env_value"
 done
+
+if [ -n "$UPTIME_KIT_VERSION" ] && [ -z "$WAKEBIRD_VERSION" ]; then
+    echo "This install is pinned to Uptime Kit $UPTIME_KIT_VERSION. Its new name, Wakebird, starts at 0.1.4." >&2
+    echo "To upgrade, run this again with WAKEBIRD_VERSION=latest, or with a version." >&2
+    exit 1
+fi
 
 # Piped into sh, stdin is the script itself: the questions are read from the terminal.
 interactive=false
@@ -44,7 +53,7 @@ secret() {
 docker compose version >/dev/null 2>&1 || { echo "Docker with Compose is needed: https://docs.docker.com/get-docker/" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "curl is needed." >&2; exit 1; }
 
-echo "Installing Uptime Kit in $DIR. Press Enter to keep the value in brackets."
+echo "Installing Wakebird in $DIR. Press Enter to keep the value in brackets."
 ask PORT "Port on this machine" 8080
 ask BASE_URL "Address you will open it at" "http://localhost:$PORT"
 case $BASE_URL in
@@ -71,7 +80,7 @@ case $ADMIN_PASSWORD in *"'"*) echo "Leave out the ' character." >&2; exit 1 ;; 
 
 ask SMTP_URL "Mail server, like smtps://user:pass@smtp.example.com:465 (Enter to skip, or set it in the app)" ""
 host=${BASE_URL#*://}
-[ -z "$SMTP_URL" ] || ask MAIL_FROM "Send mail from" "Uptime Kit <alerts@${host%%[:/]*}>"
+[ -z "$SMTP_URL" ] || ask MAIL_FROM "Send mail from" "Wakebird <alerts@${host%%[:/]*}>"
 private=no
 [ -z "$UPTIME_ALLOW_PRIVATE_TARGETS" ] || private=yes
 ask private "Monitor addresses on your own network, like 192.168.x.x? yes or no" "$private"
@@ -114,7 +123,7 @@ BACKUP_S3_ACCESS_KEY_ID='$BACKUP_S3_ACCESS_KEY_ID'
 BACKUP_S3_SECRET_ACCESS_KEY='$BACKUP_S3_SECRET_ACCESS_KEY'
 BACKUP_ENCRYPTION_KEY='$BACKUP_ENCRYPTION_KEY'
 # The image version, like 0.1.0. Empty follows the latest release.
-UPTIME_KIT_VERSION='$UPTIME_KIT_VERSION'
+WAKEBIRD_VERSION='$WAKEBIRD_VERSION'
 EOF
 echo "Saved $DIR/$ENV_FILE."
 
@@ -133,6 +142,6 @@ case $start in
 esac
 
 echo
-echo "Uptime Kit is starting at $BASE_URL"
+echo "Wakebird is starting at $BASE_URL"
 echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
 echo "To upgrade, run the install command again."

@@ -14,7 +14,7 @@ FROM alpine:3.22
 RUN apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
  && adduser -D -u 1000 uptime
 WORKDIR /app
-COPY --from=build /src/.tmp-build/server ./uptime-kit
+COPY --from=build /src/.tmp-build/server ./wakebird
 COPY --from=build /src/LICENSE ./
 COPY --from=build /src/dist ./dist
 COPY --from=build /src/drizzle ./drizzle
@@ -27,4 +27,4 @@ USER uptime
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \
   CMD wget -qO- "http://127.0.0.1:$PORT/_health" >/dev/null || exit 1
-CMD ["./uptime-kit"]
+CMD ["./wakebird"]

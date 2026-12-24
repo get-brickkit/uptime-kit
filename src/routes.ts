@@ -19,7 +19,7 @@ const refuse = (cause: unknown) => {
             cause.status,
             cause.code,
             cause.message,
-            cause.status === 401 ? { "www-authenticate": 'Bearer realm="uptime-kit"' } : undefined,
+            cause.status === 401 ? { "www-authenticate": 'Bearer realm="wakebird"' } : undefined,
         );
     throw cause;
 };

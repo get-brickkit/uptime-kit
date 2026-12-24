@@ -55,7 +55,10 @@ jobs:
           # docker/build-push-action adds provenance and SBOM manifests by default, each a separate digest.
           provenance: false
           sbom: false
+          # The first name too, so an install that still names it keeps getting updates.
           tags: |
+            ghcr.io/get-brickkit/wakebird:latest
+            ghcr.io/get-brickkit/wakebird:${{ needs.changelog.outputs.version }}
             ghcr.io/get-brickkit/uptime-kit:latest
             ghcr.io/get-brickkit/uptime-kit:${{ needs.changelog.outputs.version }}
           cache-from: type=gha
@@ -70,5 +73,5 @@ jobs:
           VERSION: ${{ needs.changelog.outputs.version }}
           NOTES: ${{ needs.changelog.outputs.notes }}
         run: |
-          printf '%s\n\n## Install or upgrade\n\n```sh\ncurl -fsSL https://uptime.brickkit.dev/install.sh | sh\n```\n\nImage: `ghcr.io/get-brickkit/uptime-kit:%s`\n' "$NOTES" "$VERSION" > notes.md
+          printf '%s\n\n## Install or upgrade\n\n```sh\ncurl -fsSL https://wakebird.dev/install.sh | sh\n```\n\nImage: `ghcr.io/get-brickkit/wakebird:%s`\n' "$NOTES" "$VERSION" > notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

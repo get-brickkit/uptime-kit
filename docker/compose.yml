@@ -1,7 +1,8 @@
+# The project, volume and database keep the app's first name, Uptime Kit: a new name would start an empty database.
 name: uptime-kit
 services:
   app:
-    image: ghcr.io/get-brickkit/uptime-kit:${UPTIME_KIT_VERSION:-latest}
+    image: ghcr.io/get-brickkit/wakebird:${WAKEBIRD_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       db:

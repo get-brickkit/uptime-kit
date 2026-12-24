@@ -4,6 +4,27 @@ Write the next release as a new section at the top, then run the release workflo
 Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
 already released is skipped.
 
+## 0.1.4
+
+**Uptime Kit is now called Wakebird. Same app, better name.**
+
+There are several other projects called UptimeKit, so we picked a name of our own: the bird that wakes you when your
+site goes down.
+
+### 🐦 What changed
+
+- The site and docs are at [wakebird.dev](https://wakebird.dev). The old address sends you there.
+- The image is `ghcr.io/get-brickkit/wakebird`. The old image name keeps getting new versions too.
+- The repository is `get-brickkit/wakebird`. GitHub forwards the old address.
+- Checks now send `wakebird/1.0` as their user agent. If a firewall allows `uptime-kit/1.0` by name, change it there.
+- A new status page domain is verified with a `_wakebird` TXT record. Domains you already verified stay verified.
+
+### Before you upgrade
+
+Run the install command again and it upgrades the install you have, in the folder it is in. If you pinned a version, it
+stops and asks you to choose a new one. If you pinned it on Coolify, Dokploy or Openship, set `WAKEBIRD_VERSION` first:
+`UPTIME_KIT_VERSION` is no longer read. Your accounts, monitors, history, API keys and backups stay, and nobody is signed out.
+
 ## 0.1.3
 
 **The tidy-up. We went back for the things 0.1.2 left on the floor.**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { hasToken, normalizeDomain } from "../src/domains";
+import { hasToken, txtName, normalizeDomain } from "../src/domains";
 import { hasDatabase } from "./db";
 import { expectStatus, open } from "./helpers";
 
@@ -14,10 +14,15 @@ describe("domain names", () => {
     });
 
     it("finds the token in a TXT record, even one split in chunks", () => {
-        expect(hasToken([["other"], ["uptime-kit-", "verify=abc"]], "uptime-kit-verify=abc")).toBe(
+        expect(hasToken([["other"], ["wakebird-", "verify=abc"]], "wakebird-verify=abc")).toBe(
             true,
         );
-        expect(hasToken([["uptime-kit-verify=abd"]], "uptime-kit-verify=abc")).toBe(false);
+        expect(hasToken([["wakebird-verify=abd"]], "wakebird-verify=abc")).toBe(false);
+    });
+
+    it("keeps the record name a token was made for", () => {
+        expect(txtName("a.com", "wakebird-verify=1")).toBe("_wakebird.a.com");
+        expect(txtName("a.com", "uptime-kit-verify=1")).toBe("_uptime-kit.a.com");
     });
 });
 
@@ -62,7 +67,7 @@ describe.skipIf(!hasDatabase)("custom domains", () => {
         expect(await host("status.acme.com")).toBeNull();
         expect(await allowed("status.acme.com")).toBe(404);
 
-        records.set("_uptime-kit.status.acme.com", [[set.token]]);
+        records.set("_wakebird.status.acme.com", [[set.token]]);
         expect(await a.call("/api/uptime/verify-page-domain", { id: page.id })).toEqual({
             verified: true,
             error: null,

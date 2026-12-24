@@ -36,7 +36,7 @@ const HELP: Record<string, { accept: string; text: string; guide: string }> = {
     },
     checkmate: {
         accept: ".json",
-        text: "Upload the monitors export (Export > JSON), or let Uptime Kit read your running Checkmate with your login. Up to 5 MB.",
+        text: "Upload the monitors export (Export > JSON), or let Wakebird read your running Checkmate with your login. Up to 5 MB.",
         guide: "/guides/checkmate",
     },
 };
@@ -171,7 +171,7 @@ const sourceForm = (h: H, model: Model, source: string): Html => {
                               label: "Or read it from your server",
                               type: "url",
                               placeholder: "https://checkmate.example.com",
-                              hint: "Uptime Kit signs in once and reads your monitors, notifications, status pages and maintenance. The password is not stored.",
+                              hint: "Wakebird signs in once and reads your monitors, notifications, status pages and maintenance. The password is not stored.",
                               wide: true,
                           }),
                           textField(h, model, {

@@ -241,7 +241,7 @@ suite("page passwords", () => {
             id: page.id,
             domain: "status.acme.com",
         });
-        records.set("_uptime-kit.status.acme.com", [[set.token]]);
+        records.set("_wakebird.status.acme.com", [[set.token]]);
         await a.call("/api/uptime/verify-page-domain", { id: page.id });
         const slug = (
             await (await x.send("/api/uptime/instance?host=status.acme.com", "GET")).json()

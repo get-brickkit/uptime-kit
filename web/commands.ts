@@ -443,7 +443,7 @@ export const LoadAdmin = Command.define("LoadAdmin", {
     ),
 });
 
-const unlockKey = (slug: string) => `uptime-kit.unlock.${slug}`;
+const unlockKey = (slug: string) => `wakebird.unlock.${slug}`;
 
 const savedToken = (slug: string): string | undefined => {
     try {
@@ -595,7 +595,7 @@ export const RunMutation = Command.define("RunMutation", {
         ),
 });
 
-const SIDEBAR_KEY = "uptime-kit.sidebar";
+const SIDEBAR_KEY = "wakebird.sidebar";
 
 export const readCollapsed = (): boolean => {
     try {

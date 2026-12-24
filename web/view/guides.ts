@@ -31,7 +31,7 @@ export const guideIndex = (h: H, model: Model): Html =>
             h.header(
                 [],
                 [
-                    h.h1([], ["Switch to Uptime Kit"]),
+                    h.h1([], ["Switch to Wakebird"]),
                     h.p(
                         [h.Class("lede")],
                         [
@@ -51,7 +51,7 @@ export const guideIndex = (h: H, model: Model): Html =>
                     indexCard(
                         h,
                         `/guides/${SELF_HOST_SLUG}`,
-                        "Self-host Uptime Kit",
+                        "Self-host Wakebird",
                         "Run it on your own server or on Coolify, Dokploy, Openship, Railway or Render: setup, mail, backups.",
                     ),
                 ],
@@ -80,8 +80,8 @@ export const guide = (h: H, model: Model, slug: string): Html => {
         return page(h, model, [
             guideHead(
                 h,
-                "Self-host Uptime Kit",
-                "Run Uptime Kit on a server or platform you choose. Your monitors, history and accounts stay with you, and you can watch addresses on your own network.",
+                "Self-host Wakebird",
+                "Run Wakebird on a server or platform you choose. Your monitors, history and accounts stay with you, and you can watch addresses on your own network.",
             ),
             band(h, [
                 h.h2([h.Class("guide-band-title")], ["Pick where to run it"]),
@@ -121,7 +121,7 @@ export const guide = (h: H, model: Model, slug: string): Html => {
     return page(h, model, [
         guideHead(
             h,
-            `Move from ${g.name} to Uptime Kit`,
+            `Move from ${g.name} to Wakebird`,
             g.summary,
             model.session === SESSION.SignedIn
                 ? [link(h, "/import", "Open the import page", "btn primary")]

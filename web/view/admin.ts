@@ -577,7 +577,11 @@ const domainSection = (h: H, model: Model, page: StatusPage): Html => {
                         ),
                         dnsRecords(h, [
                             ["CNAME", page.domain, target],
-                            ["TXT", `_uptime-kit.${page.domain}`, page.domainToken ?? ""],
+                            [
+                                "TXT",
+                                `_${page.domainToken?.startsWith("uptime-kit-") ? "uptime-kit" : "wakebird"}.${page.domain}`,
+                                page.domainToken ?? "",
+                            ],
                         ]),
                         button(h, "Verify", Message.ClickedVerifyDomain({ pageId: page.id }), {
                             busy: isBusy(model, `domain:${page.id}`),

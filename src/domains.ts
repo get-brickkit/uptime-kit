@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 
-export const txtName = (domain: string) => `_uptime-kit.${domain}`;
+/** A token from before the rename starts with `uptime-kit-verify=`, and its owner was told to use `_uptime-kit`. */
+export const txtName = (domain: string, token: string) =>
+    `_${token.startsWith("uptime-kit-") ? "uptime-kit" : "wakebird"}.${domain}`;
 
-export const newDomainToken = () => `uptime-kit-verify=${randomBytes(16).toString("hex")}`;
+export const newDomainToken = () => `wakebird-verify=${randomBytes(16).toString("hex")}`;
 
 const LABELS = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 

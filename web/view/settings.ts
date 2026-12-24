@@ -254,7 +254,7 @@ const mail = (h: H, model: Model): Html => {
                                         key: "smtp.from",
                                         fallback: current.from,
                                         label: "From",
-                                        placeholder: "Uptime Kit <alerts@example.com>",
+                                        placeholder: "Wakebird <alerts@example.com>",
                                         required: true,
                                     }),
                                 ],
