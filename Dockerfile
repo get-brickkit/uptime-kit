@@ -18,7 +18,7 @@ FROM alpine:3.22
 RUN apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
  && adduser -D -u 1000 uptime
 WORKDIR /app
-COPY --from=build /src/uptime-kit ./
+COPY --from=build /src/uptime-kit /src/LICENSE ./
 COPY --from=build /src/dist ./dist
 COPY --from=build /src/drizzle ./drizzle
 ENV NODE_ENV=production \
