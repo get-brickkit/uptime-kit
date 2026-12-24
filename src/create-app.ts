@@ -339,7 +339,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    const checking = createChecks({ db, events: service.events });
+    const checking = createChecks({ db, brickDb: database.Database, events: service.events });
     const queries = createQueries(db);
 
     const ownIds = (
