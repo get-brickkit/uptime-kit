@@ -575,7 +575,7 @@ Run the install command again, or \`docker compose pull && docker compose up -d\
 
 ## Behind a proxy
 
-Run Uptime Kit behind a reverse proxy that adds TLS, and forward the client address in \`x-forwarded-for\`: sign-in limits use it.`,
+Run Uptime Kit behind a reverse proxy that adds TLS, and forward the client address in \`x-forwarded-for\`: the limits on sign-in and on status page passwords use it. Without it, all visitors share one limit.`,
     },
     {
         slug: "security",

@@ -8,7 +8,7 @@ import { lockRow } from "../helpers";
 import { uptime } from "../uptime.service";
 
 export const publicStatus = uptime.action({
-    // Brick's "ip" limit counts the socket peer: behind a proxy, all visitors share one counter.
+    // Behind a proxy that does not send x-forwarded-for, all visitors would share one counter.
     // oxlint-disable-next-line brick/public-rate-limit
     name: "publicStatus",
     description:

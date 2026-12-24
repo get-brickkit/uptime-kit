@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer } from "./app-layer";
 import { bootstrapAdmin } from "./bootstrap";
+import { clientIp } from "./client-ip";
 import { mountEndpoints } from "./endpoints";
 import { migrate } from "./migrate";
 import { Auth, Db, Settings } from "./services/uptime/context";
@@ -31,6 +32,7 @@ const firstUser = Layer.effectDiscard(
 const app = Brick.App({
     services: [uptime],
     storage: cache,
+    clientIp,
     layer: Layer.provideMerge(firstUser, live),
     config: { databaseUrl },
     events: { dispatch: { intervalMs: 500 } },
