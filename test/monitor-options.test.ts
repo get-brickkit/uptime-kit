@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setSystemTime } from "bun:test";
 import { Effect } from "effect";
 import { judge } from "../src/check";
 import {
@@ -472,8 +472,13 @@ suite("push monitors", () => {
         });
         expect(await x.rows(incidents)).toHaveLength(1);
         expect(x.notifier.sent.map((s) => s.notice.title)).toEqual(["[DOWN] job"]);
-        expect((await push(x, m.pushToken)).status).toBe(200);
-        await x.settle();
+        try {
+            setSystemTime(new Date(created + 72_000));
+            expect((await push(x, m.pushToken)).status).toBe(200);
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
         expect(x.notifier.sent.map((s) => s.notice.event)).toEqual(["monitor.down", "monitor.up"]);
     });
 

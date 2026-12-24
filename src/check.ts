@@ -1,4 +1,4 @@
-import { emitEvent, type EventRefs } from "@brickkit/core";
+import { emitEvent, runInTransaction, type DatabaseService, type EventRefs } from "@brickkit/core";
 import { eq, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { uptimeEvents } from "./events";
@@ -181,8 +181,13 @@ export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
         Effect.map((o) => (m.invert && m.type !== "push" ? upsideDown(o) : o)),
     );
 
-export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEvents> }) {
-    const { db, events } = deps;
+export function createChecks(deps: {
+    db: any;
+    /** Brick's own database: `emitEvent` joins a transaction on it. */
+    brickDb: Effect.Effect<any, never, DatabaseService<any>>;
+    events: EventRefs<typeof uptimeEvents>;
+}) {
+    const { db, brickDb, events } = deps;
     const q = <A>(run: () => PromiseLike<A>) => Effect.tryPromise(run);
 
     const windows = (orgId: string) =>
@@ -240,6 +245,23 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
                 );
             }
 
+            yield* runInTransaction(yield* brickDb, (tx) => decide(tx, m.id, outcome, quiet, now));
+            return outcome;
+        });
+
+    /**
+     * A check takes seconds, and "Check now" or a push can overlap the sweep. So the state is read again here,
+     * under a lock, and a check that began before the last one recorded changes nothing.
+     */
+    const decide = (tx: any, id: string, outcome: Outcome, quiet: boolean, now: number) =>
+        Effect.gen(function* () {
+            const [m] = yield* tx
+                .select()
+                .from(monitors)
+                .where(eq(monitors.id, id))
+                .for("update") as Effect.Effect<MonitorRow[], Error>;
+            if (!m || (m.lastCheckedAt !== null && now < m.lastCheckedAt)) return;
+
             const next = nextState(m, outcome.ok, quiet);
             let alerted: number | null = m.lastAlertAt;
             const failingSince = quiet
@@ -292,19 +314,16 @@ export function createChecks(deps: { db: any; events: EventRefs<typeof uptimeEve
                 });
             }
 
-            yield* q(() =>
-                db
-                    .update(monitors)
-                    .set({
-                        state: next.state,
-                        failures: next.failures,
-                        failingSince,
-                        lastAlertAt: alerted,
-                        lastCheckedAt: now,
-                    })
-                    .where(eq(monitors.id, m.id)),
-            );
-            return outcome;
+            yield* tx
+                .update(monitors)
+                .set({
+                    state: next.state,
+                    failures: next.failures,
+                    failingSince,
+                    lastAlertAt: alerted,
+                    lastCheckedAt: now,
+                })
+                .where(eq(monitors.id, m.id)) as Effect.Effect<unknown, Error>;
         });
 
     const checkDue = (now = Date.now()) =>
