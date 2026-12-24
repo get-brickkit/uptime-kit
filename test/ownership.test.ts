@@ -50,11 +50,23 @@ describe.skipIf(!hasDatabase)("signed out", () => {
             await expectStatus(await x.send(path, method, body), 401);
         await expectStatus(
             await x.send("/api/uptime/overview", "GET", undefined, {
-                cookie: "better-auth.session_token=forged.value",
+                cookie: "uptime-kit.session_token=forged.value",
             }),
             401,
         );
         await expectStatus(await x.send("/api/uptime/public-status?slug=nope", "GET"), 404);
+    });
+});
+
+describe.skipIf(!hasDatabase)("signed in", () => {
+    it("holds when another better-auth app's cookie arrives first", async () => {
+        const x = await open();
+        const { cookie } = await x.signUp();
+        const both = `better-auth.session_token=other.app; ${cookie}`;
+        await expectStatus(
+            await x.send("/api/uptime/overview", "GET", undefined, { cookie: both }),
+            200,
+        );
     });
 });
 

@@ -48,6 +48,8 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
     const auth = betterAuth({
         baseURL,
         secret,
+        // Another better-auth app on a parent domain would otherwise send a cookie with our name, and the first one wins.
+        advanced: { cookiePrefix: "uptime-kit" },
         database: drizzleAdapter(db as never, { provider: "pg", schema }),
         emailAndPassword: {
             enabled: true,

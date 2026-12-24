@@ -4,6 +4,11 @@ Write the next release as a new section at the top, then run the release workflo
 Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
 already released is skipped.
 
+## 0.1.1
+
+- Sign-in now holds when another app that uses Better Auth runs on a parent domain, such as `example.com` next to
+  `uptime.example.com`. Everyone signs in once more after this update.
+
 ## 0.1.0
 
 The first self-hosted release.
