@@ -96,7 +96,7 @@ https:// {
 }
 \`\`\`
 
-Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so sign-in rate limits apply per visitor.
+Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so the limits on sign-in and on status page passwords apply per visitor. Caddy does this by default.
 
 ## Upgrading
 
