@@ -1,26 +1,4 @@
-import {
-    BadRequest,
-    BrickError,
-    brick,
-    Conflict,
-    createMcpHandler,
-    createMcpRegistry,
-    crud,
-    defineDatabase,
-    defineMiddleware,
-    defineSchedule,
-    defineService,
-    defineStorage,
-    Forbidden,
-    HTTP_METHODS as ALL_METHODS,
-    memory,
-    NotFound,
-    redis,
-    Unauthorized,
-    UploadedFile,
-    useService,
-    type DispatchOptions,
-} from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -58,7 +36,7 @@ import {
 } from "./domains";
 import { uptimeEvents } from "./events";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
-import { backupSchedule, backupsOn } from "./backup";
+import { addBackupSchedule, backupsOn } from "./backup";
 import { MAX_PATTERN } from "./regex";
 import {
     LOGO_PATTERN,
@@ -70,7 +48,7 @@ import {
     unlockToken,
     unlocked,
 } from "./pages";
-import { createListeners } from "./listeners";
+import { addListeners } from "./listeners";
 import { MIN_INTERVAL_SEC, parseStatusCodes, pickOrg, redactUrl } from "./logic";
 import { MAX_DURATION_MIN, windowProblem } from "./maintenance";
 import { SETTINGS_ID, createMailer, encryptSecret } from "./mail";
@@ -130,7 +108,7 @@ export interface MonitorAppOptions {
     databaseUrl?: string;
     maxConnections?: number;
     serviceName?: string;
-    dispatch?: DispatchOptions;
+    dispatch?: Brick.DispatchOptions;
     authSecret?: string;
     baseURL?: string;
     net?: Net;
@@ -171,7 +149,7 @@ export const mcpCallers = new WeakMap<Request, Caller>();
 const refuse =
     (code: string, status: number) =>
     (message: string): never => {
-        throw new BrickError({ code, status, message });
+        throw new Brick.BrickError({ code, status, message });
     };
 export const error = {
     BAD_REQUEST: refuse("BAD_REQUEST", 400),
@@ -217,13 +195,12 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const edition = options.edition ?? editionFromEnv();
     const net = options.net ?? defaultNet();
     const secret = options.authSecret ?? developmentSecret();
-    const cache = defineStorage({
-        driver: process.env.REDIS_URL ? redis() : memory(),
+    const cache = Brick.Storage({
+        driver: process.env.REDIS_URL ? Brick.redis() : Brick.memory(),
     });
     const databaseUrl =
         options.databaseUrl ?? process.env.DATABASE_URL ?? "postgresql://localhost:5432/uptime_kit";
-    const database = defineDatabase({
-        name: "uptime",
+    const database = Brick.Database("uptime", {
         postgres: databaseUrl,
         max: options.maxConnections ?? 10,
         tables: {
@@ -301,7 +278,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         sendMail,
     });
 
-    const Signed = defineMiddleware({
+    const Signed = Brick.Middleware({
         provides: Actor,
         resolve: function* ({ request }) {
             const named = mcpCallers.get(request);
@@ -309,7 +286,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
             const found = yield* Effect.promise(() =>
                 auth.api.getSession({ headers: request.headers }).catch(() => null),
             );
-            if (!found) return yield* new Unauthorized({ message: "Sign in first" });
+            if (!found) return yield* new Brick.Unauthorized({ message: "Sign in first" });
             const memberships = yield* Effect.promise(
                 (): Promise<{ orgId: string; role: string }[]> =>
                     db
@@ -319,13 +296,14 @@ export function createMonitorApp(options: MonitorAppOptions) {
                         .orderBy(asc(member.createdAt)),
             );
             const current = pickOrg(memberships, found.session.activeOrganizationId);
-            if (!current) return yield* new Forbidden({ message: "Join or create a team first" });
+            if (!current)
+                return yield* new Brick.Forbidden({ message: "Join or create a team first" });
             return { user: { id: found.user.id }, org: { id: current.orgId, role: current.role } };
         },
         identity: (caller) => ({ id: caller.user.id }),
     });
 
-    const service = defineService(options.serviceName ?? "uptime", {
+    const service = Brick.Service(options.serviceName ?? "uptime", {
         database,
         events: uptimeEvents,
         storage: cache,
@@ -413,7 +391,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         );
     };
 
-    crud(service, {
+    Brick.crud(service, {
         name: "monitor",
         table: monitors,
         id: monitors.id,
@@ -674,7 +652,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    crud(service, {
+    Brick.crud(service, {
         name: "incident",
         table: incidents,
         id: incidents.id,
@@ -708,7 +686,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         return made;
     };
 
-    crud(service, {
+    Brick.crud(service, {
         name: "channel",
         table: channels,
         id: channels.id,
@@ -770,7 +748,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         data.customCss = safeCss(data.customCss);
     };
 
-    crud(service, {
+    Brick.crud(service, {
         name: "statusPage",
         table: statusPages,
         id: statusPages.id,
@@ -871,7 +849,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         },
     });
 
-    crud(service, {
+    Brick.crud(service, {
         name: "statusPost",
         table: statusPosts,
         id: statusPosts.id,
@@ -919,7 +897,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
     const blankToNull = (data: Record<string, unknown>) => {
         for (const k of ["activeFrom", "activeUntil"]) if (data[k] === "") data[k] = null;
     };
-    crud(service, {
+    Brick.crud(service, {
         name: "maintenance",
         table: maintenance,
         id: maintenance.id,
@@ -1069,7 +1047,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         output: Detail,
         execute: function* ({ input }) {
             const found = yield* queries.detail((yield* Actor).org.id, input.id);
-            if (!found) return yield* new NotFound({ message: "No such monitor" });
+            if (!found) return yield* new Brick.NotFound({ message: "No such monitor" });
             return found;
         },
     });
@@ -1096,9 +1074,9 @@ export function createMonitorApp(options: MonitorAppOptions) {
                                 .from(monitors)
                                 .where(and(eq(monitors.id, input.id), eq(monitors.orgId, org))),
                     );
-                    if (!found) return yield* new NotFound({ message: "No such monitor" });
+                    if (!found) return yield* new Brick.NotFound({ message: "No such monitor" });
                     if (found.type === "push")
-                        return yield* new BadRequest({
+                        return yield* new Brick.BadRequest({
                             message: "A push monitor is checked when it is pushed to",
                         });
                     const outcome = yield* checking.checkMonitor(found).pipe(Effect.orDie);
@@ -1129,7 +1107,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
                                 .from(channels)
                                 .where(and(eq(channels.id, input.id), eq(channels.orgId, org))),
                     );
-                    if (!channel) return yield* new NotFound({ message: "No such channel" });
+                    if (!channel) return yield* new Brick.NotFound({ message: "No such channel" });
                     const notifier = yield* Notifier;
                     return yield* notifier.send(channel, testNotice(Date.now())).pipe(
                         Effect.as({ ok: true, error: null as string | null }),
@@ -1156,9 +1134,9 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .from(channels)
                     .where(and(eq(channels.id, input.id), eq(channels.orgId, org))),
             );
-            if (!channel) return yield* new NotFound({ message: "No such channel" });
+            if (!channel) return yield* new Brick.NotFound({ message: "No such channel" });
             if (channel.kind !== "webhook")
-                return yield* new BadRequest({
+                return yield* new Brick.BadRequest({
                     message: "Only a webhook channel signs its requests",
                 });
             const secret = newSigningSecret();
@@ -1209,12 +1187,12 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 catch: (cause) => cause,
             }).pipe(
                 Effect.catch((cause: any) =>
-                    Effect.fail<Forbidden | BadRequest>(
+                    Effect.fail<Brick.Forbidden | Brick.BadRequest>(
                         cause?.statusCode === 403 || cause?.status === "FORBIDDEN"
-                            ? new Forbidden({
+                            ? new Brick.Forbidden({
                                   message: "Only an owner or admin can make API keys",
                               })
-                            : new BadRequest({
+                            : new Brick.BadRequest({
                                   message: String(cause?.message ?? "The key could not be made"),
                               }),
                     ),
@@ -1290,7 +1268,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         }),
         execute: function* ({ input }) {
             const page = yield* ownPage(input.id, (yield* Actor).org.id);
-            if (!page) return yield* new NotFound({ message: "No such status page" });
+            if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
             if (input.domain.trim() === "") {
                 yield* Effect.promise(() =>
                     db
@@ -1302,11 +1280,11 @@ export function createMonitorApp(options: MonitorAppOptions) {
             }
             const domain = normalizeDomain(input.domain, appHost);
             if (!domain)
-                return yield* new BadRequest({
+                return yield* new Brick.BadRequest({
                     message: "Enter a host name you own, such as status.example.com",
                 });
             if ((yield* pageForDomain(domain)) !== null && page.domain !== domain)
-                return yield* new Conflict({
+                return yield* new Brick.Conflict({
                     message: "That domain already serves another status page",
                 });
             if (page.domain === domain) return { domain, token: page.domainToken };
@@ -1330,9 +1308,9 @@ export function createMonitorApp(options: MonitorAppOptions) {
         rateLimit: { per: "actor", max: 20, windowMs: 60_000 },
         execute: function* ({ input }) {
             const page = yield* ownPage(input.id, (yield* Actor).org.id);
-            if (!page) return yield* new NotFound({ message: "No such status page" });
+            if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
             if (!page.domain || !page.domainToken)
-                return yield* new BadRequest({ message: "Set a domain first" });
+                return yield* new Brick.BadRequest({ message: "Set a domain first" });
             if (page.domainVerifiedAt) return { verified: true, error: null as string | null };
             const records = yield* Effect.tryPromise(() => txt(txtName(page.domain!))).pipe(
                 Effect.catch(() => Effect.succeed(null)),
@@ -1363,9 +1341,9 @@ export function createMonitorApp(options: MonitorAppOptions) {
     });
 
     const mailAdmin = Effect.gen(function* () {
-        if (edition !== "self-hosted") return yield* new NotFound({ message: "Not found" });
+        if (edition !== "self-hosted") return yield* new Brick.NotFound({ message: "Not found" });
         if (!(yield* Actor).org.role.split(",").some((r) => r === "owner" || r === "admin"))
-            return yield* new Forbidden({
+            return yield* new Brick.Forbidden({
                 message: "Only an owner or admin can change the mail server",
             });
     });
@@ -1431,13 +1409,13 @@ export function createMonitorApp(options: MonitorAppOptions) {
             yield* mailAdmin;
             const from = input.from.trim();
             if (!FROM.test(from))
-                return yield* new BadRequest({
+                return yield* new Brick.BadRequest({
                     message: "From must be an address, or Name <address>",
                 });
             const host = input.host.trim();
             const refused = yield* Effect.promise(() => refuseTarget(net, host));
             if (refused)
-                return yield* new BadRequest({
+                return yield* new Brick.BadRequest({
                     message:
                         "That address is private or reserved. Set UPTIME_ALLOW_PRIVATE_TARGETS=1 on the server to use a mail server on your network",
                 });
@@ -1540,9 +1518,9 @@ export function createMonitorApp(options: MonitorAppOptions) {
         rateLimit: { per: "actor", max: 20, windowMs: 60_000 },
         execute: function* ({ input }) {
             const page = yield* ownPage(input.id, (yield* Actor).org.id);
-            if (!page) return yield* new NotFound({ message: "No such status page" });
+            if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
             if (input.password !== "" && input.password.length < 6)
-                return yield* new BadRequest({
+                return yield* new Brick.BadRequest({
                     message: "A page password needs 6 characters or more",
                 });
             const hash =
@@ -1575,11 +1553,13 @@ export function createMonitorApp(options: MonitorAppOptions) {
         ],
         execute: function* ({ input }) {
             const page = yield* lockRow(input.slug);
-            if (!page?.passwordHash) return yield* new NotFound({ message: "No such status page" });
+            if (!page?.passwordHash)
+                return yield* new Brick.NotFound({ message: "No such status page" });
             const right = yield* Effect.promise(() =>
                 Bun.password.verify(input.password, page.passwordHash!),
             );
-            if (!right) return yield* new Forbidden({ message: "That password is not right" });
+            if (!right)
+                return yield* new Brick.Forbidden({ message: "That password is not right" });
             return {
                 token: unlockToken(secret, { id: page.id, passwordHash: page.passwordHash }),
             };
@@ -1599,7 +1579,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
         output: PublicPage,
         execute: function* ({ input }) {
             const row = yield* lockRow(input.slug);
-            if (!row) return yield* new NotFound({ message: "No such status page" });
+            if (!row) return yield* new Brick.NotFound({ message: "No such status page" });
             if (
                 row.passwordHash &&
                 !unlocked(secret, { id: row.id, passwordHash: row.passwordHash }, input.token)
@@ -1619,7 +1599,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     posts: [],
                 };
             const page = yield* queries.publicPage(input.slug);
-            if (!page) return yield* new NotFound({ message: "No such status page" });
+            if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
             return page;
         },
     });
@@ -1646,7 +1626,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     .from(monitors)
                     .where(and(eq(monitors.id, input.id), eq(monitors.orgId, org))),
             );
-            if (!found) return yield* new NotFound({ message: "No such monitor" });
+            if (!found) return yield* new Brick.NotFound({ message: "No such monitor" });
             const token = !input.enabled
                 ? null
                 : input.rotate || !found.badgeToken
@@ -1670,7 +1650,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
                 .split(".")
                 .reduce(
                     (o, key) => o[key],
-                    (uptime ??= useService(service as any, { from: "import" })),
+                    (uptime ??= Brick.useService(service as any, { from: "import" })),
                 )(args)
                 .pipe(Effect.provideService(Actor, caller)),
         );
@@ -1692,7 +1672,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
             "Read an Uptime Kuma backup or kuma.db, a Gatus config.yaml or a Checkmate export (or pull it from a Checkmate server) and say what an import would create. Nothing is created yet.",
         input: Schema.Struct({
             source: oneOf(SOURCES),
-            file: Schema.optional(UploadedFile({ maxSize: MAX_DB_BYTES, accept: ["*/*"] })),
+            file: Schema.optional(Brick.UploadedFile({ maxSize: MAX_DB_BYTES, accept: ["*/*"] })),
             text: Schema.optional(Schema.String.check(Schema.isMaxLength(MAX_TEXT_BYTES))),
             baseUrl: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
             email: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
@@ -1753,7 +1733,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
                     });
                 }),
             );
-            if (!done.ok) return yield* new BadRequest({ message: done.message });
+            if (!done.ok) return yield* new Brick.BadRequest({ message: done.message });
             return done.value;
         },
     });
@@ -1789,34 +1769,35 @@ export function createMonitorApp(options: MonitorAppOptions) {
         execute: function* ({ input }) {
             const caller = yield* Actor;
             if (!caller.org.role.split(",").some((r) => r === "owner" || r === "admin"))
-                return yield* new Forbidden({ message: "Only an owner or admin can import" });
+                return yield* new Brick.Forbidden({ message: "Only an owner or admin can import" });
             const done = yield* Effect.promise(() =>
                 refusal(() =>
                     importer.confirm({ call: asCaller(caller), orgId: caller.org.id }, input.token),
                 ),
             );
-            if (!done.ok) return yield* new BadRequest({ message: done.message });
+            if (!done.ok) return yield* new Brick.BadRequest({ message: done.message });
             return done.value;
         },
     });
 
-    const checkDue = defineSchedule({
+    service.schedule({
         name: "check-due",
         cron: "*/5 * * * * *",
         catchUp: "skip",
         run: () => run(checking.checkDue().pipe(Effect.asVoid)),
     });
-    const prune = defineSchedule({
+    service.schedule({
         name: "prune",
         cron: "17 3 * * *",
         run: () => checking.prune(),
     });
 
-    const app = brick({
+    if (backupsOn()) addBackupSchedule(service, databaseUrl);
+    addListeners({ service, db, events: service.events, run });
+
+    const app = Brick.App({
         services: [service],
         events: {
-            listeners: createListeners({ db, events: service.events, run }),
-            schedules: [checkDue, prune, ...(backupsOn() ? [backupSchedule(databaseUrl)] : [])],
             dispatch: options.dispatch ?? { intervalMs: 500 },
         },
         requestLogging: false,
@@ -1824,7 +1805,7 @@ export function createMonitorApp(options: MonitorAppOptions) {
     });
 
     const mount = (path: string, handler: (request: Request) => Response | Promise<Response>) => {
-        for (const method of ALL_METHODS)
+        for (const method of Brick.HTTP_METHODS)
             app.endpoint({
                 method,
                 path,
@@ -1838,8 +1819,8 @@ export function createMonitorApp(options: MonitorAppOptions) {
 
     const api = createReadApi(queries, baseURL);
     registerTools({ service, api, db, baseURL, importer, run: (effect) => app.runPromise(effect) });
-    const mcpHandler = createMcpHandler({
-        registry: createMcpRegistry({ services: [service] }),
+    const mcpHandler = Brick.createMcpHandler({
+        registry: Brick.createMcpRegistry({ services: [service] }),
         serverInfo: { name: "uptime-kit", version: "1.0.0" },
     });
     const apiRoutes = createApiRoutes({

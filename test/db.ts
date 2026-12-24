@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { defineDatabase, migrateDatabase } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { getTableName, is } from "drizzle-orm";
 import { ManagedRuntime } from "effect";
 import { PgTable } from "drizzle-orm/pg-core";
@@ -15,10 +15,10 @@ export const TEST_DATABASE_URL =
 export const hasDatabase = TEST_DATABASE_URL !== undefined;
 
 export async function migrate(url: string, dir: string): Promise<void> {
-    const database = defineDatabase({ postgres: url, max: 1, tables: {} });
+    const database = Brick.Database("uptime", { postgres: url, max: 1, tables: {} });
     const runtime = ManagedRuntime.make(database.layer);
     try {
-        await runtime.runPromise(migrateDatabase(database, dir));
+        await runtime.runPromise(Brick.migrateDatabase(database, dir));
     } finally {
         await runtime.dispose();
     }

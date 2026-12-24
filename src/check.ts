@@ -1,4 +1,4 @@
-import { emitEvent, runInTransaction, type DatabaseService, type EventRefs } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { eq, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { uptimeEvents } from "./events";
@@ -184,8 +184,8 @@ export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
 export function createChecks(deps: {
     db: any;
     /** Brick's own database: `emitEvent` joins a transaction on it. */
-    brickDb: Effect.Effect<any, never, DatabaseService<any>>;
-    events: EventRefs<typeof uptimeEvents>;
+    brickDb: Effect.Effect<any, never, Brick.DatabaseService<any>>;
+    events: Brick.EventRefs<typeof uptimeEvents>;
 }) {
     const { db, brickDb, events } = deps;
     const q = <A>(run: () => PromiseLike<A>) => Effect.tryPromise(run);
@@ -245,7 +245,9 @@ export function createChecks(deps: {
                 );
             }
 
-            yield* runInTransaction(yield* brickDb, (tx) => decide(tx, m.id, outcome, quiet, now));
+            yield* Brick.runInTransaction(yield* brickDb, (tx) =>
+                decide(tx, m.id, outcome, quiet, now),
+            );
             return outcome;
         });
 
@@ -275,7 +277,7 @@ export function createChecks(deps: {
             if (next.transition === "down") {
                 const since = failingSince ?? now;
                 alerted = now;
-                yield* emitEvent(events.monitorDown, {
+                yield* Brick.emitEvent(events.monitorDown, {
                     orgId: m.orgId,
                     monitorId: m.id,
                     name: m.name,
@@ -290,7 +292,7 @@ export function createChecks(deps: {
                 reminderDue(m, failingSince ?? now, now)
             ) {
                 const since = failingSince ?? now;
-                yield* emitEvent(events.monitorReminder, {
+                yield* Brick.emitEvent(events.monitorReminder, {
                     orgId: m.orgId,
                     monitorId: m.id,
                     name: m.name,
@@ -303,7 +305,7 @@ export function createChecks(deps: {
             } else if (next.transition === "up") {
                 const since = m.failingSince ?? now;
                 alerted = null;
-                yield* emitEvent(events.monitorUp, {
+                yield* Brick.emitEvent(events.monitorUp, {
                     orgId: m.orgId,
                     monitorId: m.id,
                     name: m.name,
