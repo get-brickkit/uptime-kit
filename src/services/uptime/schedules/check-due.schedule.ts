@@ -1,10 +1,12 @@
 import { Effect } from "effect";
-import type { Kit } from "../kit";
+import { Checks } from "../context";
+import { uptime } from "../uptime.service";
 
-export const addCheckDueSchedule = ({ service, run, checking }: Kit) =>
-    service.schedule({
-        name: "check-due",
-        cron: "*/5 * * * * *",
-        catchUp: "skip",
-        run: () => run(checking.checkDue().pipe(Effect.asVoid)),
-    });
+export const checkDue = uptime.schedule({
+    name: "check-due",
+    cron: "*/5 * * * * *",
+    catchUp: "skip",
+    run: function* () {
+        yield* (yield* Checks).checkDue().pipe(Effect.asVoid);
+    },
+});

@@ -1,16 +1,17 @@
 import { Schema } from "effect";
 import { Overview } from "../../../queries";
 import { Actor } from "../actor";
-import type { Kit } from "../kit";
+import { Queries } from "../context";
+import { uptime } from "../uptime.service";
 
-export const addOverview = ({ service, queries }: Kit) =>
-    service.action({
-        name: "overview",
-        description: "Every monitor with its state, heartbeats, uptime and latency",
-        method: "GET",
-        input: Schema.Struct({}),
-        output: Overview,
-        execute: function* () {
-            return yield* queries.overview((yield* Actor).org.id);
-        },
-    });
+export const overview = uptime.action({
+    name: "overview",
+    description: "Every monitor with its state, heartbeats, uptime and latency",
+    method: "GET",
+    input: Schema.Struct({}),
+    output: Overview,
+    execute: function* () {
+        const queries = yield* Queries;
+        return yield* queries.overview((yield* Actor).org.id);
+    },
+});

@@ -1,10 +1,23 @@
 import * as Brick from "@brickkit/core";
 import { asc, eq } from "drizzle-orm";
-import { Effect } from "effect";
+import { Config, Effect, Redacted } from "effect";
 import { uptimeEvents } from "../../events";
 import { pickOrg } from "../../logic";
-import type { Auth } from "../../auth";
+import { Mailer, Notifier } from "../../notify";
+import { Probe } from "../../probe";
 import { Actor, mcpCallers } from "./actor";
+import {
+    Auth,
+    Checks,
+    Db,
+    Importer,
+    Network,
+    Queries,
+    Reads,
+    Settings,
+    Smtp,
+    Writes,
+} from "./context";
 import { member } from "./tables/member.table";
 import { user } from "./tables/user.table";
 import { session } from "./tables/session.table";
@@ -35,86 +48,93 @@ import { instanceSettings } from "./tables/instance-settings.table";
 import { outbox } from "./tables/outbox.table";
 import { schedules } from "./tables/schedules.table";
 
-export const uptimeService = ({
-    databaseUrl,
-    maxConnections,
-    cache,
-    auth,
-    db,
-}: {
-    databaseUrl: string;
-    maxConnections: number;
-    cache: Brick.KeyValueStorage;
-    auth: Auth;
-    db: any;
-}) => {
-    const database = Brick.Database("uptime", {
-        postgres: databaseUrl,
-        max: maxConnections,
-        tables: {
-            user,
-            session,
-            account,
-            verification,
-            passkey,
-            organization,
-            member,
-            invitation,
-            apikey,
-            jwks,
-            oauthClient,
-            oauthResource,
-            oauthClientResource,
-            oauthRefreshToken,
-            oauthAccessToken,
-            oauthConsent,
-            oauthClientAssertion,
-            monitors,
-            checks,
-            dailyStats,
-            incidents,
-            channels,
-            notificationLog,
-            statusPages,
-            statusPosts,
-            maintenance,
-            instanceSettings,
-            outbox,
-            schedules,
-        },
-    });
+export const cache = Brick.Storage({
+    driver: process.env.REDIS_URL ? Brick.redis() : Brick.memory(),
+});
 
-    const Signed = Brick.Middleware({
-        provides: Actor,
-        resolve: function* ({ request }) {
-            const named = mcpCallers.get(request);
-            if (named) return named;
-            const found = yield* Effect.promise(() =>
-                auth.api.getSession({ headers: request.headers }).catch(() => null),
-            );
-            if (!found) return yield* new Brick.Unauthorized({ message: "Sign in first" });
-            const memberships = yield* Effect.promise(
-                (): Promise<{ orgId: string; role: string }[]> =>
-                    db
-                        .select({ orgId: member.organizationId, role: member.role })
-                        .from(member)
-                        .where(eq(member.userId, found.user.id))
-                        .orderBy(asc(member.createdAt)),
-            );
-            const current = pickOrg(memberships, found.session.activeOrganizationId);
-            if (!current)
-                return yield* new Brick.Forbidden({ message: "Join or create a team first" });
-            return { user: { id: found.user.id }, org: { id: current.orgId, role: current.role } };
-        },
-        identity: (caller) => ({ id: caller.user.id }),
-    });
+export const databaseUrl = Config.Redacted("DATABASE_URL").pipe(
+    Config.withDefault(Redacted.make("postgresql://localhost:5432/uptime_kit")),
+);
 
-    const service = Brick.Service("uptime", {
-        database,
-        events: uptimeEvents,
-        storage: cache,
-        middleware: [Signed],
-    });
+export const database = Brick.Database("uptime", {
+    postgres: databaseUrl,
+    max: 10,
+    tables: {
+        user,
+        session,
+        account,
+        verification,
+        passkey,
+        organization,
+        member,
+        invitation,
+        apikey,
+        jwks,
+        oauthClient,
+        oauthResource,
+        oauthClientResource,
+        oauthRefreshToken,
+        oauthAccessToken,
+        oauthConsent,
+        oauthClientAssertion,
+        monitors,
+        checks,
+        dailyStats,
+        incidents,
+        channels,
+        notificationLog,
+        statusPages,
+        statusPosts,
+        maintenance,
+        instanceSettings,
+        outbox,
+        schedules,
+    },
+});
 
-    return { service, database };
-};
+const Signed = Brick.Middleware({
+    provides: Actor,
+    resolve: function* ({ request }) {
+        const named = mcpCallers.get(request);
+        if (named) return named;
+        const auth = yield* Auth;
+        const db = yield* Db;
+        const found = yield* Effect.promise(() =>
+            auth.api.getSession({ headers: request.headers }).catch(() => null),
+        );
+        if (!found) return yield* new Brick.Unauthorized({ message: "Sign in first" });
+        const memberships = yield* Effect.promise((): Promise<{ orgId: string; role: string }[]> =>
+            db
+                .select({ orgId: member.organizationId, role: member.role })
+                .from(member)
+                .where(eq(member.userId, found.user.id))
+                .orderBy(asc(member.createdAt)),
+        );
+        const current = pickOrg(memberships, found.session.activeOrganizationId);
+        if (!current) return yield* new Brick.Forbidden({ message: "Join or create a team first" });
+        return { user: { id: found.user.id }, org: { id: current.orgId, role: current.role } };
+    },
+    identity: (caller) => ({ id: caller.user.id }),
+});
+
+export const uptime = Brick.Service("uptime", {
+    database,
+    events: uptimeEvents,
+    storage: cache,
+    middleware: [Signed],
+    uses: [
+        Db,
+        Auth,
+        Settings,
+        Network,
+        Smtp,
+        Queries,
+        Checks,
+        Importer,
+        Reads,
+        Writes,
+        Probe,
+        Notifier,
+        Mailer,
+    ],
+});

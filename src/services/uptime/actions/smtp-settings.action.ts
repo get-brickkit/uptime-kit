@@ -1,15 +1,15 @@
 import { Schema } from "effect";
-import type { Kit } from "../kit";
+import { SmtpView, mailAdmin, readSmtp } from "../helpers";
+import { uptime } from "../uptime.service";
 
-export const addSmtpSettings = ({ service, mailAdmin, SmtpView, readSmtp }: Kit) =>
-    service.action({
-        name: "smtpSettings",
-        description: "The mail server settings. The password is never returned.",
-        method: "GET",
-        input: Schema.Struct({}),
-        output: SmtpView,
-        execute: function* () {
-            yield* mailAdmin;
-            return yield* readSmtp();
-        },
-    });
+export const smtpSettings = uptime.action({
+    name: "smtpSettings",
+    description: "The mail server settings. The password is never returned.",
+    method: "GET",
+    input: Schema.Struct({}),
+    output: SmtpView,
+    execute: function* () {
+        yield* mailAdmin;
+        return yield* readSmtp();
+    },
+});

@@ -6,9 +6,11 @@ import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
 import { CHANNEL_KINDS, DNS_TYPES, HTTP_METHODS, JSON_OPS, PAGE_THEMES } from "./schema";
-import { createWriteApi, type Call } from "./writes";
-import { Actor, type Caller } from "./services/uptime/actor";
-import type { Kit } from "./services/uptime/kit";
+import type { Importer as ImportApi } from "./import";
+import type { Call, WriteApi } from "./writes";
+import { Actor } from "./services/uptime/actor";
+import { callAs } from "./services/uptime/call";
+import { Importer, Reads, Settings, Writes } from "./services/uptime/context";
 
 export const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
 export const id = (what: string) =>
@@ -203,87 +205,87 @@ export const SERVICES_GROUP = (monitorIds: string[]) => [{ name: "Services", mon
 
 export const writing = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 export const destructive = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+
 const reading = { readOnlyHint: true, openWorldHint: false };
 
-export function toolHelpers({ service, db, baseURL, runPromise }: Kit, api: ReadApi) {
-    const writes = createWriteApi({ db, baseURL });
-    const uptime: any = Brick.useService(service as any, { from: "mcp" });
-    const READ_ONLY = `This connection is read-only. Use an API key with read and write access, or sign in again and allow the ${MCP_WRITE_SCOPE} scope`;
+const READ_ONLY = `This connection is read-only. Use an API key with read and write access, or sign in again and allow the ${MCP_WRITE_SCOPE} scope`;
 
-    const guard = (work: () => Promise<unknown>) =>
-        Effect.tryPromise({
-            try: work,
-            catch: (cause) =>
-                cause instanceof ApiError
-                    ? new Brick.BrickError({
-                          code: cause.code.toUpperCase(),
-                          status: cause.status,
-                          message: cause.message,
-                      })
-                    : cause,
-        }).pipe(Effect.orDie);
+const guard = (work: () => Promise<unknown>) =>
+    Effect.tryPromise({
+        try: work,
+        catch: (cause) =>
+            cause instanceof ApiError
+                ? new Brick.BrickError({
+                      code: cause.code.toUpperCase(),
+                      status: cause.status,
+                      message: cause.message,
+                  })
+                : cause,
+    }).pipe(Effect.orDie);
 
-    const callOf =
-        (caller: Caller): Call =>
-        (name, args) =>
-            runPromise(
-                name
-                    .split(".")
-                    .reduce(
-                        (o, key) => o[key],
-                        uptime,
-                    )(args)
-                    .pipe(Effect.provideService(Actor, caller)),
-            );
-
-    const read = (config: {
-        name: string;
-        description: string;
-        input?: any;
-        execute: (args: { input: any; orgId: string; call: Call }) => Promise<unknown>;
-    }) =>
-        ({
-            name: config.name,
-            description: config.description,
-            annotations: reading,
-            input: config.input ?? Schema.Struct({}),
-            execute: function* ({ input }: any) {
-                const caller = yield* Actor;
-                return yield* guard(() =>
-                    config.execute({ input, orgId: caller.org.id, call: callOf(caller) }),
-                );
-            },
-        }) as any;
-
-    const write = (config: {
-        name: string;
-        description: string;
+export const read = (config: {
+    name: string;
+    description: string;
+    input?: any;
+    execute: (args: {
         input: any;
-        annotations?: Record<string, boolean>;
-        perMinute?: number;
-        execute: (args: { input: any; call: Call; orgId: string }) => Promise<unknown>;
-    }) =>
-        ({
-            name: config.name,
-            description: config.description,
-            annotations: config.annotations ?? writing,
-            input: config.input,
-            rateLimit: { per: "actor", max: config.perMinute ?? 60, windowMs: 60_000 },
-            execute: function* ({ input }: any) {
-                const caller = yield* Actor;
-                if (!caller.user.write)
-                    throw new Brick.BrickError({
-                        code: "READ_ONLY",
-                        status: 403,
-                        message: READ_ONLY,
-                    });
-                return yield* guard(() =>
-                    config.execute({ input, call: callOf(caller), orgId: caller.org.id }),
-                );
-            },
-        }) as any;
+        orgId: string;
+        call: Call;
+        api: ReadApi;
+        writes: WriteApi;
+    }) => Promise<unknown>;
+}) =>
+    ({
+        name: config.name,
+        description: config.description,
+        annotations: reading,
+        input: config.input ?? Schema.Struct({}),
+        execute: function* ({ input }: any) {
+            const caller = yield* Actor;
+            const call = yield* callAs("mcp", caller);
+            const api = yield* Reads;
+            const writes = yield* Writes;
+            return yield* guard(() =>
+                config.execute({ input, orgId: caller.org.id, call, api, writes }),
+            );
+        },
+    }) as any;
 
-    return { read, write, writes, api };
-}
-
-export type ToolKit = Kit & ReturnType<typeof toolHelpers>;
+export const write = (config: {
+    name: string;
+    description: string;
+    input: any;
+    annotations?: Record<string, boolean>;
+    perMinute?: number;
+    execute: (args: {
+        input: any;
+        call: Call;
+        orgId: string;
+        writes: WriteApi;
+        importer: ImportApi;
+        baseURL: string;
+    }) => Promise<unknown>;
+}) =>
+    ({
+        name: config.name,
+        description: config.description,
+        annotations: config.annotations ?? writing,
+        input: config.input,
+        rateLimit: { per: "actor", max: config.perMinute ?? 60, windowMs: 60_000 },
+        execute: function* ({ input }: any) {
+            const caller = yield* Actor;
+            if (!caller.user.write)
+                throw new Brick.BrickError({
+                    code: "READ_ONLY",
+                    status: 403,
+                    message: READ_ONLY,
+                });
+            const call = yield* callAs("mcp", caller);
+            const writes = yield* Writes;
+            const importer = yield* Importer;
+            const { baseURL } = yield* Settings;
+            return yield* guard(() =>
+                config.execute({ input, call, orgId: caller.org.id, writes, importer, baseURL }),
+            );
+        },
+    }) as any;
