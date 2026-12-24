@@ -8,8 +8,8 @@ import { crudOf, open } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
 
-async function start(monitor: Record<string, unknown> = {}) {
-    const x = await open();
+async function start(monitor: Record<string, unknown> = {}, options?: Parameters<typeof open>[0]) {
+    const x = await open(options);
     const a = await x.signUp();
     const m = await x.addMonitor(a, monitor);
     const overview = async () => (await a.call("/api/uptime/overview")).monitors[0];
@@ -231,7 +231,11 @@ suite("notifications", () => {
     });
 
     it("retries a delivery without telling a channel twice what it already got", async () => {
-        const { x, a, m } = await start({ retries: 0 });
+        const { x, a, m } = await start(
+            { retries: 0 },
+            // A real backoff: with the tests' 1 ms, one drain can use up every attempt.
+            { dispatch: { timer: false } },
+        );
         const good = await channel(a, "good", "slack", "https://hooks.test/good");
         const bad = await channel(a, "bad", "webhook", "https://hooks.test/bad");
         await crudOf(a, "monitor").update(m.id, { channelIds: [good.id, bad.id] });
@@ -241,7 +245,12 @@ suite("notifications", () => {
         await x.app.events!.drain();
         expect(x.notifier.sent.map((s) => s.target)).toEqual(["https://hooks.test/good"]);
         x.notifier.failing.clear();
-        await x.settle();
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
         expect(x.notifier.sent.map((s) => s.target).sort()).toEqual([
             "https://hooks.test/bad",
             "https://hooks.test/good",
