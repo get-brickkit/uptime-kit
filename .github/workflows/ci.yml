@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.x # the version the Dockerfile builds with
+          bun-version: 1.5.x # the test helpers use expect.getState, which 1.4 lacks
       # The backup tests run pg_dump, which refuses a server newer than itself. The runner has version 16.
       - name: Install the Postgres 17 client
         run: |
