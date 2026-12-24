@@ -10,7 +10,7 @@ import {
     statusOf,
     summarize,
 } from "../domain";
-import { MIN_INTERVAL_SEC } from "../../src/logic";
+import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
 import { legend, loader } from "./dither";

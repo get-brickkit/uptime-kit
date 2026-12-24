@@ -1,5 +1,5 @@
 import type { Html } from "foldkit/html";
-import type { ChannelKind } from "../../src/channel-kinds";
+import type { ChannelKind } from "../shared/channel-kinds";
 import { icon } from "./icons";
 import type { H } from "./ui";
 

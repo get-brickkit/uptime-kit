@@ -4,8 +4,8 @@ import {
     CHANNEL_SPECS,
     type ChannelKind,
     type FieldSpec,
-} from "../../src/channel-kinds";
-import { isActive, type Window as Schedule } from "../../src/maintenance";
+} from "../shared/channel-kinds";
+import { isActive, type Window as Schedule } from "../shared/maintenance";
 import { SEVERITY_LABEL, WEEKDAY_CHOICES, browserZone, dateTime, describeWindow } from "../domain";
 import type { StatusPage } from "../schemas";
 import { Message, type Model } from "../model";

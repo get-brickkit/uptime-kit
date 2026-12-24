@@ -4,7 +4,7 @@ import {
     SIGNING_FIELD,
     type ChannelConfig,
     type ChannelKind,
-} from "./channel-kinds";
+} from "../web/shared/channel-kinds";
 import { redactUrl } from "./logic";
 
 export type { ChannelConfig, ChannelKind };

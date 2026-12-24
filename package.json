@@ -12,7 +12,7 @@
         "typecheck": "bun run contract && tsc --noEmit",
         "build": "bun run contract && vite build && cp scripts/install.sh docker/compose.yml dist/",
         "deploy:site": "bun run build && bunx wrangler@4 deploy",
-        "lint": "oxlint .",
+        "lint": "oxlint . && brick lint",
         "lint:fix": "oxlint --fix .",
         "format": "oxfmt .",
         "format:check": "oxfmt --check .",

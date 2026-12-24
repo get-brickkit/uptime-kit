@@ -1,0 +1,34 @@
+import { isNotNull } from "drizzle-orm";
+import { boolean, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { id, ms, org, now } from "../../columns";
+import type { Group, PageTheme } from "../../../../schema";
+
+export const statusPages = pgTable(
+    "status_pages",
+    {
+        id: id(),
+        orgId: org(),
+        slug: text("slug").notNull().unique(),
+        title: text("title").notNull(),
+        description: text("description").notNull().default(""),
+        groups: jsonb("groups")
+            .$type<Group[]>()
+            .notNull()
+            .$defaultFn(() => []),
+        domain: text("domain"),
+        domainToken: text("domain_token"),
+        domainVerifiedAt: ms("domain_verified_at"),
+        logoUrl: text("logo_url").notNull().default(""),
+        footer: text("footer").notNull().default(""),
+        customCss: text("custom_css").notNull().default(""),
+        theme: text("theme").$type<PageTheme>().notNull().default("auto"),
+        showCertExpiry: boolean("show_cert_expiry").notNull().default(false),
+        noindex: boolean("noindex").notNull().default(false),
+        passwordHash: text("password_hash"),
+        locked: boolean("locked").notNull().default(false),
+        createdAt: now("created_at"),
+    },
+    (t) => [
+        uniqueIndex("pages_by_verified_domain").on(t.domain).where(isNotNull(t.domainVerifiedAt)),
+    ],
+);

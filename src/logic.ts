@@ -1,8 +1,8 @@
 import { REGEX_TIMEOUT_MS, testRegex } from "./regex";
+import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import type { MonitorState } from "./schema";
 
 export const DAY_MS = 86_400_000;
-export const MIN_INTERVAL_SEC = 20;
 export const RETRY_MS = MIN_INTERVAL_SEC * 1000;
 
 export const PUSH_GRACE_SEC = 10;
@@ -186,7 +186,7 @@ export const errorMessage = (cause: unknown): string => {
     return message.slice(0, 200);
 };
 
-export { inMaintenance, type Window } from "./maintenance";
+export { inMaintenance, type Window } from "../web/shared/maintenance";
 
 export const pickOrg = <M extends { orgId: string }>(
     memberships: readonly M[],

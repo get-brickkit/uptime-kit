@@ -1,11 +1,15 @@
 import { afterEach, expect } from "bun:test";
 import * as Brick from "@brickkit/core";
 import { eq } from "drizzle-orm";
-import { Effect, Layer } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
+import "../_brick/services.gen";
+import { appLayer, type MonitorAppOptions } from "../src/app-layer";
 import { member } from "../src/auth-schema";
-import { createMonitorApp, type MonitorAppOptions } from "../src/create-app";
+import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { Probe, ProbeFailed } from "../src/probe";
+import { Auth, Checks, Db } from "../src/services/uptime/context";
+import { uptime } from "../src/services/uptime/uptime.service";
 import type { Net } from "../src/ssrf";
 import { prepareDatabase } from "./db";
 
@@ -98,21 +102,17 @@ export const fakeNotifier = () => {
     return { sent, failing, layer };
 };
 
-type Made = ReturnType<typeof createMonitorApp>;
-const opened: (Pick<Made, "app" | "db"> & { test?: string })[] = [];
+const opened: { app: Brick.App; test?: string }[] = [];
 const closeApps = async (keep?: string) => {
     for (const made of opened.filter((m) => m.test !== keep)) {
         opened.splice(opened.indexOf(made), 1);
         await made.app.events?.stop();
-        // Brick closes its own pool on stop; the app's promise client is ours to close.
         await made.app.stop();
-        await made.db.$client.end();
     }
 };
 // A hook set here only runs for the file that first imports this module, so every `open` also closes what earlier tests left behind.
 afterEach(async () => {
     await closeApps();
-    Brick.resetGlobalRegistry();
 });
 
 export interface Account {
@@ -124,23 +124,49 @@ export interface Account {
     raw: (path: string, body?: unknown, method?: string) => Promise<Response>;
 }
 
-export async function open(options: Partial<MonitorAppOptions> = {}) {
+export async function open(
+    options: Partial<MonitorAppOptions> & {
+        dispatch?: Brick.DispatchOptions;
+        staticDir?: string;
+    } = {},
+) {
     const test = (expect as any).getState().currentTestName as string;
     await closeApps(test);
     const databaseUrl = await prepareDatabase();
     const w = world();
     const notifier = fakeNotifier();
-    const made = createMonitorApp({
-        databaseUrl,
-        maxConnections: 2,
-        authSecret: "x".repeat(40),
-        baseURL: ORIGIN,
-        probe: fakeProbe(w),
-        notifier: notifier.layer,
-        net: fakeNet({}, () => true),
-        dispatch: { timer: false, maxBackoffMs: 1 },
-        ...options,
+    const { dispatch, staticDir, ...layerOptions } = options;
+    const app = Brick.App({
+        services: [uptime],
+        storage: Brick.Storage({ driver: Brick.memory() }),
+        layer: Layer.provideMerge(
+            appLayer({
+                maxConnections: 2,
+                authSecret: "x".repeat(40),
+                baseURL: ORIGIN,
+                probe: fakeProbe(w),
+                notifier: notifier.layer,
+                net: fakeNet({}, () => true),
+                ...layerOptions,
+            }),
+            ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ DATABASE_URL: databaseUrl }), {
+                asPrimary: true,
+            }),
+        ),
+        events: { dispatch: dispatch ?? { timer: false, maxBackoffMs: 1 } },
+        requestLogging: false,
+        docs: false,
     });
+    mountEndpoints(app, { staticDir });
+    const { auth, db, checks } = await app.runPromise(
+        Effect.all({ auth: Auth, db: Db, checks: Checks }),
+    );
+    const made = {
+        app,
+        auth,
+        db,
+        checkDue: (now?: number) => app.runPromise(checks.checkDue(now)),
+    };
     const send = (path: string, method: string, body?: unknown, headers: HeadersInit = {}) =>
         made.app.handle(
             new Request(`http://localhost${path}`, {
@@ -190,10 +216,7 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
                 );
             return response.json() as any;
         };
-        const [own] = await (made.db as any)
-            .select()
-            .from(member)
-            .where(eq(member.userId, user.id));
+        const [own] = await made.db.select().from(member).where(eq(member.userId, user.id));
         return { email, id: user.id, orgId: own?.organizationId ?? "", cookie, call, raw };
     };
     const addMonitor = (account: Account, fields: Record<string, unknown> = {}) =>
@@ -211,7 +234,7 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
         }
         throw new Error("deliveries did not settle");
     };
-    const rows = (table: unknown) => (made.db as any).select().from(table);
+    const rows = (table: unknown) => made.db.select().from(table);
     const result = { ...made, world: w, notifier, send, signUp, signIn, addMonitor, settle, rows };
     opened.push({ ...result, test });
     return result;

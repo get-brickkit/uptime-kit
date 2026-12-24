@@ -1,7 +1,7 @@
 import * as Brick from "@brickkit/core";
 import { and, eq } from "drizzle-orm";
 import { ApiError } from "./api";
-import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "./channel-kinds";
+import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "../web/shared/channel-kinds";
 import { normalizeConfig } from "./channels";
 import { channels, monitors } from "./schema";
 

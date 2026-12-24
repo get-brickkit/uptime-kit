@@ -4,7 +4,7 @@ import { Option } from "effect";
 import { DOCS, docBySlug } from "../web/docs";
 import { SESSION, emptyModel, screenOf, view, type ModelType } from "../web/app";
 import { AppRoute, needsAccount, urlToRoute } from "../web/route";
-import { CHANNEL_KINDS } from "../src/channel-kinds";
+import { CHANNEL_KINDS } from "../web/shared/channel-kinds";
 
 const url = (pathname: string) => ({
     protocol: "http:",

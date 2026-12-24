@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
-import { MIN_INTERVAL_SEC } from "./logic";
+import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { ApiError } from "./api";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
 import { parseGatusConfig } from "./import-gatus";

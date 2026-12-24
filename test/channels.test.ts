@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import postgres from "postgres";
-import { CHANNEL_KINDS, CHANNEL_SPECS, PUBLIC_FIELDS } from "../src/channel-kinds";
+import { CHANNEL_KINDS, CHANNEL_SPECS, PUBLIC_FIELDS } from "../web/shared/channel-kinds";
 import { maskConfig, normalizeConfig, parseHeaderLines, renderTemplate } from "../src/channels";
 import {
     Mailer,

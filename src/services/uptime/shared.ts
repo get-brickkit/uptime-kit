@@ -1,0 +1,61 @@
+import * as Brick from "@brickkit/core";
+import { and, eq, inArray } from "drizzle-orm";
+import { Effect, Schema } from "effect";
+import { ApiError } from "../../api";
+import { ImportError } from "../../import";
+import { channels } from "./resources/channel/channels.table";
+import { monitors } from "./resources/monitor/monitors.table";
+import { Actor } from "./actor";
+
+export const oneOf = (values: readonly string[]) => Schema.Literals(values);
+
+export const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
+export const HOST = /^[A-Za-z0-9.:\-[\]]{1,253}$/;
+export const Ids = Schema.Array(Schema.String).check(Schema.isMaxLength(100));
+
+const refuse =
+    (code: string, status: number) =>
+    (message: string): never => {
+        throw new Brick.BrickError({ code, status, message });
+    };
+export const error = {
+    BAD_REQUEST: refuse("BAD_REQUEST", 400),
+    FORBIDDEN: refuse("FORBIDDEN", 403),
+    NOT_FOUND: refuse("NOT_FOUND", 404),
+    CONFLICT: refuse("CONFLICT", 409),
+};
+
+export const inOrg = (table: { orgId: any }) => ({
+    guard: () => Effect.void,
+    scope: function* ({ operation }: { operation: string }) {
+        return operation === "create" ? undefined : eq(table.orgId, (yield* Actor).org.id);
+    },
+});
+
+export const ownIds = (
+    tx: any,
+    table: typeof monitors | typeof channels,
+    ids: unknown,
+    orgId: string,
+) =>
+    Effect.gen(function* () {
+        const list = [...new Set((ids ?? []) as string[])];
+        if (list.length === 0) return true;
+        const rows: unknown[] = yield* tx
+            .select({ id: table.id })
+            .from(table)
+            .where(and(inArray(table.id, list), eq(table.orgId, orgId)));
+        return rows.length === list.length;
+    });
+
+export const refusal = async <A>(run: () => Promise<A>) =>
+    run().then(
+        (value) => ({ ok: true as const, value }),
+        (cause) => {
+            if (cause instanceof ImportError || cause instanceof ApiError)
+                return { ok: false as const, message: cause.message };
+            throw cause;
+        },
+    );
+
+export const q = <A>(go: () => PromiseLike<A>) => Effect.tryPromise(go);

@@ -1,0 +1,268 @@
+import * as Brick from "@brickkit/core";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { join, normalize, sep } from "node:path";
+import { Effect } from "effect";
+import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
+import { rssFeed } from "./pages";
+import { createApiRoutes } from "./routes";
+import { Auth, Checks, Db, Queries, Reads, Settings } from "./services/uptime/context";
+import { pageForDomain } from "./services/uptime/helpers";
+import { monitors } from "./services/uptime/resources/monitor/monitors.table";
+import { statusPages } from "./services/uptime/resources/status-page/status-pages.table";
+import { cache, uptime } from "./services/uptime/uptime.service";
+
+function staticHandler(dir: string, noindex: (request: Request) => Promise<boolean>) {
+    const root = normalize(join(dir, sep));
+    return async (request: Request) => {
+        const path = decodeURIComponent(new URL(request.url).pathname);
+        if (path.startsWith("/api/")) return new Response("Not found", { status: 404 });
+        const wanted = normalize(join(root, path));
+        const file = Bun.file(wanted);
+        if (wanted.startsWith(root) && path !== "/" && (await file.exists()))
+            return new Response(file, {
+                headers: path.startsWith("/assets/")
+                    ? { "cache-control": "public, max-age=31536000, immutable" }
+                    : {},
+            });
+        if (await noindex(request))
+            return new Response(
+                (await Bun.file(join(root, "index.html")).text()).replace(
+                    "</head>",
+                    '<meta name="robots" content="noindex" /></head>',
+                ),
+                {
+                    headers: {
+                        "content-type": "text/html; charset=utf-8",
+                        "cache-control": "no-cache",
+                        "x-robots-tag": "noindex",
+                    },
+                },
+            );
+        return new Response(Bun.file(join(root, "index.html")), {
+            headers: { "cache-control": "no-cache" },
+        });
+    };
+}
+
+const BADGE_TTL_MS = 30_000;
+const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
+
+export function mountEndpoints(app: Brick.App, options: { staticDir?: string } = {}) {
+    const mount = (
+        path: string,
+        handle: (request: Request) => Effect.Effect<Response, never, any>,
+    ) => {
+        for (const method of Brick.HTTP_METHODS)
+            app.endpoint({ method, path, handler: ({ request }) => handle(request) });
+    };
+
+    mount("/api/auth/*", (request) =>
+        Effect.gen(function* () {
+            const auth = yield* Auth;
+            return yield* Effect.promise(async () => auth.handler(request));
+        }),
+    );
+    // OAuth discovery for MCP clients, which looks for these at the origin root: the authorization server's and the /mcp resource's.
+    mount("/.well-known/*", (request) =>
+        Effect.gen(function* () {
+            const auth = yield* Auth;
+            return yield* Effect.promise(async () => auth.handler(request));
+        }),
+    );
+
+    const mcpHandler = Brick.createMcpHandler({
+        registry: Brick.createMcpRegistry({ services: [uptime] }),
+        serverInfo: { name: "uptime-kit", version: "1.0.0" },
+    });
+    const apiRoutes = Effect.gen(function* () {
+        const { baseURL } = yield* Settings;
+        return createApiRoutes({
+            auth: yield* Auth,
+            db: yield* Db,
+            api: yield* Reads,
+            mcp: (request) => app.runPromise(mcpHandler(request)),
+            baseURL,
+        });
+    });
+    mount("/api/v1/*", (request) =>
+        Effect.gen(function* () {
+            const routes = yield* apiRoutes;
+            return yield* Effect.promise(async () => routes.rest(request));
+        }),
+    );
+    mount("/mcp", (request) =>
+        Effect.gen(function* () {
+            const routes = yield* apiRoutes;
+            return yield* Effect.promise(async () => routes.mcp(request));
+        }),
+    );
+
+    const pushedAt = new Map<string, number>();
+    mount("/api/push/*", (request) =>
+        Effect.gen(function* () {
+            const db = yield* Db;
+            const checks = yield* Checks;
+            const reply = (status: number, body: unknown) => Response.json(body, { status });
+            if (!["GET", "POST", "HEAD"].includes(request.method))
+                return reply(405, { ok: false, error: "use GET or POST" });
+            const url = new URL(request.url);
+            const token = decodeURIComponent(url.pathname.slice("/api/push/".length)).split(
+                "/",
+            )[0]!;
+            const [found] = (yield* Effect.promise(async () =>
+                token.length < 16
+                    ? []
+                    : await db
+                          .select()
+                          .from(monitors)
+                          .where(and(eq(monitors.pushToken, token), eq(monitors.type, "push"))),
+            )) as (typeof monitors.$inferSelect)[];
+            if (!found) return reply(404, { ok: false, error: "no such monitor" });
+            if (found.paused) return reply(200, { ok: true, paused: true });
+            const now = Date.now();
+            if (now - (pushedAt.get(token) ?? 0) < 1000)
+                return reply(429, { ok: false, error: "one push a second" });
+            pushedAt.set(token, now);
+            const down = url.searchParams.get("status") === "down";
+            const ping = Number(url.searchParams.get("ping"));
+            yield* checks
+                .record(
+                    found,
+                    {
+                        ok: !down,
+                        status: null,
+                        latencyMs: Number.isFinite(ping) && ping > 0 ? Math.round(ping) : 0,
+                        certDaysLeft: null,
+                        error: down
+                            ? (url.searchParams.get("msg") ?? "").slice(0, 200) || "reported down"
+                            : null,
+                    },
+                    now,
+                )
+                .pipe(Effect.orDie);
+            return reply(200, { ok: true });
+        }),
+    );
+
+    // The TLS proxy's question before it gets a certificate for a host (Caddy's on-demand `ask`):
+    // yes only for a verified custom domain, so nobody can make it request certificates for any name.
+    mount("/_domains/allowed", (request) =>
+        Effect.gen(function* () {
+            const domain = new URL(request.url).searchParams.get("domain")?.toLowerCase() ?? "";
+            const slug = domain ? yield* pageForDomain(domain) : null;
+            return new Response(null, { status: slug === null ? 404 : 200 });
+        }),
+    );
+
+    const hidden = (db: any, appHost: string) => async (request: Request) => {
+        const { pathname } = new URL(request.url);
+        const slug = /^\/status\/([^/]+)\/?$/.exec(pathname)?.[1];
+        const host = hostOf(request);
+        const where = slug
+            ? eq(statusPages.slug, slug)
+            : pathname === "/" && host !== appHost
+              ? and(eq(statusPages.domain, host), isNotNull(statusPages.domainVerifiedAt))
+              : undefined;
+        if (!where) return false;
+        const [row] = await db
+            .select({ noindex: statusPages.noindex })
+            .from(statusPages)
+            .where(where);
+        return row?.noindex === true;
+    };
+    const staticDir = options.staticDir ?? process.env.UPTIME_STATIC_DIR;
+    const serve = (request: Request) =>
+        Effect.gen(function* () {
+            if (!staticDir) return new Response("Not found", { status: 404 });
+            const db = yield* Db;
+            const { appHost } = yield* Settings;
+            return yield* Effect.promise(() =>
+                staticHandler(staticDir, hidden(db, appHost))(request),
+            );
+        });
+
+    const feedOf = (slug: string | null) =>
+        Effect.gen(function* () {
+            const queries = yield* Queries;
+            const { baseURL } = yield* Settings;
+            const found = slug ? yield* queries.feed(slug) : null;
+            if (!found || found.page.passwordHash)
+                return new Response("Not found", {
+                    status: 404,
+                    headers: { "cache-control": "no-store" },
+                });
+            const { page, items } = found;
+            const link =
+                page.domain && page.domainVerifiedAt
+                    ? `https://${page.domain}`
+                    : `${baseURL}/status/${page.slug}`;
+            return new Response(
+                rssFeed({ title: page.title, description: page.description, link }, items),
+                {
+                    headers: {
+                        "content-type": "application/rss+xml; charset=utf-8",
+                        "cache-control": "public, max-age=60",
+                        ...(page.noindex ? { "x-robots-tag": "noindex" } : {}),
+                    },
+                },
+            );
+        });
+    mount("/status/*", (request) => {
+        const slug = /^\/status\/([a-z0-9][a-z0-9-]{0,62})\/rss$/.exec(
+            new URL(request.url).pathname,
+        )?.[1];
+        return slug ? feedOf(slug) : serve(request);
+    });
+    mount("/rss", (request) =>
+        Effect.gen(function* () {
+            const { appHost } = yield* Settings;
+            return hostOf(request) === appHost
+                ? yield* serve(request)
+                : yield* feedOf(yield* pageForDomain(hostOf(request)));
+        }),
+    );
+
+    mount("/badge/*", (request) =>
+        Effect.gen(function* () {
+            const queries = yield* Queries;
+            const url = new URL(request.url);
+            const found =
+                /^\/badge\/([A-Za-z0-9_-]{16,64})\/(status|uptime\/(?:24h|7d|30d)|response-time)\.svg$/.exec(
+                    url.pathname,
+                );
+            const gone = () =>
+                new Response("Not found", {
+                    status: 404,
+                    headers: { "cache-control": "no-store" },
+                });
+            if (!found || (request.method !== "GET" && request.method !== "HEAD")) return gone();
+            const [, token, kind] = found as unknown as [string, string, BadgeKind];
+            const key = `badge:${token}`;
+            let figures = yield* cache.get(key).pipe(
+                Effect.map((v) =>
+                    v ? (JSON.parse(v) as Parameters<typeof badgeContent>[1]) : null,
+                ),
+                Effect.orElseSucceed(() => null),
+            );
+            if (!figures) {
+                figures = yield* queries.badge(token);
+                if (!figures) return gone();
+                yield* cache.put(key, JSON.stringify(figures), BADGE_TTL_MS).pipe(Effect.ignore);
+            }
+            const label = url.searchParams.get("label")?.slice(0, 40) || undefined;
+            const { label: l, value, color } = badgeContent(kind, figures, label);
+            return new Response(badgeSvg(l, value, color), {
+                headers: {
+                    "content-type": "image/svg+xml; charset=utf-8",
+                    "cache-control": "public, max-age=60",
+                    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+                    "x-content-type-options": "nosniff",
+                },
+            });
+        }),
+    );
+
+    // Every other GET. Brick's own 404 holds `/*`, so the catch-all is spelled with a parameter; routes with a fixed segment still win.
+    for (const path of ["/", "/:page", "/:page/*"])
+        app.endpoint({ method: "GET", path, handler: ({ request }) => serve(request) });
+}
