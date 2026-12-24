@@ -1,4 +1,4 @@
-import { outboxTable, scheduleTable } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { isNotNull } from "drizzle-orm";
 import {
     bigint,
@@ -238,8 +238,8 @@ export const maintenance = pgTable("maintenance", {
         .$defaultFn(() => []),
 });
 
-export const outbox = outboxTable("postgres");
-export const schedules = scheduleTable("postgres");
+export const outbox = Brick.outboxTable("postgres");
+export const schedules = Brick.scheduleTable("postgres");
 
 export const instanceSettings = pgTable("instance_settings", {
     id: text("id").primaryKey(),

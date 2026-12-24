@@ -1,4 +1,4 @@
-import { BrickError, useService, type Service } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { Effect, Schema } from "effect";
 import { ApiError, type ReadApi } from "./api";
 import { MCP_WRITE_SCOPE } from "./auth";
@@ -215,7 +215,7 @@ export function registerTools({
     importer,
     run,
 }: {
-    service: Service<any, any, any>;
+    service: Brick.Service<any, any, any>;
     api: ReadApi;
     db: unknown;
     baseURL: string;
@@ -223,7 +223,7 @@ export function registerTools({
     run: <A>(effect: Effect.Effect<A, unknown, any>) => Promise<A>;
 }) {
     const writes = createWriteApi({ db, baseURL });
-    const uptime: any = useService(service as any, { from: "mcp" });
+    const uptime: any = Brick.useService(service as any, { from: "mcp" });
     const READ_ONLY = `This connection is read-only. Use an API key with read and write access, or sign in again and allow the ${MCP_WRITE_SCOPE} scope`;
 
     const guard = (work: () => Promise<unknown>) =>
@@ -231,7 +231,7 @@ export function registerTools({
             try: work,
             catch: (cause) =>
                 cause instanceof ApiError
-                    ? new BrickError({
+                    ? new Brick.BrickError({
                           code: cause.code.toUpperCase(),
                           status: cause.status,
                           message: cause.message,
@@ -288,7 +288,11 @@ export function registerTools({
             execute: function* ({ input }: any) {
                 const caller = yield* Actor;
                 if (!caller.user.write)
-                    throw new BrickError({ code: "READ_ONLY", status: 403, message: READ_ONLY });
+                    throw new Brick.BrickError({
+                        code: "READ_ONLY",
+                        status: 403,
+                        message: READ_ONLY,
+                    });
                 return yield* guard(() =>
                     config.execute({ input, call: callOf(caller), orgId: caller.org.id }),
                 );

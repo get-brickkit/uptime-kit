@@ -1,4 +1,4 @@
-import { toWireError } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { and, eq } from "drizzle-orm";
 import { ApiError } from "./api";
 import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "./channel-kinds";
@@ -359,7 +359,7 @@ export const statusOf = (cause: unknown): number | undefined =>
     cause instanceof ApiError
         ? cause.status
         : cause instanceof Error
-          ? toWireError(cause as Parameters<typeof toWireError>[0]).status
+          ? Brick.toWireError(cause as Parameters<typeof Brick.toWireError>[0]).status
           : undefined;
 
 export const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));

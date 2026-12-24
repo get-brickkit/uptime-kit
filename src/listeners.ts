@@ -1,4 +1,4 @@
-import { defineListener, type EventRefs } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect } from "effect";
 import type { uptimeEvents } from "./events";
@@ -32,15 +32,16 @@ type Up = {
  * - the incident rows are upserts on an id the check derived, whichever event arrives first;
  * - a notification is logged under `<delivery id>:<channel id>` once it is sent, and a retry skips what is logged.
  */
-export function createListeners(deps: {
+export function addListeners(deps: {
+    service: Brick.Service<any, any, any>;
     db: any;
-    events: EventRefs<typeof uptimeEvents>;
+    events: Brick.EventRefs<typeof uptimeEvents>;
     run: <A, E>(effect: Effect.Effect<A, E, Notifier>) => Effect.Effect<A, E>;
 }) {
-    const { db, events, run } = deps;
+    const { service, db, events, run } = deps;
     const q = <A>(go: () => PromiseLike<A>) => Effect.tryPromise(go);
 
-    const openIncident = defineListener({
+    service.listener({
         name: "open-incident",
         on: events.monitorDown,
         run: ({ payload: p }) =>
@@ -61,7 +62,7 @@ export function createListeners(deps: {
             ).pipe(Effect.asVoid),
     });
 
-    const closeIncident = defineListener({
+    service.listener({
         name: "close-incident",
         on: events.monitorUp,
         run: ({ payload: p }) =>
@@ -83,7 +84,7 @@ export function createListeners(deps: {
             ).pipe(Effect.asVoid),
     });
 
-    const notify = defineListener({
+    service.listener({
         name: "notify",
         on: [events.monitorDown, events.monitorReminder, events.monitorUp],
         run: (delivery) =>
@@ -165,6 +166,4 @@ export function createListeners(deps: {
                 }),
             ),
     });
-
-    return [openIncident, closeIncident, notify];
 }

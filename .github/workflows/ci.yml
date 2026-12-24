@@ -1,4 +1,4 @@
-# Format, lint, types, build and tests, on every pull request and on main.
+# Format, lint, types, build, tests and the Docker image, on every pull request and on main.
 name: CI
 
 on:
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.x # the version the Dockerfile builds with
+          bun-version: 1.5.x # the version the Dockerfile builds with
       - run: bun install --frozen-lockfile
       # Each check runs even when one before it failed, so one run lists every problem.
       - run: bun run format:check
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.5.x # the test helpers use expect.getState, which 1.4 lacks
+          bun-version: 1.5.x # the version the Dockerfile builds with
       # The backup tests run pg_dump, which refuses a server newer than itself. The runner has version 16.
       - name: Install the Postgres 17 client
         run: |
@@ -66,3 +66,16 @@ jobs:
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
       - run: bun run test
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.x # the version the Dockerfile builds with
+      - run: docker build -t uptime-kit:smoke .
+      - run: bun scripts/smoke.ts uptime-kit:smoke

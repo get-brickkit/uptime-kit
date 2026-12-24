@@ -1,5 +1,5 @@
 import { describe, expect, it, setSystemTime } from "bun:test";
-import { emitEvent } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { sql } from "drizzle-orm";
 import { channels, checks, dailyStats, incidents, maintenance, monitors } from "../src/schema";
 import { DAY_MS, utcDay } from "../src/logic";
@@ -177,15 +177,17 @@ suite("incidents from events", () => {
             at: 5000,
             durationMs: 4000,
         };
-        await x.app.runPromise(emitEvent("uptime.monitorDown", down));
-        await x.app.runPromise(emitEvent("uptime.monitorDown", down));
+        await x.app.runPromise(Brick.emitEvent("uptime.monitorDown", down));
+        await x.app.runPromise(Brick.emitEvent("uptime.monitorDown", down));
         await x.settle();
         expect(await x.rows(incidents)).toHaveLength(1);
-        await x.app.runPromise(emitEvent("uptime.monitorUp", { ...up, incidentId: "inc-2" }));
+        await x.app.runPromise(Brick.emitEvent("uptime.monitorUp", { ...up, incidentId: "inc-2" }));
         await x.settle();
-        await x.app.runPromise(emitEvent("uptime.monitorDown", { ...down, incidentId: "inc-2" }));
-        await x.app.runPromise(emitEvent("uptime.monitorUp", up));
-        await x.app.runPromise(emitEvent("uptime.monitorUp", up));
+        await x.app.runPromise(
+            Brick.emitEvent("uptime.monitorDown", { ...down, incidentId: "inc-2" }),
+        );
+        await x.app.runPromise(Brick.emitEvent("uptime.monitorUp", up));
+        await x.app.runPromise(Brick.emitEvent("uptime.monitorUp", up));
         await x.settle();
         const rows = (await x.rows(incidents)) as any[];
         expect(rows).toHaveLength(2);

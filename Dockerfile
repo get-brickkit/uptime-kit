@@ -1,15 +1,11 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.4-alpine AS build
+FROM oven/bun:1.5-alpine AS build
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
-# Brick loads its SQLite driver and production dashboard only when an app asks for them; this one does not.
-RUN bun run build \
- && node_modules/.bin/brick build src/app.ts --outdir .tmp-build \
- && bun build .tmp-build/server.js --compile --bytecode --format=esm --minify --outfile uptime-kit \
-    --external @effect/sql-sqlite-bun --external drizzle-orm/effect-sqlite-bun \
-    --external @brickkit/cli/production-dashboard
+# One executable, compiled ahead of time. It holds no JavaScript interpreter, so code made from a string does not run.
+RUN bun run build && node_modules/.bin/brick build --outdir .tmp-build
 
 FROM alpine:3.22
 # The ping monitor runs the system ping binary (no raw sockets in Bun); Docker's default ping_group_range lets it run
@@ -18,7 +14,8 @@ FROM alpine:3.22
 RUN apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
  && adduser -D -u 1000 uptime
 WORKDIR /app
-COPY --from=build /src/uptime-kit /src/LICENSE ./
+COPY --from=build /src/.tmp-build/server ./uptime-kit
+COPY --from=build /src/LICENSE ./
 COPY --from=build /src/dist ./dist
 COPY --from=build /src/drizzle ./drizzle
 ENV NODE_ENV=production \

@@ -1,5 +1,5 @@
 import { afterEach, expect } from "bun:test";
-import { resetGlobalRegistry } from "@brickkit/core";
+import * as Brick from "@brickkit/core";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { member } from "../src/auth-schema";
@@ -112,7 +112,7 @@ const closeApps = async (keep?: string) => {
 // A hook set here only runs for the file that first imports this module, so every `open` also closes what earlier tests left behind.
 afterEach(async () => {
     await closeApps();
-    resetGlobalRegistry();
+    Brick.resetGlobalRegistry();
 });
 
 export interface Account {
