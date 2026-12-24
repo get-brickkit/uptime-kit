@@ -27,3 +27,7 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 ```
 
 Also: `bun run typecheck`, `lint`, `format`, `build`, `db:generate`.
+
+## License
+
+[MIT](LICENSE)
