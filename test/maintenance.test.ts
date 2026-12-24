@@ -10,7 +10,7 @@ import {
     windowProblem,
     zonedToUtc,
     type Window,
-} from "../src/maintenance";
+} from "../web/shared/maintenance";
 import { createQueries } from "../src/queries";
 import { hasDatabase } from "./db";
 import { crudOf, open } from "./helpers";

@@ -1,4 +1,5 @@
-import type { MaintenanceKind } from "./schema";
+export const MAINTENANCE_KINDS = ["once", "daily", "weekly", "monthly", "manual"] as const;
+export type MaintenanceKind = (typeof MAINTENANCE_KINDS)[number];
 
 export const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;

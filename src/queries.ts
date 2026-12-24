@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { currentOrNext, transitions } from "./maintenance";
+import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import {

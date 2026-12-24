@@ -1,6 +1,6 @@
-import { CHANNEL_SPECS, type ChannelKind } from "../src/channel-kinds";
+import { CHANNEL_SPECS, type ChannelKind } from "./shared/channel-kinds";
 import type { StatusPage } from "./schemas";
-import { MIN_INTERVAL_SEC } from "../src/logic";
+import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { browserZone, fromLocalInput } from "./domain";
 
 export type Fields = Readonly<Record<string, string>>;

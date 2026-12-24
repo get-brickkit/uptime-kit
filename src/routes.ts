@@ -10,7 +10,7 @@ import {
     type ReadApi,
 } from "./api";
 import { MCP_SCOPE, MCP_WRITE_SCOPE, mcpResource, type Auth } from "./auth";
-import { mcpCallers } from "./create-app";
+import { mcpCallers } from "./services/uptime/actor";
 
 const KEY_PREFIX = "uk_";
 const refuse = (cause: unknown) => {

@@ -98,7 +98,7 @@ export const fakeNotifier = () => {
     return { sent, failing, layer };
 };
 
-type Made = ReturnType<typeof createMonitorApp>;
+type Made = ReturnType<typeof createMonitorApp> & { app: ReturnType<typeof Brick.App> };
 const opened: (Pick<Made, "app" | "db"> & { test?: string })[] = [];
 const closeApps = async (keep?: string) => {
     for (const made of opened.filter((m) => m.test !== keep)) {
@@ -130,7 +130,7 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
     const databaseUrl = await prepareDatabase();
     const w = world();
     const notifier = fakeNotifier();
-    const made = createMonitorApp({
+    const built = createMonitorApp({
         databaseUrl,
         maxConnections: 2,
         authSecret: "x".repeat(40),
@@ -141,6 +141,9 @@ export async function open(options: Partial<MonitorAppOptions> = {}) {
         dispatch: { timer: false, maxBackoffMs: 1 },
         ...options,
     });
+    const app = Brick.App(built.appOptions);
+    built.mountEndpoints(app);
+    const made = { ...built, app };
     const send = (path: string, method: string, body?: unknown, headers: HeadersInit = {}) =>
         made.app.handle(
             new Request(`http://localhost${path}`, {

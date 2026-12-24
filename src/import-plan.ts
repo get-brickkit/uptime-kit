@@ -1,4 +1,4 @@
-import type { ChannelConfig, ChannelKind } from "./channel-kinds";
+import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import type { MaintenanceKind, PageTheme } from "./schema";
 import type { MonitorSpec } from "./writes";
 

@@ -1,5 +1,3 @@
-import type * as Brick from "@brickkit/core";
-import { Effect } from "effect";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,12 +135,3 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
     console.info(`[backup] saved ${name}`);
     return name;
 }
-
-/** One instance runs it, as Brick locks schedules. */
-export const addBackupSchedule = (service: Brick.Service<any, any, any>, databaseUrl: string) =>
-    service.schedule({
-        name: "backup",
-        cron: "41 */6 * * *",
-        catchUp: "skip",
-        run: () => Effect.promise(() => backupDatabase(databaseUrl)),
-    });

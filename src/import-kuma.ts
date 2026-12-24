@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChannelConfig, ChannelKind } from "./channel-kinds";
+import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
     bool,
@@ -18,7 +18,7 @@ import {
     warn,
     type Plan,
 } from "./import-plan";
-import { validTimezone, zonedToUtc } from "./maintenance";
+import { validTimezone, zonedToUtc } from "../web/shared/maintenance";
 import { DNS_TYPES, JSON_OPS } from "./schema";
 import type { MonitorSpec } from "./writes";
 import { slugOf } from "./writes";

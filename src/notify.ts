@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Context, Data, Effect, Layer } from "effect";
-import { SIGNING_FIELD } from "./channel-kinds";
+import { SIGNING_FIELD } from "../web/shared/channel-kinds";
 import { parseHeaderLines, renderTemplate, type ChannelConfig, type ChannelKind } from "./channels";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 

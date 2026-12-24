@@ -1,10 +1,12 @@
-import * as Brick from "@brickkit/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect } from "effect";
-import type { uptimeEvents } from "./events";
-import { targetOf } from "./logic";
-import { downNotice, Notifier, NotifyFailed, upNotice, type Notice } from "./notify";
-import { channels, incidents, monitors, notificationLog } from "./schema";
+import { targetOf } from "../../../logic";
+import { downNotice, Notifier, NotifyFailed, upNotice, type Notice } from "../../../notify";
+import { channels } from "../resources/channel/channels.table";
+import { monitors } from "../resources/monitor/monitors.table";
+import { notificationLog } from "../tables/notification-log.table";
+import { q } from "../shared";
+import type { Kit } from "../kit";
 
 type Down = {
     orgId: string;
@@ -25,66 +27,10 @@ type Up = {
     durationMs: number;
 };
 
-/**
- * Three listeners on the events a check records (down, a reminder while still down, up). Delivery is at least
- * once, so each is safe to run twice for the same event:
- *
- * - the incident rows are upserts on an id the check derived, whichever event arrives first;
- * - a notification is logged under `<delivery id>:<channel id>` once it is sent, and a retry skips what is logged.
- */
-export function addListeners(deps: {
-    service: Brick.Service<any, any, any>;
-    db: any;
-    events: Brick.EventRefs<typeof uptimeEvents>;
-    run: <A, E>(effect: Effect.Effect<A, E, Notifier>) => Effect.Effect<A, E>;
-}) {
-    const { service, db, events, run } = deps;
-    const q = <A>(go: () => PromiseLike<A>) => Effect.tryPromise(go);
+export const addNotify = ({ service, db, run }: Kit) => {
+    const { events } = service;
 
-    service.listener({
-        name: "open-incident",
-        on: events.monitorDown,
-        run: ({ payload: p }) =>
-            q(() =>
-                db
-                    .insert(incidents)
-                    .values({
-                        id: p.incidentId,
-                        orgId: p.orgId,
-                        monitorId: p.monitorId,
-                        startedAt: p.since,
-                        reason: p.reason,
-                    })
-                    .onConflictDoUpdate({
-                        target: incidents.id,
-                        set: { startedAt: p.since, reason: p.reason },
-                    }),
-            ).pipe(Effect.asVoid),
-    });
-
-    service.listener({
-        name: "close-incident",
-        on: events.monitorUp,
-        run: ({ payload: p }) =>
-            q(() =>
-                db
-                    .insert(incidents)
-                    .values({
-                        id: p.incidentId,
-                        orgId: p.orgId,
-                        monitorId: p.monitorId,
-                        startedAt: p.since,
-                        resolvedAt: p.at,
-                        durationMs: p.durationMs,
-                    })
-                    .onConflictDoUpdate({
-                        target: incidents.id,
-                        set: { resolvedAt: p.at, durationMs: p.durationMs },
-                    }),
-            ).pipe(Effect.asVoid),
-    });
-
-    service.listener({
+    return service.listener({
         name: "notify",
         on: [events.monitorDown, events.monitorReminder, events.monitorUp],
         run: (delivery) =>
@@ -166,4 +112,4 @@ export function addListeners(deps: {
                 }),
             ),
     });
-}
+};
