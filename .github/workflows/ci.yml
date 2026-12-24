@@ -1,0 +1,68 @@
+# Format, lint, types, build and tests, on every pull request and on main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.x # the version the Dockerfile builds with
+      - run: bun install --frozen-lockfile
+      # Each check runs even when one before it failed, so one run lists every problem.
+      - run: bun run format:check
+      - if: ${{ !cancelled() }}
+        run: bun run lint
+      - if: ${{ !cancelled() }}
+        run: bun run typecheck
+      - if: ${{ !cancelled() }}
+        run: bun run build
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: uptime
+          POSTGRES_PASSWORD: uptime
+          POSTGRES_DB: uptime_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U uptime" --health-interval 1s
+          --health-timeout 5s --health-retries 50
+    env:
+      TEST_DATABASE_URL: postgresql://uptime:uptime@localhost:5432/uptime_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.x # the version the Dockerfile builds with
+      # The backup tests run pg_dump, which refuses a server newer than itself. The runner has version 16.
+      - name: Install the Postgres 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - run: bun run test
