@@ -11,7 +11,7 @@ import { uptime } from "../uptime.service";
 export const verifyPageDomain = uptime.action({
     name: "verifyPageDomain",
     description:
-        "Look up the domain's _uptime-kit TXT record and, when it holds the token, start serving the page there.",
+        "Look up the domain's _wakebird TXT record and, when it holds the token, start serving the page there.",
     input: Schema.Struct({ id: Schema.String }),
     output: Schema.Struct({ verified: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
     rateLimit: { per: "actor", max: 20, windowMs: 60_000 },
@@ -23,9 +23,9 @@ export const verifyPageDomain = uptime.action({
         if (!page.domain || !page.domainToken)
             return yield* new Brick.BadRequest({ message: "Set a domain first" });
         if (page.domainVerifiedAt) return { verified: true, error: null as string | null };
-        const records = yield* Effect.tryPromise(() => txt(txtName(page.domain!))).pipe(
-            Effect.catch(() => Effect.succeed(null)),
-        );
+        const records = yield* Effect.tryPromise(() =>
+            txt(txtName(page.domain!, page.domainToken!)),
+        ).pipe(Effect.catch(() => Effect.succeed(null)));
         if (records === null)
             return {
                 verified: false,
@@ -34,7 +34,7 @@ export const verifyPageDomain = uptime.action({
         if (!hasToken(records, page.domainToken))
             return {
                 verified: false,
-                error: `No TXT record at ${txtName(page.domain)} holds the token yet. DNS can take a few minutes to update.`,
+                error: `No TXT record at ${txtName(page.domain, page.domainToken)} holds the token yet. DNS can take a few minutes to update.`,
             };
         const done = yield* Effect.tryPromise(() =>
             db

@@ -72,7 +72,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     StatusPage: "Status page",
     Maintenance: "Maintenance",
     Import: "Import",
-    Guides: "Switch to Uptime Kit",
+    Guides: "Switch to Wakebird",
     Guide: "Migration guide",
     Docs: "Docs",
     Doc: "Docs",
@@ -100,19 +100,19 @@ export const view = (model: Model, h: H): Document => {
         screen === "Status"
             ? (model.publicPage?.title ?? "Status")
             : screen === "Doc" && docTitle
-              ? `${docTitle} · Uptime Kit Docs`
+              ? `${docTitle} · Wakebird Docs`
               : screen === "Guide" &&
                   model.route._tag === "Guide" &&
                   model.route.slug === SELF_HOST_SLUG
-                ? "Self-host Uptime Kit · Uptime Kit"
+                ? "Self-host Wakebird · Wakebird"
                 : screen === "Guide" && deployName
-                  ? `${deployName} · Uptime Kit`
+                  ? `${deployName} · Wakebird`
                   : screen === "Guide" && guideName
-                    ? `Switch from ${guideName} · Uptime Kit`
+                    ? `Switch from ${guideName} · Wakebird`
                     : screen === "Landing" ||
                         (screen === "Home" && model.session !== SESSION.SignedIn)
-                      ? "Uptime Kit: know when your site is down"
-                      : `${down ? "(!) " : ""}${TITLES[screen] === null ? "Uptime Kit" : `${TITLES[screen]} · Uptime Kit`}`;
+                      ? "Wakebird: know when your site is down"
+                      : `${down ? "(!) " : ""}${TITLES[screen] === null ? "Wakebird" : `${TITLES[screen]} · Wakebird`}`;
     return {
         title,
         body: h.div(

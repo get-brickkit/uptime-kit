@@ -60,13 +60,13 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             sendResetPassword: async ({ user, url }) => {
                 await sendMail({
                     to: user.email,
-                    subject: "Reset your Uptime Kit password",
+                    subject: "Reset your Wakebird password",
                     text: `Someone asked to reset the password of this account. To choose a new one, open this link within an hour:\n\n${url}\n\nIf it was not you, ignore this email: the password stays as it is.`,
                 });
             },
         },
         plugins: [
-            passkey({ rpName: "Uptime Kit" }),
+            passkey({ rpName: "Wakebird" }),
             organization({
                 ac,
                 roles,
@@ -74,7 +74,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 sendInvitationEmail: async ({ id, email, organization, inviter }) => {
                     await sendMail({
                         to: email,
-                        subject: `${inviter.user.name} invited you to ${organization.name} on Uptime Kit`,
+                        subject: `${inviter.user.name} invited you to ${organization.name} on Wakebird`,
                         text: `${inviter.user.name} invited you to join ${organization.name}. Sign in, or create an account with this email address, and open this link:\n\n${baseURL}/invite/${id}\n\nIf you do not know them, ignore this email.`,
                     });
                 },

@@ -154,7 +154,7 @@ function kumaToPlan(plan: Plan, data: KumaData) {
         if (n.config.type === "smtp")
             warn(
                 plan,
-                "Email alerts keep only the recipient: Uptime Kit sends mail from its own server, so the SMTP settings were not copied.",
+                "Email alerts keep only the recipient: Wakebird sends mail from its own server, so the SMTP settings were not copied.",
             );
         if (str(n.config.type).toLowerCase() === "webhook" && n.config.webhookCustomBody)
             warn(
@@ -344,7 +344,7 @@ const civil = (s: string) => {
 
 export function parseKumaDb(bytes: Uint8Array, now = Date.now()): Plan {
     if (!isSqlite(bytes)) throw new ImportError("That file is not an SQLite database (kuma.db).");
-    const dir = mkdtempSync(join(tmpdir(), "uptime-kit-import-"));
+    const dir = mkdtempSync(join(tmpdir(), "wakebird-import-"));
     const path = join(dir, `${randomUUID()}.db`);
     let db: Database | undefined;
     try {

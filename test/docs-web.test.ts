@@ -44,14 +44,14 @@ describe("docs", () => {
 
     it("list every page in the index", () => {
         const { title, text } = textOf(out(AppRoute.Docs()));
-        expect(title).toBe("Docs · Uptime Kit");
+        expect(title).toBe("Docs · Wakebird");
         for (const d of DOCS) expect(text).toContain(d.title);
     });
 
     it("give each page its own title and heading", () => {
         for (const d of DOCS) {
             const page = textOf(out(AppRoute.Doc({ slug: d.slug })));
-            expect(page.title).toBe(`${d.title} · Uptime Kit Docs`);
+            expect(page.title).toBe(`${d.title} · Wakebird Docs`);
             expect(page.text).toContain(d.summary);
         }
         expect(new Set(DOCS.map((d) => d.slug)).size).toBe(DOCS.length);
@@ -76,7 +76,7 @@ describe("docs", () => {
         for (const tool of ["list_monitors", "setup_monitoring", "import_config", "recent_changes"])
             expect(mcp).toContain(tool);
         expect(mcp).toContain(
-            "claude mcp add --transport http uptime-kit https://uptime.example.com/mcp",
+            "claude mcp add --transport http wakebird https://uptime.example.com/mcp",
         );
     });
 

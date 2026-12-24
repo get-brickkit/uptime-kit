@@ -59,7 +59,7 @@ const newKeyCard = (h: H, model: Model): Html =>
               {
                   title: `Key "${model.newKey.name}" created`,
                   description:
-                      "Copy it now. This is the only time the secret is shown; Uptime Kit keeps only a hash.",
+                      "Copy it now. This is the only time the secret is shown; Wakebird keeps only a hash.",
               },
               [
                   snippet(h, model, "new-key", "API key", model.newKey.secret),
@@ -177,8 +177,7 @@ const createDialog = (h: H, model: Model): Html =>
 
 const connect = (h: H, model: Model): Html => {
     const url = `${origin()}/mcp`;
-    const json = (server: unknown) =>
-        JSON.stringify({ mcpServers: { "uptime-kit": server } }, null, 2);
+    const json = (server: unknown) => JSON.stringify({ mcpServers: { wakebird: server } }, null, 2);
     return section(
         h,
         {
@@ -193,14 +192,14 @@ const connect = (h: H, model: Model): Html => {
                 model,
                 "claude-code",
                 "Claude Code, signing in with your account",
-                `claude mcp add --transport http uptime-kit ${url}`,
+                `claude mcp add --transport http wakebird ${url}`,
             ),
             snippet(
                 h,
                 model,
                 "claude-code-key",
                 "Claude Code, with an API key",
-                `claude mcp add --transport http uptime-kit ${url} --header "Authorization: Bearer YOUR_API_KEY"`,
+                `claude mcp add --transport http wakebird ${url} --header "Authorization: Bearer YOUR_API_KEY"`,
             ),
             snippet(
                 h,
@@ -216,8 +215,8 @@ const connect = (h: H, model: Model): Html => {
                 "Claude Desktop: claude_desktop_config.json",
                 json({
                     command: "npx",
-                    args: ["-y", "mcp-remote", url, "--header", "Authorization:${UPTIME_KIT_KEY}"],
-                    env: { UPTIME_KIT_KEY: "Bearer YOUR_API_KEY" },
+                    args: ["-y", "mcp-remote", url, "--header", "Authorization:${WAKEBIRD_KEY}"],
+                    env: { WAKEBIRD_KEY: "Bearer YOUR_API_KEY" },
                 }),
             ),
             snippet(

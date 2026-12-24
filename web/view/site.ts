@@ -60,10 +60,7 @@ export const brand = (h: H, href = "/"): Html =>
     link(
         h,
         href,
-        h.span(
-            [h.Class("brand-inner")],
-            [logo(h), h.span([h.Class("brand-name")], ["Uptime Kit"])],
-        ),
+        h.span([h.Class("brand-inner")], [logo(h), h.span([h.Class("brand-name")], ["Wakebird"])]),
         "brand",
     );
 
@@ -523,7 +520,7 @@ export const siteFooter = (h: H): Html =>
                     ),
                 ],
             ),
-            h.p([h.Class("lp-wordmark"), h.AriaHidden(true)], ["Uptime Kit"]),
+            h.p([h.Class("lp-wordmark"), h.AriaHidden(true)], ["Wakebird"]),
         ],
     );
 
@@ -546,7 +543,7 @@ export const landing = (h: H, model: Model): Html =>
                                     h.p(
                                         [h.Class("lede")],
                                         [
-                                            "Uptime Kit watches your websites, APIs and servers around the clock, alerts you the moment something breaks, and keeps your customers informed with a status page.",
+                                            "Wakebird watches your websites, APIs and servers around the clock, alerts you the moment something breaks, and keeps your customers informed with a status page.",
                                         ],
                                     ),
                                     ctaRow(h, model),
@@ -696,7 +693,7 @@ export const landing = (h: H, model: Model): Html =>
                                     h.p(
                                         [h.Class("muted")],
                                         [
-                                            "Uptime Kit has an MCP server. Point an agent such as Claude Code or Cursor at /mcp and sign in with OAuth, or use an API key. The agent can read your monitors, incidents and status pages.",
+                                            "Wakebird has an MCP server. Point an agent such as Claude Code or Cursor at /mcp and sign in with OAuth, or use an API key. The agent can read your monitors, incidents and status pages.",
                                         ],
                                     ),
                                     h.p(
@@ -713,7 +710,7 @@ export const landing = (h: H, model: Model): Html =>
                                     h.code(
                                         [h.Class("lp-field mono")],
                                         [
-                                            "claude mcp add --transport http uptime-kit https://uptime.example.com/mcp",
+                                            "claude mcp add --transport http wakebird https://uptime.example.com/mcp",
                                         ],
                                     ),
                                     h.p([h.Class("lp-label mono")], ["Read"]),
@@ -743,7 +740,7 @@ export const landing = (h: H, model: Model): Html =>
                                     h.p(
                                         [h.Class("muted")],
                                         [
-                                            "Uptime Kit is one Docker image and a Postgres database. Your monitors, checks and status pages stay on your server.",
+                                            "Wakebird is one Docker image and a Postgres database. Your monitors, checks and status pages stay on your server.",
                                         ],
                                     ),
                                     h.ul(
@@ -787,7 +784,7 @@ export const landing = (h: H, model: Model): Html =>
                                 [
                                     h.code(
                                         [h.Class("lp-field mono")],
-                                        ["curl -fsSL https://uptime.brickkit.dev/install.sh | sh"],
+                                        ["curl -fsSL https://wakebird.dev/install.sh | sh"],
                                     ),
                                     h.p([h.Class("lp-label mono")], ["Deploy on"]),
                                     h.ul(

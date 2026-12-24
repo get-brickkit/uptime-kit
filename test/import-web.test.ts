@@ -93,12 +93,12 @@ describe("guides", () => {
         for (const g of GUIDES) {
             const page = textOf(out(AppRoute.Guide({ slug: g.slug })));
             page.text += guideMarkdown(g);
-            expect(page.title).toBe(`Switch from ${g.name} · Uptime Kit`);
+            expect(page.title).toBe(`Switch from ${g.name} · Wakebird`);
             for (const heading of [
                 "Why switch",
                 "How it maps",
                 `Export from ${g.name}`,
-                "Import into Uptime Kit",
+                "Import into Wakebird",
                 "What carries over",
                 "What does not",
                 "Your status page's own address",
@@ -155,7 +155,7 @@ describe("sample status page", () => {
         expect(route._tag).toBe("Demo");
         expect(needsAccount(route)).toBe(false);
         const page = textOf(out(route));
-        expect(page.title).toBe("Sample status page · Uptime Kit");
+        expect(page.title).toBe("Sample status page · Wakebird");
         expect(page.text).toContain("A sample page with made-up data.");
         expect(page.text).toContain("Acme Cloud status");
         expect(page.text).toContain("99.71% uptime");

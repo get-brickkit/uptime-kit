@@ -37,8 +37,8 @@ export const oauthConsent = (h: H, model: Model): Html =>
                                                 [h.Class("muted")],
                                                 [
                                                     model.oauthClient
-                                                        ? `"${model.oauthClient}" wants to connect to Uptime Kit as ${model.user?.email ?? "you"}.`
-                                                        : `An app wants to connect to Uptime Kit as ${model.user?.email ?? "you"}.`,
+                                                        ? `"${model.oauthClient}" wants to connect to Wakebird as ${model.user?.email ?? "you"}.`
+                                                        : `An app wants to connect to Wakebird as ${model.user?.email ?? "you"}.`,
                                                 ],
                                             ),
                                             h.ul(

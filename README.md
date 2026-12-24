@@ -1,12 +1,12 @@
-# Uptime Kit
+# Wakebird
 
 A self-hosted uptime monitor: checks for your sites, APIs and servers, alerts on Slack, email and 13 other channels, and public status pages. Built on [Brick](https://brickkit.dev).
 
 ```sh
-curl -fsSL https://uptime.brickkit.dev/install.sh | sh
+curl -fsSL https://wakebird.dev/install.sh | sh
 ```
 
-Docs: [uptime.brickkit.dev/docs](https://uptime.brickkit.dev/docs). In the code they are `web/docs.ts`, `web/self-hosting.ts` and `web/deploy.ts`.
+Docs: [wakebird.dev/docs](https://wakebird.dev/docs). In the code they are `web/docs.ts`, `web/self-hosting.ts` and `web/deploy.ts`.
 
 ## Develop
 

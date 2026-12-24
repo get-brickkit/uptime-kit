@@ -9,7 +9,7 @@ export const importConfigTool = uptime.tool(
     write({
         name: "import_config",
         description:
-            "Move to Uptime Kit from Uptime Kuma, Gatus or Checkmate. Pass the file's text: Uptime Kuma's backup JSON (Settings > Backup), a Gatus config.yaml, or Checkmate's monitors export JSON. Monitors, notification channels and (where the file has them) maintenance windows are created; HTTP, TCP, ping, DNS, push and websocket monitors carry over, other kinds are listed as skipped. Monitors already there (same target) are kept. With dryRun true it only returns what would be created, skipped and warned about; ask the person before running it for real. Uptime Kuma's kuma.db (status pages and history) cannot be sent as text: use the Import page.",
+            "Move to Wakebird from Uptime Kuma, Gatus or Checkmate. Pass the file's text: Uptime Kuma's backup JSON (Settings > Backup), a Gatus config.yaml, or Checkmate's monitors export JSON. Monitors, notification channels and (where the file has them) maintenance windows are created; HTTP, TCP, ping, DNS, push and websocket monitors carry over, other kinds are listed as skipped. Monitors already there (same target) are kept. With dryRun true it only returns what would be created, skipped and warned about; ask the person before running it for real. Uptime Kuma's kuma.db (status pages and history) cannot be sent as text: use the Import page.",
         input: Schema.Struct({
             source: oneOf(SOURCES),
             content: Schema.String.check(

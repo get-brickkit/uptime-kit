@@ -207,7 +207,7 @@ function once(net: Net, url: URL, options: RequestOptions) {
                 path: url.pathname + url.search,
                 method: options.method ?? "GET",
                 headers: {
-                    "user-agent": "uptime-kit/1.0",
+                    "user-agent": "wakebird/1.0",
                     "accept-encoding": "gzip, deflate, br",
                     ...(options.body === undefined
                         ? {}

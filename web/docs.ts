@@ -12,7 +12,7 @@ export const DOCS: readonly Doc[] = [
         summary: "Create an account, add a monitor, get alerted and share a status page.",
         md: `## Create your account
 
-Open Uptime Kit and create an account. You get a team of your own, named after you, and you are its owner. On a self-hosted server sign-up is closed: you sign in with the account the administrator made, or sign up from an invitation. See [Self-host Uptime Kit](/guides/self-hosting).
+Open Wakebird and create an account. You get a team of your own, named after you, and you are its owner. On a self-hosted server sign-up is closed: you sign in with the account the administrator made, or sign up from an invitation. See [Self-host Wakebird](/guides/self-hosting).
 
 ## Add a monitor
 
@@ -57,7 +57,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 | DNS | The name resolves | Record type A, AAAA, CNAME, MX, TXT or NS. You can name a resolver (a public address, unless private targets are allowed) and require the answer to contain some text |
 | WebSocket | The \`ws://\` or \`wss://\` upgrade succeeds | |
 | Certificate | The TLS certificate of an HTTPS address has more than a set number of days left | Goes down under your warning threshold (14 days by default) |
-| Push (heartbeat) | A call arrives on time | The job calls Uptime Kit instead of the reverse: see below |
+| Push (heartbeat) | A call arrives on time | The job calls Wakebird instead of the reverse: see below |
 
 ## HTTP options
 
@@ -109,7 +109,7 @@ Monitor addresses are checked when you save and again when the check runs. Loopb
         summary: "Where alerts go: 15 kinds of channel, reminders, tests and webhooks.",
         md: `## How alerts work
 
-When a monitor goes down (after its retries), Uptime Kit opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
+When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
 
 A channel is a place to send notices. You make channels under Notifications, attach them to monitors, and each has "Send test".
 
@@ -236,7 +236,7 @@ It never shows ids, addresses, hosts, error text, channels or accounts. Only nam
 | Certificate expiry | Show the days left for certificate monitors on the page |
 | Hide from search engines | See below |
 
-The line "Powered by Uptime Kit, built on Brick" stays on every page.
+The line "Powered by Wakebird, built on Brick" stays on every page.
 
 ### Custom CSS
 
@@ -251,7 +251,7 @@ This is a filter, not a full CSS parser. You are trusted with your own page's lo
 
 ### Hide from search engines
 
-The server answers the page, and the root of its custom domain, with \`X-Robots-Tag: noindex\` and a \`robots\` meta tag. The feed carries the header too. This works where the built page is served by Uptime Kit itself, not in the development server.
+The server answers the page, and the root of its custom domain, with \`X-Robots-Tag: noindex\` and a \`robots\` meta tag. The feed carries the header too. This works where the built page is served by Wakebird itself, not in the development server.
 
 ## Custom domain
 
@@ -259,14 +259,14 @@ You can serve a page on your own host name, such as \`status.acme.com\`. In the 
 
 | Type | Name | Value |
 | --- | --- | --- |
-| CNAME | \`status.acme.com\` | The host of your Uptime Kit server (from \`BASE_URL\`) |
-| TXT | \`_uptime-kit.status.acme.com\` | The \`uptime-kit-verify=...\` token the editor shows |
+| CNAME | \`status.acme.com\` | The host of your Wakebird server (from \`BASE_URL\`) |
+| TXT | \`_wakebird.status.acme.com\` | The \`wakebird-verify=...\` token the editor shows |
 
 Choose Verify. The server looks up the TXT record, and once it matches, a request for that host gets the page at \`/\`. No other page can claim a verified domain.
 
 ### TLS for custom domains
 
-TLS for these hosts belongs to the proxy in front of Uptime Kit. With Caddy's on-demand TLS, Uptime Kit answers the proxy's \`ask\` check at \`/_domains/allowed?domain=...\`: 200 for a verified domain and 404 for any other, so certificates are only requested for names someone proved they own.
+TLS for these hosts belongs to the proxy in front of Wakebird. With Caddy's on-demand TLS, Wakebird answers the proxy's \`ask\` check at \`/_domains/allowed?domain=...\`: 200 for a verified domain and 404 for any other, so certificates are only requested for names someone proved they own.
 
 \`\`\`caddyfile
 {
@@ -287,7 +287,7 @@ https:// {
 }
 \`\`\`
 
-Adjust \`localhost:4000\` to where Uptime Kit listens. The Docker image listens on 8080.
+Adjust \`localhost:4000\` to where Wakebird listens. The Docker image listens on 8080.
 
 ## Password
 
@@ -369,7 +369,7 @@ Write access is granted by the page only, after the server checks that you are a
 Send the key as \`Authorization: Bearer uk_...\` or as \`x-api-key: uk_...\`. The page's session cookie is not accepted.
 
 \`\`\`sh
-curl -H "Authorization: Bearer $UPTIME_KIT_KEY" "$ORIGIN/api/v1/monitors"
+curl -H "Authorization: Bearer $WAKEBIRD_KEY" "$ORIGIN/api/v1/monitors"
 \`\`\`
 
 Replace \`$ORIGIN\` with your server's address, such as \`https://uptime.example.com\`.
@@ -389,7 +389,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
         slug: "mcp",
         title: "MCP for agents",
         summary: "Let an AI agent read and set up your monitoring.",
-        md: `Uptime Kit has an MCP server, so an AI agent can read your monitoring and, with permission, set it up. The endpoint is \`/mcp\` on your server (Streamable HTTP, stateless).
+        md: `Wakebird has an MCP server, so an AI agent can read your monitoring and, with permission, set it up. The endpoint is \`/mcp\` on your server (Streamable HTTP, stateless).
 
 ## Connect an agent
 
@@ -398,7 +398,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 The agent finds the server by itself, registers, and sends you to sign in and then to a screen where you allow it. For Claude Code:
 
 \`\`\`sh
-claude mcp add --transport http uptime-kit https://uptime.example.com/mcp
+claude mcp add --transport http wakebird https://uptime.example.com/mcp
 \`\`\`
 
 Then run \`/mcp\` inside Claude Code and sign in.
@@ -412,13 +412,13 @@ Then run \`/mcp\` inside Claude Code and sign in.
 Make a key with Read and write access (see [API keys and REST API](/docs/api)), then:
 
 \`\`\`sh
-claude mcp add --transport http uptime-kit https://uptime.example.com/mcp --header "Authorization: Bearer uk_..."
+claude mcp add --transport http wakebird https://uptime.example.com/mcp --header "Authorization: Bearer uk_..."
 \`\`\`
 
 For Cursor, add this to \`.cursor/mcp.json\`:
 
 \`\`\`json
-{"mcpServers": {"uptime-kit": {"url": "https://uptime.example.com/mcp", "headers": {"Authorization": "Bearer uk_..."}}}}
+{"mcpServers": {"wakebird": {"url": "https://uptime.example.com/mcp", "headers": {"Authorization": "Bearer uk_..."}}}}
 \`\`\`
 
 Claude Desktop reaches a remote server through \`mcp-remote\`. Settings, then API keys, has a snippet for each client with your server's address filled in.
@@ -475,7 +475,7 @@ Importing needs an owner or admin. It works on a self-hosted server too.
 
 ## Guides
 
-Each guide says how to export from the tool, what maps and what does not, and how to point your status page's address at Uptime Kit.
+Each guide says how to export from the tool, what maps and what does not, and how to point your status page's address at Wakebird.
 
 - [Move from Uptime Kuma](/guides/uptime-kuma)
 - [Move from Gatus](/guides/gatus)
@@ -511,9 +511,9 @@ A live Checkmate pull uses the password for one request. It is not stored or log
         summary: "Every environment variable for a server you run yourself.",
         md: `Every setting of a server you run yourself.
 
-To set up a server, see [Self-host Uptime Kit](/guides/self-hosting). For a platform, see the guides for [Coolify](/guides/deploy-coolify), [Dokploy](/guides/deploy-dokploy), [Openship](/guides/deploy-openship), [Railway](/guides/deploy-railway) and [Render](/guides/deploy-render).
+To set up a server, see [Self-host Wakebird](/guides/self-hosting). For a platform, see the guides for [Coolify](/guides/deploy-coolify), [Dokploy](/guides/deploy-dokploy), [Openship](/guides/deploy-openship), [Railway](/guides/deploy-railway) and [Render](/guides/deploy-render).
 
-Set variables in the environment of the process. The install script writes them to \`~/uptime-kit/.env\`.
+Set variables in the environment of the process. The install script writes them to \`~/wakebird/.env\`.
 
 ## Required
 
@@ -555,7 +555,7 @@ Mail (password resets, invitations, email alerts) uses the first of these that e
 
 ## Backups
 
-Everything is in Postgres. With the first three variables below set, Uptime Kit runs \`pg_dump\` every 6 hours and uploads it to \`uptime-kit-backups/\` in your bucket. Without a bucket nothing runs: back up the \`uptime-kit-data\` volume or run \`pg_dump\` yourself, and keep \`AUTH_SECRET\` with the backup.
+Everything is in Postgres. With the first three variables below set, Wakebird runs \`pg_dump\` every 6 hours and uploads it to \`uptime-kit-backups/\` in your bucket. Without a bucket nothing runs: back up the \`uptime-kit-data\` volume or run \`pg_dump\` yourself, and keep \`AUTH_SECRET\` with the backup.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -571,11 +571,11 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/uptime-kit\`. Migrations run on every start and are safe to repeat.
+Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat.
 
 ## Behind a proxy
 
-Run Uptime Kit behind a reverse proxy that adds TLS, and forward the client address in \`x-forwarded-for\`: the limits on sign-in and on status page passwords use it. Without it, all visitors share one limit.`,
+Run Wakebird behind a reverse proxy that adds TLS, and forward the client address in \`x-forwarded-for\`: the limits on sign-in and on status page passwords use it. Without it, all visitors share one limit.`,
     },
     {
         slug: "security",

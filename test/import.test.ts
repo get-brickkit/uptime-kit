@@ -247,7 +247,7 @@ describe("Uptime Kuma database", () => {
             { monitorRef: "m:3", day: day(2), total: 1, up: 1, latencySum: 20 },
             { monitorRef: "m:2", day: day(1), total: 3, up: 2, latencySum: 400 },
         ]);
-        expect(readdirSync(tmpdir()).filter((f) => f.startsWith("uptime-kit-import-"))).toEqual([]);
+        expect(readdirSync(tmpdir()).filter((f) => f.startsWith("wakebird-import-"))).toEqual([]);
     });
 
     it("reads a 2.x database from stat_daily, and its json-query columns", () => {
@@ -574,7 +574,7 @@ describe.skipIf(!hasDatabase)("importing", () => {
         expect(report.domains).toEqual([
             expect.objectContaining({
                 domain: "status.acme.dev",
-                record: "_uptime-kit.status.acme.dev",
+                record: "_wakebird.status.acme.dev",
             }),
         ]);
         const [page] = await x.rows(statusPages);

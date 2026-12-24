@@ -142,7 +142,7 @@ export function headerList(
         : Object.entries(objectOf(raw)).map(([k, v]) => [k, str(v)] as [string, string]);
     const ok = pairs.filter(([name]) => HEADER_NAME.test(name));
     if (ok.length < pairs.length)
-        warn(plan, `${monitor}: a header with a name Uptime Kit cannot send was dropped`);
+        warn(plan, `${monitor}: a header with a name Wakebird cannot send was dropped`);
     if (ok.length > 20) warn(plan, `${monitor}: only the first 20 headers were kept`);
     return ok.slice(0, 20).map(([name, value]) => ({ name, value: value.slice(0, 2000) }));
 }

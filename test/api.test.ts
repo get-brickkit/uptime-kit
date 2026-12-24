@@ -303,7 +303,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             clientInfo: { name: "test", version: "1" },
         });
         expect(init.response.status).toBe(200);
-        expect(init.json.result.serverInfo.name).toBe("uptime-kit");
+        expect(init.json.result.serverInfo.name).toBe("wakebird");
         const list = await rpc(x, keyA, "tools/list");
         const names = list.json.result.tools.map((t: any) => t.name).sort();
         expect(names).toEqual([

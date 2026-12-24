@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { $ } from "bun";
 
-const image = process.argv[2] ?? "uptime-kit:smoke";
+const image = process.argv[2] ?? "wakebird:smoke";
 const origin = "http://localhost:18080";
 const login = { email: "smoke@example.com", password: "correct horse battery" };
 const until = async (what: string, ready: () => Promise<boolean>) => {

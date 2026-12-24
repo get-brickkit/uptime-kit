@@ -101,7 +101,7 @@ const ready = (h: H, model: Model, slug: string, page: PublicPage, demo = false)
                   [h.Class("pub-demo small")],
                   [
                       "A sample page with made-up data. ",
-                      h.a([h.Href("/guides/self-hosting")], ["Self-host Uptime Kit"]),
+                      h.a([h.Href("/guides/self-hosting")], ["Self-host Wakebird"]),
                       " to make your own.",
                   ],
               )
@@ -234,7 +234,7 @@ const ready = (h: H, model: Model, slug: string, page: PublicPage, demo = false)
                     [],
                     [
                         "Updated automatically. Powered by ",
-                        h.a([h.Href(model.instance?.appUrl ?? "/")], ["Uptime Kit"]),
+                        h.a([h.Href(model.instance?.appUrl ?? "/")], ["Wakebird"]),
                         ", built on ",
                         h.a(
                             [

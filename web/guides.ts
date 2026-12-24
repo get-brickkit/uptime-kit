@@ -17,7 +17,7 @@ const CUSTOM_DOMAIN =
     "Point your status page's own address here: add the TXT record the import report shows (it is also on the status page's settings), add a CNAME from the address (such as status.example.com) to this server's host name, then press Verify on the page. Until it is verified the page is served at `/status/<slug>`.";
 
 const COMMON_STEPS = (tool: string, upload: string): string[] => [
-    "Sign in to Uptime Kit and open Import in the sidebar.",
+    "Sign in to Wakebird and open Import in the sidebar.",
     `Choose ${tool}, ${upload}, and press Read the file.`,
     "Check the preview: what will be created, what is left out and why, and the warnings. Nothing is created yet.",
     "Press Import now. Only owners and admins can. The report lists what was created, what already existed, and anything that failed.",
@@ -31,7 +31,7 @@ export const GUIDES: readonly Guide[] = [
         summary:
             "Bring your monitors, alert channels, status pages, maintenance and 90 days of history from a backup or kuma.db.",
         why: [
-            "Nothing to host, patch or back up: Uptime Kit runs checks and keeps the history for you, or you can self-host it with Postgres.",
+            "Nothing to host, patch or back up: Wakebird runs checks and keeps the history for you, or you can self-host it with Postgres.",
             "Accounts and teams from the start: owners, admins and members, passkeys, and API keys for scripts.",
             "An MCP endpoint, so an agent can set up monitors, move you over from your old tool and write status updates.",
         ],
@@ -105,7 +105,7 @@ export const GUIDES: readonly Guide[] = [
         leaves: [
             "Unsupported monitor and notification types are listed in the preview with the reason.",
             "Individual heartbeats, response time history and past incidents. Daily uptime carries over, per-check detail does not.",
-            "Email settings: Uptime Kit sends mail from its own server, so only the recipient is kept.",
+            "Email settings: Wakebird sends mail from its own server, so only the recipient is kept.",
             "A custom webhook body, status page logos, certificate alerts (add a certificate monitor).",
             "Checks run no more often than the plan's minimum: faster monitors are slowed to it and the report says so.",
         ],
@@ -119,7 +119,7 @@ export const GUIDES: readonly Guide[] = [
         why: [
             "No YAML to edit and redeploy for every change: monitors, alerts and status pages are edited in a page or by an agent.",
             "Alert channels and status pages live next to the monitors, and the history is kept.",
-            "You can keep your config in git too: Uptime Kit has an API and an MCP endpoint, so a script can apply it.",
+            "You can keep your config in git too: Wakebird has an API and an MCP endpoint, so a script can apply it.",
         ],
         mapping: [
             ["http:// and https:// endpoints", "HTTP monitor", "yes"],
@@ -186,7 +186,7 @@ export const GUIDES: readonly Guide[] = [
             "External endpoints as push monitors, and the maintenance block as a recurring window.",
         ],
         leaves: [
-            "Endpoints with a scheme Uptime Kit cannot check are listed as left out.",
+            "Endpoints with a scheme Wakebird cannot check are listed as left out.",
             'Conditions with no equivalent are dropped with a warning. An exact body match becomes "contains".',
             "Gatus stores no history that can be read from the config, so charts start empty.",
             "Checks run no more often than the plan's minimum, so a 10 second interval is slowed to it.",
@@ -249,7 +249,7 @@ export const GUIDES: readonly Guide[] = [
                 title: "Or: read it from the server",
                 steps: [
                     "On the Import page choose Checkmate, enter your server's address, and the email and password you sign in with.",
-                    "Uptime Kit signs in once and reads monitors, notifications, status pages and maintenance windows. The password is used for that request and not stored. The server must be reachable from the internet: private addresses are refused.",
+                    "Wakebird signs in once and reads monitors, notifications, status pages and maintenance windows. The password is used for that request and not stored. The server must be reachable from the internet: private addresses are refused.",
                 ],
             },
         ],
@@ -284,7 +284,7 @@ export const guideMarkdown = (g: Guide): string =>
         `## Why switch\n\n${bullets(g.why)}`,
         [
             "## How it maps",
-            `| In ${g.name} | In Uptime Kit | Carries over |\n| --- | --- | --- |\n` +
+            `| In ${g.name} | In Wakebird | Carries over |\n| --- | --- | --- |\n` +
                 g.mapping.map(([a, b, c]) => `| ${cell(a)} | ${cell(b)} | ${WORD[c]} |`).join("\n"),
         ].join("\n\n"),
         `## Export from ${g.name}\n\n` +
@@ -295,9 +295,9 @@ export const guideMarkdown = (g: Guide): string =>
                     ),
                 )
                 .join("\n\n"),
-        `## Import into Uptime Kit\n\n${steps(g.importing)}`,
+        `## Import into Wakebird\n\n${steps(g.importing)}`,
         `## What carries over\n\n${bullets(g.carries)}`,
         `## What does not\n\n${bullets(g.leaves)}`,
         `## Your status page's own address\n\n${CUSTOM_DOMAIN}`,
-        `## Or ask your agent\n\n${g.mcp}\n\n${fence("claude mcp add --transport http uptime-kit https://YOUR-SERVER/mcp")}\n\nThe \`import_config\` tool needs a connection with write access. Make a key under Settings, API keys, or sign in from the agent.`,
+        `## Or ask your agent\n\n${g.mcp}\n\n${fence("claude mcp add --transport http wakebird https://YOUR-SERVER/mcp")}\n\nThe \`import_config\` tool needs a connection with write access. Make a key under Settings, API keys, or sign in from the agent.`,
     ].join("\n\n");
