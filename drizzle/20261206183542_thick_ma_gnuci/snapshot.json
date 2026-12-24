@@ -148,7 +148,7 @@
           }
         ],
         "isUnique": true,
-        "where": "\"status_pages\".\"domain_verified_at\" is not null",
+        "where": "(\"domain_verified_at\" is not null)",
         "with": "",
         "method": "btree",
         "entityType": "indexes"
