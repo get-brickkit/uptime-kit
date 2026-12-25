@@ -8,6 +8,7 @@ import { appLayer, type MonitorAppOptions } from "../src/app-layer";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { clientIp } from "../src/client-ip";
 import { jwks, member } from "../src/auth-schema";
+import { outbox } from "../src/schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { Probe, ProbeFailed } from "../src/probe";
@@ -237,7 +238,13 @@ export async function open(
             ...fields,
         });
     const settle = async () => {
-        for (let i = 0; i < 50; i++) {
+        // A chat channel takes five calls in three seconds, so its eight tries need more.
+        for (const end = performance.now() + 10_000; performance.now() < end;) {
+            // An alert that waits for its next try or its channel does not have to here.
+            await made.db
+                .update(outbox)
+                .set({ availableAt: new Date() })
+                .where(eq(outbox.status, "pending"));
             await made.app.events!.drain();
             const counts = await made.app.events!.counts();
             if (!counts.pending && !counts.claimed) return;

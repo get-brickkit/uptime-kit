@@ -259,7 +259,7 @@ describeDatabase("the last alert a channel could not deliver", () => {
         }
     });
 
-    it("is kept when the last try is cut off, also for a channel that was still waiting its turn, but not for one told before", async () => {
+    it("is kept when the last try is cut off, for each channel but one told before", async () => {
         const { x, a, box } = await setup({
             dispatch: { timer: false, maxBackoffMs: 1, claimTimeoutMs: 1500 },
         });
@@ -272,7 +272,6 @@ describeDatabase("the last alert a channel could not deliver", () => {
             .set({ attempts: 7 })
             .where(eq(outbox.listener, "notify"))
             .returning({ id: outbox.id });
-        // Four hang on each side of it, so it waits for one of the four slots.
         const [told] = ids.splice(4, 1);
         await x.db.insert(notificationLog).values({
             id: `${due.id}:${told}`,
@@ -281,7 +280,8 @@ describeDatabase("the last alert a channel could not deliver", () => {
             event: "",
         });
         await x.app.events!.drain();
-        expect(box.tries).toBe(4);
+        // None of them holds up another.
+        expect(box.tries).toBe(8);
         for (const id of ids)
             expect((await failureOf(x, id))!.reason).toBe("the last try did not finish");
         expect(await failureOf(x, told)).toBeNull();

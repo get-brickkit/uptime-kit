@@ -10,6 +10,7 @@ import {
     type ChannelKind,
 } from "./channels";
 import { listNames } from "./logic";
+import { retryAfter } from "./pace";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
@@ -18,6 +19,8 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly maybeSent?: boolean;
     /** The mail server refused the recipient or the message with a 5xx: another try gets the same answer. */
     readonly permanent?: boolean;
+    /** The service takes no more calls for now (429). It may say for how many ms, and that has no limit yet. */
+    readonly limited?: { readonly waitMs: number | undefined };
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {
@@ -36,6 +39,8 @@ export interface Notice {
     title: string;
     text: string;
     monitor?: { id: string; name: string; url?: string };
+    /** One message for several monitors, and what tells it from the next one. */
+    many?: string;
     location?: { id: string; name: string };
     at: number;
     reminder?: boolean;
@@ -78,6 +83,10 @@ export class Notifier extends Context.Service<
     }
 >()("Notifier") {}
 
+/** Programs read these, and need one alert for each monitor. People read the others, and get one for many. */
+const PROGRAMS: ReadonlySet<ChannelKind> = new Set(["pagerduty", "opsgenie", "webhook", "apprise"]);
+export const readerOf = (kind: ChannelKind) => (PROGRAMS.has(kind) ? "programs" : "people");
+
 export interface Outgoing {
     url: string;
     method: "POST" | "PUT";
@@ -107,7 +116,9 @@ const statusOf = (notice: Notice) =>
     })[notice.event];
 
 const subjectOf = (notice: Notice) =>
-    notice.location ? `location:${notice.location.id}` : (notice.monitor?.id ?? "test");
+    notice.location
+        ? `location:${notice.location.id}`
+        : (notice.monitor?.id ?? notice.many ?? "test");
 
 /** The key a notice's incident goes by in PagerDuty and Opsgenie, so an up resolves what a down opened. */
 const dedupKey = (notice: Notice) =>
@@ -388,7 +399,7 @@ type Requester = (
     net: Net,
     url: string,
     options: RequestOptions,
-) => Promise<{ status: number; body?: string }>;
+) => Promise<{ status: number; body?: string; retryAfter?: string }>;
 
 const post = (net: Net, request: Requester, out: Outgoing) => {
     const limit = out.timeoutMs ?? 10_000;
@@ -398,9 +409,16 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 method: out.method,
                 body: out.body,
                 headers: out.headers,
-                readBody: out.verify !== undefined,
+                readBody: (status) => out.verify !== undefined || status === 429,
                 signal,
             });
+            if (answer.status === 429)
+                throw new NotifyFailed({
+                    reason: "answered HTTP 429: too many messages",
+                    limited: {
+                        waitMs: retryAfter(answer.retryAfter, answer.body ?? "", Date.now()),
+                    },
+                });
             const problem = out.verify
                 ? out.verify(answer.status, answer.body ?? "")
                 : answer.status < 200 || answer.status > 299
@@ -409,6 +427,7 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
             if (problem) throw new Error(problem);
         },
         catch: (cause) => {
+            if (cause instanceof NotifyFailed) return cause;
             if (
                 cause instanceof TargetRefused ||
                 (cause instanceof Error && cause.message.startsWith("answered"))
@@ -457,16 +476,24 @@ const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
                 within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
-                        Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+                        Effect.succeed({
+                            limited: e.limited,
+                            reason: outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason,
+                        }),
                     ),
                 ),
             { concurrency: APPRISE_AT_ONCE },
         ),
     ).pipe(
         Effect.flatMap((results) => {
-            const failed = results.filter((reason) => reason !== null);
+            const failed = results.filter((result) => result !== null);
             return failed.length
-                ? Effect.fail(new NotifyFailed({ reason: failed.join("; ") }))
+                ? Effect.fail(
+                      new NotifyFailed({
+                          reason: failed.map((e) => e.reason).join("; "),
+                          limited: failed.every((e) => e.limited) ? failed[0]!.limited : undefined,
+                      }),
+                  )
                 : Effect.void;
         }),
     );
@@ -537,6 +564,69 @@ export const upNotice = (
     monitor,
     at,
 });
+
+const MOST_NAMES = 20;
+/** With the rest of the message it stays under 1,024 characters, the least that a service takes (Pushover). */
+const NAMES_LENGTH = 700;
+const NAME_LENGTH = 60;
+
+/** "a, b and 78 more". */
+const shortList = (names: readonly string[], room: number) => {
+    const shown: string[] = [];
+    for (const name of names) {
+        const short = name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH - 1)}…` : name;
+        if (shown.length === MOST_NAMES || (shown.length > 0 && short.length + 2 > room)) break;
+        room -= short.length + 2;
+        shown.push(short);
+    }
+    const rest = names.length - shown.length;
+    return rest > 0
+        ? `${shown.join(", ")} and ${rest} more`
+        : `${shown.slice(0, -1).join(", ")}${shown.length > 1 ? " and " : ""}${shown.at(-1)}`;
+};
+const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** One message about many monitors, each with where it is now. */
+export const manyNotice = (
+    { down, unreadable, up }: Record<"down" | "unreadable" | "up", readonly string[]>,
+    link: string,
+    many: string,
+    at: number,
+): Notice => {
+    const parts = [
+        {
+            names: down,
+            tag: "[DOWN]",
+            says: (n: number) => counted(n, "monitor is down", "monitors are down"),
+        },
+        {
+            names: unreadable,
+            tag: "[NO ANSWER]",
+            says: (n: number) =>
+                counted(n, "status page cannot be read", "status pages cannot be read"),
+        },
+        {
+            names: up,
+            tag: "[UP]",
+            says: (n: number) => counted(n, "monitor is back up", "monitors are back up"),
+        },
+    ].filter((part) => part.names.length > 0);
+    return {
+        event: down.length + unreadable.length > 0 ? "monitor.down" : "monitor.up",
+        title: parts
+            .map(({ tag, names }) => `${tag} ${counted(names.length, "monitor", "monitors")}`)
+            .join(", "),
+        text: [
+            ...parts.map(
+                ({ says, names }) =>
+                    `${says(names.length)}: ${shortList(names, NAMES_LENGTH / parts.length)}.`,
+            ),
+            link,
+        ].join("\n"),
+        many,
+        at,
+    };
+};
 
 export const testNotice = (at: number): Notice => ({
     event: "test",

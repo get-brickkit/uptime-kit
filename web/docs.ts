@@ -280,9 +280,17 @@ A channel is a place to send notices. You make channels under Notifications, att
 
 Every kind sends the same four notices: down, still down (a reminder), up and test.
 
+## When many monitors go down at once
+
+The first five alerts go out at once, one for each monitor. When more than five others wait for the same channel, they go out as one message. It has the number of monitors, up to 20 names and a link to the dashboard. Monitors that are back up have a count and a list of their own. If more monitors follow, the next message comes after about 10 seconds.
+
+This is for the channels that people read: chat, email and push. PagerDuty, Opsgenie, webhooks and Apprise always get one alert for each monitor, so 1,000 of them can take half a minute.
+
+Each channel has its own line. One that is slow or broken does not hold up the others.
+
 ## When an alert does not arrive
 
-Wakebird tries a failed alert up to 8 times, which takes about 2 minutes. If the last try fails too, or a mail server refuses the mail for good, the channel keeps that failure: when it was, a short reason, and which monitor or location the alert was about. You see it on the channel under Notifications. Owners and admins also see a line above their monitors. Over the API and MCP it is the channel's \`lastFailure\`.
+Wakebird tries a failed alert up to 8 times, which takes about 2 minutes, and each channel has its own tries. When a service answers that it gets too many messages (HTTP 429), Wakebird waits as long as the service asks, but at most 5 minutes, and uses up no try. It gives up an alert that is an hour old and still gets this answer. If the last try fails too, or a mail server refuses the mail for good, the channel keeps that failure: when it was, a short reason, and which monitor or location the alert was about. You see it on the channel under Notifications. Owners and admins also see a line above their monitors. Over the API and MCP it is the channel's \`lastFailure\`.
 
 It goes away when an alert or **Send test** gets through. Saving other settings does not remove it, so choose "Save and test".
 

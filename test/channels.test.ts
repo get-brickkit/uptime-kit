@@ -22,7 +22,6 @@ import {
     type Outgoing,
 } from "../src/notify";
 import { createMailer } from "../src/mail";
-import { makePace } from "../src/pace";
 import { channels, outbox } from "../src/schema";
 import { describeDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { crudOf, fakeNet, open } from "./helpers";
@@ -402,7 +401,7 @@ describe("apprise", () => {
         reply: (sent: { urls?: string }) => { status: number; body: string },
         notice: Notice = test,
     ) => {
-        const seen: { urls?: string; readBody?: boolean }[] = [];
+        const seen: { urls?: string; readBody?: unknown }[] = [];
         const result = await Effect.runPromise(
             Effect.gen(function* () {
                 return yield* (yield* Notifier).send(channel, notice);
@@ -534,7 +533,7 @@ describe("apprise", () => {
             sent.urls === "ntfy://SECRETTHREE" ? ok : { status: 424, body: "{}" },
         );
         expect(seen).toHaveLength(3);
-        expect(seen.every((s) => s.readBody)).toBe(true);
+        expect(seen.every((s) => (s.readBody as (status: number) => boolean)(200))).toBe(true);
         expect(reason).toBe(
             "URL 1: answered HTTP 424: a service failed, or no tag matched; URL 2: answered HTTP 424: a service failed, or no tag matched",
         );
@@ -1077,21 +1076,23 @@ describeDatabase("a delivery that fails", () => {
             for (const spy of spies) spy.mockRestore();
         }
         const errors = (await x.rows(outbox))
-            .filter((r: any) => r.listener === "notify")
+            .filter((r: any) => r.listener === "notify" && r.status === "dead")
             .map((r: any) => r.lastError as string);
-        expect(errors).toHaveLength(1);
+        // Each channel has its own tries.
+        expect(errors).toHaveLength(channelIds.length);
+        const all = errors.join("\n");
         for (const kind of CHANNEL_KINDS)
-            expect(errors[0]).toContain(
+            expect(all).toContain(
                 kind === "email"
                     ? "to email: the mail server refused the recipient (550 5.1.1, no such mailbox)"
                     : `to ${kind}: the request failed (ECONNREFUSED)`,
             );
         for (const url of [1, 2])
-            expect(errors[0]).toContain(`to a list URL ${url}: the request failed (ECONNREFUSED)`);
+            expect(all).toContain(`to a list URL ${url}: the request failed (ECONNREFUSED)`);
         expect(logged.join("\n")).toContain("to slack: the request failed (ECONNREFUSED)");
         const kept = (await crudOf(a, "channel").list()).map((c) => c.lastFailure?.reason);
         expect(kept.filter((reason) => typeof reason === "string")).toHaveLength(channelIds.length);
-        for (const written of [errors[0]!, logged.join("\n"), kept.join("\n")]) {
+        for (const written of [all, logged.join("\n"), kept.join("\n")]) {
             expect(written).not.toContain("SECRET");
             expect(written).not.toContain("XYZZY");
             expect(written).not.toContain(hook.config.secret);
@@ -1190,107 +1191,5 @@ describeDatabase("migration 0007", () => {
             rmSync(dir, { recursive: true, force: true });
             await sql.end();
         }
-    });
-});
-
-describe("the pace of alerts", () => {
-    it("begins at most 20 in half a second, and holds back no single one", async () => {
-        const begun = await Effect.runPromise(
-            Effect.gen(function* () {
-                const { turn } = makePace();
-                let count = 0;
-                const begin = Effect.andThen(
-                    turn,
-                    Effect.sync(() => count++),
-                );
-                yield* begin;
-                yield* TestClock.adjust(400);
-                yield* Effect.forEach(Array.from({ length: 119 }), () => Effect.forkChild(begin));
-                const seen: number[] = [];
-                for (const wait of [0, 100, 399, 1, 500, 10_000]) {
-                    yield* TestClock.adjust(wait);
-                    seen.push(count);
-                }
-                yield* begin;
-                return [...seen, count];
-            }).pipe(Effect.provide(TestClock.layer())),
-        );
-        expect(begun).toEqual([20, 21, 21, 40, 60, 120, 121]);
-    });
-});
-
-describeDatabase("the pace of alerts in a running app", () => {
-    /** An alert that was handled, as `count` new ones that wait. */
-    const again = async (db: any, count: number) => {
-        const [{ seq: _, ...row }] = (await db.select().from(outbox)).filter(
-            (r: any) => r.listener === "notify",
-        );
-        const waiting = { ...row, status: "pending", attempts: 0, deliveredAt: null };
-        const copies = Array.from({ length: count }, () => ({
-            ...waiting,
-            id: crypto.randomUUID(),
-        }));
-        await db.insert(outbox).values(copies);
-    };
-
-    it("does not let monitors without a channel hold up an alert", async () => {
-        const x = await open();
-        const a = await x.signUp();
-        const config = { url: "https://hook.test/a" };
-        const { id } = await a.call("/api/uptime/channel", { name: "h", kind: "webhook", config });
-        const quiet = await x.addMonitor(a, { retries: 0 });
-        x.world.down.add("https://site.test/");
-        await a.call("/api/uptime/check", { id: quiet.id });
-        await x.settle();
-        // At 40 a second these would take 10 seconds.
-        await again(x.db, 400);
-        const loud = await x.addMonitor(a, { retries: 0, channelIds: [id] });
-        await a.call("/api/uptime/check", { id: loud.id });
-        const from = performance.now();
-        await x.settle();
-        expect(x.notifier.sent.map((s) => s.notice.monitor?.id)).toEqual([loud.id]);
-        expect(performance.now() - from).toBeLessThan(5000);
-    });
-
-    it("leaves alerts that wait for their turn in the outbox at a stop, with all of their tries", async () => {
-        let begun = 0;
-        const x = await open({
-            dispatch: { intervalMs: 20 },
-            notifier: Layer.succeed(Notifier, {
-                send: () =>
-                    Effect.andThen(
-                        Effect.sync(() => void begun++),
-                        Effect.sleep(begun === 0 ? 0 : 1000),
-                    ),
-            }),
-        });
-        const a = await x.signUp();
-        const config = { url: "https://hook.test/a" };
-        const { id } = await a.call("/api/uptime/channel", { name: "h", kind: "webhook", config });
-        const m = await x.addMonitor(a, { retries: 0, channelIds: [id] });
-        x.world.down.add("https://site.test/");
-        await a.call("/api/uptime/check", { id: m.id });
-        const until = async (ready: () => boolean | Promise<boolean>) => {
-            for (let i = 0; i < 500 && !(await ready()); i++) await Bun.sleep(10);
-        };
-        const byState = async (db: any) => {
-            const alerts = (await db.select().from(outbox)).filter(
-                (r: any) => r.listener === "notify",
-            );
-            return alerts.map((r: any) => `${r.status} ${r.attempts}`).sort();
-        };
-        await until(async () => (await byState(x.db))[0] === "delivered 1");
-        await Bun.sleep(500);
-        await again(x.db, 25);
-        await until(async () => begun === 21 && !(await byState(x.db)).includes("pending 0"));
-        await x.app.stop();
-        expect(begun).toBe(21);
-        const next = await open({ databaseUrl: TEST_DATABASE_URL });
-        expect(await byState(next.db)).toEqual([
-            ...Array.from({ length: 21 }, () => "delivered 1"),
-            ...Array.from({ length: 5 }, () => "pending 0"),
-        ]);
-        await next.settle();
-        expect(next.notifier.sent).toHaveLength(5);
     });
 });

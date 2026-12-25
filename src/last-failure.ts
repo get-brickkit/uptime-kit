@@ -22,13 +22,16 @@ export type LastFailure = typeof LastFailure.Type;
 type Channel = typeof channels.$inferSelect;
 /**
  * `url` counts from 1 in a channel that sends to several, and is 0 in any other. `refused` is a part that an earlier
- * try was refused for good, so this one left it out.
+ * try was refused for good, so this one left it out. `limited` is a part that goes out later and uses up no try.
  */
-export type Part = { url: number; result: "sent" | "skipped" | "refused" | NotifyFailed };
+export type Part = {
+    url: number;
+    result: "sent" | "skipped" | "refused" | "limited" | NotifyFailed;
+};
 
 export const ALERT_ATTEMPTS = 8;
 const MAX_REASON = 300;
-const UNFINISHED = "the last try did not finish";
+export const UNFINISHED = "the last try did not finish";
 
 /**
  * Null clears it. An outcome of settings that were changed while the notice was on its way says nothing about the new
@@ -118,10 +121,12 @@ export const keepLastFailure = <P extends Part, E, R>(
             );
             if (failed.length === 0)
                 return parts.some((p) => p.result === "sent") &&
-                    !parts.some((p) => p.result === "refused")
+                    !parts.some((p) => p.result === "refused" || p.result === "limited")
                     ? save(null)
                     : Effect.void;
-            const lost = last ? failed : failed.filter((p) => p.result.permanent);
+            // With one that is limited, this try does not count.
+            const final = last && !parts.some((p) => p.result === "limited");
+            const lost = final ? failed : failed.filter((p) => p.result.permanent);
             return lost.length > 0 ? fail(reasonOf(lost)) : Effect.void;
         }),
         // The dispatcher interrupts a try that takes too long, and gives the delivery up after the last one.

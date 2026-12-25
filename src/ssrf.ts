@@ -235,11 +235,15 @@ export async function refuseTarget(
 export const MAX_BODY = 1024 * 1024;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+/** How long the body of a refusal may take. It only says how long to wait, and its header may too. */
+const REFUSAL_BODY_MS = 2000;
+
 export interface RequestOptions {
     method?: string;
     body?: string;
     headers?: Record<string, string>;
-    readBody?: boolean;
+    /** A function decides by the status. */
+    readBody?: boolean | ((status: number) => boolean);
     maxBody?: number;
     redirects?: number;
     ignoreTls?: boolean;
@@ -252,9 +256,10 @@ export interface Answer {
     body: string;
     latencyMs: number;
     timing: Timing | null;
+    retryAfter?: string;
 }
 
-type Seen = { status: number; body: string; location?: string };
+type Seen = { status: number; body: string; location?: string; retryAfter?: string };
 type Spend = (part: keyof Timing, ms: number) => void;
 
 /** The part that has just ended. */
@@ -350,14 +355,15 @@ async function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
             (response) => {
                 lap("waitMs");
                 const status = response.statusCode ?? 0;
-                const location = response.headers.location;
+                const { location, "retry-after": retryAfter } = response.headers;
                 if (REDIRECTS.has(status) && location) {
                     response.destroy();
                     return resolve({ status, body: "", location });
                 }
-                if (!options.readBody) {
+                const { readBody } = options;
+                if (!(typeof readBody === "function" ? readBody(status) : readBody)) {
                     response.destroy();
-                    return resolve({ status, body: "" });
+                    return resolve({ status, body: "", retryAfter });
                 }
                 const encoding = String(response.headers["content-encoding"] ?? "");
                 const stream: Readable = /gzip/.test(encoding)
@@ -375,13 +381,18 @@ async function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
                     done = true;
                     response.destroy();
                     stream.destroy();
-                    if (error) return reject(error);
+                    // The body of a refusal is an extra: when it cannot be read, the status still counts.
+                    const extra = typeof readBody === "function" && status === 429;
+                    if (error && !extra) return reject(error);
                     lap("downloadMs");
                     resolve({
                         status,
                         body: Buffer.concat(chunks).subarray(0, cap).toString("utf8"),
+                        retryAfter,
                     });
                 };
+                if (status === 429 && typeof readBody === "function")
+                    setTimeout(finish, REFUSAL_BODY_MS).unref();
                 stream.on("data", (chunk: Buffer) => {
                     chunks.push(chunk);
                     size += chunk.length;
@@ -407,7 +418,8 @@ export async function guardedRequest(
     const limit = options.redirects ?? 0;
     const spent: Partial<Record<keyof Timing, number>> = {};
     const spend: Spend = (part, ms) => (spent[part] = (spent[part] ?? 0) + ms);
-    const answer = (status: number, body: string): Answer => ({
+    const answer = (status: number, body: string, retryAfter?: string): Answer => ({
+        ...(retryAfter === undefined ? {} : { retryAfter }),
         status,
         body,
         latencyMs: Math.round(performance.now() - started),
@@ -422,7 +434,7 @@ export async function guardedRequest(
         // The connection asks again and checks again, so both count as DNS.
         if (!isIP(bare(url.hostname))) spend("dnsMs", performance.now() - asked);
         const seen = await once(net, url, options, spend);
-        if (seen.location === undefined) return answer(seen.status, seen.body);
+        if (seen.location === undefined) return answer(seen.status, seen.body, seen.retryAfter);
         if (hop >= limit) {
             if (limit > 0) throw new Error("too many redirects");
             return answer(seen.status, "");

@@ -9,6 +9,7 @@ import {
     NotifyFailed,
     offlineNotice,
     onlineNotice,
+    readerOf,
     within,
 } from "../../../notify";
 import {
@@ -19,7 +20,9 @@ import {
     setOwnerMailPartly,
     type Part,
 } from "../../../last-failure";
-import { Db, Smtp } from "../context";
+import type { Went } from "../../../pace";
+import { GIVE_UP_MS, olderNoticeWaits, putBack } from "../../../waiting-alerts";
+import { Db, Pace, Smtp } from "../context";
 import { ownersOf } from "../helpers";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
@@ -52,6 +55,7 @@ export const notifyLocation = uptime.listener({
             monitors: string[];
             locations: string[];
         };
+        const row = { id: delivery.deliveryId, attempts: delivery.attempt };
         const back = delivery.name === events.locationOnline.name;
         const [location] = (yield* q(() =>
             db
@@ -90,6 +94,17 @@ export const notifyLocation = uptime.listener({
                     Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e)),
                 );
                 if (result !== "sent") {
+                    if (result.limited) {
+                        // The longest wait of its Apprise URLs.
+                        const waits = [limit?.waitMs, result.limited.waitMs].flatMap(
+                            (ms) => ms ?? [],
+                        );
+                        limit = { waitMs: waits.length > 0 ? Math.max(...waits) : undefined };
+                        if ((yield* Clock.currentTimeMillis) - p.at < GIVE_UP_MS) {
+                            later = true;
+                            return "limited";
+                        }
+                    }
                     if (!result.permanent) return result;
                     yield* Effect.logWarning(`Notice about a location not sent: ${result.reason}`);
                     // Now, and not after the other owners: if this try is cut off, the next one leaves this owner out.
@@ -115,6 +130,8 @@ export const notifyLocation = uptime.listener({
                 return result;
             });
 
+        let limit: NotifyFailed["limited"];
+        let later = false;
         const told = Effect.gen(function* () {
             if (channel) {
                 const notifier = yield* Notifier;
@@ -187,7 +204,38 @@ export const notifyLocation = uptime.listener({
                 yield* setOwnerMailPartly(db, location);
             return parts.map((part) => part.result);
         });
-        const reasons = (yield* told).flatMap((result) =>
+        const pace = yield* Pace;
+        const now = yield* Clock.currentTimeMillis;
+        // A pager opens and closes an alert, so it has to hear "offline" and "online" in their order.
+        if (pager && (yield* olderNoticeWaits(db, row.id, location.id, p.at))) {
+            yield* putBack(db, row, now + 1000);
+            return yield* Effect.interrupt;
+        }
+        const turn = channel ? pace.begin(channel.id, readerOf(channel.kind), false, now) : null;
+        if (turn !== null) {
+            yield* putBack(db, row, turn);
+            return yield* Effect.interrupt;
+        }
+        let went: Went = "failed";
+        const results = yield* told.pipe(
+            Effect.tap((all) =>
+                Effect.sync(() => {
+                    if (limit) went = { limited: limit.waitMs };
+                    else if (all.every((result) => typeof result === "string")) went = "sent";
+                }),
+            ),
+            Effect.ensuring(
+                Effect.map(Clock.currentTimeMillis, (at) => {
+                    if (channel) pace.done(channel.id, went, at);
+                }),
+            ),
+        );
+        if (later) {
+            // The pace says until when. Another URL that failed uses up no try either: they share the row.
+            yield* putBack(db, row, (yield* Clock.currentTimeMillis) + 1000);
+            return yield* Effect.interrupt;
+        }
+        const reasons = results.flatMap((result) =>
             typeof result === "string" || result.permanent ? [] : [result.reason],
         );
         if (reasons.length > 0)
