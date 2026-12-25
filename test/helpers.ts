@@ -166,6 +166,8 @@ export async function open(
         docs: false,
     });
     mountEndpoints(app, { staticDir });
+    // Event delivery and schedules stay off: a test drives them with `settle` and `checkDue`.
+    await app.start();
     const { auth, db, checks } = await app.runPromise(
         Effect.all({ auth: Auth, db: Db, checks: Checks }),
     );
