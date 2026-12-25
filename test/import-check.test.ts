@@ -304,7 +304,10 @@ describe("a file made to hold up the server", () => {
                 {
                     name: "a",
                     url: "https://a.example.com",
-                    conditions: [`a${" ".repeat(200_000)}a`],
+                    conditions: [
+                        `a${" ".repeat(200_000)}a`,
+                        ...Array(1000).fill(`a${" ".repeat(4900)}a`),
+                    ],
                 },
             ],
         });

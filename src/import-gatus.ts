@@ -24,7 +24,8 @@ import type { MonitorSpec } from "./writes";
 type Obj = Record<string, any>;
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-const CONDITION = /^(.+?)\s+(==|!=|<=|>=|<|>)\s+(.+)$/;
+/** A run of spaces is tried once, or a long one would take the square of its length. */
+const CONDITION = /^(.+?)(?<!\s)\s+(==|!=|<=|>=|<|>)\s+(.+)$/;
 /** Far more than any real one. A pattern takes very long on a text made for it. */
 const MAX_CONDITION = 5000;
 const ENV = /\$\{[A-Za-z_][A-Za-z0-9_]{0,100}(?::-[^}]{0,200})?\}/;

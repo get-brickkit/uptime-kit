@@ -92,6 +92,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
         const fail = (kind: string, name: string, cause: unknown) =>
             report.errors.push({ kind, name, error: message(cause) });
 
+        const there = await existingMonitors(db, orgId, plan);
         const channelIds = new Map<string, string>();
         for (const c of plan.channels) {
             try {
@@ -120,7 +121,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
 
         const monitorIds = new Map<string, string>();
         const fresh = new Set<string>();
-        const there = await existingMonitors(db, orgId, plan);
         for (const m of plan.monitors) {
             const name = m.spec.name ?? "Monitor";
             try {

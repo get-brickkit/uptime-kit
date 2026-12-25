@@ -312,15 +312,19 @@ export async function comparePlan(db: any, orgId: string, plan: Plan): Promise<P
             for (const id of w.monitorIds)
                 windowsOf.set(id, (windowsOf.get(id) ?? new Set()).add(w.title));
 
+        const shownThere = new Map<string, Set<string>>();
+        for (const w of plan.maintenance)
+            for (const ref of w.shownOn ?? [])
+                shownThere.set(ref, (shownThere.get(ref) ?? new Set()).add(w.title));
         pages = pages.flatMap((p) => {
-            const known = new Set(plan.maintenance.filter(showedOn(p)).map((w) => w.title));
+            const known = shownThere.get(p.ref ?? "");
             const isFit = (ref: string) => {
                 const row = existing.get(ref);
                 if (!row) return true;
                 const name = nameOf.get(ref)!;
                 const isOther = row.name !== name.slice(0, 100);
                 const titles = [...(windowsOf.get(row.id) ?? [])];
-                if (!isOther && titles.every((title) => known.has(title))) return true;
+                if (!isOther && titles.every((title) => known?.has(title))) return true;
                 skipped.push({
                     kind: "line",
                     name: `${name} (${p.title})`,
