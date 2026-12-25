@@ -920,35 +920,44 @@ a.side-item > .side-text {
     display: none;
 }
 
-.app[data-collapsed="true"] .sidebar {
-    width: var(--rail-w);
-}
-.app[data-collapsed="true"] .side-text,
-.app[data-collapsed="true"] .side-label,
-.app[data-collapsed="true"] .brand-name,
-.app[data-collapsed="true"] .side-item {
-    justify-content: center;
-    padding-inline: 0;
-}
-.app[data-collapsed="true"] .side-head {
-    padding-inline: 0;
-    justify-content: center;
-}
-.app[data-collapsed="true"] .side-nav {
-    gap: var(--s-2);
-}
-.app[data-collapsed="true"] .count {
-    position: absolute;
-    min-width: 8px;
-    height: 8px;
-    margin: -14px -18px 0 0;
-    padding: 0;
-    overflow: hidden;
-    font-size: 0;
-    line-height: 0;
-}
-.app[data-collapsed="true"] .side-item {
-    position: relative;
+/* Under 900px the sidebar is a drawer with room for the labels, so only the rail hides them. */
+@media (min-width: 900px) {
+    .app[data-collapsed="true"] .sidebar {
+        width: var(--rail-w);
+    }
+    .app[data-collapsed="true"] .side-text,
+    .app[data-collapsed="true"] .side-label,
+    .app[data-collapsed="true"] .brand-name {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    .app[data-collapsed="true"] .side-item {
+        position: relative;
+        justify-content: center;
+        padding-inline: 0;
+    }
+    .app[data-collapsed="true"] .side-head {
+        padding-inline: 0;
+        justify-content: center;
+    }
+    .app[data-collapsed="true"] .side-nav {
+        gap: var(--s-2);
+    }
+    .app[data-collapsed="true"] .count {
+        position: absolute;
+        min-width: 8px;
+        height: 8px;
+        margin: -14px -18px 0 0;
+        padding: 0;
+        overflow: hidden;
+        font-size: 0;
+        line-height: 0;
+    }
 }
 
 @media (max-width: 899px) {
@@ -980,9 +989,6 @@ a.side-item > .side-text {
         inset: 0;
         z-index: 15;
         background: rgb(0 0 0 / 0.4);
-    }
-    .app[data-collapsed="true"] .sidebar {
-        width: min(280px, 85vw);
     }
     .app-body {
         margin: 0;
