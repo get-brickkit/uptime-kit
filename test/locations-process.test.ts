@@ -315,6 +315,7 @@ suite("the server and two workers, as processes", () => {
         async () => {
             nets.fra.state.sent = "";
             await verdict(true);
+            await until("Frankfurt's result", 60_000, async () => nets.fra.state.sent !== "");
             await set({ paused: true });
             const replayed = nets.fra.state.sent;
             expect(JSON.parse(replayed).results).toHaveLength(1);
