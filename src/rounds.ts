@@ -23,7 +23,7 @@ import {
 import { timingOf } from "../web/shared/timing";
 import type { MonitorRow, Outcome, Target } from "./check";
 import type { uptimeEvents } from "./events";
-import { combine, DAY_MS, isDue, retryWait } from "./logic";
+import { combine, DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
 import { checks, locationChecks, locations, monitors } from "./schema";
 import { hashToken } from "./tokens";
@@ -139,7 +139,7 @@ const columnsOf = (r: Outcome | Result) => ({
     status: r.status,
     latencyMs: r.latencyMs,
     certDaysLeft: r.certDaysLeft === null ? null : clamp(r.certDaysLeft),
-    error: r.error === null ? null : r.error.replaceAll("\0", "").slice(0, 200),
+    error: r.error === null ? null : storable(r.error.slice(0, 200)),
     ...timingOf((part) => {
         const ms = r.timing?.[part];
         return typeof ms === "number" && ms >= 0 && ms <= 3_600_000 ? ms : null;

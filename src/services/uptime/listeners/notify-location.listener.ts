@@ -92,7 +92,12 @@ export const notifyLocation = uptime.listener({
                 mailer.send({ to: owner.email, subject: notice.title, text: notice.text }),
             ).pipe(
                 Effect.as(null),
-                Effect.catchTag("NotifyFailed", (e: NotifyFailed) => Effect.succeed(e.reason)),
+                // An address the mail server refuses for good gets no second try, and holds up no other owner.
+                Effect.catchTag("NotifyFailed", (e: NotifyFailed) =>
+                    e.permanent
+                        ? Effect.as(Effect.logWarning(`Offline notice not sent: ${e.reason}`), null)
+                        : Effect.succeed(e.reason),
+                ),
             ),
         );
         const reasons = failed.filter((x) => x !== null);

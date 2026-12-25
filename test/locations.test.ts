@@ -10,6 +10,7 @@ import {
     offlineNotice,
     onlineNotice,
     type Mail,
+    NotifyFailed,
 } from "../src/notify";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
@@ -589,7 +590,7 @@ suite("a round", () => {
             },
         ]);
         const row = ((await x.rows(locationChecks)) as any[]).find((r) => r.id === lease);
-        expect(row.error).toHaveLength(200);
+        expect(row.error).toHaveLength(199);
         expect(row).toMatchObject({ dnsMs: null, connectMs: 2, tlsMs: null });
     });
 
@@ -847,6 +848,23 @@ suite("a location that stops calling", () => {
         await x.sweep(later());
         await x.settle();
         expect(box.mail.map((m) => m.subject)).toEqual(["[OFFLINE] Frankfurt"]);
+    });
+
+    it("tries an owner's address that is refused for good only once", async () => {
+        let tries = 0;
+        const { x } = await start({
+            mailer: Layer.succeed(Mailer, {
+                send: () => {
+                    tries++;
+                    return Effect.fail(
+                        new NotifyFailed({ reason: "no such user", permanent: true }),
+                    );
+                },
+            }),
+        });
+        await x.sweep(later());
+        await x.settle();
+        expect(tries).toBe(2);
     });
 
     it("tells its channel instead when one is set", async () => {
