@@ -4,6 +4,7 @@ import https from "node:https";
 import { isIP } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { Context, Data, Effect, Layer } from "effect";
+import type { Timing } from "../web/shared/timing";
 import { DAY_MS, errorMessage } from "./logic";
 import { guardedRequest, lookupVia, resolveAllowed, TargetRefused, type Net } from "./ssrf";
 
@@ -45,6 +46,7 @@ export interface HttpObservation {
     status: number;
     body: string;
     latencyMs: number;
+    timing?: Timing | null;
 }
 export interface TcpObservation {
     latencyMs: number;
@@ -100,6 +102,7 @@ export const probeLayer = (net: Net) =>
                     status: answer.status,
                     body: answer.body,
                     latencyMs: answer.latencyMs,
+                    timing: answer.timing,
                 };
             }),
 
