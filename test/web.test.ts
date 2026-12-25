@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Option } from "effect";
+import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../web/forms";
 import { badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
+import { responseChart } from "../web/view/ui";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -1017,6 +1019,20 @@ describe("what the screens say", () => {
         expect(g.xTicks.at(-1)).toEqual({ x: 100, label: "now" });
         expect(g.xTicks.length).toBeGreaterThanOrEqual(4);
         expect(chartGeometry([], now).line).toBe("");
+    });
+
+    it("fills nothing under the response chart when every check failed", () => {
+        const drawn = (latencyMs: number | null) =>
+            JSON.stringify(
+                responseChart(
+                    Html.inertHtml as never,
+                    [{ t: 0, latencyMs, down: latencyMs === null }],
+                    1,
+                ),
+            );
+        expect(drawn(100)).toContain("chart-area");
+        expect(drawn(null)).toContain("chart-down");
+        expect(drawn(null)).not.toContain("chart-area");
     });
 
     it("scales the response chart to the slowest answer, in round steps", () => {

@@ -585,10 +585,16 @@ export const responseChart = (h: H, series: readonly ChartPoint[], now: number):
                     ...g.xTicks.map((t) =>
                         h.span([h.Class("chart-x"), h.Style({ left: `${t.x}%` })], [t.label]),
                     ),
-                    h.div(
-                        [h.Class("chart-area"), h.Style({ "clip-path": `polygon(${g.area})` })],
-                        [],
-                    ),
+                    // Without points the polygon is not valid CSS, and the fill would cover the whole plot.
+                    g.area
+                        ? h.div(
+                              [
+                                  h.Class("chart-area"),
+                                  h.Style({ "clip-path": `polygon(${g.area})` }),
+                              ],
+                              [],
+                          )
+                        : h.empty,
                     ...g.downs.map((d) =>
                         h.span(
                             [
