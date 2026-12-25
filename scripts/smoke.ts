@@ -1,8 +1,8 @@
 /**
  * Uses a release build as people do, because the tests run the source: a feature that is missing only in the
- * executable shows here.
+ * executable shows here. With a second build, the last release, it also goes back to that one at the end.
  *
- *     bun scripts/smoke.ts wakebird:smoke
+ *     bun scripts/smoke.ts wakebird:smoke [ghcr.io/get-brickkit/wakebird:latest]
  *
  * Without Docker, on a database that it makes and deletes (needs openssl and the Postgres client):
  *
@@ -24,7 +24,7 @@ import {
 import { compiled, docker, until, type App } from "./smoke/places";
 import { bucket, LOGIN, mailServer, website } from "./smoke/servers";
 
-const [build = "wakebird:smoke"] = process.argv.slice(2);
+const [build = "wakebird:smoke", lastRelease] = process.argv.slice(2);
 const databaseUrl = process.env.SMOKE_DATABASE_URL;
 const place = await (databaseUrl ? compiled(databaseUrl) : docker());
 const { origin, here } = place;
@@ -87,6 +87,26 @@ const notChecked: Record<string, string | false> = {
 };
 
 const monitors = async () => (await owner.get("/api/uptime/overview")).monitors as any[];
+/** Checks every monitor, sends the heartbeat and the alert, and says who is up. */
+async function states() {
+    const firing = await fixture("alertmanager/firing.json").json();
+    const broken = new Set<string>();
+    for (const { id, name, type, pushToken } of await monitors()) {
+        const { ok } = await (type === "push"
+            ? visitor.send(`/api/push/${pushToken}`)
+            : type === "alertmanager"
+              ? visitor.send(`/api/alertmanager/${pushToken}`, json(firing))
+              : owner.send("/api/uptime/check", json({ id })));
+        if (!ok) broken.add(name);
+    }
+    return new Map(
+        (await monitors()).map(({ name, state }): [string, string] => [
+            name,
+            broken.has(name) ? "not checked" : state,
+        ]),
+    );
+}
+
 const channels: Record<string, string> = {};
 /** Which channels can send. */
 async function sending() {
@@ -246,6 +266,13 @@ try {
         assert.ok(backup!.length > 20_000, `The backup has only ${backup!.length} bytes`);
     });
 
+    const before = await step("check everything once more", async () => {
+        const seen = await states();
+        const down = ["wrong answer", "provider", "alertmanager"];
+        for (const [name, state] of seen)
+            assert.equal(state, down.includes(name) ? "down" : "up", name);
+        return seen;
+    });
     await step("stop while a mail server says nothing, and lose no mail", async () => {
         mail.silent = true;
         const asked = mail.asked;
@@ -263,6 +290,23 @@ try {
         );
     });
 
+    if (lastRelease)
+        await step(`go back to ${lastRelease}`, async () => {
+            await app!.stop();
+            app = await place.start(lastRelease, env);
+            assert.equal(await owner.email(), login.email);
+            const after = await states();
+            assert.equal(after.get("website"), "up");
+            const changed = [...before]
+                .filter(([name, state]) => after.get(name) !== state)
+                .map(([name, state]) => `"${name}" was ${state} and is ${after.get(name)}`);
+            for (const [name, result] of await sending())
+                if (result !== "sends") changed.push(`"${name}" ${result}`);
+            for (const what of changed)
+                console.log(
+                    `::warning title=Going back to the last release::${what}. Say in CHANGELOG.md what to do first.`,
+                );
+        });
     const mails = mail.mails.filter((m) => m.includes("To: reader@example.com"));
     assert.equal(mails.length, 1, "The subscriber got the mail more than once");
     console.log("The build works.");

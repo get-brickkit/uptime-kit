@@ -37,7 +37,11 @@ The tests run the source, and a release is one trimmed executable. A feature tha
 docker build -t wakebird:smoke . && bun scripts/smoke.ts wakebird:smoke
 ```
 
-It works without Docker too, with openssl and a Postgres client that is not older than the server. The database is made and deleted, so its name must have "smoke" in it. This way does not check encryption to the database, and it does not check the Alpine packages of the image.
+It works without Docker too, with openssl and a Postgres client that is not older than the server. The database is made and deleted, so its name must have "smoke" in it. A second build after the first, such as `ghcr.io/get-brickkit/wakebird:latest`, is started at the end on the same database. That shows what happens to people who go back to the last release: a warning names each monitor or channel that then behaves differently. Each warning belongs in the release notes, with what to do before going back.
+
+CI does this with the last release. If a migration is meant to break the way back, take the second argument out of the `image` job in `.github/workflows/ci.yml`, say so in the release notes, and put it back after the release.
+
+Without Docker, the script does not check encryption to the database, and it does not check the Alpine packages of the image.
 
 ```sh
 bun run build && node_modules/.bin/brick build --outdir .tmp-build
