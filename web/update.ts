@@ -160,6 +160,16 @@ const noOrg = {
 /** The form whose status page address this field changes, by the start of its field names. */
 const lookForm = (key: string) => /^(monitor\.new|set)\.(?:type|url)$/.exec(key)?.[1];
 
+/** Forgets the look at a status page, and the name it gave the new monitor. A name that was typed stays. */
+const withoutLook = (model: Model): Model => ({
+    ...model,
+    look: null,
+    fields:
+        model.look?.page && model.fields["monitor.new.name"] === model.look.page.name
+            ? withoutKey(model.fields, "monitor.new.name")
+            : model.fields,
+});
+
 /** After a pause in typing, looks at the address of a provider's status page: is it one that can be followed? */
 const lookWhenTyped = (model: Model, key: string): Result => {
     const form = lookForm(key);
@@ -271,7 +281,7 @@ export const update = (model: Model, message: Message): Result =>
             const route = urlToRoute(url);
             const { opening } = model.search;
             const next: Model = {
-                ...model,
+                ...withoutLook(model),
                 // The same clean slate as ClickedOpenCreate gives a form.
                 errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
@@ -281,7 +291,6 @@ export const update = (model: Model, message: Message): Result =>
                         : model.returnTo,
                 navOpen: false,
                 editing: null,
-                look: null,
                 newKey:
                     (route._tag === "Settings" && settingsTab(route) === "api-keys") ||
                     route._tag === "Notifications"
@@ -591,7 +600,7 @@ export const update = (model: Model, message: Message): Result =>
                 errors: withError(model, CREATE.channel.scope, null),
             },
         }),
-        ClickedCloseCreate: () => ({ model: { ...model, creating: null, look: null } }),
+        ClickedCloseCreate: () => ({ model: { ...withoutLook(model), creating: null } }),
         ClickedAskDelete: ({ kind, id, name }) => ({
             model: { ...model, editing: null, confirm: { kind, id, name } },
         }),

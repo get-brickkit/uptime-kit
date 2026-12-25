@@ -604,9 +604,16 @@ describe("forms", () => {
             name: "Pay",
             url: "https://status.pay.test/",
             problem: null,
+            degraded: null,
             components: [
-                { id: "1", name: "API", group: "", status: "Operational" },
-                { id: "2", name: "Docs", group: "", status: "Major outage" },
+                {
+                    id: "1",
+                    name: "API",
+                    group: "",
+                    status: "Degraded performance",
+                    down: "degraded" as const,
+                },
+                { id: "2", name: "Docs", group: "", status: "Major outage", down: "yes" as const },
             ],
         };
         const type = (m: ModelType, key: string, value: string) =>
@@ -684,9 +691,30 @@ describe("forms", () => {
             expect(drawn(found(PAGE))).not.toContain(warning);
             const bad = found({ ...PAGE, problem: "Major outage: Docs" as never });
             expect(drawn(bad)).toContain(warning);
+            const slow = found({ ...PAGE, degraded: "Degraded performance: API" as never });
+            expect(drawn(slow)).not.toContain(warning);
+            expect(drawn(type(slow, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
             const chosen = Message.ToggledPick({ key: "monitor.new.components", value: "1" });
             const picked = update(bad, chosen).model;
             expect(drawn(picked)).not.toContain(warning);
+            expect(drawn(type(picked, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
+            const broken = Message.ToggledPick({ key: "monitor.new.components", value: "2" });
+            expect(drawn(update(picked, broken).model)).toContain(warning);
+            // The name that came from the page goes with it, when another address is typed before it answers.
+            const reopened = update(
+                update(bad, Message.ClickedCloseCreate()).model,
+                Message.ClickedOpenCreate({ kind: "monitor" }),
+            ).model;
+            const other = type(reopened, "monitor.new.url", "status.other.test").model;
+            const named = { ...PAGE, name: "Other", url: "https://status.other.test/" };
+            expect(
+                update(other, Message.LookedAtPage({ url: "status.other.test", page: named })).model
+                    .fields["monitor.new.name"],
+            ).toBe("Other");
             // Closed and opened again: the address is still there, and so is the choice.
             const closed = update(picked, Message.ClickedCloseCreate()).model;
             const again = update(closed, Message.ClickedOpenCreate({ kind: "monitor" })).model;

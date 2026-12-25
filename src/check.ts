@@ -305,7 +305,9 @@ export function createChecks(deps: {
         Effect.gen(function* () {
             const outcome = yield* judge(m, now);
             if (alreadyCounted(m, outcome)) return outcome;
-            return yield* record(m, yield* asLastReported(m, outcome, now), now);
+            // The answer can be newer than the sweep this check belongs to, when someone looked in between.
+            const at = Math.max(now, outcome.askedAt ?? now);
+            return yield* record(m, yield* asLastReported(m, outcome, at), at);
         });
 
     /** The statements that keep one check: its row, and its day's totals when it says something about them. */
@@ -458,6 +460,19 @@ export function createChecks(deps: {
             if (next.transition === "down" || switched) {
                 const since = failingSince ?? now;
                 alerted = now;
+                // Written with the state, not when the event arrives: the public page reads here whether "down" is
+                // an outage that was reported.
+                if (outcome.askedAt !== undefined)
+                    yield* tx
+                        .insert(incidents)
+                        .values({
+                            id: `${m.id}-${since}`,
+                            orgId: m.orgId,
+                            monitorId: m.id,
+                            startedAt: since,
+                            reason: outcome.error ?? "check failed",
+                        })
+                        .onConflictDoNothing() as Effect.Effect<unknown, Error>;
                 yield* Brick.emitEvent(events.monitorDown, {
                     orgId: m.orgId,
                     monitorId: m.id,

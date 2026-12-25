@@ -96,12 +96,14 @@ export const PageView = Schema.Struct({
     name: Schema.String,
     url: Schema.String,
     problem: Schema.NullOr(Schema.String),
+    degraded: Schema.NullOr(Schema.String),
     components: Schema.Array(
         Schema.Struct({
             id: Schema.String,
             name: Schema.String,
             group: Schema.String,
             status: Schema.String,
+            down: Schema.Literals(["yes", "degraded", "no"]),
         }),
     ),
 });

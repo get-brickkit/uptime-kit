@@ -74,7 +74,7 @@ const pageToFollow = (team: string, url: string, components: readonly Component[
     Effect.gen(function* () {
         const probe = yield* Probe;
         const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS });
-        if ("error" in look) return error.BAD_REQUEST(refusalOf(look.error));
+        if ("error" in look) return error.BAD_REQUEST(refusalOf(look));
         const chosen = chosenParts(look.page, components);
         if (typeof chosen === "string") return error.BAD_REQUEST(chosen);
         return { url: look.page.url, components: chosen };
@@ -465,7 +465,11 @@ export const monitor = Brick.crud(uptime, {
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
             // The components were looked up on the page as it was read above.
-            if (MONITOR_KINDS[row.type].source === "page" && row.url !== seen.url)
+            if (
+                MONITOR_KINDS[row.type].source === "page" &&
+                (data.url !== undefined || data.components !== undefined) &&
+                row.url !== seen.url
+            )
                 error.CONFLICT("Someone else changed the address just now. Try again");
             if (MONITOR_KINDS[row.type].source === "alerts") {
                 Object.assign(data, ALERT_MONITOR);

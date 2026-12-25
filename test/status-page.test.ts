@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import { Mailer, type Mail } from "../src/notify";
 import { probeLayer } from "../src/probe";
 import { checks, dailyStats, incidents, monitors, statusSubscribers } from "../src/schema";
-import { Queries } from "../src/services/uptime/context";
+import { Checks, Queries } from "../src/services/uptime/context";
 import { isRefusedAddress, type Net } from "../src/ssrf";
 import {
     chosenParts,
@@ -12,6 +12,7 @@ import {
     cutText,
     MAX_PAGE_BYTES,
     plain,
+    refusalOf,
     verdict,
     type Look,
     type Page,
@@ -172,6 +173,57 @@ describe("reading a status page", () => {
             },
         });
         expect(verdict(pageOf(await look(wakebird.url)), whole)).toBe("Outage: API");
+    });
+
+    it("is not up when a list has entries and none of them can be read", async () => {
+        const odd = [null, { title: "API", condition: "down" }];
+        const wakebird = (overall: string, groups: unknown[]) => ({
+            "/api/uptime/instance": { domainSlug: "s" },
+            "/api/uptime/public-status": { title: "W", locked: false, overall, groups },
+        });
+        const instatus = (components: unknown[], activeIncidents: unknown[]) => ({
+            "/summary.json": { page: { name: "I", status: "HASISSUES" }, activeIncidents },
+            "/v2/components.json": { components },
+        });
+        const readable = [{ id: "a", name: "API", status: "OPERATIONAL" }];
+        for (const [name, answers] of Object.entries({
+            "Statuspage components": { [SUMMARY]: { ...summary([]), components: odd } },
+            "Wakebird groups": wakebird("outage", odd),
+            "Wakebird monitors": wakebird("outage", [{ name: "G", monitors: odd }]),
+            "Instatus components": instatus(odd, []),
+            "Instatus incidents": instatus(readable, odd),
+        }))
+            expect(errorOf(await look(provider(answers).url)), name).toBe(
+                "none of its entries has a shape Wakebird knows",
+            );
+        // Some can be read: then the overall state still tells of an outage among the others.
+        const mixed = wakebird("degraded", [
+            { name: "G", monitors: odd },
+            { name: "H", monitors: [{ name: "Web", state: "up" }] },
+        ]);
+        expect(verdict(pageOf(await look(provider(mixed).url)), whole)).toBe("Partial outage");
+        expect(pageOf(await look(provider({ [SUMMARY]: summary([]) }).url)).parts).toEqual([]);
+    });
+
+    it("says to wait only where waiting can help", async () => {
+        const said = async (url: string) => {
+            const seen = await look(url);
+            return "error" in seen ? refusalOf(seen) : "";
+        };
+        const wait = "wait before you try again";
+        const busy = provider({ [SUMMARY]: () => new Response("", { status: 503 }) });
+        expect(await said(busy.url)).toContain(wait);
+        for (const url of [
+            "http://10.0.0.1/",
+            "http://inside.test/",
+            "ftp://x.test",
+            "not an address",
+        ])
+            expect(await said(url), url).not.toContain(wait);
+        const other = await said(provider({}).url);
+        expect(other).not.toContain(wait);
+        for (const text of [other, await said("http://10.0.0.1/")])
+            expect(text).toContain("Atlassian Statuspage, Instatus and Wakebird");
     });
 
     it("refuses another kind of page, and names the kinds it reads", async () => {
@@ -773,6 +825,93 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect(performance.now() - started).toBeLessThan(2000);
         for (const s of servers.splice(0)) s.stop(true);
         for (const save of saves) expect((await save).status).toBe(400);
+    });
+
+    it("shows no outage in public at any moment of an unreadable page", async () => {
+        const { x, a, at, make } = await start({ [SUMMARY]: summary([]) });
+        const { id } = await made(await make({ retries: 0 }));
+        await a.call("/api/uptime/status-page", {
+            slug: "ours",
+            title: "Ours",
+            description: "",
+            groups: [{ name: "G", monitorIds: [id] }],
+        });
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await x.checkDue(Date.now() + 2 * MINUTE);
+        // The events of the check are not delivered yet.
+        const page = await (await x.send("/api/uptime/public-status?slug=ours", "GET")).json();
+        expect(page.groups[0].monitors[0].state).toBe("unknown");
+    });
+
+    it("mails one down and one up for an outage that was silent for a while", async () => {
+        const { x, a, at, make, sweep, mails } = await start({
+            [SUMMARY]: summary([component("API", "major_outage")]),
+        });
+        const { id } = await made(await make({ retries: 0 }));
+        const ours = await a.call("/api/uptime/status-page", {
+            slug: "ours",
+            title: "Ours",
+            description: "",
+            emailUpdates: "all",
+            groups: [{ name: "G", monitorIds: [id] }],
+        });
+        await x.db.insert(statusSubscribers).values({
+            orgId: a.orgId,
+            pageId: ours.id,
+            email: "v@example.com",
+            confirmedAt: 1,
+            mailedAt: 1,
+        });
+        const t = Date.now();
+        const hours = (n: number) => t + n * 60 * MINUTE;
+        await sweep(t);
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(hours(25));
+        at.answers[SUMMARY] = summary([component("API", "major_outage")]);
+        await sweep(hours(26));
+        at.answers[SUMMARY] = summary([component("API")]);
+        await sweep(hours(27));
+        expect(mails.map((m) => m.subject)).toEqual([
+            expect.stringContaining("Pay is down"),
+            expect.stringContaining("Pay is back up"),
+        ]);
+        expect(mails[1]!.text).toContain("27 h");
+    });
+
+    it("lets a rename through while someone else changes the address, and no other change", async () => {
+        const { x, a, make, row } = await start({ [SUMMARY]: summary([]) });
+        const { id } = await made(await make());
+        const crud = crudOf(a, "monitor");
+        const { resolve } = net;
+        const during = async (change: Record<string, unknown>, url: string) => {
+            net.resolve = async (host) => {
+                await Bun.sleep(150);
+                return resolve(host);
+            };
+            const saving = crud.update(id, change);
+            await Bun.sleep(60);
+            await x.db.update(monitors).set({ url }).where(eq(monitors.id, id));
+            return saving.finally(() => (net.resolve = resolve));
+        };
+        await expectStatus(await during({ name: "New" }, "http://one.test/"), 200);
+        expect(await row(id)).toMatchObject({ name: "New", url: "http://one.test/" });
+        await expectStatus(await during({ components: [] }, "http://two.test/"), 409);
+    });
+
+    it("uses a newer answer for a sweep that began before it, and counts it once", async () => {
+        const { x, at, make, row } = await start({ [SUMMARY]: summary([]) });
+        const { id } = await made(await make({ retries: 5 }));
+        await made(await make({ name: "Second" }));
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        const later = Date.now() + 2 * MINUTE;
+        at.seen.length = 0;
+        const [first, other] = await x.rows(monitors);
+        const checks = await x.app.runPromise(Checks);
+        await x.app.runPromise(checks.checkMonitor(other.id === id ? first : other, later + 2000));
+        await x.app.runPromise(checks.checkMonitor(await row(id), later));
+        await x.app.runPromise(checks.checkMonitor(await row(id), later + 20_000));
+        expect(at.seen).toHaveLength(1);
+        expect((await row(id)).failures).toBe(1);
     });
 
     it("drops the answer for a page the monitor no longer follows", async () => {

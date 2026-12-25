@@ -11,7 +11,7 @@ import {
     type PageKind,
 } from "../web/shared/status-page";
 import { errorMessage } from "./logic";
-import { guardedRequest, type Net } from "./ssrf";
+import { guardedRequest, TargetRefused, type Net } from "./ssrf";
 
 export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_PARTS = 2000;
@@ -78,7 +78,8 @@ export interface Page {
 /** One look at a page. `at` is when it was asked, which can be a while ago. */
 export type Look = { readonly at: number } & (
     | { readonly page: Page; readonly latencyMs: number }
-    | { readonly error: string }
+    /** `lasting`: asking again would not help, as for an address that is not allowed. */
+    | { readonly error: string; readonly lasting?: boolean }
 );
 
 export function cutText(text: string, length: number): string {
@@ -125,6 +126,16 @@ const valid = <S extends Schema.Codec<any, any>>(
 ): S["Type"][] => {
     const decode = Schema.decodeUnknownOption(entry);
     return (entries ?? []).slice(0, most).flatMap((e) => Option.toArray(decode(e)));
+};
+
+/**
+ * What was read of a list that says how things are. With entries and none that can be read, nothing is known: that must
+ * not look like a page without trouble.
+ */
+const known = <A>(entries: readonly unknown[], read: A[]): A[] => {
+    if (entries.length > 0 && read.length === 0)
+        throw new Error("none of its entries has a shape Wakebird knows");
+    return read;
 };
 
 const Statuspage = Schema.Struct({
@@ -212,6 +223,12 @@ const wakebirdStatus = words(
     "none",
 );
 
+/** "degraded" is what a Wakebird page says when some of its monitors are down. */
+const wakebirdOverall = words(
+    { outage: "outage", degraded: "partial", maintenance: "maintenance" },
+    "operational",
+);
+
 const worst = (statuses: readonly Status[], from: Status): Status =>
     statuses.reduce((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a), from);
 
@@ -250,7 +267,10 @@ type Read = (address: URL, ask: Ask) => Promise<Omit<Page, "kind">>;
 
 const readStatuspage: Read = async (address, ask) => {
     const found = await ask("/api/v2/summary.json", Statuspage);
-    const components = valid(StatuspageComponent, found.components, MAX_PARTS);
+    const components = known(
+        found.components,
+        valid(StatuspageComponent, found.components, MAX_PARTS),
+    );
     const groups = new Map(components.filter((c) => c.group).map((c) => [c.id, c.name]));
     const parentOf = new Map(components.map((c) => [c.id, c.group_id]));
     const parts = partsOf(
@@ -282,7 +302,10 @@ const readStatuspage: Read = async (address, ask) => {
 const readInstatus: Read = async (address, ask) => {
     const { page, activeIncidents } = await ask("/summary.json", InstatusSummary);
     const listed = await ask("/v2/components.json", InstatusComponents);
-    const components = valid(InstatusComponent, listed.components, MAX_PARTS);
+    const components = known(
+        listed.components,
+        valid(InstatusComponent, listed.components, MAX_PARTS),
+    );
     const groups = new Set(components.flatMap((c) => c.group?.id ?? []));
     const parts = partsOf(
         components.map((c) => ({
@@ -293,7 +316,10 @@ const readInstatus: Read = async (address, ask) => {
             status: instatusStatus(c.status),
         })),
     );
-    const incidents = valid(InstatusIncident, activeIncidents, MAX_NOTICES);
+    const incidents = known(
+        activeIncidents ?? [],
+        valid(InstatusIncident, activeIncidents, MAX_NOTICES),
+    );
     return {
         name: plain(page.name),
         url: address.href,
@@ -331,16 +357,21 @@ const readWakebird: Read = async (address, ask) => {
         WakebirdPage,
     );
     if (found.locked) throw new Error("the page asks for a password");
+    const groups = known(found.groups, valid(WakebirdGroup, found.groups, MAX_PARTS));
+    const listed = groups.flatMap((g) => g.monitors);
     const parts = partsOf(
-        valid(WakebirdGroup, found.groups, MAX_PARTS).flatMap((g) =>
-            valid(WakebirdMonitor, g.monitors, MAX_PARTS).map((m) => ({
-                // Its public answer has no ids, so a monitor goes by its group and name.
-                id: `${g.name}/${m.name}`,
-                name: m.name,
-                group: g.name,
-                isGroup: false,
-                status: wakebirdStatus(m.state),
-            })),
+        known(
+            listed,
+            groups.flatMap((g) =>
+                valid(WakebirdMonitor, g.monitors, MAX_PARTS).map((m) => ({
+                    // Its public answer has no ids, so a monitor goes by its group and name.
+                    id: `${g.name}/${m.name}`,
+                    name: m.name,
+                    group: g.name,
+                    isGroup: false,
+                    status: wakebirdStatus(m.state),
+                })),
+            ),
         ),
     );
     return {
@@ -348,7 +379,7 @@ const readWakebird: Read = async (address, ask) => {
         url: address.href,
         overall: worst(
             parts.map((p) => p.status),
-            found.overall === "maintenance" ? "maintenance" : "operational",
+            wakebirdOverall(found.overall),
         ),
         parts,
         notices: valid(WakebirdPost, found.posts, MAX_NOTICES)
@@ -383,10 +414,17 @@ export function pageAddress(text: string): URL | null {
 
 const NOT_READABLE = "it is not of a kind Wakebird reads";
 
-export const refusalOf = (why: string) =>
-    why === NOT_READABLE
-        ? `Wakebird cannot read a status page there. It reads pages made with ${READABLE_KINDS}`
-        : `Wakebird cannot read a status page there: ${why}. It asks a page once a minute, so wait before you try again. It reads pages made with ${READABLE_KINDS}`;
+export const refusalOf = ({ error, lasting }: { error: string; lasting?: boolean }) =>
+    [
+        `Wakebird cannot read a status page there${error === NOT_READABLE ? "" : `: ${error}`}`,
+        ...(lasting ? [] : ["It asks a page once a minute, so wait before you try again"]),
+        `It reads pages made with ${READABLE_KINDS}`,
+    ].join(". ");
+
+const isLasting = (cause: unknown): boolean =>
+    cause instanceof TargetRefused ||
+    (cause as { code?: unknown } | null)?.code === "ENOTFOUND" ||
+    (cause as { message?: unknown } | null)?.message === NOT_READABLE;
 
 async function read(net: Net, address: URL, known: PageKind | undefined, signal: AbortSignal) {
     let refused: string | null = null;
@@ -455,7 +493,11 @@ export function createPageReader(net: Net) {
                     kinds.set(key, { at: now, kind: page.kind });
                     return { at: now, page, latencyMs: Math.round(performance.now() - started) };
                 },
-                (cause): Look => ({ at: now, error: plain(errorMessage(cause), 120) }),
+                (cause): Look => ({
+                    at: now,
+                    error: plain(errorMessage(cause), 120),
+                    lasting: isLasting(cause),
+                }),
             ),
         };
         asked.set(key, entry);
@@ -464,11 +506,11 @@ export function createPageReader(net: Net) {
 
     return async ({ team, url, timeoutMs, now = Date.now() }: LookOptions): Promise<Look> => {
         const address = pageAddress(url);
-        if (!address) return { at: now, error: "that is not a web address" };
+        if (!address) return { at: now, error: "that is not a web address", lasting: true };
         const key = `${team} ${address.href}`;
         const last = asked.get(key);
-        const age = last ? now - last.at : Infinity;
-        const entry = last && age >= 0 && age < ASK_EVERY_MS ? last : ask(key, address, now);
+        const entry =
+            last && Math.abs(now - last.at) < ASK_EVERY_MS ? last : ask(key, address, now);
         // Each monitor waits as long as it is set to. The request itself goes on for the others.
         const late = Promise.withResolvers<Look>();
         const timer = setTimeout(() => {
@@ -494,6 +536,10 @@ export interface Followed {
     readonly degradedIsDown: boolean;
 }
 
+/** Whether a component in this state alone makes a monitor that follows it go down. */
+export const isDown = (status: Status, degradedIsDown: boolean): boolean =>
+    SEVERITY[status] >= SEVERITY[degradedIsDown ? "degraded" : "partial"];
+
 /** Why the monitor is down, in the page's words, such as "Partial outage: API (Payments are delayed)", or null. */
 export function verdict(page: Page, { components, degradedIsDown }: Followed): string | null {
     const whole = components.length === 0;
@@ -506,7 +552,7 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
         followed.map((p) => p.status),
         whole ? page.overall : "operational",
     );
-    if (SEVERITY[status] < SEVERITY[degradedIsDown ? "degraded" : "partial"]) {
+    if (!isDown(status, degradedIsDown)) {
         if (gone.length > 0)
             return `${UNREADABLE}: it no longer lists ${listed(gone.map((c) => cutText(c.name, 60)))}`;
         if (whole && followed.length === 0 && page.overall === "unknown")

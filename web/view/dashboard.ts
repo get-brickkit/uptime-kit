@@ -482,6 +482,11 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
     const chosen = model.picks[key] ?? [];
     const page = look?.page ?? null;
     const listed = page?.components ?? [];
+    const strict = model.fields[`${prefix}.degradedIsDown`] === "true";
+    const problem = strict ? page?.degraded : page?.problem;
+    const chosenDown = listed.some(
+        (c) => chosen.includes(c.id) && (c.down === "yes" || (strict && c.down === "degraded")),
+    );
     // The saved choice shows even while the page gives no answer, or no longer lists it.
     const missing = (saved?.components ?? []).filter(
         (c) => chosen.includes(c.id) && !listed.some((x) => x.id === c.id),
@@ -492,6 +497,7 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
             name: c.name,
             group: page ? "no longer on the page" : "",
             status: "",
+            down: "no" as const,
         })),
         ...listed,
     ];
@@ -512,9 +518,7 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
                       [
                           h.strong([], [page.name]),
                           `, a page made with ${page.kind}. `,
-                          page.problem === null
-                              ? "It reports no outage right now."
-                              : `Right now: ${page.problem}.`,
+                          problem ? `Right now: ${problem}.` : "It reports no outage right now.",
                       ],
                   ),
               ];
@@ -523,11 +527,11 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
         [
             h.p([h.Class(look?.error ? "small problem" : "small"), h.Role("status")], said),
             // Said before it is saved: a page with many parts nearly always has one in trouble.
-            !saved && page?.problem && chosen.length === 0
+            !saved && (chosen.length === 0 ? problem : chosenDown)
                 ? h.p(
                       [h.Class("banner warn"), h.Role("status")],
                       [
-                          all.length === 0
+                          all.length === 0 || chosen.length > 0
                               ? "This monitor would be down as soon as you save it."
                               : "This monitor would be down as soon as you save it. Choose the components you use.",
                       ],

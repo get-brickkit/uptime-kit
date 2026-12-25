@@ -476,7 +476,7 @@ A monitor has badges only after you turn them on, from its page. That gives it a
 | Uptime | \`/badge/<token>/uptime/24h.svg\`, also \`7d\` and \`30d\` |
 | Response time | \`/badge/<token>/response-time.svg\` (average of the last 24 hours) |
 
-Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused or pending. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
+Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or unknown when a provider's status page cannot be read. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
 
 Badges are plain SVG, cached for 60 seconds. The \`/badge\` route is not rate limited, so if you expose it to abuse, add limits at your proxy.`,
     },

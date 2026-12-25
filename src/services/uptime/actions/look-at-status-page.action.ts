@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { Probe } from "../../../probe";
-import { refusalOf, STATUS_LABEL, verdict } from "../../../status-page";
+import { isDown, refusalOf, STATUS_LABEL, verdict } from "../../../status-page";
 import { PAGE_KINDS } from "../../../../web/shared/status-page";
 import { Actor } from "../actor";
 import { uptime } from "../uptime.service";
@@ -14,12 +14,16 @@ export const PageView = Schema.Struct({
     url: Schema.String,
     /** What a monitor of the whole page would say now, or null when it would be up. */
     problem: Schema.NullOr(Schema.String),
+    /** The same for a monitor that counts degraded performance as down. */
+    degraded: Schema.NullOr(Schema.String),
     components: Schema.Array(
         Schema.Struct({
             id: Schema.String,
             name: Schema.String,
             group: Schema.String,
             status: Schema.String,
+            /** What it alone would make of a monitor: down, or down when degraded performance counts. */
+            down: Schema.Literals(["yes", "degraded", "no"]),
         }),
     ),
 });
@@ -41,18 +45,24 @@ export const lookAtStatusPage = uptime.action({
             url: input.url,
             timeoutMs: LOOK_MS,
         });
-        if ("error" in look) return yield* new Brick.BadRequest({ message: refusalOf(look.error) });
+        if ("error" in look) return yield* new Brick.BadRequest({ message: refusalOf(look) });
         const { kind, name, url, parts } = look.page;
         return {
             kind: PAGE_KINDS[kind],
             name,
             url,
             problem: verdict(look.page, { components: [], degradedIsDown: false }),
+            degraded: verdict(look.page, { components: [], degradedIsDown: true }),
             components: parts.map((p) => ({
                 id: p.id,
                 name: p.name,
                 group: p.group,
                 status: STATUS_LABEL[p.status],
+                down: isDown(p.status, false)
+                    ? ("yes" as const)
+                    : isDown(p.status, true)
+                      ? ("degraded" as const)
+                      : ("no" as const),
             })),
         };
     },
