@@ -493,6 +493,42 @@ describe.skipIf(!hasDatabase)("a Host header says which site gets a monitor's va
         expect((await sent()).headers).toEqual({ Host: TENANT });
     });
 
+    it("a query saved in the address is not sent to another site either", async () => {
+        const address = `${OLD}/health?key=${SECRET}`;
+        const { monitor, id, saved, sent } = await monitorApp([]);
+        await expectStatus(await monitor.update(id, { url: address }), 200);
+        const move = { headers: [given("Host", OTHER)] };
+        expect(await refusal(await monitor.update(id, move))).toContain(
+            "Enter the address again: the Host header changed",
+        );
+        expect((await saved()).headers).toEqual([]);
+        await expectStatus(await monitor.update(id, { name: "renamed", headers: [] }), 200);
+        expect(await sent()).toMatchObject({ url: address, headers: {} });
+
+        const host = [given("Host", TENANT)];
+        await expectStatus(await monitor.update(id, { url: address, headers: host }), 200);
+        for (const headers of [[], [given("Host", OTHER)]])
+            expect(await refusal(await monitor.update(id, { headers }))).toContain(
+                "Enter the address again",
+            );
+        await expectStatus(await monitor.update(id, { headers: [blank("Host")] }), 200);
+
+        await expectStatus(await monitor.update(id, { url: `${OLD}/health`, ...move }), 200);
+        expect((await sent()).url).toBe(`${OLD}/health`);
+    });
+
+    it("says both when a header value and the address query are saved", async () => {
+        const { monitor, id } = await monitorApp();
+        await expectStatus(await monitor.update(id, { url: `${OLD}/health?key=${SECRET}` }), 200);
+        expect(
+            await refusal(
+                await monitor.update(id, {
+                    headers: [blank("Authorization"), given("Host", OTHER)],
+                }),
+            ),
+        ).toContain("Enter the header values and the address again: the Host header changed");
+    });
+
     it("a name with a space around it is not a header name", async () => {
         const { monitor, id } = await monitorApp();
         for (const name of [" Host", "Host ", "Host:"])
