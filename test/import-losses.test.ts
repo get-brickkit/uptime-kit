@@ -1,29 +1,13 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { parseImport } from "../src/import";
 import { parseCheckmate, parseCheckmateExport } from "../src/import-checkmate";
 import { parseGatusConfig } from "../src/import-gatus";
 import { parseKumaBackup, parseKumaDb } from "../src/import-kuma";
 import type { Plan } from "../src/import-plan";
-import { fakeNet } from "./helpers";
+import { dbOf, fakeNet } from "./helpers";
 
 type Row = Record<string, unknown>;
 
-/** A `kuma.db` with these rows. The names of the tables and columns are Uptime Kuma's own. */
-function dbOf(tables: Record<string, Row[]>): Uint8Array {
-    const db = new Database(":memory:");
-    for (const [table, rows] of Object.entries(tables)) {
-        const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
-        db.run(`CREATE TABLE "${table}" (${columns.map((c) => `"${c}"`).join(", ")})`);
-        const insert = db.prepare(
-            `INSERT INTO "${table}" VALUES (${columns.map(() => "?").join(", ")})`,
-        );
-        for (const r of rows) insert.run(...columns.map((c) => (r[c] ?? null) as never));
-    }
-    const bytes = db.serialize();
-    db.close();
-    return bytes;
-}
 const site = (id: number, more: Row = {}): Row => ({
     id,
     name: `Site ${id}`,

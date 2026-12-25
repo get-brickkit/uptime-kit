@@ -39,6 +39,9 @@ const NOT_SUPPORTED: Record<string, string> = {
     grpc: "gRPC monitors are not supported",
 };
 
+/** With a user name, the token field holds the password. */
+const hasNtfyLogin = (n: Obj) => n.ntfyAuthType === "basic" || str(n.ntfyUsername) !== "";
+
 function channel(n: Obj): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(n.type)
         .toLowerCase()
@@ -77,7 +80,7 @@ function channel(n: Obj): { kind: ChannelKind; config: ChannelConfig } | string 
             return need("ntfy", {
                 server: address || "https://ntfy.sh",
                 topic: str(n.topic),
-                ...(str(n.accessToken) ? { token: str(n.accessToken) } : {}),
+                ...(str(n.accessToken) && !hasNtfyLogin(n) ? { token: str(n.accessToken) } : {}),
             });
         default:
             return `${str(n.type) || "this"} notifications are not supported`;
@@ -122,7 +125,7 @@ export function parseCheckmate(data: CheckmateData): Plan {
     const plan = emptyPlan("checkmate");
     const losses = new Losses(plan);
     eachRow(
-        plan,
+        losses,
         "channel",
         data.notifications,
         (raw) => raw.notificationName ?? raw.name,
@@ -131,17 +134,24 @@ export function parseCheckmate(data: CheckmateData): Plan {
             const made = channel(raw);
             if (typeof made === "string")
                 plan.skipped.push({ kind: "channel", name, reason: made });
-            else
+            else {
+                if (made.kind === "ntfy" && hasNtfyLogin(raw))
+                    losses.add(
+                        "Channel settings that were not copied",
+                        name,
+                        "user name and password",
+                    );
                 plan.channels.push({
                     ref: `n:${idOf(raw)}`,
                     name: losses.cut(name, 100, name, "name"),
                     sendOnRecovery: true,
                     ...made,
                 });
+            }
         },
     );
     eachRow(
-        plan,
+        losses,
         "monitor",
         data.monitors,
         (m) => m.name,
@@ -291,7 +301,7 @@ export function parseCheckmate(data: CheckmateData): Plan {
             .map((m: unknown) => `m:${idOf(m)}`)
             .filter((r: string) => known.has(r));
     const titleOf = (raw: Obj) => str(raw.companyName ?? raw.title ?? raw.name);
-    eachRow(plan, "page", data.statusPages, titleOf, (raw) => {
+    eachRow(losses, "page", data.statusPages, titleOf, (raw) => {
         const title = titleOf(raw) || "Status";
         if (raw.isPublished === false) {
             plan.skipped.push({
@@ -315,6 +325,11 @@ export function parseCheckmate(data: CheckmateData): Plan {
         for (const [what, isLost] of Object.entries(settings))
             if (isLost) losses.add("Status page settings that were not copied", title, what);
         const refs = refsOf(raw.monitors);
+        if (refs.length === 0 && Array.isArray(raw.monitors) && raw.monitors.length > 0) {
+            const reason = "none of its monitors can be imported";
+            plan.skipped.push({ kind: "page", name: title, reason });
+            return;
+        }
         const css = str(raw.customCSS);
         plan.statusPages.push({
             title: losses.cut(title, 120, title, "title"),
@@ -332,7 +347,7 @@ export function parseCheckmate(data: CheckmateData): Plan {
         });
     });
     eachRow(
-        plan,
+        losses,
         "window",
         data.maintenance,
         (raw) => raw.name ?? raw.title,

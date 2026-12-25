@@ -46,6 +46,8 @@ export interface PlanWindow {
     activeUntil?: string;
     active: boolean;
     monitorRefs: string[];
+    /** The addresses of the pages that showed it to visitors. */
+    shownOn?: string[];
 }
 export interface PlanDay {
     monitorRef: string;
@@ -86,6 +88,13 @@ export const warn = (plan: Plan, text: string) => {
 
 export class ImportError extends Error {}
 
+const times = (n: number, name: string) => (n > 1 ? `${n} × ${name}` : name);
+/** The names in a row, with one that occurs more than once counted. */
+export const counted = (names: readonly string[]) =>
+    [...Map.groupBy(names, (name) => name)]
+        .map(([name, all]) => times(all.length, name))
+        .join(", ");
+
 const CUT = "Longer than Wakebird allows, so the end was cut off";
 export const NOT_PUBLISHED = "it is not published, and in Wakebird anyone could open it";
 
@@ -94,14 +103,24 @@ export const NOT_PUBLISHED = "it is not published, and in Wakebird anyone could 
  * shown to the team, so neither may hold a value from the file that could be a secret.
  */
 export class Losses {
-    private readonly kinds = new Map<string, Map<string, Set<string>>>();
-    constructor(private readonly plan: Plan) {}
+    private readonly kinds = new Map<
+        string,
+        Map<string, { details: Set<string>; entries: Set<number> }>
+    >();
+    private entry = 0;
+    constructor(readonly plan: Plan) {}
+
+    /** Starts the next entry of the file, so that two of the same name are counted as two. */
+    next() {
+        this.entry++;
+    }
 
     add(kind: string, name: string, detail?: string) {
-        const names = this.kinds.get(kind) ?? new Map<string, Set<string>>();
-        const details = names.get(name) ?? new Set<string>();
-        if (detail) details.add(detail);
-        this.kinds.set(kind, names.set(name, details));
+        const names = this.kinds.get(kind) ?? new Map();
+        const found = names.get(name) ?? { details: new Set(), entries: new Set() };
+        if (detail) found.details.add(detail);
+        found.entries.add(this.entry);
+        this.kinds.set(kind, names.set(name, found));
     }
 
     cut(value: string, max: number, name: string, what: string) {
@@ -137,8 +156,10 @@ export class Losses {
             warn(
                 this.plan,
                 `${kind}: ${[...names]
-                    .map(([name, details]) =>
-                        details.size ? `${name} (${[...details].join(", ")})` : name,
+                    .map(
+                        ([name, { details, entries }]) =>
+                            times(entries.size, name) +
+                            (details.size ? ` (${[...details].join(", ")})` : ""),
                     )
                     .join(", ")}`,
             );
@@ -147,19 +168,21 @@ export class Losses {
 
 /** Reads a list one entry at a time: an entry that cannot be read is named as left out, and the next one is read. */
 export function eachRow(
-    plan: Plan,
+    losses: Losses,
     kind: Skipped["kind"],
     rows: unknown,
     nameOf: (row: Record<string, any>) => unknown,
     read: (row: Record<string, any>, index: number) => void,
     listName = `Every ${kind}`,
 ) {
+    const { plan } = losses;
     if (rows === undefined || rows === null) return;
     if (!Array.isArray(rows)) {
         plan.skipped.push({ kind, name: listName, reason: "the list could not be read" });
         return;
     }
     for (const [i, row] of rows.entries()) {
+        losses.next();
         let name = `Entry ${i + 1}`;
         try {
             if (!isObject(row)) throw new Error("not an object");
@@ -265,7 +288,11 @@ export function headerList(
 }
 
 export function previewOf(plan: Plan) {
-    const target = (s: MonitorSpec) => s.url ?? (s.type === "push" ? "push" : "");
+    // An address can hold a login or a key.
+    const target = (s: MonitorSpec) =>
+        (s.url ?? (s.type === "push" ? "push" : ""))
+            .replace(/[?#].*$/s, "")
+            .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
     return {
         source: plan.source,
         counts: {
@@ -277,8 +304,8 @@ export function previewOf(plan: Plan) {
         },
         monitors: plan.monitors.map((m) => ({
             name: m.spec.name ?? "",
-            type: m.spec.type ?? "http",
-            target: target(m.spec).replace(/\?.*$/, ""),
+            type: m.spec.type ?? (/^tcp:/i.test(m.spec.url ?? "") ? "tcp" : "http"),
+            target: target(m.spec),
             group: m.spec.group ?? "",
         })),
         channels: plan.channels.map((c) => ({ name: c.name, kind: c.kind })),

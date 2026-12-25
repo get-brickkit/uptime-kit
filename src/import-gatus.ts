@@ -278,18 +278,8 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
     return { certDays };
 }
 
-/** What only a Gatus server needs, and Wakebird sets up in its own way. */
-const SERVER_KEYS = [
-    "storage",
-    "security",
-    "ui",
-    "web",
-    "metrics",
-    "remote",
-    "connectivity",
-    "tunneling",
-    "announcements",
-];
+/** What is read here. Everything else in the file is for the Gatus server itself. */
+const READ_KEYS = ["endpoints", "external-endpoints", "suites", "alerting", "maintenance"];
 const COPIED_CLIENT = ["timeout", "insecure", "ignore-redirect"];
 
 function endpointLosses(losses: Losses, name: string, e: Obj) {
@@ -318,7 +308,7 @@ export function parseGatusConfig(yamlText: string): Plan {
     }
     if (
         !isObject(config) ||
-        !(Array.isArray(config.endpoints) || Array.isArray(config["external-endpoints"]))
+        !["endpoints", "external-endpoints", "suites"].some((key) => Array.isArray(config[key]))
     )
         throw new ImportError("This is not a Gatus config: it has no endpoints.");
     const plan = emptyPlan("gatus");
@@ -367,7 +357,7 @@ export function parseGatusConfig(yamlText: string): Plan {
             );
         if (Object.values(made.config).some((v) => ENV.test(v)))
             losses.add(
-                "Alerts with a ${...} placeholder, which Gatus filled from the environment. Put the real value in Notifications",
+                "Alerts with a ${...} placeholder, which Gatus filled from the environment. Put in the real value yourself, or add the channel if it is left out",
                 type,
             );
         const channel: PlanChannel = {
@@ -440,7 +430,7 @@ export function parseGatusConfig(yamlText: string): Plan {
     };
 
     eachRow(
-        plan,
+        losses,
         "monitor",
         config.endpoints,
         (e) => labelOf(e, ""),
@@ -505,7 +495,7 @@ export function parseGatusConfig(yamlText: string): Plan {
             for (const text of [url, str(e.body), JSON.stringify([e.headers, e.conditions])])
                 if (ENV.test(text))
                     losses.add(
-                        "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put the real value in after the import",
+                        "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put in the real value yourself, or add the monitor if it is left out",
                         label,
                     );
             if (spec.type !== "http" && (e.body !== undefined || e.headers !== undefined))
@@ -554,7 +544,7 @@ export function parseGatusConfig(yamlText: string): Plan {
     );
 
     eachRow(
-        plan,
+        losses,
         "monitor",
         config["external-endpoints"],
         (e) => labelOf(e, ""),
@@ -593,7 +583,7 @@ export function parseGatusConfig(yamlText: string): Plan {
     );
 
     eachRow(
-        plan,
+        losses,
         "monitor",
         config.suites,
         (suite) => suite.name,
@@ -608,8 +598,8 @@ export function parseGatusConfig(yamlText: string): Plan {
     for (const type of Object.keys(alerting))
         if (!usedTypes.has(type))
             losses.add("Alert providers that no endpoint uses were left out", type);
-    for (const key of SERVER_KEYS)
-        if (config[key] !== undefined && config[key] !== null)
+    for (const [key, value] of Object.entries(config))
+        if (!READ_KEYS.includes(key) && value !== undefined && value !== null)
             losses.add("Settings of the Gatus server that were not copied", key);
 
     const m = isObject(config.maintenance) ? config.maintenance : null;

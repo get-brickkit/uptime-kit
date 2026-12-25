@@ -102,7 +102,7 @@ export const GUIDES: readonly Guide[] = [
             {
                 title: "Uptime Kuma 1.x or 2.x: the database",
                 steps: [
-                    "Stop the container for a clean copy, or also copy kuma.db-wal next to it.",
+                    "Stop the container first. While it runs, the newest changes are in a second file, so a copy of kuma.db misses them.",
                     "Copy data/kuma.db out of it. Version 2 has no backup export, so this is the way there.",
                 ],
                 code: "docker stop uptime-kuma\ndocker cp uptime-kuma:/app/data/kuma.db .\ndocker start uptime-kuma",
@@ -122,6 +122,7 @@ export const GUIDES: readonly Guide[] = [
             "Email settings: Wakebird sends mail from its own server, so only the first recipient is kept.",
             "Custom message texts and webhook bodies, status page logos, certificate alerts (add a certificate monitor).",
             "Status pages that are not published: anyone could open them in Wakebird.",
+            "A maintenance window that Uptime Kuma does not show on a status page, when Wakebird would: it shows a window on every page with one of its monitors.",
             "The Uptime Kuma login, its API keys and its general settings.",
             "The preview names each monitor, channel and page that loses something.",
             "Checks run at most every 20 seconds: faster monitors are slowed to that.",
@@ -285,6 +286,7 @@ export const GUIDES: readonly Guide[] = [
             "Check history and incidents.",
             "Proxies, checks from other places, status page logos, and the names of tags and groups when Checkmate does not give them. The preview names the monitors.",
             "Status pages that are not published: anyone could open them in Wakebird.",
+            "Maintenance windows for monitors on a status page. Checkmate does not show their titles and times to visitors, and Wakebird does.",
             "Repeating maintenance other than daily and weekly.",
         ],
         mcp: 'Ask your agent: "import my Checkmate monitors" and give it the export file\'s text. It shows a dry run, then imports once you agree. The login pull is on the Import page.',

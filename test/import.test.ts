@@ -113,6 +113,13 @@ function kumaDb(version: 1 | 2): Uint8Array<ArrayBuffer> {
         "INSERT INTO monitor_maintenance (maintenance_id, monitor_id) VALUES (1, 2), (2, 2), (2, 3)",
     );
 
+    db.run(
+        "CREATE TABLE maintenance_status_page (id INTEGER PRIMARY KEY, maintenance_id INTEGER, status_page_id INTEGER)",
+    );
+    db.run(
+        "INSERT INTO maintenance_status_page (maintenance_id, status_page_id) VALUES (1, 1), (2, 1)",
+    );
+
     const beat = db.prepare(
         "INSERT INTO heartbeat (important, monitor_id, status, time, ping) VALUES (0, ?, ?, ?, ?)",
     );
@@ -677,12 +684,13 @@ describeDatabase("importing", () => {
         ).toHaveLength(2);
     });
 
-    it("applies Gatus: a placeholder URL is reported as an error and the rest goes on, with the weekly window and its interval", async () => {
+    it("applies Gatus: a placeholder URL is left out before the import and the rest goes on, with the weekly window and its interval", async () => {
         const x = await open();
         const ann = await x.signUp();
         const p = await previewOf(x, ann, { source: "gatus", text: fixture("gatus.yaml") });
         const report = await ann.call("/api/uptime/import-apply", { token: p.token });
-        expect(report.errors.map((e: any) => `${e.kind}:${e.name}`)).toEqual(["channel:Discord"]);
+        expect(p.skipped.map((s: any) => `${s.kind}:${s.name}`)).toContain("channel:Discord");
+        expect(report.errors).toEqual([]);
         expect(report.created).toMatchObject({ channels: 2, windows: 1 });
         const windows = await x.rows(maintenance);
         expect(windows[0]).toMatchObject({
@@ -865,6 +873,14 @@ describeDatabase("importing", () => {
                                 repeat: 604_800_000,
                                 monitors: ["66a000000000000000000001"],
                             },
+                            {
+                                name: "Nightly",
+                                active: true,
+                                start: "2026-08-01T01:00:00Z",
+                                end: "2026-08-01T03:00:00Z",
+                                repeat: 604_800_000,
+                                monitorIds: ["66a000000000000000000002"],
+                            },
                         ],
                     });
                 return new Response("missing", { status: 404 });
@@ -880,6 +896,12 @@ describeDatabase("importing", () => {
                 password: "hunter2-hunter2",
             });
             expect(p.counts).toMatchObject({ monitors: 2, channels: 1, pages: 1, windows: 1 });
+            // Checkmate's page does not show the title and times of a window. Wakebird's would.
+            expect(p.skipped).toContainEqual({
+                kind: "window",
+                name: "Patch",
+                reason: "it would show on the status page Example, where it was not public",
+            });
             expect(seen[0]).toMatchObject({ path: "/api/v1/auth/login" });
             expect(JSON.parse(seen[0]!.body)).toEqual({
                 email: "me@example.com",
@@ -954,7 +976,7 @@ describeDatabase("importing", () => {
             content: fixture("gatus.yaml"),
             dryRun: true,
         });
-        expect(dry.data).toMatchObject({ dryRun: true, counts: { monitors: 8, channels: 3 } });
+        expect(dry.data).toMatchObject({ dryRun: true, counts: { monitors: 8, channels: 2 } });
         expect(dry.text).not.toContain("hooks.slack.com");
         expect(await x.rows(monitors)).toHaveLength(0);
         const done = await tool(x, key, "import_config", {

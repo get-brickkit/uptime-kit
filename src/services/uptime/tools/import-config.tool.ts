@@ -25,7 +25,7 @@ export const importConfigTool = uptime.tool(
         perMinute: 5,
         execute: async ({ input, call, orgId, importer }) => {
             try {
-                const plan = await importer.parse({
+                const plan = await importer.parse(orgId, {
                     source: input.source,
                     text: input.content,
                 });

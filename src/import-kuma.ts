@@ -133,7 +133,9 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
             return need("ntfy", {
                 server: s("ntfyserverurl") || "https://ntfy.sh",
                 topic: s("ntfytopic"),
-                ...(s("ntfyaccesstoken") ? { token: s("ntfyaccesstoken") } : {}),
+                ...(s("ntfyaccesstoken") && s("ntfyAuthenticationMethod") !== "usernamePassword"
+                    ? { token: s("ntfyaccesstoken") }
+                    : {}),
                 ...(s("ntfyPriority") ? { priority: s("ntfyPriority") } : {}),
             });
         case "gotify":
@@ -466,7 +468,7 @@ const linkedTo = (m: Row) =>
 
 function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
     eachRow(
-        plan,
+        losses,
         "channel",
         data.notifications,
         (n) => n.name,
@@ -495,7 +497,7 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
     );
 
     const family = familyOf(data.monitors);
-    eachRow(plan, "monitor", data.monitors, nameOf, (m) => {
+    eachRow(losses, "monitor", data.monitors, nameOf, (m) => {
         const type = text(m, "type");
         if (type !== "group") readMonitor(plan, losses, family, m, type);
     });
@@ -507,6 +509,7 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
             for (let g = family.parentOf(m); g && !usedGroups.has(g); g = family.parentOf(g))
                 usedGroups.add(g);
     for (const g of family.groups) {
+        losses.next();
         const name = nameOf(g);
         const parent = family.parentOf(g);
         if (parent)
@@ -531,7 +534,7 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
     }
 
     eachRow(
-        plan,
+        losses,
         "monitor",
         data.proxies,
         () => "A proxy",
@@ -773,6 +776,8 @@ const safeJson = (text: string): unknown => {
     }
 };
 
+/** The value of bytes 18 and 19 of an SQLite file that is written with a second file, `kuma.db-wal`. */
+const WAL = 2;
 const SQLITE_MAGIC = "SQLite format 3\u0000";
 export const isSqlite = (bytes: Uint8Array) =>
     new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === SQLITE_MAGIC;
@@ -789,21 +794,37 @@ export function parseKumaDb(bytes: Uint8Array, now = Date.now()): Plan {
     const path = join(dir, `${randomUUID()}.db`);
     let db: Database | undefined;
     try {
-        writeFileSync(path, bytes, { mode: 0o600 });
+        // Uptime Kuma keeps its newest changes in a second file (WAL). Without that file SQLite may refuse to open this
+        // one, unless its header says that there is none.
+        const isWal = bytes[18] === WAL || bytes[19] === WAL;
+        const copy = Uint8Array.from(bytes);
+        if (isWal) copy.fill(1, 18, 20);
+        writeFileSync(path, copy, { mode: 0o600 });
         try {
             db = new Database(path, { readonly: true });
             db.query("SELECT count(*) FROM sqlite_master").get();
         } catch {
             throw new ImportError(
-                "Could not open that database. If Uptime Kuma is running in WAL mode, stop it (or copy kuma.db-wal too) and export again.",
+                "Could not open that database. Stop Uptime Kuma, copy kuma.db again, and upload that copy.",
             );
         }
-        return readKumaDb(db, now);
+        const plan = readKumaDb(db, now);
+        if (isWal)
+            plan.warnings.unshift(
+                "If Uptime Kuma was running when you copied this, the newest changes may be missing. Stop it and copy the file again.",
+            );
+        return plan;
     } finally {
         db?.close();
         rmSync(dir, { recursive: true, force: true });
     }
 }
+
+const UNREAD_DAY = "A day could not be read and was left out";
+const slugFor = (p: Row) => {
+    const slug = str(p.slug);
+    return /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) ? slug : slugOf(str(p.title) || slug);
+};
 
 function readKumaDb(db: Database, now: number): Plan {
     const tables = new Set(
@@ -834,9 +855,11 @@ function readKumaDb(db: Database, now: number): Plan {
     const tagLinks = all("monitor_tag");
     const tagsBy = Map.groupBy(tagLinks, (link) => link.monitor_id);
     const used = new Set(tagLinks.map((link) => link.tag_id));
-    for (const [id, tag] of tagRows)
+    for (const [id, tag] of tagRows) {
+        losses.next();
         if (!used.has(id))
             losses.add("Tags that no monitor uses were not copied", str(tag.name) || `Tag ${id}`);
+    }
     const channelsBy = Map.groupBy(all("monitor_notification"), (link) => link.monitor_id);
 
     const family = kumaToPlan(plan, losses, {
@@ -855,11 +878,13 @@ function readKumaDb(db: Database, now: number): Plan {
         proxies: all("proxy"),
     });
     for (const table of ["docker_host", "remote_browser"])
-        for (const row of all(table))
+        for (const row of all(table)) {
+            losses.next();
             losses.add(
                 "Docker hosts and remote browsers were not copied",
                 str(row.name) || `${table} ${row.id}`,
             );
+        }
 
     const imported = new Set(plan.monitors.map((m) => m.ref));
     const refsWithin = (id: unknown) =>
@@ -874,7 +899,7 @@ function readKumaDb(db: Database, now: number): Plan {
     const incidents = all("incident");
     const pages = all("status_page", "ORDER BY id");
     eachRow(
-        plan,
+        losses,
         "page",
         pages,
         (p) => p.title,
@@ -886,8 +911,7 @@ function readKumaDb(db: Database, now: number): Plan {
                 return;
             }
             const lose = (kind: string, detail?: string) => losses.add(kind, title, detail);
-            const isSlug = /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug);
-            if (!isSlug) lose("The address of the status page had to change");
+            if (slugFor(p) !== slug) lose("The address of the status page had to change");
             const names = domains
                 .filter((d) => d.status_page_id === p.id)
                 .map((d) => str(d.domain))
@@ -945,7 +969,7 @@ function readKumaDb(db: Database, now: number): Plan {
                 });
             plan.statusPages.push({
                 title: losses.cut(title, 120, title, "title"),
-                slug: isSlug ? slug : slugOf(str(p.title) || slug),
+                slug: slugFor(p),
                 description: losses.cut(str(p.description), 1000, title, "description"),
                 theme:
                     (["light", "dark"] as const).find((x) => x === str(p.theme)) ??
@@ -960,19 +984,23 @@ function readKumaDb(db: Database, now: number): Plan {
         },
     );
     const pageIds = new Set(pages.map((p) => p.id));
-    for (const x of incidents)
+    for (const x of incidents) {
+        losses.next();
         if (!pageIds.has(x.status_page_id))
             losses.add(
                 "Incidents posted on a status page were not copied",
                 str(x.title) || `Incident ${x.id}`,
             );
+    }
 
     // The settings hold secrets too, so only this one is read.
     const saved = all("setting").find((s) => s.key === "serverTimezone");
     const serverZone = str(saved?.value).replace(/^"(.*)"$/, "$1");
     const forWindow = all("monitor_maintenance");
+    const onPages = all("maintenance_status_page");
+    const slugs = new Map(pages.map((p) => [p.id, slugFor(p)]));
     eachRow(
-        plan,
+        losses,
         "window",
         all("maintenance", "ORDER BY id"),
         (w) => w.title,
@@ -1024,23 +1052,30 @@ function readKumaDb(db: Database, now: number): Plan {
                             ? { ...timing, kind: "daily" }
                             : "repeating every several days is not supported";
                     case "recurring-weekday": {
-                        const weekdays = readArray(w.weekdays)
-                            ?.map(toNumber)
-                            .filter((d) => d !== null)
-                            .map((d) => d % 7);
-                        if (!weekdays) return "its weekdays could not be read";
+                        const listed = readArray(w.weekdays)?.map(toNumber);
+                        if (!listed) return "its weekdays could not be read";
+                        const weekdays = listed
+                            .filter((d) => d !== null && Number.isInteger(d) && d >= 0 && d <= 7)
+                            .map((d) => d! % 7);
+                        if (weekdays.length < listed.length) losses.add(UNREAD_DAY, name);
                         if (weekdays.length === 0) return "it has no weekdays";
                         return { ...timing, kind: "weekly", weekdays };
                     }
                     case "recurring-day-of-month": {
                         const days = readArray(w.days_of_month);
                         if (!days) return "its days of the month could not be read";
-                        const monthDays = days.filter((d): d is number => typeof d === "number");
+                        const isLast = (d: unknown) => str(d).startsWith("lastDay");
+                        const monthDays = days.filter(
+                            (d): d is number =>
+                                typeof d === "number" && Number.isInteger(d) && d >= 1 && d <= 31,
+                        );
                         if (monthDays.length === 0)
-                            return days.length > 0
+                            return days.some(isLast)
                                 ? "it repeats on the last day of the month only"
                                 : "it has no days of the month";
-                        if (monthDays.length < days.length)
+                        if (days.some((d) => typeof d === "number" && !monthDays.includes(d)))
+                            losses.add(UNREAD_DAY, name);
+                        if (days.some(isLast))
                             losses.add(
                                 "Maintenance on the last day of the month was not copied, only on the numbered days",
                                 name,
@@ -1064,6 +1099,9 @@ function readKumaDb(db: Database, now: number): Plan {
                 title: losses.cut(name, 200, name, "title"),
                 active: bool(w.active),
                 monitorRefs,
+                shownOn: onPages
+                    .filter((x) => x.maintenance_id === w.id)
+                    .flatMap((x) => slugs.get(x.status_page_id) ?? []),
                 ...window,
             });
         },
