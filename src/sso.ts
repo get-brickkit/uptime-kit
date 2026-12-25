@@ -329,6 +329,7 @@ export function ssoAuth(options: {
      * then finds it by its address and links the provider to it.
      */
     const identified = async (who: { email: string; name?: unknown; emailVerified?: unknown }) => {
+        if (waiting.getStore()?.late) return;
         const state = await getOAuthState();
         const link = state?.serverContext?.setup;
         const email = who.email.toLowerCase();

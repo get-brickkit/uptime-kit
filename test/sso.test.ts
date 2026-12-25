@@ -99,7 +99,10 @@ async function finish(x: Server, callback: URL, cookie: string) {
         // As a browser arrives from the provider.
         "sec-fetch-mode": "navigate",
     });
-    const location = new URL(response.headers.get("location") ?? "/no-redirect", ORIGIN);
+    const location = new URL(
+        response.headers.get("location") ?? "/no-redirect?error=no_redirect",
+        ORIGIN,
+    );
     const made = cookiesOf(response);
     const session = (await (
         await x.send("/api/auth/get-session", "GET", undefined, { ...ip(), cookie: made })
@@ -653,6 +656,22 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
             expect((await finish(x, flow.callback, flow.cookie)).error).toBe(
                 "unable_to_get_user_info",
             );
+        }
+        await nothingMade();
+        const ada = await signIn(x, { email: "ada@example.com" }, {}, { [SETUP]: token });
+        expect(ada.user).not.toBeNull();
+    });
+
+    it("keeps the link when the provider answers too late", async () => {
+        const { x, token, nothingMade } = await fresh();
+        signedInAs({ email: "ada@example.com" });
+        const { callback, cookie } = await start(x, {}, { [SETUP]: token });
+        idp.state.slow = 9_000;
+        try {
+            expect((await finish(x, callback, cookie)).error).toBe("provider_silent");
+            await Bun.sleep(3_000);
+        } finally {
+            idp.state.slow = 0;
         }
         await nothingMade();
         const ada = await signIn(x, { email: "ada@example.com" }, {}, { [SETUP]: token });

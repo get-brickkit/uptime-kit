@@ -768,7 +768,7 @@ What a write names is checked too: a channel attached to a monitor, or a monitor
 
 All three roles (owner, admin and member) can read and change monitors, channels, status pages, posts and maintenance windows. Only owners and admins can invite people, change roles or remove members. An invitation can only be accepted by the account with the invited email address.
 
-A sign-in provider is linked to an account only on an email address the provider has verified, and never by itself to an account whose own address nobody proved. On a self-hosted server it makes a new account only for an invited address or an allowed domain. See [Single sign-on](/docs/sign-in).
+A sign-in provider is linked to an account only on an email address the provider has verified, and not by itself to an account whose own address nobody proved. With \`PASSWORD_SIGN_IN=off\` on a self-hosted server it is, after the account's old password, passkeys, sessions and connected agents are deleted. On a self-hosted server it makes a new account only for an invited address or an allowed domain. See [Single sign-on](/docs/sign-in).
 
 ## What a public page shows
 

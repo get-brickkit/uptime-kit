@@ -212,6 +212,10 @@ describe("sign-in methods", () => {
             Message.ClickedAskDelete({ kind: "account", id: "2", name: "Acme ID" }),
         ).model;
         expect(textOf(asked)).toContain("Remove Acme ID?");
+        const gone = Message.SucceededMutation({ op: "unlinkAccount", scope: "methods:list" });
+        expect(update(asked, gone).commands?.at(-1)).toMatchObject({
+            args: { href: "/settings/profile" },
+        });
         expect(textOf(asked)).toContain("Signing in with it again can link it back.");
     });
 });
