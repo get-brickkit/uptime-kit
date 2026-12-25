@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Effect, Layer } from "effect";
 import postgres from "postgres";
 import { samePlace } from "../web/shared/address";
-import { CHANNEL_KINDS, CHANNEL_SPECS, SIGNING_FIELD } from "../web/shared/channel-kinds";
+import { CHANNEL_KINDS, CHANNEL_SPECS } from "../web/shared/channel-kinds";
 import { smtpPayload } from "../web/forms";
 import { bootstrapAdmin } from "../src/bootstrap";
 import { normalizeConfig } from "../src/channels";
@@ -74,21 +74,21 @@ describe("the rule", () => {
         expect(samePlace(at, "https://A.test/one", true)).toBe(true);
     });
 
-    it("no kind carries a saved secret to a new address, whatever fields it has", () => {
+    it("every kind with an address and a secret asks for the secret again when the address moves", () => {
         for (const kind of CHANNEL_KINDS) {
             const { fields } = CHANNEL_SPECS[kind];
             const addresses = fields.filter((f) => f.input === "url");
             const secrets = fields.filter((f) => f.secret && f.input !== "url");
-            if (addresses.length === 0) continue;
+            if (addresses.length === 0 || secrets.length === 0) continue;
             const keep = Object.fromEntries([
                 ...fields.map((f) => [f.name, f.fallback ?? `saved-${f.name}`]),
                 ...addresses.map((f) => [f.name, "https://old.test/a"]),
-                [SIGNING_FIELD, "saved-signing"],
             ]);
             const input = Object.fromEntries(addresses.map((f) => [f.name, "https://new.test/a"]));
-            const made = JSON.stringify(normalizeConfig(kind, input, keep).config ?? {});
-            for (const name of [...secrets.map((f) => f.name), "signing"])
-                expect([kind, made]).toEqual([kind, expect.not.stringContaining(`saved-${name}`)]);
+            expect([kind, normalizeConfig(kind, input, keep).problem]).toEqual([
+                kind,
+                expect.stringContaining("again"),
+            ]);
         }
     });
 
