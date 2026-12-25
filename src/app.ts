@@ -1,17 +1,23 @@
 import "./reflect";
 import * as Brick from "@brickkit/core";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import "../_brick/services.gen";
 import { appLayer } from "./app-layer";
 import { bootstrapAdmin } from "./bootstrap";
 import { clientIp } from "./client-ip";
-import { mountEndpoints } from "./endpoints";
+import { mountEndpoints, staticDirFromEnv } from "./endpoints";
 import { migrate } from "./migrate";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
 
-const migrations = process.env.UPTIME_MIGRATIONS_DIR;
-if (migrations) await migrate(process.env.DATABASE_URL ?? "", migrations);
+// The image sets the folder. `brick start` in a checkout uses ./drizzle. `brick dev` and the code generators
+// also import this file, and must not migrate.
+const migrations =
+    process.env.UPTIME_MIGRATIONS_DIR ??
+    (process.argv[2] === "start" && existsSync("drizzle") ? "drizzle" : undefined);
+if (migrations) await migrate(Redacted.value(await Effect.runPromise(databaseUrl)), migrations);
 
 const live = appLayer();
 
@@ -29,11 +35,21 @@ const firstUser = Layer.effectDiscard(
     }),
 );
 
+const noPages = Layer.effectDiscard(
+    Effect.sync(() => {
+        const dir = staticDirFromEnv();
+        if (!dir || !existsSync(join(dir, "index.html")))
+            console.warn(
+                "[uptime] This port serves no web pages, only the API: run `bun run build`, or set UPTIME_STATIC_DIR. In development, `bun run dev` serves them on :5179.",
+            );
+    }),
+);
+
 const app = Brick.App({
     services: [uptime],
     storage: cache,
     clientIp,
-    layer: Layer.provideMerge(firstUser, live),
+    layer: Layer.provideMerge(Layer.merge(firstUser, noPages), live),
     config: { databaseUrl },
     events: { dispatch: { intervalMs: 500 } },
     requestLogging: false,

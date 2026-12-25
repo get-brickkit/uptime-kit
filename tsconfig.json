@@ -10,5 +10,5 @@
         "noEmit": true,
         "types": ["bun"]
     },
-    "include": ["src", "web", "test", "_brick", "vite.config.ts", "drizzle.config.ts"]
+    "include": ["src", "web", "scripts", "test", "_brick", "vite.config.ts", "drizzle.config.ts"]
 }

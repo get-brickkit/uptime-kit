@@ -79,6 +79,7 @@ export const marketingBar = (h: H, model: Model): Html =>
                 [
                     link(h, "/docs", "Docs", "nav-link wide-only"),
                     link(h, "/guides", "Guides", "nav-link wide-only"),
+                    link(h, "/changelog", "Changelog", "nav-link wide-only"),
                     ...(model.session === SESSION.SignedIn
                         ? [link(h, "/", "Open dashboard", "btn primary")]
                         : model.instance?.edition === "self-hosted"
@@ -489,13 +490,14 @@ export const siteFooter = (h: H): Html =>
                 [
                     brand(h),
                     h.nav(
-                        [h.Class("lp-foot-links"), h.AriaLabel("Guides")],
+                        [h.Class("lp-foot-links"), h.AriaLabel("Site")],
                         [
                             link(h, "/docs", "Docs"),
                             link(h, "/guides/uptime-kuma", "From Uptime Kuma"),
                             link(h, "/guides/gatus", "From Gatus"),
                             link(h, "/guides/checkmate", "From Checkmate"),
                             link(h, "/guides/self-hosting", "Self-hosting"),
+                            link(h, "/changelog", "Changelog"),
                         ],
                     ),
                 ],
