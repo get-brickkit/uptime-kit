@@ -57,6 +57,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 - **Status pages:** your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
 - **Teams:** invitations, roles, passkeys and API keys.
+- **Keyboard:** Ctrl+K or Cmd+K finds any monitor or page and runs common actions.
 - **Backups:** every 6 hours to S3 or R2, encrypted when you set a key.
 
 <table>
