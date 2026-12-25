@@ -137,7 +137,7 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 
 ## Secrets
 
-Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Change a channel through the API and leave a secret empty to keep the saved one.
+Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
 
 A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), send the token or key again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
 
