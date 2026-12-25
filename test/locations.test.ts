@@ -16,10 +16,10 @@ import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
 import { countVotes, decide, type Votes } from "../src/votes";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 type Opened = Awaited<ReturnType<typeof open>>;
 

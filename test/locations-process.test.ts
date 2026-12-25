@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { join } from "node:path";
 import postgres from "postgres";
 import { SYNC_PATH } from "../src/protocol";
-import { hasDatabase, prepareDatabase } from "./db";
+import { describeDatabase, prepareDatabase } from "./db";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 const ROOT = join(import.meta.dir, "..");
 /** The server counts a location as offline after this long here, instead of a minute. */
 const OFFLINE_SEC = 30;
