@@ -119,6 +119,8 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 
 Also: `bun run typecheck`, `lint`, `format`, `build`, `db:generate`.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, the layout, and how to add an alert channel or a monitor type.
+
 ## License
 
 [MIT](LICENSE)
