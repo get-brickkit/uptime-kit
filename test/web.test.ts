@@ -1978,6 +1978,10 @@ describe("locations", () => {
         expect(model.fields["location.edit.name"]).toBeUndefined();
         // Another form may be open by the time of the answer.
         expect(update({ ...open, editing: "a" }, saved).model.editing).toBe("a");
+        const adding = { ...open, fields: { ...open.fields, "location.new.name": "Mumbai" } };
+        expect(update(adding, saved).model.fields).toEqual({ "location.new.name": "Mumbai" });
+        const made = Message.CreatedLocation({ name: "Mumbai", command: "x" });
+        expect(update(adding, made).model.fields).toEqual(open.fields);
         const settings = { op: "updateMonitor", scope: "form:settings" };
         expect(update(open, Message.SucceededMutation(settings)).model.editing).toBe(
             "location:fra",

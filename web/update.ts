@@ -204,8 +204,8 @@ const sessionEnded = (model: Model, change: boolean): Result => {
 const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
-    addLocation: ["location."],
-    saveLocation: ["location."],
+    addLocation: ["location.new."],
+    saveLocation: ["location.edit."],
     createChannel: ["channel."],
     updateChannel: ["channelset."],
     saveAndTestChannel: ["channelset."],
@@ -585,7 +585,7 @@ export const update = (model: Model, message: Message): Result =>
             model: {
                 ...model,
                 busy: same(model.busy, "form:location"),
-                fields: clearPrefix(model.fields, "location."),
+                fields: clearPrefix(model.fields, "location.new."),
                 creating: null,
                 newLocation: { name, command },
             },
@@ -601,7 +601,7 @@ export const update = (model: Model, message: Message): Result =>
                           ...model,
                           editing: `location:${id}`,
                           fields: {
-                              ...clearPrefix(model.fields, "location."),
+                              ...clearPrefix(model.fields, "location.edit."),
                               "location.edit.name": l.name,
                               "location.edit.channel": l.channelId ?? "",
                           },
