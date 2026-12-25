@@ -1,9 +1,13 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, createServer, type AddressInfo } from "node:net";
+import { createServer as createTlsServer } from "node:tls";
+import { Duplex } from "node:stream";
 import { Effect, Layer } from "effect";
 import { createMailer } from "../src/mail";
 import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
@@ -14,6 +18,7 @@ import {
     firstAddress,
     isRefusedAddress,
     refuseTarget,
+    requestOver,
     resolveAllowed,
 } from "../src/ssrf";
 import { fakeNet } from "./helpers";
@@ -215,6 +220,27 @@ describe("http probe", () => {
             expect(body.length).toBeLessThanOrEqual(MAX_BODY);
             expect(body).not.toContain("NEEDLE");
         }
+    });
+});
+
+describe("the Host header", () => {
+    it.each([
+        ["http://site.test/", "site.test"],
+        ["https://site.test/", "site.test"],
+        ["https://site.test:443/", "site.test"],
+        ["http://site.test:443/", "site.test:443"],
+        ["https://site.test:8443/", "site.test:8443"],
+        ["https://[2606:4700::1]/", "[2606:4700::1]"],
+    ])("of %s is %s", async (address, host) => {
+        const url = new URL(address);
+        const head = await new Promise<string>((resolve) => {
+            const socket = new Duplex({
+                read() {},
+                write: (chunk, _encoding, done) => (resolve(String(chunk)), done()),
+            });
+            (url.protocol === "https:" ? https : http).request(requestOver(socket, url)).end();
+        });
+        expect(/^host: (.*)\r$/im.exec(head)?.[1]).toBe(host);
     });
 });
 
@@ -440,6 +466,39 @@ describe("cert probe", () => {
         },
     );
 
+    it.skipIf(made.status !== 0)("names the site of a Host header in TLS too", async () => {
+        const named: unknown[] = [];
+        const server = createTlsServer(
+            {
+                key: readFileSync(join(dir, "k.pem"), "utf8"),
+                cert: readFileSync(join(dir, "c.pem"), "utf8"),
+            },
+            (socket) => {
+                named.push((socket as { servername?: unknown }).servername || null);
+                socket.on("error", () => {});
+                socket.on("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+            },
+        );
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const { port } = server.address() as AddressInfo;
+        const net = fakeNet({ "origin.test": ["127.0.0.1"] }, () => true);
+        for (const [host, headers] of [
+            ["origin.test", {}],
+            ["origin.test", { Host: "shop.test:8443" }],
+            ["127.0.0.1", { host: "shop.test" }],
+            ["127.0.0.1", {}],
+            ["origin.test", { Host: "[::1]:8443" }],
+        ] as const) {
+            const url = `https://${host}:${port}/`;
+            const result = await probe(net, (p) =>
+                p.http({ url, timeoutMs: 3000, wantBody: false, ignoreTls: true, headers }),
+            );
+            expect(result._tag).toBe("Success");
+        }
+        server.close();
+        expect(named).toEqual(["origin.test", "shop.test", "shop.test", null, null]);
+    });
+
     it.skipIf(made.status !== 0)("times the TLS handshake apart from the connect", async () => {
         const server = Bun.serve({
             port: 0,
@@ -505,6 +564,55 @@ describe("a name with more than one address", () => {
             );
             expect(ping._tag).toBe("Success");
         });
+
+    const blackholes = Array.from({ length: 7 }, (_, i) => `192.0.2.${i + 1}`);
+    const afterSeven = fakeNet({ "many.test": [...blackholes, "127.0.0.1"] }, () => true);
+    const upgrades = () => {
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            fetch: (request, self) =>
+                self.upgrade(request) ? undefined : new Response("plain answer"),
+            websocket: { message() {} },
+        });
+        servers.push(server);
+        return server.port;
+    };
+
+    it("http and websocket reach the last of eight within the time of one check", async () => {
+        const port = upgrades();
+        const [plain, websocket] = await Promise.all([
+            probe(afterSeven, (p) =>
+                p.http({ url: `http://many.test:${port}/`, timeoutMs: 3000, wantBody: true }),
+            ),
+            probe(afterSeven, (p) =>
+                p.websocket({ url: `ws://many.test:${port}/`, timeoutMs: 3000 }),
+            ),
+        ]);
+        expect((plain as any).success).toMatchObject({ status: 200, body: "plain answer" });
+        expect((plain as any).success.timing.connectMs).toBeLessThan(3000);
+        expect(websocket._tag).toBe("Success");
+    });
+
+    it("http and websocket connect to none when one of the addresses is private", async () => {
+        let connections = 0;
+        const listener = Bun.listen({
+            hostname: "127.0.0.1",
+            port: 0,
+            socket: { open: () => void connections++, data() {} },
+        });
+        const net = fakeNet({ "mixed.test": ["127.0.0.1", "10.0.0.5"] }, (a) => a !== "10.0.0.5");
+        const at = `mixed.test:${listener.port}/`;
+        for (const result of [
+            await probe(net, (p) =>
+                p.http({ url: `http://${at}`, timeoutMs: 1000, wantBody: false }),
+            ),
+            await probe(net, (p) => p.websocket({ url: `ws://${at}`, timeoutMs: 1000 })),
+        ])
+            expect(String((result as any).failure.reason)).toMatch(/private or reserved/);
+        expect(connections).toBe(0);
+        listener.stop(true);
+    });
 
     it("sends mail through the next one", async () => {
         const mails: string[] = [];

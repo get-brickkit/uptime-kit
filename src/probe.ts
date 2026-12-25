@@ -8,11 +8,11 @@ import type { Timing } from "../web/shared/timing";
 import { createPageReader, type Look, type LookOptions } from "./status-page";
 import { DAY_MS, errorMessage } from "./logic";
 import {
+    connectTo,
     firstAddress,
     guardedRequest,
-    lookupVia,
     openSocket,
-    resolveAllowed,
+    requestOver,
     TargetRefused,
     type Net,
 } from "./ssrf";
@@ -115,6 +115,7 @@ export const probeLayer = (net: Net) => {
                     readBody: wantBody,
                     redirects: followRedirects === false ? 0 : 5,
                     signal,
+                    limitMs: timeoutMs,
                 });
                 return {
                     status: answer.status,
@@ -171,15 +172,19 @@ export const probeLayer = (net: Net) => {
             attempt(timeoutMs, async (signal) => {
                 if (!/^wss?:/i.test(url)) throw new TargetRefused("only ws and wss addresses");
                 const target = new URL(url.replace(/^ws/i, "http"));
-                // The socket's lookup is skipped for an address literal, so it is checked here.
-                await resolveAllowed(net, target.hostname);
+                let started = performance.now();
+                const socket = await connectTo(
+                    net,
+                    target,
+                    { ignoreTls, limitMs: timeoutMs, signal },
+                    (part) => {
+                        if (part === "dnsMs") started = performance.now();
+                    },
+                );
                 return new Promise<TcpObservation>((resolve, reject) => {
-                    const started = performance.now();
                     const lib = target.protocol === "https:" ? https : http;
                     const request = lib.request({
-                        hostname: bare(target.hostname),
-                        port: target.port || undefined,
-                        path: target.pathname + target.search,
+                        ...requestOver(socket, target),
                         headers: {
                             connection: "Upgrade",
                             upgrade: "websocket",
@@ -188,14 +193,9 @@ export const probeLayer = (net: Net) => {
                                 crypto.getRandomValues(new Uint8Array(16)),
                             ).toString("base64"),
                         },
-                        lookup: lookupVia(net) as never,
-                        // The "ignore TLS errors" option of a monitor.
-                        // codeql[js/disabling-certificate-validation]
-                        ...(ignoreTls ? { rejectUnauthorized: false } : {}),
                         signal,
                     });
-                    request.on("upgrade", (_response, socket) => {
-                        socket.destroy();
+                    request.on("upgrade", () => {
                         resolve({ latencyMs: elapsed(started) });
                     });
                     request.on("response", (response) => {
@@ -204,7 +204,7 @@ export const probeLayer = (net: Net) => {
                     });
                     request.on("error", reject);
                     request.end();
-                });
+                }).finally(() => socket.destroy());
             }),
 
         cert: ({ host, port, timeoutMs }) =>

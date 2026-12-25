@@ -2,7 +2,8 @@ import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { connect, isIP, type Socket } from "node:net";
-import { Readable } from "node:stream";
+import type { Duplex, Readable } from "node:stream";
+import { connect as tlsConnect } from "node:tls";
 import zlib from "node:zlib";
 import { timingOf, type Timing } from "../web/shared/timing";
 
@@ -243,6 +244,8 @@ export interface RequestOptions {
     redirects?: number;
     ignoreTls?: boolean;
     signal?: AbortSignal;
+    /** How long `signal` leaves, so that every address of the name gets its turn. */
+    limitMs?: number;
 }
 export interface Answer {
     status: number;
@@ -251,39 +254,88 @@ export interface Answer {
     timing: Timing | null;
 }
 
-export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
-    const callback = typeof a === "function" ? a : b;
-    const wantsAll = typeof a === "object" && a?.all === true;
-    resolveAllowed(net, host).then(
-        (addresses) =>
-            wantsAll
-                ? callback(
-                      null,
-                      addresses.map((address) => ({ address, family: isIP(address) })),
-                  )
-                : callback(null, addresses[0], isIP(addresses[0]!)),
-        (error) => callback(error),
-    );
-};
-
+type Seen = { status: number; body: string; location?: string };
 type Spend = (part: keyof Timing, ms: number) => void;
 
-function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
-    return new Promise<{ status: number; body: string; location?: string }>((resolve, reject) => {
+/** The part that has just ended. */
+type Lap = (part: keyof Timing) => void;
+
+/** A new connection to the server of `url`, for `createConnection`: `node:http` would drop a slow first address. */
+export async function connectTo(
+    net: Net,
+    url: URL,
+    {
+        ignoreTls,
+        limitMs,
+        signal,
+        headers = {},
+    }: Pick<RequestOptions, "ignoreTls" | "headers"> & { limitMs: number; signal: AbortSignal },
+    lap: Lap,
+): Promise<Socket> {
+    const host = bare(url.hostname);
+    const secure = url.protocol === "https:";
+    // A Host header of the monitor's own also names the site in TLS, or an address shared by many shows another's certificate.
+    const written = Object.entries(headers).find(([name]) => name.toLowerCase() === "host")?.[1];
+    const site = bare(/^(\[.*?\]|[^:]*)/.exec(written ?? "")![0]) || host;
+    const timed: Net = {
+        allowed: net.allowed,
+        resolve: async (name) => {
+            const addresses = await net.resolve(name);
+            lap("dnsMs");
+            return addresses;
+        },
+    };
+    const port = Number(url.port) || (secure ? 443 : 80);
+    const { socket } = await openSocket(timed, host, port, limitMs, signal);
+    lap("connectMs");
+    if (!secure) return socket;
+    return new Promise((resolve, reject) => {
+        const encrypted = tlsConnect({
+            socket,
+            host,
+            servername: isIP(site) ? "" : site,
+            // The "ignore TLS errors" option of a monitor.
+            // codeql[js/disabling-certificate-validation]
+            rejectUnauthorized: !ignoreTls,
+        });
+        signal.addEventListener("abort", () => encrypted.destroy(signal.reason));
+        encrypted.once("secureConnect", () => {
+            lap("tlsMs");
+            resolve(encrypted);
+        });
+        encrypted.on("error", reject);
+        encrypted.once("close", () => {
+            socket.destroy();
+            reject(new Error("the server closed the connection during the TLS handshake"));
+        });
+    });
+}
+
+/** The options of a request to `url` over the connection that `connectTo` made. */
+export const requestOver = (socket: Duplex, url: URL) => ({
+    hostname: bare(url.hostname),
+    port: url.port || undefined,
+    // Without an agent, node:http takes 80 for both, and would write it into the Host header.
+    defaultPort: url.protocol === "https:" ? 443 : 80,
+    path: url.pathname + url.search,
+    createConnection: () => socket,
+});
+
+async function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
+    const { signal = new AbortController().signal, limitMs = 10_000, ignoreTls, headers } = options;
+    let mark = performance.now();
+    const lap: Lap = (part) => {
+        const now = performance.now();
+        spend(part, now - mark);
+        mark = now;
+    };
+    const socket = await connectTo(net, url, { ignoreTls, limitMs, signal, headers }, lap);
+    const seen = new Promise<Seen>((resolve, reject) => {
         const lib = url.protocol === "https:" ? https : http;
         const cap = options.maxBody ?? MAX_BODY;
-        const guardedLookup = lookupVia(net);
-        let mark = performance.now();
-        const lap = (part: keyof Timing) => {
-            const now = performance.now();
-            spend(part, now - mark);
-            mark = now;
-        };
         const request = lib.request(
             {
-                hostname: bare(url.hostname),
-                port: url.port || undefined,
-                path: url.pathname + url.search,
+                ...requestOver(socket, url),
                 method: options.method ?? "GET",
                 headers: {
                     "user-agent": "wakebird/1.0",
@@ -293,13 +345,7 @@ function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
                         : { "content-length": String(Buffer.byteLength(options.body)) }),
                     ...options.headers,
                 },
-                lookup: guardedLookup as never,
-                // A pooled socket would skip the lookup and the handshake, and hide them when they fail.
-                agent: false,
-                // The "ignore TLS errors" option of a monitor.
-                // codeql[js/disabling-certificate-validation]
-                ...(options.ignoreTls ? { rejectUnauthorized: false } : {}),
-                signal: options.signal,
+                signal,
             },
             (response) => {
                 lap("waitMs");
@@ -345,14 +391,10 @@ function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
                 stream.on("error", (error) => finish(error));
             },
         );
-        request.on("socket", (socket) => {
-            socket.once("lookup", () => lap("dnsMs"));
-            socket.once("connect", () => lap("connectMs"));
-            socket.once("secureConnect", () => lap("tlsMs"));
-        });
         request.on("error", reject);
         request.end(options.body);
     });
+    return seen.finally(() => socket.destroy());
 }
 
 export async function guardedRequest(
@@ -377,7 +419,7 @@ export async function guardedRequest(
         // Checked before connecting too, so an address literal is refused without a socket.
         const asked = performance.now();
         await resolveAllowed(net, url.hostname);
-        // This lookup warms the cache for the socket's own, so both count as DNS.
+        // The connection asks again and checks again, so both count as DNS.
         if (!isIP(bare(url.hostname))) spend("dnsMs", performance.now() - asked);
         const seen = await once(net, url, options, spend);
         if (seen.location === undefined) return answer(seen.status, seen.body);
