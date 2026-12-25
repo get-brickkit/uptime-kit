@@ -659,6 +659,12 @@ export const landing = (h: H, model: Model): Html =>
                                                 ],
                                             ),
                                             h.li([], ["A test button on every channel."]),
+                                            h.li(
+                                                [],
+                                                [
+                                                    "Run an Apprise API server? One channel reaches the services Apprise supports.",
+                                                ],
+                                            ),
                                         ],
                                     ),
                                 ],

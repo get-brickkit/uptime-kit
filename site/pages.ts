@@ -3,13 +3,13 @@
 import { DEPLOYS } from "../web/deploy";
 import { DOCS } from "../web/docs";
 import { GUIDES } from "../web/guides";
+import { CHANNEL_KINDS } from "../web/shared/channel-kinds";
 
 const ORIGIN = "https://wakebird.dev";
 const shell = await Bun.file("dist/index.html").text();
 if (shell.includes('rel="canonical"'))
     throw new Error("dist is from an earlier run: build it again first");
-const HOME =
-    "Know when your site is down before your users do. A free, self-hosted uptime monitor with alerts on 15 channels, status pages and an MCP server for AI agents.";
+const HOME = `Know when your site is down before your users do. A free, self-hosted uptime monitor with alerts on ${CHANNEL_KINDS.length} channels, status pages and an MCP server for AI agents.`;
 
 const pages = [
     { path: "/", title: "Wakebird: know when your site is down", description: HOME },

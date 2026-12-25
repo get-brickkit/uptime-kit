@@ -37,6 +37,39 @@ const int = (row: Row, fallback: number, ...names: string[]) =>
 const DAY_MS = 86_400_000;
 export const HISTORY_DAYS = 90;
 
+const APPRISE_NEEDS_SERVER =
+    "apprise notifications need an Apprise API server, which Uptime Kuma does not keep. Add an Apprise channel with your server's address and paste the URL from this notification";
+
+/** Only an `apprise://` or `apprises://` URL names an Apprise API server and a key on it. */
+function kumaApprise(address: string) {
+    if (!/^apprises?:\/\/\S+$/i.test(address) || !URL.canParse(address))
+        return APPRISE_NEEDS_SERVER;
+    const url = new URL(address);
+    const path = url.pathname.split("/").filter(Boolean);
+    const key = url.searchParams.get("token") ?? url.searchParams.get("to") ?? path.pop() ?? "";
+    if (!url.host || !key) return APPRISE_NEEDS_SERVER;
+    const tag = url.searchParams.get("tags");
+    const login = url.username || url.password ? `${url.username}:${url.password}` : "";
+    const scheme = url.protocol === "apprises:" ? "https" : "http";
+    return {
+        kind: "apprise" as const,
+        config: {
+            server: [`${scheme}://${url.host}`, ...path].join("/"),
+            key,
+            ...(tag ? { tag } : {}),
+            ...(login ? { login: unescapeLogin(login) } : {}),
+        },
+    };
+}
+
+const unescapeLogin = (login: string) => {
+    try {
+        return decodeURIComponent(login);
+    } catch {
+        return login;
+    }
+};
+
 function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(config.type).toLowerCase();
     const s = (...names: string[]) => text(config, ...names);
@@ -101,6 +134,8 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
             return need("mattermost", { url: s("mattermostWebhookUrl") });
         case "rocket.chat":
             return need("rocketchat", { url: s("rocketwebhookURL") });
+        case "apprise":
+            return kumaApprise(s("appriseURL"));
         case "opsgenie":
             return need("opsgenie", {
                 apiKey: s("opsgenieApiKey"),
@@ -160,6 +195,11 @@ function kumaToPlan(plan: Plan, data: KumaData) {
             warn(
                 plan,
                 `${n.name}: the custom webhook body was not copied. Set a body template on the channel if you need one.`,
+            );
+        if (made.kind === "apprise" && str(n.config.title))
+            warn(
+                plan,
+                `${n.name}: the custom title was not copied. Wakebird titles its own alerts.`,
             );
         plan.channels.push({
             ref: `n:${n.id}`,

@@ -59,16 +59,11 @@ export const notify = uptime.listener({
                 ),
         )) as (typeof channels.$inferSelect)[];
         const who = { id: monitor.id, name: p.name, url: targetOf(monitor) };
+        const reminder = delivery.name === events.monitorReminder.name;
         const notice: Notice =
             delivery.name === events.monitorUp.name
                 ? upNotice(who, p.durationMs, p.at)
-                : downNotice(
-                      who,
-                      delivery.name === events.monitorReminder.name
-                          ? `${p.reason} (still down)`
-                          : p.reason,
-                      p.at,
-                  );
+                : downNotice(who, reminder ? `${p.reason} (still down)` : p.reason, p.at, reminder);
         const notifier = yield* Notifier;
         const recovered = delivery.name === events.monitorUp.name;
 

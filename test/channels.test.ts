@@ -240,6 +240,7 @@ describe("what each kind sends", () => {
             roomId: "!r:m.test",
             accessToken: "t",
             apiKey: "k",
+            key: "k",
         };
         for (const kind of CHANNEL_KINDS) {
             const config = Object.fromEntries(
@@ -252,6 +253,173 @@ describe("what each kind sends", () => {
             for (const n of [down, up, test])
                 expect(outgoing(cfg(kind, made.config!), n).length > 0).toBe(kind !== "email");
         }
+    });
+});
+
+describe("apprise", () => {
+    const server = "https://apprise.test";
+    const reminder = downNotice(monitor, "HTTP 500 (still down)", AT, true);
+
+    it("sends a down, reminder, up and test as failure, warning, success and info", () => {
+        const c = cfg("apprise", { server, key: "team" });
+        expect([down, reminder, up, test].map((n) => body(only(c, n)).type)).toEqual([
+            "failure",
+            "warning",
+            "success",
+            "info",
+        ]);
+        const o = only(c, down);
+        expect([o.url, o.method]).toEqual([`${server}/notify/team`, "POST"]);
+        expect(o.headers).toEqual({
+            ...JSON_TYPE,
+            accept: "application/json",
+            "x-apprise-log-level": "error",
+        });
+        expect(body(o)).toEqual({
+            title: '[DOWN] api "prod"',
+            body: 'api "prod" is down: HTTP 500',
+            type: "failure",
+            format: "text",
+        });
+    });
+
+    it("sends a tag with a key, and the login as basic auth", () => {
+        const o = only(cfg("apprise", { server, key: "team", tag: "ops", login: "me:pw" }), down);
+        expect(body(o).tag).toBe("ops");
+        expect(o.headers.authorization).toBe(`Basic ${Buffer.from("me:pw").toString("base64")}`);
+    });
+
+    it("sends each URL in a request of its own, so Apprise cannot skip one quietly", () => {
+        const out = outgoing(cfg("apprise", { server, urls: "discord://1/a\nntfy://t" }), down);
+        expect(out.map((o) => [o.url, body(o).urls])).toEqual([
+            [`${server}/notify`, "discord://1/a"],
+            [`${server}/notify`, "ntfy://t"],
+        ]);
+    });
+
+    it("leaves the reminder mark out of the generic webhook", () => {
+        const o = only(cfg("webhook", { url: "https://w.test" }), reminder);
+        expect(body(o)).not.toHaveProperty("reminder");
+    });
+
+    it("wants a key or URLs, one of the two, each written so Apprise reads it", () => {
+        const problem = (c: Record<string, string>) =>
+            normalizeConfig("apprise", { server, ...c }).problem;
+        expect(problem({})).toMatch(/one of the two/);
+        expect(problem({ key: "k", urls: "ntfy://t" })).toMatch(/one of the two/);
+        expect(problem({ urls: "ntfy://t", tag: "ops" })).toMatch(/tag only works/);
+        for (const key of ["a/b", "../x", "a?b", "k".repeat(129)])
+            expect(problem({ key })).toMatch(/configuration key holds/);
+        for (const urls of [
+            "not a url",
+            "ntfy://a ntfy://b",
+            "ntfy://a,ntfy://b",
+            Array(21).fill("ntfy://t").join("\n"),
+        ])
+            expect(problem({ urls })).toMatch(/one Apprise URL per line/);
+        expect(
+            problem({ urls: " ntfy://t \r\n\nmailto://u:p@x.test?to=a@x.test,b@x.test" }),
+        ).toBeNull();
+        expect(problem({ key: "k", login: "nocolon" })).toMatch(/user:password/);
+        for (const bad of ["https://me:pw@a.test", "https://a.test/?token=x"])
+            expect(normalizeConfig("apprise", { server: bad, key: "k" }).problem).toMatch(
+                /without a login/,
+            );
+        expect(normalizeConfig("apprise", { key: "k" }).problem).toMatch(/is required/);
+    });
+
+    it("swaps a saved key for URLs, and back, when the other is given", () => {
+        const saved = { server, key: "SAVEDKEY", tag: "ops" };
+        expect(normalizeConfig("apprise", { server, urls: "ntfy://t" }, saved).config).toEqual({
+            server,
+            urls: "ntfy://t",
+        });
+        expect(
+            normalizeConfig("apprise", { server, key: "new" }, { urls: "ntfy://t" }).config,
+        ).toEqual({
+            server,
+            key: "new",
+        });
+        expect(normalizeConfig("apprise", { server }, saved).config).toEqual(saved);
+    });
+
+    it("shows a key and URLs only as hints", () => {
+        const masked = maskConfig({
+            server,
+            key: "SECRETKEY1234",
+            tag: "ops",
+            urls: "discord://123/SECRETTOKEN\nmailto://u:SECRETPASS@x.test",
+            login: "admin:SECRETLOGIN",
+        });
+        expect(masked).toEqual({
+            server,
+            key: "…1234",
+            tag: "ops",
+            urls: "discord://…, mailto://…",
+            login: "…OGIN",
+        });
+    });
+
+    const answer = async (
+        channel: ChannelTarget,
+        reply: (sent: { urls?: string }) => { status: number; body: string },
+    ) => {
+        const seen: { urls?: string; readBody?: boolean }[] = [];
+        const result = await Effect.runPromise(
+            Effect.gen(function* () {
+                return yield* (yield* Notifier).send(channel, down);
+            }).pipe(
+                Effect.provide(
+                    notifierLayer(
+                        fakeNet({}, () => true),
+                        async (_net, _url, options) => {
+                            const sent = JSON.parse(options.body!);
+                            seen.push({ urls: sent.urls, readBody: options.readBody });
+                            return reply(sent);
+                        },
+                    ).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void }))),
+                ),
+                Effect.result,
+            ),
+        );
+        return { seen, reason: result._tag === "Failure" ? result.failure.reason : null };
+    };
+    const byKey = cfg("apprise", { server, key: "SECRETKEY" });
+    const ok = { status: 200, body: '{"error":null,"details":[]}' };
+
+    it("counts a send only on a clean 200 from Apprise", async () => {
+        expect((await answer(byKey, () => ok)).reason).toBeNull();
+        // Older servers ignore the log level and send every line.
+        const chatty = '{"error":null,"details":[["INFO","t","Notifying 1 service(s)."]]}';
+        expect((await answer(byKey, () => ({ status: 200, body: chatty }))).reason).toBeNull();
+        const failures = [
+            [204, ""],
+            [400, '{"error":"bad"}'],
+            [401, ""],
+            [404, '{"error":"There was no configuration found"}'],
+            [424, '{"error":"One or more notification could not be sent"}'],
+            [200, '{"error":null,"details":[["ERROR","t","Unparseable URL nope://SECRETTOKEN"]]}'],
+            [200, '{"error":"SECRETTOKEN"}'],
+            [200, "<html>Sign in</html>"],
+            [200, "[]"],
+        ] as const;
+        for (const [status, text] of failures) {
+            const { reason } = await answer(byKey, () => ({ status, body: text }));
+            expect(reason).toStartWith(`answered HTTP ${status}`);
+            expect(reason).not.toContain("SECRET");
+        }
+    });
+
+    it("tries every URL, and says which failed without naming it", async () => {
+        const urls = "ntfy://SECRETONE\nntfy://SECRETTWO\nntfy://SECRETTHREE";
+        const { seen, reason } = await answer(cfg("apprise", { server, urls }), (sent) =>
+            sent.urls === "ntfy://SECRETTHREE" ? ok : { status: 424, body: "{}" },
+        );
+        expect(seen).toHaveLength(3);
+        expect(seen.every((s) => s.readBody)).toBe(true);
+        expect(reason).toBe(
+            "URL 1: answered HTTP 424: a service failed, or no tag matched; URL 2: answered HTTP 424: a service failed, or no tag matched",
+        );
     });
 });
 
@@ -568,6 +736,44 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
             config: { topic: "t", server: "http://ntfy.internal" },
         });
         expect(made.status).toBe(200);
+    });
+
+    it("guards an apprise server's address like a webhook's, and never shows its key or URLs", async () => {
+        const { x, a } = await setup({
+            net: fakeNet(
+                { "apprise.internal": ["10.0.0.9"], "ok.test": ["93.184.216.34"] },
+                (ip) => !ip.startsWith("10.") && !ip.startsWith("127."),
+            ),
+        });
+        const create = (config: Record<string, string>) =>
+            a.raw("/api/uptime/channel", { name: "a", kind: "apprise", config });
+        for (const server of ["http://apprise.internal:8000", "http://127.0.0.1:8000"])
+            expect((await create({ server, key: "k" })).status).toBe(400);
+        const refused = await create({
+            server: "https://ok.test",
+            urls: "discord://1/SECRETTOKEN oops",
+        });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).not.toContain("SECRETTOKEN");
+
+        const made = await a.call("/api/uptime/channel", {
+            name: "a",
+            kind: "apprise",
+            config: { server: "https://ok.test/", urls: "discord://1/SECRETTOKEN" },
+        });
+        const reads = [
+            JSON.stringify(made),
+            JSON.stringify(await a.call("/api/uptime/channel/query", {})),
+            JSON.stringify(await a.call(`/api/uptime/channel/${made.id}`)),
+        ].join("");
+        expect(reads).not.toContain("SECRETTOKEN");
+
+        const swapped = await crudOf(a, "channel").update(made.id, {
+            config: { server: "https://ok.test", key: "SECRETKEY1234" },
+        });
+        expect(swapped.status).toBe(200);
+        const [row] = (await x.rows(channels)).filter((r: any) => r.id === made.id);
+        expect(row.config).toEqual({ server: "https://ok.test", key: "SECRETKEY1234" });
     });
 
     it("a webhook's signing secret is made on request, returned once, and shown after as a hint", async () => {

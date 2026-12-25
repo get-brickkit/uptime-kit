@@ -512,6 +512,7 @@ suite("resend reminders", () => {
             "site is down: connection refused",
             "site is down: connection refused (still down)",
         ]);
+        expect(x.notifier.sent.map((s) => s.notice.reminder)).toEqual([undefined, true]);
         await x.checkDue(t0 + 60_000 * 9);
         await x.settle();
         expect(x.notifier.sent).toHaveLength(2);

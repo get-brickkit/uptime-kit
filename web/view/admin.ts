@@ -73,7 +73,8 @@ const settingField = (h: H, model: Model, f: FieldSpec): Html => {
             choices: f.choices ?? [],
             fallback: f.fallback ?? f.choices?.[0]?.[0] ?? "",
         });
-    if (f.input === "textarea") return textArea(h, model, key, f.label, f.placeholder ?? "");
+    if (f.input === "textarea")
+        return textArea(h, model, key, f.label, f.placeholder ?? "", { hint: f.hint });
     return textField(h, model, {
         key,
         label: f.label,

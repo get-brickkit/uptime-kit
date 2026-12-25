@@ -14,6 +14,7 @@ export const CHANNEL_KINDS = [
     "mattermost",
     "rocketchat",
     "opsgenie",
+    "apprise",
 ] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
@@ -55,7 +56,10 @@ const server = (name: string, label: string, fallback?: string): FieldSpec => ({
     ...(fallback === undefined ? {} : { fallback, placeholder: fallback }),
 });
 
-export const CHANNEL_SPECS: Record<ChannelKind, { label: string; fields: readonly FieldSpec[] }> = {
+export const CHANNEL_SPECS: Record<
+    ChannelKind,
+    { label: string; fields: readonly FieldSpec[]; note?: string }
+> = {
     slack: { label: "Slack incoming webhook", fields: [url()] },
     discord: { label: "Discord webhook", fields: [url()] },
     webhook: {
@@ -184,6 +188,37 @@ export const CHANNEL_SPECS: Record<ChannelKind, { label: string; fields: readonl
                     ["us", "US"],
                     ["eu", "EU"],
                 ],
+            },
+        ],
+    },
+    apprise: {
+        label: "Apprise (API server)",
+        note: "give exactly one of key or urls; urls holds one Apprise URL per line; login is user:password",
+        fields: [
+            {
+                ...server("server", "Apprise API server"),
+                placeholder: "https://apprise.example.com",
+            },
+            {
+                ...secret("key", "Configuration key", false),
+                hint: "A key saved on that server. Give this or Apprise URLs, not both.",
+            },
+            {
+                name: "tag",
+                label: "Tag, optional",
+                input: "text",
+                hint: "Used with a key. Without a tag, only the key's untagged URLs are notified.",
+            },
+            {
+                name: "urls",
+                label: "Apprise URLs, one per line",
+                input: "textarea",
+                secret: true,
+                placeholder: "discord://webhook_id/webhook_token",
+            },
+            {
+                ...secret("login", "Login (user:password), optional", false),
+                hint: "Only when the server asks for a password.",
             },
         ],
     },

@@ -1,7 +1,13 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Context, Data, Effect, Layer } from "effect";
 import { SIGNING_FIELD } from "../web/shared/channel-kinds";
-import { parseHeaderLines, renderTemplate, type ChannelConfig, type ChannelKind } from "./channels";
+import {
+    appriseUrls,
+    parseHeaderLines,
+    renderTemplate,
+    type ChannelConfig,
+    type ChannelKind,
+} from "./channels";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
@@ -14,6 +20,8 @@ export interface Notice {
     text: string;
     monitor?: { id: string; name: string; url?: string };
     at: number;
+    /** A down that was already told, sent again while the monitor stays down. */
+    reminder?: boolean;
 }
 
 export interface Mail {
@@ -52,6 +60,8 @@ export interface Outgoing {
     method: "POST" | "PUT";
     headers: Record<string, string>;
     body: string;
+    /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
+    verify?: (status: number, body: string) => string | null;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -76,6 +86,36 @@ export function signWebhook(secret: string, id: string, timestamp: number, body:
 }
 export const newSigningSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
 
+const APPRISE_ANSWERS: Record<number, string> = {
+    204: "nothing is saved under that key",
+    400: "Apprise refused the URL or the tag",
+    401: "the login is missing or wrong",
+    403: "the server does not allow this",
+    404: "no configuration under that key, or not an Apprise API server",
+    424: "a service failed, or no tag matched",
+};
+
+/**
+ * Apprise answers 200 and logs an error when it skips a URL it cannot read, so the log is read too.
+ * Its log lines hold URLs, so none of the answer goes into the reason.
+ */
+function appriseAnswer(status: number, body: string): string | null {
+    if (status !== 200) {
+        const why = APPRISE_ANSWERS[status];
+        return `answered HTTP ${status}${why ? `: ${why}` : ""}`;
+    }
+    let answer: { error?: unknown; details?: unknown } | null = null;
+    try {
+        answer = JSON.parse(body);
+    } catch {}
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+        return "answered HTTP 200, but not as an Apprise API server does";
+    const logged =
+        Array.isArray(answer.details) &&
+        answer.details.some((line) => /^(ERROR|CRITICAL)$/.test(String(line?.[0])));
+    return answer.error || logged ? "answered HTTP 200, but Apprise reported an error" : null;
+}
+
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
@@ -93,7 +133,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                       message: notice.text,
                       time: new Date(notice.at).toISOString(),
                   })
-                : JSON.stringify(notice);
+                : JSON.stringify({ ...notice, reminder: undefined });
             const headers: Record<string, string> = { ...JSON_HEADERS };
             for (const [name, value] of parseHeaderLines(c.headers ?? "") ?? [])
                 headers[name.toLowerCase()] = value;
@@ -249,12 +289,39 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             );
             return down ? [create] : test ? [create, close] : [close];
         }
+        case "apprise": {
+            const message = {
+                title: notice.title,
+                body: notice.text,
+                type: test ? "info" : !down ? "success" : notice.reminder ? "warning" : "failure",
+                format: "text",
+            };
+            const headers = {
+                accept: "application/json",
+                "x-apprise-log-level": "error",
+                ...(c.login
+                    ? { authorization: `Basic ${Buffer.from(c.login).toString("base64")}` }
+                    : {}),
+            };
+            const send = (path: string, body: unknown): Outgoing => ({
+                ...json(`${c.server}${path}`, body, headers),
+                verify: appriseAnswer,
+            });
+            // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
+            return c.key
+                ? [send(`/notify/${c.key}`, { ...message, ...(c.tag ? { tag: c.tag } : {}) })]
+                : appriseUrls(c.urls ?? "").map((urls) => send("/notify", { ...message, urls }));
+        }
         case "email":
             return [];
     }
 }
 
-type Requester = (net: Net, url: string, options: RequestOptions) => Promise<{ status: number }>;
+type Requester = (
+    net: Net,
+    url: string,
+    options: RequestOptions,
+) => Promise<{ status: number; body?: string }>;
 
 const post = (net: Net, request: Requester, out: Outgoing) =>
     Effect.tryPromise({
@@ -263,10 +330,15 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
                 method: out.method,
                 body: out.body,
                 headers: out.headers,
+                readBody: out.verify !== undefined,
                 signal,
             });
-            if (answer.status < 200 || answer.status > 299)
-                throw new Error(`answered HTTP ${answer.status}`);
+            const problem = out.verify
+                ? out.verify(answer.status, answer.body ?? "")
+                : answer.status < 200 || answer.status > 299
+                  ? `answered HTTP ${answer.status}`
+                  : null;
+            if (problem) throw new Error(problem);
         },
         catch: (cause) =>
             new NotifyFailed({
@@ -283,6 +355,27 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
         ),
     );
 
+/** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
+const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
+    Effect.forEach(
+        outs,
+        (out, i) =>
+            post(net, request, out).pipe(
+                Effect.as(null),
+                Effect.catchTag("NotifyFailed", (e) =>
+                    Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+                ),
+            ),
+        { concurrency: 5 },
+    ).pipe(
+        Effect.flatMap((results) => {
+            const failed = results.filter((reason) => reason !== null);
+            return failed.length
+                ? Effect.fail(new NotifyFailed({ reason: failed.join("; ") }))
+                : Effect.void;
+        }),
+    );
+
 export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
     Layer.effect(
         Notifier,
@@ -296,11 +389,13 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               subject: notice.title,
                               text: notice.text,
                           })
-                        : Effect.forEach(
-                              outgoing(channel, notice),
-                              (out) => post(net, request, out),
-                              { discard: true },
-                          ),
+                        : channel.kind === "apprise"
+                          ? postAll(net, request, outgoing(channel, notice))
+                          : Effect.forEach(
+                                outgoing(channel, notice),
+                                (out) => post(net, request, out),
+                                { discard: true },
+                            ),
             };
         }),
     );
@@ -316,7 +411,9 @@ export const downNotice = (
     monitor: { id: string; name: string; url?: string },
     reason: string,
     at: number,
+    reminder = false,
 ): Notice => ({
+    ...(reminder ? { reminder } : {}),
     event: "monitor.down",
     title: `[DOWN] ${monitor.name}`,
     text: `${monitor.name} is down: ${reason}`,
