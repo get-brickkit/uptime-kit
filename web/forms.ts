@@ -209,7 +209,10 @@ export function monitorPayload(
     return { ok: true, value: data };
 }
 
-/** Without `saved` it is a new channel. With it, a secret left empty is not sent, and `null` takes a setting away. */
+/**
+ * Without `saved` it is a new channel. With it, only what changed is sent: the server keeps the rest, or drops what
+ * does not fit a new setting. `null` takes a setting away.
+ */
 export function channelPayload(fields: Fields, saved?: Channel): Built<Record<string, unknown>> {
     const get = (key: string) =>
         (fields[`${saved ? "channelset" : "channel"}.${key}`] ?? "").trim();
@@ -220,8 +223,10 @@ export function channelPayload(fields: Fields, saved?: Channel): Built<Record<st
     for (const f of CHANNEL_SPECS[kind].fields) {
         const value = get(f.name);
         const kept = saved?.config[f.name];
-        if (value !== "") config[f.name] = value;
-        else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
+        // An address is always sent: an old one may have been saved with a login, which the form does not have.
+        if (value !== "") {
+            if (f.secret || f.input === "url" || value !== kept) config[f.name] = value;
+        } else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
             config[f.name] = null;
         else if (f.required && f.fallback === undefined && !(kept && f.secret))
             return fail(`${f.label} is required`);

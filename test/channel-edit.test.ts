@@ -129,6 +129,11 @@ describe("the channel edit form", () => {
         expect(removeKey("token")).toBe("channelset.remove.token");
     });
 
+    it("sends the address and what changed, and leaves the rest to the server", () => {
+        expect(sent(ntfy)).toEqual({ server: OLD });
+        expect(sent(ntfy, { topic: "new" })).toEqual({ server: OLD, topic: "new" });
+    });
+
     it("takes a public setting away when its field is emptied, and still asks for a required one", () => {
         expect(sent(hook, { bodyTemplate: "" }).bodyTemplate).toBeNull();
         expect(sent(ntfy, { server: "" }).server).toBeNull();
