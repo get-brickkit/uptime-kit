@@ -125,23 +125,6 @@ describe.skipIf(!hasDatabase)("time limits", () => {
         },
         DATABASE_TIMEOUT_MS,
     );
-
-    it(
-        "gives a file that set a limit of its own that limit back",
-        async () => {
-            const child = Bun.spawn([process.execPath, "test", "./test/fixtures/own-limit.ts"], {
-                cwd: join(import.meta.dir, ".."),
-                env: { ...process.env, CLAUDECODE: "", AGENT: "" },
-                stdout: "ignore",
-                stderr: "pipe",
-            });
-            const output = await new Response(child.stderr).text();
-            expect(output).toContain("(pass) database > may be slow");
-            expect(output).toContain("(fail) pure > keeps the file's limit");
-            expect(output).toContain("timed out after 300ms");
-        },
-        DATABASE_TIMEOUT_MS,
-    );
 });
 
 describe.skipIf(!hasDatabase)("a test database that changes in the middle of a run", () => {

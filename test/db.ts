@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import * as Brick from "@brickkit/core";
-import * as bunTest from "bun:test";
-import { describe, mock } from "bun:test";
+import { describe, setDefaultTimeout } from "bun:test";
 import { getTableName, is } from "drizzle-orm";
 import { ManagedRuntime } from "effect";
 import { PgTable } from "drizzle-orm/pg-core";
@@ -19,26 +18,16 @@ export const hasDatabase = TEST_DATABASE_URL !== undefined;
 /** A database test shares the machine with Postgres, and on a busy one needs far more than bun's 5 seconds. */
 export const DATABASE_TIMEOUT_MS = 60_000;
 
-// Bun cannot be asked what limit a file set for itself, so each call of setDefaultTimeout is noted on its way.
-const ownTimeouts = new Map<string, number>();
-const setTimeoutFromHere = bunTest.setDefaultTimeout;
-mock.module("bun:test", () => ({
-    ...bunTest,
-    setDefaultTimeout: (ms: number) => {
-        ownTimeouts.set(Bun.main, ms);
-        setTimeoutFromHere(ms);
-    },
-}));
-
 /**
  * A group of tests that use the database: skipped without one, and given longer. Bun keeps a default timeout for the
- * rest of the file, so this puts back the file's own, or bun's 5 seconds. A `describe` nested inside gets that too.
+ * rest of the file, so this puts bun's own back, and a hanging test outside the group is still noticed after 5 seconds.
+ * A `describe` nested inside gets the 5 seconds too.
  */
 export function describeDatabase(name: string, tests: () => void): void {
     describe.skipIf(!hasDatabase)(name, () => {
-        setTimeoutFromHere(DATABASE_TIMEOUT_MS);
+        setDefaultTimeout(DATABASE_TIMEOUT_MS);
         tests();
-        setTimeoutFromHere(ownTimeouts.get(Bun.main) ?? 5_000);
+        setDefaultTimeout(5_000);
     });
 }
 
