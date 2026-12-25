@@ -110,7 +110,7 @@ const row = (h: H, model: Model, l: Location): Html => {
                       meta(
                           h,
                           mails && noMail(model)
-                              ? "Offline notice only in the server's log: no mail server is set up. Choose a channel, or set one up."
+                              ? "No offline notice by mail: no working mail server is set up. Choose a channel, or set one up."
                               : `Offline notice to ${channelName(model, l.channelId) ?? "the owners by mail"}`,
                       ),
                       ...(l.lastFailure
@@ -145,7 +145,7 @@ const channelSelect = (h: H, model: Model, key: string): Html =>
         key,
         label: "When it goes offline, tell",
         choices: [
-            ["", noMail(model) ? "Nobody: no mail server is set up" : "The owners, by mail"],
+            ["", noMail(model) ? "Nobody: no working mail server" : "The owners, by mail"],
             ...model.channels.map((c) => [c.id, c.name] as const),
         ],
         fallback: "",

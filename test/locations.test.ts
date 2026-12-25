@@ -1308,7 +1308,7 @@ suite("a check that a location says it broke", () => {
         expect(await view()).toMatchObject({ unchecked: false, broken: [] });
         await x.db.update(monitors).set({
             lastCheckedAt: Date.now() - 1_200_000,
-            brokenTold: { [fra.id]: Date.now() - 1_800_000 },
+            brokenTold: { owners: Date.now() - 1_800_000 },
         });
         for (let i = 0; i < 3; i++) {
             await again();
@@ -1317,7 +1317,7 @@ suite("a check that a location says it broke", () => {
         expect(await view()).toMatchObject({ unchecked: true });
         // Within the hour of the last message, it waits.
         expect(await told()).toEqual([]);
-        await x.db.update(monitors).set({ brokenTold: { [fra.id]: Date.now() - 3_700_000 } });
+        await x.db.update(monitors).set({ brokenTold: { owners: Date.now() - 3_700_000 } });
         expect(await told()).toHaveLength(1);
         expect(await told()).toEqual([]);
     });
@@ -1486,6 +1486,30 @@ suite("a check that a location says it broke", () => {
             "[NOT CHECKED] shop",
             "[NOT CHECKED] bank",
         ]);
+    });
+
+    it("is told to a channel that is chosen later, which has not heard of it", async () => {
+        const { x, a, fra, bom, crash, again, answered, told } = await setup();
+        await answered();
+        for (let i = 0; i < 3; i++) {
+            if (i > 0) await again();
+            await crash(fra);
+            await crash(bom);
+        }
+        expect(await told()).toHaveLength(1);
+        const channel = await a.call("/api/uptime/channel", {
+            name: "ops",
+            kind: "webhook",
+            config: { url: "https://hooks.test/ops" },
+        });
+        for (const l of [fra, bom])
+            await a.call("/api/uptime/save-location", {
+                id: l.id,
+                name: "node",
+                channelId: channel.id,
+            });
+        for (let i = 0; i < 2; i++) expect(await told()).toEqual([]);
+        expect(x.notifier.sent.map((s) => s.notice.event)).toEqual(["location.broken"]);
     });
 
     it("counts the tries from the start after an answer, a change of the locations and a removal", async () => {

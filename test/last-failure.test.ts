@@ -366,7 +366,7 @@ describe("a failed alert in the app", () => {
         expect(partly).not.toContain("not delivered");
         const unset = { ...m, workspace: { ...m.workspace!, mail: false } };
         const silent = JSON.stringify(settingsPage(Html.inertHtml as never, unset));
-        expect(silent).toContain("no mail server is set up. Choose a channel");
+        expect(silent).toContain("no working mail server is set up. Choose a channel");
         expect(silent).not.toContain("the owners by mail");
         // Only owners and admins have the menu with the test.
         const seen = { ...page("member", [], at), locations: m.locations };

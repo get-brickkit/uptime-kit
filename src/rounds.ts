@@ -143,6 +143,8 @@ const brokenSince = (m: MonitorRow) => brokenAt(m).filter(({ at }) => at > heard
 
 /** A channel, or the owners, hear at most this often that checks crash, however many monitors have it. */
 const BROKEN_NOTICE_MS = 3_600_000;
+/** In `brokenTold`, beside the ids of channels. */
+const OWNERS = "owners";
 
 /** The longest wait after a round that nobody answered: a location may only have restarted. */
 const ASK_AGAIN_SEC = 300;
@@ -578,7 +580,7 @@ export function createRounds<J, E, R>(deps: {
                 // The owners are told for a channel that was deleted, as for none.
                 const groups = Map.groupBy(
                     all.filter((l) => !l.builtin),
-                    (l) => known.find((c) => c.id === l.channelId)?.id ?? null,
+                    (l) => known.find((c) => c.id === l.channelId)?.id ?? OWNERS,
                 );
                 yield* Brick.runInTransaction(yield* brickDb, (tx: any) =>
                     Effect.gen(function* () {
@@ -595,12 +597,9 @@ export function createRounds<J, E, R>(deps: {
                             { id: string; told: MonitorRow["brokenTold"] }[],
                             Error
                         >;
-                        for (const group of groups.values()) {
+                        for (const [who, group] of groups) {
                             const lastTold = new Map(
-                                marks.map(({ id, told }) => [
-                                    id,
-                                    Math.max(0, ...group.map((l) => told[l.id] ?? 0)),
-                                ]),
+                                marks.map(({ id, told }) => [id, told[who] ?? 0]),
                             );
                             if (now - Math.max(0, ...lastTold.values()) < BROKEN_NOTICE_MS)
                                 continue;
@@ -614,11 +613,10 @@ export function createRounds<J, E, R>(deps: {
                             );
                             const first = group.find((l) => places.has(l.id));
                             if (!first) continue;
-                            const told = Object.fromEntries(group.map((l) => [l.id, now]));
                             yield* tx
                                 .update(monitors)
                                 .set({
-                                    brokenTold: sql`${monitors.brokenTold} || ${JSON.stringify(told)}::text::jsonb`,
+                                    brokenTold: sql`${monitors.brokenTold} || ${JSON.stringify({ [who]: now })}::text::jsonb`,
                                 })
                                 .where(
                                     inArray(
