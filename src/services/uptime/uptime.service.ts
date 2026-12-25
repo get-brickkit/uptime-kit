@@ -4,6 +4,7 @@ import { Config, Effect, Redacted } from "effect";
 import { uptimeEvents } from "../../events";
 import { pickOrg } from "../../logic";
 import { Mailer, Notifier } from "../../notify";
+import { withSslMode } from "../../pg";
 import { Probe } from "../../probe";
 import { Actor, mcpCallers } from "./actor";
 import {
@@ -54,6 +55,7 @@ export const cache = Brick.Storage({
 
 export const databaseUrl = Config.Redacted("DATABASE_URL").pipe(
     Config.withDefault(Redacted.make("postgresql://localhost:5432/uptime_kit")),
+    Config.map((url) => Redacted.make(withSslMode(Redacted.value(url)))),
 );
 
 export const database = Brick.Database("uptime", {

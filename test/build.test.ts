@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { Effect, Exit, Redacted, Scope } from "effect";
 import { aliased, replaced } from "../scripts/leave-out";
 import { user } from "../src/auth-schema";
-import { openDatabase } from "../src/pg";
+import { openDatabase, withSslMode } from "../src/pg";
 import { TEST_DATABASE_URL, hasDatabase, prepareDatabase } from "./db";
 
 describe("what the build leaves out", () => {
@@ -26,6 +26,29 @@ describe("what the build leaves out", () => {
         );
         expect(replaced.filter((filter) => !files.some((file) => filter.test(file)))).toEqual([]);
         expect(aliased.filter((file) => !existsSync(file))).toEqual([]);
+    });
+});
+
+describe("the database address", () => {
+    const at = (query: string, env = {}) =>
+        new URL(withSslMode(`postgresql://u:p%40ss@db:5432/app${query}`, env)).searchParams.get(
+            "sslmode",
+        );
+    it("keeps the connection encrypted for every setting that asked for it before", () => {
+        expect(at("?ssl=true")).toBe("require");
+        expect(at("?ssl=1")).toBe("require");
+        expect(at("?ssl=verify-full")).toBe("verify-full");
+        expect(at("", { PGSSLMODE: "require" })).toBe("require");
+        expect(at("", { PGSSL: "true" })).toBe("require");
+    });
+    it("leaves alone an address that says it, or that asks for nothing", () => {
+        expect(at("?sslmode=prefer&ssl=true", { PGSSLMODE: "require" })).toBe("prefer");
+        expect(at("?ssl=false", { PGSSLMODE: "require" })).toBeNull();
+        expect(at("")).toBeNull();
+        expect(withSslMode("not an address", {})).toBe("not an address");
+        expect(withSslMode("postgresql://u:p%40ss@db/app?ssl=true", {})).toStartWith(
+            "postgresql://u:p%40ss@db/app?",
+        );
     });
 });
 

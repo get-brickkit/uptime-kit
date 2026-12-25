@@ -7,11 +7,12 @@ import { bootstrapAdmin } from "./bootstrap";
 import { clientIp } from "./client-ip";
 import { mountEndpoints } from "./endpoints";
 import { migrate } from "./migrate";
+import { withSslMode } from "./pg";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
 
 const migrations = process.env.UPTIME_MIGRATIONS_DIR;
-if (migrations) await migrate(process.env.DATABASE_URL ?? "", migrations);
+if (migrations) await migrate(withSslMode(process.env.DATABASE_URL ?? ""), migrations);
 
 const live = appLayer();
 
