@@ -104,6 +104,17 @@ describe("how the database connection is encrypted", () => {
     });
 });
 
+describe("the database that the address names", () => {
+    it.each(["?database=other", "?sslmode=disable&database=app", "?database="])(
+        "refuses %s, which one part of the app read and the others did not",
+        async (query) => {
+            const error = await databaseTls(`postgresql://u:s3cret@db/app${query}`).catch((e) => e);
+            expect(error.message).toContain("Put the name of the database in the path");
+            expect(Bun.inspect(error)).not.toContain("s3cret");
+        },
+    );
+});
+
 describe.skipIf(!hasDatabase)("the app's database", () => {
     const scope = Scope.makeUnsafe();
     let db: any;

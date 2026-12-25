@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
-import { databaseTls } from "./pg";
+import { databaseTarget, databaseTls } from "./pg";
 
 type Env = Record<string, string | undefined>;
 
@@ -59,13 +59,13 @@ export function backupsToPrune(names: readonly string[], keep: { daily: number; 
 
 /** The password goes in PGPASSWORD, not on the command line where `ps` shows it. */
 export function pgEnv(url: string, tls: Record<string, string> = {}): Record<string, string> {
-    const u = new URL(url);
+    const { host, port, user, password, database } = databaseTarget(url);
     return {
-        PGHOST: decodeURIComponent(u.hostname),
-        PGPORT: u.port || "5432",
-        PGUSER: decodeURIComponent(u.username),
-        PGPASSWORD: decodeURIComponent(u.password),
-        PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
+        PGHOST: host,
+        PGPORT: String(port),
+        PGUSER: user,
+        PGPASSWORD: password,
+        PGDATABASE: database,
         ...tls,
     };
 }

@@ -36,18 +36,45 @@ const offersTls = (host: string, port: number) =>
         for (const event of ["error", "timeout", "close"]) socket.once(event, () => end(true));
     });
 
+const EXAMPLE = "postgresql://user:password@host:5432/name";
+
+/**
+ * The address of the database, or an error that does not repeat it, since it holds the password. `database=` was read by
+ * the driver up to 0.1.5 and by nothing else, so with it one address could mean two databases.
+ */
+export function databaseAddress(address: string): URL {
+    // The driver's own error repeats the address, and so the password.
+    if (!URL.canParse(address)) throw new Error(`DATABASE_URL is not a valid address: ${EXAMPLE}`);
+    const url = new URL(address);
+    if (url.searchParams.has("database"))
+        throw new Error(
+            `DATABASE_URL has "database=" after the question mark, and Wakebird does not read it. Put the name of the database in the path, and take "database=" out: ${EXAMPLE}`,
+        );
+    return url;
+}
+
+/** Where the driver connects: `host`, `port`, `user`, `password` and `dbname` after the `?` win over the rest. */
+export function databaseTarget(address: string) {
+    const url = databaseAddress(address);
+    const get = (name: string) => url.searchParams.getAll(name).at(-1);
+    return {
+        host: get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, ""),
+        port: Number(get("port") ?? url.port) || 5432,
+        user:
+            get("user") ??
+            (decodeURIComponent(url.username) || (process.env.USER ?? process.env.USERNAME ?? "")),
+        password: get("password") ?? decodeURIComponent(url.password),
+        database: get("dbname") ?? decodeURIComponent(url.pathname.slice(1)),
+    };
+}
+
 /**
  * How to encrypt the connection. The driver reads only `sslmode` in the address, and always verifies. The driver up to
  * 0.1.5 also read `ssl`, `sslrootcert`, `sslcert`, `sslkey`, PGSSLMODE and PGSSL, and verified only for some of them. An
  * install that uses one must neither lose its encryption nor stop starting, so each means here what it meant there.
  */
 export async function databaseTls(address: string, env: Env = process.env): Promise<DatabaseTls> {
-    // The driver's own error repeats the address, and so the password.
-    if (!URL.canParse(address))
-        throw new Error(
-            "DATABASE_URL is not a valid address: postgresql://user:password@host:5432/name",
-        );
-    const url = new URL(address);
+    const url = databaseAddress(address);
     const get = (name: string) => url.searchParams.get(name) || undefined;
     const system = get("sslrootcert") === "system";
     const file = {
@@ -90,8 +117,7 @@ export async function databaseTls(address: string, env: Env = process.env): Prom
     // The driver knows what `sslmode` in the address means, and always verified for it. It does not read the files.
     if (written && !hasFile) return { pgDump: { PGSSLMODE: mode } };
     if (written && !optional) return { ssl: files, pgDump: { PGSSLMODE: mode, ...pgFiles } };
-    const host = get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "");
-    const port = Number(get("port") ?? url.port) || 5432;
+    const { host, port } = databaseTarget(address);
     // A path is a Unix socket, where Postgres never takes TLS.
     if (optional && (host.startsWith("/") || !(await offersTls(host, port))))
         return { ssl: false, pgDump: { PGSSLMODE: mode, ...pgFiles } };
