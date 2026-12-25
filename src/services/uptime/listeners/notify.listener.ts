@@ -86,6 +86,8 @@ const LOOK_AGAIN_MS = 1000;
 /** Below the minute after which Brick cuts a try off, so that a send that hangs ends as a failure. */
 const SEND_LIMIT_MS = 50_000;
 const LONG_WAIT_MS = 20_000;
+/** Without an answer for so long, the channel counts as slow. */
+const SLOW_MS = 2000;
 
 type Channel = typeof channels.$inferSelect;
 type Monitor = typeof monitors.$inferSelect;
@@ -270,7 +272,21 @@ const tellOne = (
         const send = (part: (typeof parts)[number]) =>
             Effect.gen(function* (): Told<Part["result"]> {
                 if (logged.has(part.key)) return "skipped";
-                const request = notifier.send(part.channel, notice);
+                let isOut = false;
+                const watch = Effect.sleep(SLOW_MS).pipe(
+                    Effect.andThen(
+                        Effect.suspend(() => {
+                            if (!isOut) return Effect.void;
+                            pace.hangs(channel.id);
+                            return passOn(db, pace, channel);
+                        }),
+                    ),
+                    Effect.andThen(Effect.never),
+                );
+                const request = Effect.raceFirst(
+                    notifier.send(part.channel, notice, () => (isOut = true)),
+                    watch,
+                );
                 const result = yield* (
                     channel.kind === "apprise"
                         ? within(start + APPRISE_LIMIT_MS, request)
@@ -638,7 +654,8 @@ export const notify = uptime.listener({
                         const now = yield* Clock.currentTimeMillis;
                         if (yield* mustWait(db, channel.id, self, ends)) {
                             turn.cancel();
-                            return { at: now + LOOK_AGAIN_MS, counts: false };
+                            const again = pace.now() + LOOK_AGAIN_MS;
+                            return { at: again, counts: false, set: { notBefore: again } };
                         }
                         const one = tellOne(db, pace, channel, self, monitor!, turn);
                         // Only one that was woken looks for others: the first alerts go out as they come.

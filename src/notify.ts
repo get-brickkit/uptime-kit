@@ -88,6 +88,8 @@ export class Notifier extends Context.Service<
         readonly send: (
             channel: ChannelTarget,
             notice: Notice,
+            /** A request is on its way. */
+            onSent?: () => void,
         ) => Effect.Effect<void, NotifyFailed>;
     }
 >()("Notifier") {}
@@ -201,9 +203,11 @@ const slackText = (text: string) =>
  * follows the sign. An email address and a link stay as they are.
  */
 const withoutMentions = (text: string) =>
-    text.replace(/(?<![a-zA-Z0-9/])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
+    text
+        .replace(/(?<![a-zA-Z0-9]|https?:\/\/\S*\/)@(?=\w)/g, "@\u200b")
+        .replace(/<(?=[!@]|users\/)/g, "<\u200b");
 
-export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
+export function outgoing(channel: ChannelTarget, notice: Notice, now = Date.now()): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
     const status = statusOf(notice);
@@ -226,7 +230,8 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 headers[name.toLowerCase()] = value;
             if (c[SIGNING_FIELD]) {
                 const id = `${notice.event}-${subjectOf(notice)}-${notice.at}`;
-                const timestamp = Math.floor(notice.at / 1000);
+                // Of this try: receivers refuse one that is some minutes old, and the alert may have waited.
+                const timestamp = Math.floor(now / 1000);
                 headers["webhook-id"] = id;
                 headers["webhook-timestamp"] = String(timestamp);
                 headers["webhook-signature"] = signWebhook(c[SIGNING_FIELD], id, timestamp, body);
@@ -432,7 +437,7 @@ type Requester = (
     options: RequestOptions,
 ) => Promise<{ status: number; body?: string; retryAfter?: string }>;
 
-const post = (net: Net, request: Requester, out: Outgoing) => {
+const post = (net: Net, request: Requester, out: Outgoing, onSent?: () => void) => {
     const limit = out.timeoutMs ?? 10_000;
     let sent = false;
     return Effect.tryPromise({
@@ -443,7 +448,10 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 headers: out.headers,
                 readBody: (status) => out.verify !== undefined || status === 429,
                 signal,
-                onSent: () => (sent = true),
+                onSent: () => {
+                    sent = true;
+                    onSent?.();
+                },
             });
             if (answer.status === 429)
                 throw new NotifyFailed({
@@ -514,12 +522,12 @@ export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>
 };
 
 /** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
-const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
+const postAll = (net: Net, request: Requester, outs: Outgoing[], onSent?: () => void) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
         Effect.forEach(
             outs,
             (out, i) =>
-                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
+                within(now + APPRISE_LIMIT_MS, post(net, request, out, onSent)).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
                         Effect.succeed({
@@ -552,7 +560,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
         Effect.gen(function* () {
             const mailer = yield* Mailer;
             return {
-                send: (channel, notice) =>
+                send: (channel, notice, onSent) =>
                     channel.kind === "email"
                         ? mailer.send({
                               to: channel.config.email!,
@@ -560,10 +568,10 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               text: notice.text,
                           })
                         : channel.kind === "apprise"
-                          ? postAll(net, request, outgoing(channel, notice))
+                          ? postAll(net, request, outgoing(channel, notice), onSent)
                           : Effect.forEach(
                                 outgoing(channel, notice),
-                                (out) => post(net, request, out),
+                                (out) => post(net, request, out, onSent),
                                 { discard: true },
                             ),
             };

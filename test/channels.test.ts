@@ -574,11 +574,13 @@ describe("the generic webhook", () => {
 
     it("signs the exact body with the standard-webhooks scheme", () => {
         const secret = `whsec_${Buffer.from("k".repeat(32)).toString("base64")}`;
-        const o = only(cfg("webhook", { ...base, secret }), down);
+        // A later try is signed with its own time, or a receiver would refuse it as too old.
+        const later = AT + 30 * 60_000;
+        const [o] = outgoing(cfg("webhook", { ...base, secret }), down, later) as [Outgoing];
         const id = o.headers["webhook-id"]!;
         const ts = o.headers["webhook-timestamp"]!;
         expect(id).toBe(`monitor.down-m1-${AT}`);
-        expect(ts).toBe(String(Math.floor(AT / 1000)));
+        expect(ts).toBe(String(Math.floor(later / 1000)));
         const expected = createHmac("sha256", Buffer.from("k".repeat(32)))
             .update(`${id}.${ts}.${o.body}`)
             .digest("base64");

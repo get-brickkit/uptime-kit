@@ -185,6 +185,11 @@ export const makePace = (clock: () => number = Date.now) => {
             start(s, count, now);
             return count;
         },
+        /** A request is out for a while without an answer, so the others need not wait for it. */
+        hangs: (id: string) => {
+            const s = of(id);
+            if (s.troubleSince === null) s.slow = true;
+        },
         /** One that began has nothing to send. */
         cancel: (id: string) => {
             const s = of(id);

@@ -473,7 +473,7 @@ describe("a name that looks like a mention", () => {
             JSON.parse(
                 outgoing(
                     { kind: "mattermost", config: { url: "https://x.test" } },
-                    downNotice({ id: "m", name: "-@all .@here" }, "refused", NOW),
+                    downNotice({ id: "m", name: "-@all .@here api/@all" }, "refused", NOW),
                 )[0]!.body,
             ).text,
         ).not.toMatch(/@all|@here/);
@@ -521,9 +521,10 @@ const storm = async (
     for (const name of Object.keys(kinds))
         services[name] = { sent: [], calls: 0, answer: () => Effect.void };
     const notifier = Layer.succeed(Notifier, {
-        send: (channel, notice) => {
+        send: (channel, notice, onSent) => {
             const service = services[channel.name!]!;
             service.calls++;
+            onSent?.();
             return Effect.tap(
                 Effect.suspend(() => service.answer(notice)),
                 () => Effect.sync(() => void service.sent.push(notice)),
@@ -788,6 +789,37 @@ describeDatabase("alerts in a storm", () => {
             "one",
             "many",
         ]);
+    });
+
+    it("does not wait for the first alerts when a service takes its time", async () => {
+        const s = await storm({ hook: "webhook" }, timer);
+        const from = Date.now();
+        let answer = () => {};
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        s.services.hook!.answer = () => Effect.promise(() => answered);
+        await s.alert(await s.add(40));
+        await until(() => s.services.hook!.calls === 40);
+        // All are out before a request would time out.
+        expect(Date.now() - from).toBeLessThan(8000);
+        answer();
+    }, 30_000);
+
+    it("does not wait for a recovery that the channel is not told of", async () => {
+        const s = await storm(
+            { hook: "webhook", other: "webhook" },
+            { dispatch: { timer: false } },
+        );
+        await s.x.db
+            .update(channels)
+            .set({ sendOnRecovery: false })
+            .where(eq(channels.id, s.ids.hook));
+        const [m] = await s.add(1);
+        await s.alert([m!], "monitorUp", { status: "claimed", claimedAt: new Date() });
+        await Bun.sleep(5);
+        await s.alert([m!]);
+        await s.x.app.events!.drain();
+        expect(s.services.hook!.sent.map((n) => n.event)).toEqual(["monitor.down"]);
+        expect(s.services.other!.sent).toEqual([]);
     });
 
     it("goes past an alert that a service never takes, and gives that one up after 8 tries", async () => {

@@ -126,6 +126,7 @@ const older = (
           and o.payload->>'monitorId' = ${monitorId} and (o.payload->>'at')::numeric < ${at}
           and coalesce(o.payload->>'channelId', ${channelId}::text) = ${channelId}::text
           and (select jsonb_exists(m.channel_ids, ${channelId}::text) from monitors m where m.id = ${monitorId})
+          and (o.name <> 'uptime.monitorUp' or (select ch.send_on_recovery from channels ch where ch.id = ${channelId}::text))
           and not exists (
               select 1 from notification_log l
               where l.id in (${sql.join(
