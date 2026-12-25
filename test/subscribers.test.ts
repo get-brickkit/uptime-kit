@@ -4,10 +4,16 @@ import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
 import { clientIp } from "../src/client-ip";
-import { createMailer } from "../src/mail";
+import { createMailer, encryptSecret } from "../src/mail";
 import { Mailer, NotifyFailed, type Mail } from "../src/notify";
 import { unlockToken } from "../src/pages";
-import { notificationLog, outbox, statusSubscribers } from "../src/schema";
+import {
+    instanceSettings,
+    notificationLog,
+    outbox,
+    statusPages,
+    statusSubscribers,
+} from "../src/schema";
 import {
     CONFIRM_TTL_MS,
     RESEND_MS,
@@ -16,7 +22,7 @@ import {
     subscriberMail,
 } from "../src/subscribers";
 import { csvOf } from "../web/shared/csv";
-import { hasDatabase } from "./db";
+import { hasDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, fakeNet, open as openApp, type Account } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
@@ -31,6 +37,16 @@ const SPELLINGS = [
     "example.\uff43om",
     "\u24d4xample.com",
 ];
+
+const setEnv = (values: Record<string, string>) => {
+    const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
+    Object.assign(process.env, values);
+    return () => {
+        for (const [name, value] of before)
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+    };
+};
 
 const fakeMailer = () => {
     const sent: Mail[] = [];
@@ -63,9 +79,16 @@ const fakeMailer = () => {
 };
 
 /** A mail server that takes the whole message, then answers its end after `delay` ms, or never (-1). */
-async function slowSmtp() {
+async function slowSmtp(shorter = 100) {
     const got: string[] = [];
-    const answer = { delay: 0, final: "250 ok", silentAt: "" };
+    const answer = {
+        delay: 0,
+        final: "250 ok",
+        silentAt: "",
+        /** What it says to a command, by its first four letters, in place of "ok". */
+        says: {} as Record<string, string>,
+    };
+    const asked: string[] = [];
     const sockets = new Set<Socket>();
     const server = createServer((socket) => {
         sockets.add(socket);
@@ -86,35 +109,39 @@ async function slowSmtp() {
             for (let end; (end = buffer.indexOf("\r\n")) >= 0;) {
                 const verb = buffer.slice(0, 4).toUpperCase();
                 buffer = buffer.slice(end + 2);
+                asked.push(verb);
                 if (verb === answer.silentAt) continue;
-                if (verb === "DATA") body = true;
-                say(verb === "DATA" ? "354 go" : verb === "QUIT" ? "221 bye" : "250 ok");
+                const usual = verb === "DATA" ? "354 go" : verb === "QUIT" ? "221 bye" : "250 ok";
+                const said = answer.says[verb] ?? usual;
+                body = said.startsWith("354");
+                say(said);
             }
         });
         say("220 sink");
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const env = {
+        SMTP_URL: `smtp://user:pass@127.0.0.1:${(server.address() as AddressInfo).port}`,
+        MAIL_FROM: "status@acme.test",
+    };
     const mailer = createMailer({
         db: null,
         secret: SECRET,
         net: fakeNet({}, () => true),
         selfHosted: false,
-        env: {
-            SMTP_URL: `smtp://127.0.0.1:${(server.address() as AddressInfo).port}`,
-            MAIL_FROM: "status@acme.test",
-        },
+        env,
         // Every wait for the server, a hundred times shorter.
         createTransport: ((options: { socketTimeout: number }) =>
             nodemailer.createTransport({
                 ...options,
-                socketTimeout: options.socketTimeout / 100,
+                socketTimeout: options.socketTimeout / shorter,
             })) as unknown as typeof nodemailer.createTransport,
     });
     const close = () => {
         for (const socket of sockets) socket.destroy();
         server.close();
     };
-    return { got, answer, mailer, close };
+    return { got, asked, answer, env, mailer, close };
 }
 
 async function setup(
@@ -182,6 +209,15 @@ async function setup(
         await x.checkDue((clock += 3_600_000));
         await x.settle();
     };
+    /** A confirmed subscriber, without the mail that confirms it. */
+    const insert = (email: string) =>
+        x.db
+            .insert(statusSubscribers)
+            .values({ orgId: owner.orgId, pageId: made.id, email, confirmedAt: Date.now() });
+    const mails = async () =>
+        ((await x.rows(outbox)) as (typeof outbox.$inferSelect)[]).filter(
+            (r) => r.listener === "mail-subscriber",
+        );
     const age = (ms: number) => x.db.update(statusSubscribers).set({ mailedAt: Date.now() - ms });
     return {
         x,
@@ -199,6 +235,8 @@ async function setup(
         edit,
         check,
         age,
+        insert,
+        mails,
     };
 }
 
@@ -263,6 +301,31 @@ describe("subscriber mail", () => {
         }
     }, 30_000);
 
+    it("lets a team alert that was handed over finish while the app stops, and starts no other", async () => {
+        const sink = await slowSmtp(1);
+        const alert = () =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "a@b.com", subject: "s", text: "t" });
+                    return "sent";
+                }).pipe(
+                    Effect.catch((e) => Effect.succeed(e.reason)),
+                    Effect.provide(sink.mailer.layer),
+                ),
+            );
+        try {
+            sink.answer.delay = 4_000;
+            const first = alert();
+            while (sink.got.length === 0) await Bun.sleep(10);
+            sink.mailer.stop();
+            expect(await first).toBe("sent");
+            expect(await alert()).toBe("the app stopped before the mail server answered");
+            expect(sink.got).toHaveLength(1);
+        } finally {
+            sink.close();
+        }
+    }, 30_000);
+
     it("keeps the page's title on one line of the subject, and says nothing of a locked page", () => {
         const base = {
             to: "a@b.com",
@@ -322,7 +385,7 @@ suite("subscribing", () => {
         const base = { title: "Acme", groups: [] };
         const refused = await pages.create({ ...base, slug: "acme", emailUpdates: "all" });
         await expectStatus(refused, 400);
-        expect(await refused.text()).toContain("Settings, Mail server");
+        expect(await refused.text()).toContain("Settings, Mail");
         const made = await owner.call<{ id: string }>("/api/uptime/status-page", {
             ...base,
             slug: "acme",
@@ -336,6 +399,28 @@ suite("subscribing", () => {
             404,
         );
         expect((await owner.call<{ mail: boolean }>("/api/uptime/workspace")).mail).toBe(false);
+    });
+
+    it("takes nobody in while MAIL_FROM is missing", async () => {
+        const restore = setEnv({ SMTP_URL: "smtp://127.0.0.1:1", MAIL_FROM: "" });
+        try {
+            const x = await openApp();
+            const owner = await x.signUp();
+            const page = { slug: "acme", title: "Acme", groups: [] };
+            const { id } = await owner.call<{ id: string }>("/api/uptime/status-page", page);
+            const on = await crudOf(owner, "status-page").update(id, { emailUpdates: "all" });
+            await expectStatus(on, 400);
+            // Turned on while mail worked.
+            await x.db.update(statusPages).set({ emailUpdates: "all" });
+            const seen = await x.send("/api/uptime/public-status?slug=acme", "GET");
+            expect(((await seen.json()) as { subscribe: boolean }).subscribe).toBe(false);
+            const asked = { slug: "acme", email: "a@b.com" };
+            await expectStatus(await x.send("/api/uptime/subscribe", "POST", asked), 404);
+            expect(await x.rows(statusSubscribers)).toEqual([]);
+            expect((await owner.call<{ mail: boolean }>("/api/uptime/workspace")).mail).toBe(false);
+        } finally {
+            restore();
+        }
     });
 
     it("mails a confirm link, and nothing else until its owner presses the button", async () => {
@@ -651,13 +736,13 @@ suite("updates by email", () => {
             // The server repeats the address and the mail.
             sink.answer.final = "554 5.7.1 <ann@example.com> said BODY-TEXT /subscription/";
             await t.post({ body: "BODY-TEXT" });
-            expect(await mailed()).toEqual([["dead", 20, refused]]);
-            expect(sink.got).toHaveLength(20);
+            expect(await mailed()).toEqual([["dead", 1, refused]]);
+            expect(sink.got).toHaveLength(1);
             expect(sink.got[0]).toContain("BODY-TEXT");
 
             sink.answer.delay = -1;
             await t.post({ body: "BODY-TEXT" });
-            expect(sink.got).toHaveLength(21);
+            expect(sink.got).toHaveLength(2);
             const log = logged.join("\n");
             expect(log).toContain(refused);
             expect(log).toContain("not resent: the mail server did not answer in time");
@@ -668,6 +753,93 @@ suite("updates by email", () => {
             for (const spy of spies) spy.mockRestore();
             sink.close();
         }
+    }, 30_000);
+
+    const LOGIN = "250-sink\r\n250 AUTH PLAIN";
+    for (const [what, says, final, tries, reason] of [
+        ["a dead address", { RCPT: "550 5.1.1 no" }, "250 ok", 1, "the recipient (550 5.1.1"],
+        ["mail refused as spam", {}, "554 5.7.1 spam", 1, "the message (554 5.7.1"],
+        ["a message refused early", { DATA: "554 no" }, "250 ok", 1, "the message (554"],
+        ["a full mailbox", { RCPT: "452 4.2.2 full" }, "250 ok", 20, "the recipient (452 4.2.2"],
+        ["a mail put off", {}, "451 later", 20, "the message (451"],
+        ["a refused sender", { MAIL: "550 no" }, "250 ok", 20, "the sender (550"],
+        ["a failed login", { EHLO: LOGIN, AUTH: "535 no" }, "250 ok", 20, "the login (535"],
+    ] as const)
+        it(`tries ${what} ${tries === 1 ? "once" : "again and again"}`, async () => {
+            const sink = await slowSmtp();
+            Object.assign(sink.answer, { says, final });
+            try {
+                const t = await setup({}, { mailer: sink.mailer.layer });
+                await t.insert("ann@example.com");
+                await t.post({});
+                const [mail] = await t.mails();
+                expect(mail).toMatchObject({
+                    status: "dead",
+                    attempts: tries,
+                    lastError: expect.stringContaining(`the mail server refused ${reason}`),
+                });
+                expect(sink.asked.filter((verb) => verb === "MAIL").length).toBeLessThanOrEqual(
+                    tries,
+                );
+            } finally {
+                sink.close();
+            }
+        }, 30_000);
+
+    for (const [step, silent, handedOver] of [
+        ["after the message", { delay: -1 }, 1],
+        ["at the recipient", { silentAt: "RCPT" }, 0],
+    ] as const)
+        it(`stops within seconds while a mail server says nothing ${step}, and mails nobody twice`, async () => {
+            const sink = await slowSmtp();
+            Object.assign(sink.answer, silent);
+            const restore = setEnv(sink.env);
+            try {
+                const t = await setup({}, { mailer: undefined, dispatch: { intervalMs: 20 } });
+                await t.insert("ann@example.com");
+                await crudOf(t.owner, "status-post").create({ pageId: t.page.id, title: "Slow" });
+                while (!sink.asked.includes("RCPT") || sink.got.length < handedOver)
+                    await Bun.sleep(10);
+                const stopped = t.x.app.stop().then(() => "stopped");
+                expect(await Promise.race([stopped, Bun.sleep(15_000)])).toBe("stopped");
+                expect(sink.got).toHaveLength(handedOver);
+
+                Object.assign(sink.answer, { delay: 0, silentAt: "" });
+                const next = await openApp({ mailer: undefined, databaseUrl: TEST_DATABASE_URL! });
+                await next.db.update(outbox).set({ availableAt: new Date(0) });
+                await next.settle();
+                expect(sink.got).toHaveLength(1);
+            } finally {
+                restore();
+                sink.close();
+            }
+        }, 30_000);
+
+    it("keeps trying, and says why, while the stored mail password cannot be read", async () => {
+        const t = await setup();
+        await t.insert("ann@example.com");
+        await crudOf(t.owner, "status-post").create({ pageId: t.page.id, title: "Slow API" });
+        await t.x.db.insert(instanceSettings).values({
+            id: "instance",
+            smtpHost: "mail.test",
+            smtpUser: "u",
+            smtpPasswordEnc: encryptSecret("the secret before".repeat(3), "hunter2"),
+            mailFrom: "status@acme.test",
+            updatedAt: Date.now(),
+            updatedBy: "",
+        });
+        const restarted = await openApp({
+            edition: "self-hosted",
+            mailer: undefined,
+            databaseUrl: TEST_DATABASE_URL!,
+        });
+        await restarted.settle();
+        const [mail] = await t.mails();
+        expect(mail).toMatchObject({
+            status: "dead",
+            attempts: 20,
+            lastError: expect.stringContaining("The stored SMTP password cannot be read"),
+        });
     }, 30_000);
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {

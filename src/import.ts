@@ -13,6 +13,7 @@ import {
     type ImportSource,
     type Plan,
 } from "./import-plan";
+import { storable } from "./logic";
 import { dailyStats } from "./schema";
 import type { Net } from "./ssrf";
 import {
@@ -87,7 +88,10 @@ const INTERVAL_NOTE = (min: number) =>
 export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
     const writes = createWriteApi({ db, baseURL });
 
-    return async function applyImport(plan: Plan, ctx: ApplyContext): Promise<ImportReport> {
+    return async function applyImport(read: Plan, ctx: ApplyContext): Promise<ImportReport> {
+        const plan = JSON.parse(JSON.stringify(read), (_, value) =>
+            typeof value === "string" ? storable(value) : value,
+        ) as Plan;
         const { call, orgId } = ctx;
         const report: ImportReport = {
             created: { monitors: 0, channels: 0, pages: 0, windows: 0 },

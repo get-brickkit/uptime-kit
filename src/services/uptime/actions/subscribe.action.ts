@@ -37,11 +37,7 @@ export const subscribe = uptime.action({
         const [page] = (yield* Effect.promise(() =>
             db.select().from(statusPages).where(eq(statusPages.slug, input.slug)),
         )) as (typeof statusPages.$inferSelect)[];
-        if (
-            !page ||
-            page.emailUpdates === "off" ||
-            !(yield* Effect.promise(() => smtp.configured()))
-        )
+        if (!page || page.emailUpdates === "off" || !(yield* Effect.promise(() => smtp.ready())))
             return yield* new Brick.NotFound({ message: "This page takes no subscribers" });
         if (
             page.passwordHash &&
