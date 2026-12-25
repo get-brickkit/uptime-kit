@@ -1,17 +1,19 @@
 diff --git a/dist/bin.js b/dist/bin.js
-index fa9593d411ffa96c58f75b868b02136bed5a3209..97e460677374ce1618c960693b31a70b00a87441 100755
+index fa9593d411ffa96c58f75b868b02136bed5a3209..1a36d42208c2afd137e46ab15b9bdc42d53e1620 100755
 --- a/dist/bin.js
 +++ b/dist/bin.js
-@@ -2092,6 +2092,7 @@ const build = Command.make("build", {
+@@ -2092,6 +2092,9 @@ const build = Command.make("build", {
  		port: Option.getOrUndefined(opts.port),
  		compile: Option.getOrUndefined(opts.compile) ?? build?.compile,
  		trim: build?.trim,
 +		plugins: build?.plugins,
++		order: build?.order,
++		recordOrder: build?.recordOrder,
  		dashboard: configDashboard(project, Option.getOrUndefined(opts.dashboardExtension))
  	}));
  	console.log(`Compiled ${result.ir.services.length} services / ${result.ir.routes.length} routes`);
 diff --git a/dist/build.js b/dist/build.js
-index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665b1d05315 100644
+index 0a042ccfb2edfac882305f8907616586b877a22d..8217b8119c56131bb09b44661b408887d0c502fb 100644
 --- a/dist/build.js
 +++ b/dist/build.js
 @@ -397,6 +397,39 @@ const missingDriversThrow = optionalDrivers((path) => ({
@@ -54,7 +56,7 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665
  // src/build.ts
  /**
  * The production dashboard stays out of the bundle: it serves files that ship
-@@ -448,16 +481,38 @@ const dashboardInside = (wanted) => ({
+@@ -448,19 +481,42 @@ const dashboardInside = (wanted) => ({
  		else absent(/^\.\/production-dashboard(\.[jt]s)?$/, "brick-dashboard", `throw new Error("Brick: the app had no dashboard when brick build --compile ran, so this executable has none. Build it with the same configuration it runs with.");`);
  	}
  });
@@ -79,8 +81,9 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665
 +	return Object.fromEntries(without.map((feature) => [`BRICK_WITHOUT_${feature.toUpperCase()}`, "true"]));
 +}
  /** Bun's `compile` options for the smallest and fastest server. */
- function compileOptions(outfile, assets, trim) {
+-function compileOptions(outfile, assets, trim) {
 -	const allow = trim.allow ?? [];
++function compileOptions(outfile, assets, { trim = {}, order, recordOrder }) {
 +	const bunNames = (names = []) => names.filter((name) => !name.startsWith(BRICK_NAME));
 +	const allow = bunNames(trim.allow);
  	return {
@@ -95,7 +98,11 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665
  		},
  		disallowCodeGenerationFromStrings: !allow.includes("interpreter"),
  		functionSource: false,
-@@ -476,6 +531,39 @@ async function bundle(config) {
++		...recordOrder ? { aotRecordOrder: true } : order ? { aotOrder: resolve(order) } : {},
+ 		autoloadDotenv: true
+ 	};
+ }
+@@ -476,6 +532,39 @@ async function bundle(config) {
  	const messages = result.logs.filter((log) => log.level === "error").map(({ message, position }) => position ? `${message}\n    at ${position.file}:${position.line}:${position.column}` : message);
  	throw new ConfigError(["Brick build: bundling failed", ...messages].join("\n  "));
  }
@@ -135,7 +142,7 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665
  /** Bundle an exported app with the IR of its routes and its original configuration. */
  async function buildApplication(options) {
  	const entry = resolve(options.entry);
-@@ -531,12 +619,19 @@ if (import.meta.main) {
+@@ -531,12 +620,19 @@ if (import.meta.main) {
  		if (options.compile) {
  			const inside = app.definition.dashboard !== void 0;
  			const pages = inside ? assetsDirectory() : void 0;
@@ -156,33 +163,39 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665
 +			await bundle({
 +				...shared,
 +				entrypoints: [await bundleForCompiler(main, staging, shared)],
-+				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options.trim ?? {})
++				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options)
  			});
  		} else await bundle({
  			entrypoints: [main],
 diff --git a/dist/config2.d.ts b/dist/config2.d.ts
-index f839bf59e28a883a83e97fc2916435b45cd395ea..2b0ee1b7f49f8d76b50439eaa5b726039c8e96ee 100644
+index f839bf59e28a883a83e97fc2916435b45cd395ea..ed9ab4d4d73a229869c81c8a6dee017d3710dbab 100644
 --- a/dist/config2.d.ts
 +++ b/dist/config2.d.ts
-@@ -53,6 +53,8 @@ interface BrickConfig {
+@@ -53,6 +53,12 @@ interface BrickConfig {
      /** Compile the app to machine code, in one executable (`--compile`). */
      compile?: boolean;
      trim?: CompileTrim;
++    /** A profile that an executable built with `recordOrder` wrote: what a start needs is laid out together. */
++    order?: string;
++    /** Build an executable that writes such a profile to `BUN_AOT_ORDER_OUT` when it stops (Linux). */
++    recordOrder?: boolean;
 +    /** Bun plugins for the bundle that is compiled, before Brick's own. */
 +    plugins?: import("bun").BunPlugin[];
    };
    dashboard?: {
      extension?: string;
 diff --git a/dist/config2.js b/dist/config2.js
-index 3afa118eff4b97c992744ac678151ffc2e0c8334..2e6949ac280c68a12d7c1cfabaff40a1025cba32 100644
+index 3afa118eff4b97c992744ac678151ffc2e0c8334..37309a5ebd8ca4a1d1f44edd0bc29fab659c57ea 100644
 --- a/dist/config2.js
 +++ b/dist/config2.js
-@@ -85,7 +85,12 @@ const BrickConfigSpec = {
+@@ -85,7 +85,14 @@ const BrickConfigSpec = {
  				allow: names,
  				remove: names,
  				locales: names
 -			})
 +			}),
++			order: path("must be a file path"),
++			recordOrder: flag,
 +			plugins: {
 +				kind: "list",
 +				message: "must list Bun plugins",

@@ -41,6 +41,10 @@ export default defineConfig({
         compile: true,
         trim: { locales: ["en"], remove: ["brick:openapi", ...UNUSED] },
         plugins: [leaveOut],
+        // Puts what a start needs side by side, so the server reads less of the executable into memory. An old profile
+        // still works: Bun skips what it no longer finds. `bun scripts/record-start.ts` records a new one.
+        order: "scripts/start.order",
+        recordOrder: process.env.RECORD_START === "1",
     },
     // The single-app-entry rule reads test/helpers.ts, which builds an app per test from the same service.
     lint: { presets: ["recommended", "layout"], ignore: ["test/**"] },

@@ -5,6 +5,8 @@ COPY package.json bun.lock ./
 COPY patches ./patches
 RUN bun install --frozen-lockfile
 COPY . .
+# Set to 1 by scripts/record-start.ts only.
+ARG RECORD_START=
 # One executable, compiled ahead of time. It holds no JavaScript interpreter, so code made from a string does not run.
 RUN bun run build && node_modules/.bin/brick build --outdir .tmp-build
 
