@@ -374,6 +374,43 @@ suite("uptime and the heartbeat bar", () => {
     });
 });
 
+suite("the read paths", () => {
+    it("send as many statements for five monitors as for one", async () => {
+        const { x, a, m } = await start();
+        const ids = [m.id];
+        const page = async (slug: string) =>
+            a.call("/api/uptime/status-page", {
+                slug,
+                title: slug,
+                showCertExpiry: true,
+                groups: [{ name: "g", monitorIds: ids }],
+            });
+        const client = x.db.$client;
+        const unsafe = client.unsafe;
+        const count = async (path: string) => {
+            let sent = 0;
+            client.unsafe = (...args: unknown[]) => (sent++, unsafe.apply(client, args));
+            try {
+                await a.call(path);
+            } finally {
+                client.unsafe = unsafe;
+            }
+            return sent;
+        };
+        await page("one");
+        const overview = await count("/api/uptime/overview");
+        const status = await count("/api/uptime/public-status?slug=one");
+        for (let i = 0; i < 4; i++)
+            ids.push(
+                (await x.addMonitor(a, { name: `${i}`, type: "cert", url: "https://c.test/" })).id,
+            );
+        await page("five");
+        expect(overview).toBeGreaterThan(0);
+        expect(await count("/api/uptime/overview")).toBe(overview);
+        expect(await count("/api/uptime/public-status?slug=five")).toBe(status);
+    });
+});
+
 suite("cleanup", () => {
     it("removes a monitor's checks and incidents with it, and an organization's data with the organization", async () => {
         const { x, a, m } = await start({ retries: 0 });
