@@ -1,0 +1,131 @@
+.search-open {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    flex: none;
+    margin-left: auto;
+    height: var(--h-control-md);
+    padding: 0 var(--s-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-sm);
+    cursor: pointer;
+}
+.search-open:hover {
+    border-color: var(--line-strong);
+    color: var(--ink);
+}
+.search-open-text {
+    min-width: 140px;
+    text-align: left;
+}
+.search-open kbd {
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+}
+@media (max-width: 639px) {
+    .search-open-text,
+    .search-open kbd {
+        display: none;
+    }
+}
+
+/* Near the top and of one height, so the field does not move while the list shrinks. */
+ui-dialog-content.dialog.command-menu {
+    width: min(var(--w-dialog-lg), calc(100% - 24px));
+    margin: 12dvh auto auto;
+    max-height: min(480px, 76dvh);
+}
+.search-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+}
+.search-head input,
+.search-head input:focus,
+.search-head input:focus-visible {
+    flex: 1;
+    min-width: 0;
+    height: var(--h-control-lg);
+    border: 0;
+    outline: 0;
+    box-shadow: none;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--t-md);
+}
+#search-list {
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0;
+    padding: var(--s-1);
+    list-style: none;
+}
+#search-list:empty {
+    display: none;
+}
+#search-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-3);
+    min-height: 40px;
+    padding: var(--s-1-5) var(--s-3);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+#search-list li[aria-selected="true"] {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.search-name {
+    display: grid;
+    min-width: 0;
+    font-size: var(--t-base);
+}
+.search-name > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.search-name small,
+.search-kind {
+    color: var(--muted);
+    font-size: var(--t-xs);
+}
+.search-none {
+    padding: var(--s-5);
+    text-align: center;
+}
+
+.search-said {
+    position: fixed;
+    bottom: var(--s-4);
+    left: 50%;
+    z-index: 30;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    translate: -50% 0;
+}
+.search-said p {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    margin: 0;
+    padding: var(--s-1-5) var(--s-1-5) var(--s-1-5) var(--s-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+    font-size: var(--t-sm);
+    overflow-wrap: anywhere;
+}
+.search-said .icon-btn {
+    flex: none;
+}

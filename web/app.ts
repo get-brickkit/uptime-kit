@@ -1,11 +1,12 @@
 import { Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
-import type { Document } from "foldkit/html";
+import { createLazy, type Document, type Html } from "foldkit/html";
 import { LoadInstance, LoadPublic, LoadSession, Navigate, readCollapsed } from "./commands";
 import { docBySlug } from "./docs";
 import { guideBySlug } from "./guides";
 import { Message, Model, SESSION } from "./model";
 import { AppRoute, urlToRoute } from "./route";
+import { canSearch, shortcutStream } from "./search";
 import { emptyModel, screenOf, update } from "./update";
 import { maintenance, notifications, statusPageEditor, statusPages } from "./view/admin";
 import { home, monitor } from "./view/dashboard";
@@ -27,6 +28,8 @@ import {
 import { oauthConsent } from "./view/oauth";
 import { statusDemo, statusPage } from "./view/status";
 import { invite } from "./view/team";
+import { confirmDialog } from "./view/dialog";
+import { commandMenu } from "./view/search";
 import type { H } from "./view/ui";
 
 export { Model, Message, update, emptyModel, screenOf, AppRoute, SESSION };
@@ -54,6 +57,13 @@ export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
                     : Stream.tick(everyMs).pipe(
                           Stream.map(() => Message.Ticked({ now: Date.now() })),
                       ),
+        },
+    ),
+    searchShortcut: entry(
+        { on: Schema.Boolean },
+        {
+            modelToDependencies: (model) => ({ on: canSearch(model) }),
+            dependenciesToStream: ({ on }) => (on ? shortcutStream() : Stream.empty),
         },
     ),
 }));
@@ -84,6 +94,19 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     SignUp: "Create account",
     ForgotPassword: "Reset password",
     ResetPassword: "New password",
+};
+
+// Typing in the Ctrl+K menu changes only `model.search`, which no page reads. Without this the page
+// behind it, 500 monitor rows and all, is built again on every key.
+const unchanged = createLazy();
+let drawn: () => Html;
+const draw = (..._pageState: readonly unknown[]) => drawn();
+
+const behindMenu = (model: Model, h: H, screen: ReturnType<typeof screenOf>): Html => {
+    drawn = () => body(model, h, screen);
+    if (!model.search.open) return drawn();
+    const { search: _search, ...pageState } = model;
+    return unchanged(draw, Object.values(pageState));
 };
 
 export const view = (model: Model, h: H): Document => {
@@ -119,7 +142,9 @@ export const view = (model: Model, h: H): Document => {
             [],
             [
                 h.a([h.Href("#main"), h.Class("skip")], ["Skip to content"]),
-                body(model, h, screen),
+                behindMenu(model, h, screen),
+                confirmDialog(h, model),
+                commandMenu(h, model),
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||

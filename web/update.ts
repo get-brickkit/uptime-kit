@@ -55,6 +55,8 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { searchUpdate } from "./search";
+import { emptySearch } from "./search-model";
 
 type Result = Update.Return<Model, Message>;
 const same = <T>(a: readonly T[], x: T) => a.filter((y) => y !== x);
@@ -134,6 +136,7 @@ const noOrg = {
     posts: [],
     windows: [],
     adminLoaded: false,
+    search: emptySearch,
 };
 
 const signedOut = (model: Model): Model => ({
@@ -224,8 +227,9 @@ export const update = (model: Model, message: Message): Result =>
                         ? model.newKey
                         : null,
                 revoking: null,
-                creating: null,
+                creating: model.search.opening,
                 confirm: null,
+                search: { ...emptySearch, said: model.search.said },
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
@@ -969,6 +973,8 @@ export const update = (model: Model, message: Message): Result =>
                 ],
             };
         },
+
+        GotSearch: ({ message }) => searchUpdate(model, message, update),
 
         LoadedPublic: ({ page }) => ({
             model: { ...model, publicState: "ready", publicPage: page },
