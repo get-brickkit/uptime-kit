@@ -767,12 +767,13 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
 describe.skipIf(!hasDatabase)("migration 0007", () => {
     it("turns each existing channel's target into the config its kind needs, and keeps it sending", async () => {
         const url = new URL(TEST_DATABASE_URL!);
-        const name = "uptime_kit_migration_test";
+        // Named after this run's database, so that two runs on one server leave each other alone. Postgres cuts a name at 63 bytes.
+        const name = `${url.pathname.slice(1).slice(0, 53)}_migration`;
         const admin = new URL(url);
         admin.pathname = "/postgres";
         const root = postgres(admin.toString(), { max: 1 });
-        await root.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-        await root.unsafe(`CREATE DATABASE ${name}`);
+        await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+        await root.unsafe(`CREATE DATABASE "${name}"`);
         const scratch = new URL(url);
         scratch.pathname = `/${name}`;
         const dir = mkdtempSync(join(tmpdir(), "uptime-migrations-"));
@@ -809,7 +810,7 @@ describe.skipIf(!hasDatabase)("migration 0007", () => {
             await sql.end();
         } finally {
             rmSync(dir, { recursive: true, force: true });
-            await root.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+            await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
             await root.end();
         }
     });
