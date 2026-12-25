@@ -1,0 +1,63 @@
+diff --git a/dist/build.js b/dist/build.js
+index 0a042ccfb2edfac882305f8907616586b877a22d..cf37d76ef8d4f0ecb2791825de64f2c5560c6f94 100644
+--- a/dist/build.js
++++ b/dist/build.js
+@@ -476,6 +476,39 @@ async function bundle(config) {
+ 	const messages = result.logs.filter((log) => log.level === "error").map(({ message, position }) => position ? `${message}\n    at ${position.file}:${position.line}:${position.column}` : message);
+ 	throw new ConfigError(["Brick build: bundling failed", ...messages].join("\n  "));
+ }
++/**
++* The app as one JavaScript file, for the compiler to read. The compiler works on whole modules and compiles functions
++* that nothing calls; the bundler drops them first. A worker is bundled into a file beside it, where the compiler finds it.
++*/
++async function bundleForCompiler(main, staging, options) {
++	const workers = /* @__PURE__ */ new Map();
++	const besideTheBundle = {
++		name: "brick:workers",
++		setup(build) {
++			build.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path, loader }) => {
++				const source = await Bun.file(path).text();
++				if (!source.includes("new Worker(")) return;
++				const contents = source.replace(/(new Worker\(\s*new URL\(\s*)(["'])(\.{1,2}\/[^"']+)\2(\s*,\s*import\.meta\.url)/g, (_, before, _quote, file, after) => {
++					const worker = resolve(dirname(path), file);
++					if (!workers.has(worker)) workers.set(worker, `worker-${workers.size}.js`);
++					return `${before}"./${workers.get(worker)}"${after}`;
++				});
++				return { contents, loader };
++			});
++		}
++	};
++	const toFile = (entry, naming) => bundle({
++		...options,
++		entrypoints: [entry],
++		outdir: staging,
++		naming,
++		format: "esm",
++		plugins: [besideTheBundle, ...options.plugins]
++	});
++	await toFile(main, "bundle.js");
++	for (const [worker, name] of workers) await toFile(worker, name);
++	return join(staging, "bundle.js");
++}
+ /** Bundle an exported app with the IR of its routes and its original configuration. */
+ async function buildApplication(options) {
+ 	const entry = resolve(options.entry);
+@@ -531,12 +564,15 @@ if (import.meta.main) {
+ 		if (options.compile) {
+ 			const inside = app.definition.dashboard !== void 0;
+ 			const pages = inside ? assetsDirectory() : void 0;
+-			await bundle({
+-				entrypoints: [main],
++			const shared = {
+ 				target: "bun",
+-				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options.trim ?? {}),
+ 				define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+ 				plugins: [missingDriversThrow, dashboardInside(inside)]
++			};
++			await bundle({
++				...shared,
++				entrypoints: [await bundleForCompiler(main, staging, shared)],
++				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options.trim ?? {})
+ 			});
+ 		} else await bundle({
+ 			entrypoints: [main],

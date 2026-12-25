@@ -41,6 +41,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@brickkit/cli@0.18.2": "patches/@brickkit%2Fcli@0.18.2.patch",
+  },
   "overrides": {
     "@better-auth/oauth-provider": "1.7.27",
   },
