@@ -330,6 +330,11 @@ describe("a missing answer", () => {
         const most = { locationRule: "most" as const, undecidedAt: null, undecidedMs: 20 * MIN };
         const down = decide(most, [own, report("a")], ["b"], 21 * MIN, -1);
         expect(down).toMatchObject({ outcome: { ok: false }, undecidedMs: 20 * MIN });
+        // An "up" of the cap itself does, or the server's own bad line would decide "down" alone a round later.
+        const saved = decide(most, [own, report("a", true)], ["b"], 21 * MIN, -1);
+        expect(saved.outcome).toMatchObject({ ok: true });
+        const alone = decide({ ...most, ...saved }, [own], ["a", "b"], 22 * MIN, -1);
+        expect(alone.outcome).toBeNull();
         // The time the server was off is not in it.
         expect(step(run(0, 19), 60, undefined, undefined, 50 * MIN).outcome).toBeNull();
         // Nor is a round with no answer at all.

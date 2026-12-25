@@ -162,7 +162,7 @@ Wakebird decides only when the missing answers could not change the result. Unti
 
 Say your server's own internet line drops at night. Its check of your site fails, and no other location can reach it. Your site may be fine, so under "most" or "all" the server does not decide alone. When the line is back, the others answer and checks go on.
 
-A location that does not answer counts for 10 minutes. After that the others decide without it, so a location that is gone does not hide a real outage. It counts again with its next answer. If there are still too few answers after 20 minutes, because locations answer only now and then, Wakebird decides from the ones it has.
+A location that does not answer counts for 10 minutes. After that the others decide without it, so a location that is gone does not hide a real outage. It counts again with its next answer. If there are still too few answers after 20 minutes, because locations answer only now and then, Wakebird decides from the ones it has. The retries of the monitor come on top of these 20 minutes.
 
 Meanwhile the status page and the badge show the state from before, so only the app tells you that answers are missing.
 

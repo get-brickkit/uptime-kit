@@ -63,7 +63,8 @@ export function decide(
         return { outcome, undecidedAt: null, undecidedMs };
     }
     if (undecidedAt !== null) undecidedMs += askedMs(undecidedAt, roundAt, bootedAt);
-    return undecidedMs < UNDECIDED_MS
-        ? { outcome: null, undecidedAt: roundAt, undecidedMs }
-        : { outcome: combine(m.locationRule, reports), undecidedAt: null, undecidedMs };
+    if (undecidedMs < UNDECIDED_MS) return { outcome: null, undecidedAt: roundAt, undecidedMs };
+    const capped = combine(m.locationRule, reports);
+    // After an "up", a later round that only the server answers must not decide "down" alone.
+    return { outcome: capped, undecidedAt: null, undecidedMs: capped?.ok ? 0 : undecidedMs };
 }
