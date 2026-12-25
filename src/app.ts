@@ -9,6 +9,7 @@ import { bootstrapAdmin, issueSetupLink } from "./bootstrap";
 import { clientIp } from "./client-ip";
 import { mountEndpoints, staticDirFromEnv } from "./endpoints";
 import { migrate } from "./migrate";
+import { ignoredDatabase } from "./pg";
 import { runWorker } from "./worker";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, tls, uptime } from "./services/uptime/uptime.service";
@@ -23,8 +24,10 @@ const migrations =
     process.env.UPTIME_MIGRATIONS_DIR ??
     (process.argv[2] === "start" && existsSync("drizzle") ? "drizzle" : undefined);
 if (migrations) {
-    if (tls.warning) console.warn(tls.warning);
-    await migrate(Redacted.value(await Effect.runPromise(databaseUrl)), migrations, tls.ssl);
+    const address = Redacted.value(await Effect.runPromise(databaseUrl));
+    for (const warning of [tls.warning, ignoredDatabase(address)])
+        if (warning) console.warn(warning);
+    await migrate(address, migrations, tls.ssl);
 }
 
 const live = appLayer();

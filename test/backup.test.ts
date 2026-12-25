@@ -99,6 +99,9 @@ describe("backups", () => {
         ["postgresql://u:p@db/a?host=/run/pg&port=6000", ["/run/pg", "6000", "u", "p", "a"]],
         ["postgresql://u:p@db/a?user=v&password=q%26&dbname=b", ["db", "5432", "v", "q&", "b"]],
         ["postgresql://u:p@[::1]/a", ["::1", "5432", "u", "p", "a"]],
+        ["postgresql://u:p@db/a?database=b", ["db", "5432", "u", "p", "a"]],
+        ["postgresql:///a?port=6000&user=u", ["localhost", "6000", "u", "", "a"]],
+        ["postgresql://u:p@db/a?host=", ["", "5432", "u", "p", "a"]],
         ["postgresql://db/a", ["db", "5432", process.env.USER ?? "", "", "a"]],
     ])("dump from where the driver connects: %s", (url, where) => {
         const { PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE } = pgEnv(url);
@@ -135,17 +138,20 @@ describe("backups", () => {
 });
 
 describeDatabase("backups of the database", () => {
-    it.skipIf(!canDump)(
-        "save the database that the migrations and the app use, also when `?dbname=` names it",
-        async () => {
+    it.skipIf(!canDump).each(["dbname", "database"])(
+        "save the database that the migrations and the app use, with `?%s=` in the address",
+        async (part) => {
             await prepareDatabase();
             const url = new URL(databaseUrl!);
             const name = url.pathname.slice(1);
-            // Whoever reads only the first half of the address asks a wrong user for a wrong database.
-            url.searchParams.set("user", decodeURIComponent(url.username));
-            url.searchParams.set("dbname", name);
-            url.username = "nobody";
-            url.pathname = "/wakebird_no_such_database";
+            const missing = "wakebird_no_such_database";
+            if (part === "dbname") {
+                // Whoever reads only the first half of the address asks a wrong user for a wrong database.
+                url.searchParams.set("user", decodeURIComponent(url.username));
+                url.searchParams.set("dbname", name);
+                url.username = "nobody";
+                url.pathname = `/${missing}`;
+            } else url.searchParams.set("database", missing);
             await migrate(url.href, join(import.meta.dir, "../drizzle"));
             const rows = await Effect.runPromise(
                 Effect.scoped(

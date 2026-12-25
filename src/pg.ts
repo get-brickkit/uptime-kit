@@ -36,21 +36,13 @@ const offersTls = (host: string, port: number) =>
         for (const event of ["error", "timeout", "close"]) socket.once(event, () => end(true));
     });
 
-const EXAMPLE = "postgresql://user:password@host:5432/name";
-
-/**
- * The address of the database, or an error that does not repeat it, since it holds the password. `database=` was read by
- * the driver up to 0.1.5 and by nothing else, so with it one address could mean two databases.
- */
-export function databaseAddress(address: string): URL {
-    // The driver's own error repeats the address, and so the password.
-    if (!URL.canParse(address)) throw new Error(`DATABASE_URL is not a valid address: ${EXAMPLE}`);
-    const url = new URL(address);
-    if (url.searchParams.has("database"))
+/** Its error does not repeat the address, which holds the password. The driver's own does. */
+function databaseAddress(address: string): URL {
+    if (!URL.canParse(address))
         throw new Error(
-            `DATABASE_URL has "database=" after the question mark, and Wakebird does not read it. Put the name of the database in the path, and take "database=" out: ${EXAMPLE}`,
+            "DATABASE_URL is not a valid address: postgresql://user:password@host:5432/name",
         );
-    return url;
+    return new URL(address);
 }
 
 /** Where the driver connects: `host`, `port`, `user`, `password` and `dbname` after the `?` win over the rest. */
@@ -58,7 +50,9 @@ export function databaseTarget(address: string) {
     const url = databaseAddress(address);
     const get = (name: string) => url.searchParams.getAll(name).at(-1);
     return {
-        host: get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, ""),
+        host:
+            get("host") ??
+            (decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "") || "localhost"),
         port: Number(get("port") ?? url.port) || 5432,
         user:
             get("user") ??
@@ -66,6 +60,20 @@ export function databaseTarget(address: string) {
         password: get("password") ?? decodeURIComponent(url.password),
         database: get("dbname") ?? decodeURIComponent(url.pathname.slice(1)),
     };
+}
+
+/**
+ * What to log about `database=`, which the driver up to 0.1.5 read and the migrations never did. An install that works
+ * keeps its data where the migrations put it, so nobody may be led to write the other name into the path.
+ */
+export function ignoredDatabase(address: string): string | undefined {
+    const { searchParams } = databaseAddress(address);
+    if (!searchParams.has("database")) return undefined;
+    const { database } = databaseTarget(address);
+    const used = !database
+        ? "the database that has the name of the database user"
+        : `the database ${JSON.stringify(database)} from ${searchParams.has("dbname") ? '"dbname="' : "the path"}`;
+    return `[uptime] "database=" in DATABASE_URL is ignored. Wakebird uses ${used}. Take "database=" out, and change nothing else in the address.`;
 }
 
 /**
