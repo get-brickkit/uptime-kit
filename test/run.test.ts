@@ -189,9 +189,9 @@ describeDatabase("bun run test with a database", () => {
     };
     const left = () =>
         query(async (sql) =>
-            (await sql`SELECT datname FROM pg_database WHERE starts_with(datname, ${name})`).map(
-                (row) => row.datname,
-            ),
+            (
+                await sql`SELECT datname FROM pg_database WHERE starts_with(datname, ${`${name}_part`})`
+            ).map((row) => row.datname),
         );
 
     it(
