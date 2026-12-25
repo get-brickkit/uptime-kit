@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { connect, isIP, type Socket } from "node:net";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
@@ -137,6 +137,59 @@ export async function resolveAllowed(net: Net, host: string): Promise<string[]> 
     if (!addresses.every((address) => net.allowed(address))) throw new TargetRefused(REFUSED);
     return addresses;
 }
+
+const NEXT_ADDRESS_MS = 250;
+// shortcut: only the first 8, so that one name cannot make one check open hundreds of connections.
+const MAX_ADDRESSES = 8;
+
+/**
+ * Runs `attempt` on the checked addresses of a host until one succeeds. The next starts when the one before fails or is
+ * slow. A slow one is not given up, as `net.connect`'s own address selection would do.
+ */
+export async function firstAddress<A>(
+    net: Net,
+    host: string,
+    signal: AbortSignal,
+    attempt: (address: string, signal: AbortSignal) => Promise<A>,
+): Promise<A> {
+    const addresses = (await resolveAllowed(net, host)).slice(0, MAX_ADDRESSES);
+    signal.throwIfAborted();
+    const stops = addresses.map(() => new AbortController());
+    const stop = (winner?: number) =>
+        stops.forEach((s, i) => i !== winner && s.abort(signal.reason));
+    const expired = () => stop();
+    signal.addEventListener("abort", expired);
+    let turn: Promise<unknown> = Promise.resolve();
+    const attempts = addresses.map((address, i) => {
+        const mine = turn.then(() => {
+            stops[i]!.signal.throwIfAborted();
+            return attempt(address, stops[i]!.signal);
+        });
+        turn = turn.then(() => Promise.race([mine.catch(() => {}), Bun.sleep(NEXT_ADDRESS_MS)]));
+        return mine.then((value) => ({ value, i }));
+    });
+    try {
+        const won = await Promise.any(attempts);
+        stop(won.i);
+        return won.value;
+    } catch (error) {
+        throw (error as AggregateError).errors[0];
+    } finally {
+        signal.removeEventListener("abort", expired);
+    }
+}
+
+/** A TCP connection to the first address that accepts one, and how long that address took. */
+export const openSocket = (net: Net, host: string, port: number, signal: AbortSignal) =>
+    firstAddress(net, host, signal, (address, stopped) => {
+        const started = performance.now();
+        const socket = connect({ host: address, port });
+        stopped.addEventListener("abort", () => socket.destroy(stopped.reason));
+        return new Promise<{ socket: Socket; ms: number }>((resolve, reject) => {
+            socket.once("connect", () => resolve({ socket, ms: performance.now() - started }));
+            socket.on("error", reject);
+        });
+    });
 
 export async function refuseTarget(
     net: Net,

@@ -1,12 +1,21 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
+import { createMailer } from "../src/mail";
 import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
 import { Probe, probeLayer } from "../src/probe";
-import { MAX_BODY, defaultNet, isRefusedAddress, refuseTarget, resolveAllowed } from "../src/ssrf";
+import {
+    MAX_BODY,
+    defaultNet,
+    firstAddress,
+    isRefusedAddress,
+    refuseTarget,
+    resolveAllowed,
+} from "../src/ssrf";
 import { fakeNet } from "./helpers";
 
 const probe = <A>(
@@ -21,6 +30,8 @@ const probe = <A>(
 
 const open = defaultNet(true);
 const hosted = defaultNet(false);
+
+const deadFirst = (dead: string) => fakeNet({ "two.test": [dead, "127.0.0.1"] }, () => true);
 
 const servers: { stop(close?: boolean): unknown }[] = [];
 afterAll(() => servers.forEach((s) => s.stop(true)));
@@ -342,9 +353,113 @@ describe("cert probe", () => {
             );
             const days = (result as any).success.daysLeft as number;
             expect(days).toBeGreaterThanOrEqual(38);
+
+            const second = await probe(deadFirst("::1"), (p) =>
+                p.cert({ host: "two.test", port: server.port!, timeoutMs: 3000 }),
+            );
+            expect((second as any).success.daysLeft).toBe(days);
             expect(days).toBeLessThanOrEqual(40);
         },
     );
+});
+
+describe("a name with more than one address", () => {
+    it.each(["::1", "192.0.2.1"])(
+        "tcp and ping go on to the next when %s is dead",
+        async (dead) => {
+            const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+            const tcp = await probe(deadFirst(dead), (p) =>
+                p.tcp({ host: "two.test", port: listener.port, timeoutMs: 3000 }),
+            );
+            expect(tcp._tag).toBe("Success");
+            const ping = await probe(deadFirst(dead), (p) =>
+                p.ping({ host: "two.test", timeoutMs: 3000 }),
+            );
+            expect(ping._tag).toBe("Success");
+            listener.stop(true);
+        },
+    );
+
+    it("sends mail through the next one", async () => {
+        const mails: string[] = [];
+        const smtp = createServer((socket) => {
+            let data = false;
+            socket.write("220 hi\r\n");
+            socket.on("data", (chunk) => {
+                const line = String(chunk);
+                if (data && !line.includes("\r\n.\r\n")) return;
+                if (data) mails.push("mail");
+                data = !data && line.startsWith("DATA");
+                socket.write(data ? "354 go\r\n" : "250 ok\r\n");
+            });
+        });
+        await new Promise<void>((done) => smtp.listen(0, "127.0.0.1", done));
+        const { port } = smtp.address() as { port: number };
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: deadFirst("::1"),
+            selfHosted: false,
+            env: { SMTP_URL: `smtp://two.test:${port}`, MAIL_FROM: "a@two.test" },
+        });
+        await Effect.runPromise(
+            Effect.gen(function* () {
+                yield* (yield* Mailer).send({ to: "b@two.test", subject: "s", text: "t" });
+            }).pipe(Effect.provide(mailer.layer)),
+        );
+        expect(mails).toEqual(["mail"]);
+        smtp.close();
+    });
+
+    const attempt = <A>(
+        list: string[],
+        run: (address: string, signal: AbortSignal) => Promise<A>,
+        allowed: (address: string) => boolean = () => true,
+    ) =>
+        firstAddress(
+            fakeNet({ "many.test": list }, allowed),
+            "many.test",
+            AbortSignal.timeout(3000),
+            run,
+        );
+
+    it("keeps a slow address going while it tries a dead one", async () => {
+        const answer = await attempt(["192.0.2.1", "192.0.2.2"], async (address) => {
+            if (address.endsWith("2")) throw new Error("refused");
+            await Bun.sleep(600);
+            return address;
+        });
+        expect(answer).toBe("192.0.2.1");
+    });
+
+    it("stops the others once one has answered", async () => {
+        const stopped: string[] = [];
+        const answer = await attempt(["192.0.2.1", "192.0.2.2"], (address, signal) => {
+            if (address.endsWith("2")) return Promise.resolve(address);
+            signal.addEventListener("abort", () => stopped.push(address));
+            return new Promise<string>(() => {});
+        });
+        expect(answer).toBe("192.0.2.2");
+        expect(stopped).toEqual(["192.0.2.1"]);
+    });
+
+    it("gives the first address's reason when none answers", async () => {
+        const failing = attempt(["192.0.2.1", "192.0.2.2"], async (address) => {
+            throw new Error(`no ${address}`);
+        });
+        await expect(failing).rejects.toThrow("no 192.0.2.1");
+    });
+
+    it("tries none when one of them is refused", async () => {
+        const tried: string[] = [];
+        const refused = attempt(
+            ["93.184.216.34", "10.0.0.5"],
+            async (address) => tried.push(address),
+            hosted.allowed,
+        );
+        await expect(refused).rejects.toThrow(/private or reserved/);
+        expect(tried).toEqual([]);
+    });
 });
 
 describe("notifier", () => {
