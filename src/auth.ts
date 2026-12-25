@@ -25,6 +25,7 @@ import {
     afterReset,
     NO_SSO,
     pendingInvitation,
+    providersOf,
     SETUP_HEADER,
     ssoAuth,
     staysHere,
@@ -254,9 +255,14 @@ function buildAuth(options: AuthOptions) {
                     if (target && !staysHere(target, baseURL)) throw forbid("Invalid redirect");
                 if (providers.passwordRefused(ctx.path))
                     throw forbid("Password sign-in is off on this server");
-                // A token posted straight here has passed no state, PKCE or nonce check.
-                if (body.idToken && (ctx.path === "/sign-in/social" || ctx.path === "/link-social"))
-                    throw forbid("Sign in on the provider's own page");
+                if (ctx.path === "/sign-in/social" || ctx.path === "/link-social") {
+                    // A token posted straight here has passed no state, PKCE or nonce check.
+                    if (body.idToken) throw forbid("Sign in on the provider's own page");
+                    if (!providersOf(sso).some((p) => p.id === body.provider))
+                        throw new APIError("BAD_REQUEST", {
+                            message: "This sign-in provider is not set up on this server",
+                        });
+                }
                 const setup = ctx.path === "/sign-in/social" && ctx.headers?.get(SETUP_HEADER);
                 if (setup) {
                     if (!selfHosted || !(await linkOpens(db, setup)))

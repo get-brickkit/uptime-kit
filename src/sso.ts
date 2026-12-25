@@ -171,7 +171,8 @@ export async function join(db: any, sso: Sso, userId: string, email: string): Pr
             createdAt: new Date(),
         });
         if (!place.invitationId) return;
-        // An admin may have cancelled it since it was read.
+        // Since it was read an admin may have cancelled it, or its sender may have lost the right to send it.
+        await endInvitations(tx, eq(invitation.id, place.invitationId));
         const taken = await tx
             .update(invitation)
             .set({ status: "accepted" })

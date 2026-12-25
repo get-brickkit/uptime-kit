@@ -177,6 +177,17 @@ EOF
 echo "Saved $DIR/$ENV_FILE."
 
 curl -fsSL "$SOURCE/compose.yml" -o compose.yml.new
+# Until 0.1.5 compose.yml did not pass these on, so a number in .env had no effect.
+counts() {
+    case $2 in '' | *[!0-9]*) return 0 ;; esac
+    if [ "$2" -gt 0 ] && [ "$2" -lt "$3" ] && ! grep -q "$1" compose.yml; then
+        echo "$1=$2 counts from now on: the next backup deletes older ones."
+    fi
+}
+if [ -n "$BACKUP_S3_BUCKET" ] && [ -f compose.yml ]; then
+    counts BACKUP_KEEP_DAILY "$BACKUP_KEEP_DAILY" 30
+    counts BACKUP_KEEP_MONTHLY "$BACKUP_KEEP_MONTHLY" 12
+fi
 mv compose.yml.new compose.yml
 
 start=y

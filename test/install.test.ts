@@ -152,6 +152,37 @@ describe("install.sh", () => {
             expect(again.env.split("\n")).toContain(line);
     });
 
+    it("says once that saved backup limits start to count, before it starts the app", async () => {
+        instance = { setupNeeded: false };
+        const compose = readFileSync(join(root, "docker/compose.yml"), "utf8");
+        const older = compose.replace(/.*BACKUP_KEEP_.*\n/g, "");
+        const said = (out: string) => out.match(/^BACKUP_KEEP_.*$/gm) ?? [];
+        const line = (what: string) =>
+            `${what} counts from now on: the next backup deletes older ones.`;
+        const upgrade = async (env: Record<string, string>, from: string | null = older) => {
+            const dir = tmp();
+            if (from !== null) writeFileSync(join(dir, "compose.yml"), from);
+            return install({ BACKUP_S3_BUCKET: "backups", ...env }, dir);
+        };
+        const first = await upgrade({ BACKUP_KEEP_DAILY: "7", BACKUP_KEEP_MONTHLY: "1" });
+        expect(said(first.out)).toEqual([
+            line("BACKUP_KEEP_DAILY=7"),
+            line("BACKUP_KEEP_MONTHLY=1"),
+        ]);
+        expect(first.out.indexOf("counts from now on")).toBeLessThan(
+            first.out.indexOf("Waiting for Wakebird to start"),
+        );
+        expect(said((await install({}, first.dir)).out)).toEqual([]);
+        // The app takes the default for a number it cannot use, and the default deletes nothing new.
+        for (const keep of ["30", "90", "0", "-1", "week", ""])
+            expect(said((await upgrade({ BACKUP_KEEP_DAILY: keep })).out)).toEqual([]);
+        expect(said((await upgrade({ BACKUP_KEEP_MONTHLY: "12" })).out)).toEqual([]);
+        // Without older backups there is nothing to lose.
+        const few = { BACKUP_KEEP_DAILY: "7" };
+        expect(said((await upgrade(few, null)).out)).toEqual([]);
+        expect(said((await upgrade({ ...few, BACKUP_S3_BUCKET: "" })).out)).toEqual([]);
+    });
+
     it("lets monitors reach private addresses only when .env says 1", async () => {
         instance = { setupNeeded: false };
         for (const [written, kept] of [

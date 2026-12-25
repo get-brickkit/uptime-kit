@@ -460,6 +460,42 @@ describeDatabase("sign-in with a provider", () => {
         expect((await s.users()).map((u) => u.email)).not.toContain("f@example.com");
     });
 
+    it("does not let in a person whose inviter loses the right while they sign in", async () => {
+        const s = await server();
+        await s.invite("bob@example.com", "owner");
+        const at = { createdAt: new Date(), updatedAt: new Date() };
+        await s.db.insert(user).values({ id: "bob", name: "Bob", email: "bob@example.com", ...at });
+        // The invitation is read as good, and its sender is demoted before the membership is written.
+        const late = new Proxy(s.db, {
+            get: (db, key) =>
+                key !== "transaction"
+                    ? Reflect.get(db, key).bind(db)
+                    : async (run: unknown) => {
+                          await db.update(member).set({ role: "admin" });
+                          return db.transaction(run);
+                      },
+        });
+        await expect(joinTeam(late, NO_SSO, "bob", "bob@example.com")).rejects.toThrow(
+            "invitation is gone",
+        );
+        expect(await s.teamsOf("bob")).toHaveLength(0);
+    });
+
+    it("says that a provider is not set up, and does not call it silent", async () => {
+        const s = await server();
+        const admin = await s.x.signIn("admin@example.com", PASSWORD);
+        for (const [path, headers] of [
+            ["/api/auth/sign-in/social", ip()],
+            ["/api/auth/link-social", { cookie: admin.cookie }],
+        ] as const) {
+            const answer = await s.x.send(path, "POST", { provider: "google" }, headers);
+            await expectStatus(answer, 400);
+            expect(await answer.json()).toMatchObject({
+                message: "This sign-in provider is not set up on this server",
+            });
+        }
+    });
+
     it("does not put a removed person back on the team", async () => {
         const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
         const dee = await signIn(s.x, { email: "dee@example.org" });
