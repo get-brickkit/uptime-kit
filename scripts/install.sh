@@ -16,16 +16,90 @@ again="curl -fsSL $SOURCE/install.sh | "
 [ "$SOURCE" = https://wakebird.dev ] || again="${again}WAKEBIRD_URL='$SOURCE' "
 [ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR=$folder "
 
-for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
+# Two runs at once would write over each other's .env.
+LOCK=.install.lock
+if ! mkdir -m 700 "$LOCK" 2>/dev/null; then
+    [ -d "$LOCK" ] || { echo "Cannot write in $DIR." >&2; exit 1; }
+    echo "Another install is running in $DIR, or an earlier one was cut off." >&2
+    echo "If none is running, remove its lock with this, and run the install command again:" >&2
+    echo "  cd $folder && rm -r $LOCK" >&2
+    exit 1
+fi
+trap 'rm -rf "$LOCK"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Left behind only when an earlier run could not finish writing .env, which may have lost its secrets.
+if [ -e "$ENV_FILE.new" ]; then
+    echo "An earlier run stopped while it saved your settings. All of them are in $DIR/$ENV_FILE.new." >&2
+    echo "Check that the disk is not full, put them back with this, and run the install command again:" >&2
+    echo "  cd $folder && cat $ENV_FILE.new > $ENV_FILE && rm $ENV_FILE.new" >&2
+    exit 1
+fi
+
+# Everything is read from one copy: somebody may change .env during the questions.
+OLD=$LOCK/old
+if [ -e "$ENV_FILE" ]; then cat "$ENV_FILE" >"$OLD"; else : >"$OLD"; fi
+# Compose skips the mark that some Windows editors put in front of the first line.
+COPY=$LOCK/env
+LC_ALL=C sed "1s/^$(printf '\357\273\277')//" "$OLD" >"$COPY"
+
+# One row for each line of .env: its number, and the name it sets, "-" for none, or "+" when it goes on with the quoted
+# value of a line above. Compose reads names and quotes in the same way.
+env_lines() {
+    LC_ALL=C awk '
+        function fail(what) {
+            print "In .env, the value of " name " on line " line " " what > "/dev/stderr"
+            failed = 1
+            exit 1
+        }
+        function closes(text, i, c) {
+            for (i = 1; i <= length(text); i++) {
+                c = substr(text, i, 1)
+                if (c == "\\") i++
+                else if (c == quote) {
+                    # Compose reads what follows as the next setting.
+                    if (substr(text, i + 1) !~ /^[ \t\r]*(#|$)/) fail("has more behind its closing quote. Put that on a line of its own.")
+                    return 1
+                }
+            }
+            return 0
+        }
+        quote != "" { print NR, "+"; if (closes($0)) quote = ""; next }
+        !match($0, /^[ \t]*(export[ \t]+)?[^ \t=:#]+[ \t]*[=:][ \t]*/) { print NR, "-"; next }
+        {
+            value = substr($0, RLENGTH + 1)
+            name = $0
+            sub(/^[ \t]*(export[ \t]+)?/, "", name)
+            sub(/[ \t]*[=:].*/, "", name)
+            print NR, name
+            line = NR
+            quote = substr(value, 1, 1)
+            if ((quote != "\"" && quote != "\047") || closes(substr(value, 2))) quote = ""
+        }
+        END {
+            if (failed) exit 1
+            if (quote != "") fail("has no closing quote.")
+        }' "$COPY"
+}
+lines=$(env_lines) || exit 1
+
+KEYS="WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS WAKEBIRD_OFFLINE_AFTER_SEC AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
     BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_ENCRYPTION_KEY \
     BACKUP_KEEP_DAILY BACKUP_KEEP_MONTHLY \
     OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_NAME OIDC_SCOPES OIDC_TRUST_EMAIL \
     GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET \
-    SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
+    SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN"
+for key in $KEYS; do
     eval "env_value=\${$key:-}"
-    if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
-        env_line=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
+    # The last line that sets a name counts.
+    at=$(printf '%s\n' "$lines" | sed -n "s/^\([0-9]*\) $key\$/\1/p" | tail -n 1)
+    eval "at_$key=\$at"
+    unset "saved_$key"
+    if [ -z "$env_value" ] && [ -n "$at" ]; then
+        env_line=$(sed -nE "${at}s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:][[:space:]]*//p" "$COPY")
         if printf '%s\n' "$env_line" | grep -q "^['\"]" &&
             ! printf '%s\n' "$env_line" | grep -qE "^('(\\\\'|[^'])*'|\"([^\"\\]|\\\\.)*\")"; then
             echo "Write the value of $key in $DIR/$ENV_FILE on one line: its closing quote is missing there." >&2
@@ -45,6 +119,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
         env_value=$(printf '%s\n' "$env_line" |
             sed -E -e "s/^'((\\\\'|[^'])*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
                 -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
+        eval "saved_$key=\$env_value"
     fi
     case $env_value in *"'"* | *\\) echo "Leave out the ' character and a \\ at the end in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"
@@ -56,6 +131,9 @@ if [ -n "$UPTIME_KIT_VERSION" ] && [ -z "$WAKEBIRD_VERSION" ]; then
     echo "  ${again}WAKEBIRD_VERSION=latest sh" >&2
     exit 1
 fi
+
+# Its successor is chosen, so the old pin must not stop the next run.
+UPTIME_KIT_VERSION=
 
 # Piped into sh, stdin is the script itself: the questions are read from the terminal.
 interactive=false
@@ -130,8 +208,40 @@ if [ -z "$POSTGRES_PASSWORD" ] && docker volume ls -q | grep -qx 'uptime-kit_upt
 fi
 [ -n "$POSTGRES_PASSWORD" ] || POSTGRES_PASSWORD=$(secret)
 
-umask 077
-cat >"$ENV_FILE" <<EOF
+setting() { eval "printf \"%s='%s'\\n\" \"\$1\" \"\$$1\""; }
+
+changed=' '
+added=
+for key in $KEYS; do
+    eval "value=\$$key at=\$at_$key same=\${saved_$key+\"x\$saved_$key\"}"
+    [ "x$value" != "$same" ] || continue
+    if [ -n "$at" ]; then
+        # The environment may repeat what the line says already.
+        [ "$(sed -n "${at}p" "$COPY")" = "$key='$value'" ] || changed="$changed$at "
+    elif [ -n "$value" ]; then added="$added $key"
+    fi
+done
+
+# The file as it was, except for the lines of settings that have another value now.
+changed_env() {
+    replaced=
+    while read -r number key; do
+        # Without a line break at the end of the file, read fails on the last line, but has read it.
+        IFS= read -r line <&3 || :
+        if [ "$key" = + ] && [ -n "$replaced" ]; then continue; fi
+        replaced=
+        case $changed in
+            *" $number "*) replaced=1; setting "$key" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done 3<"$COPY" <<EOF
+$lines
+EOF
+    for key in $added; do setting "$key"; done
+}
+
+new_env() {
+    cat <<EOF
 # Written by install.sh. Keep it private: it holds the secrets below.
 # Values are in single quotes so Compose reads a $ as a $.
 # Changing AUTH_SECRET signs everyone out; changing POSTGRES_PASSWORD locks out the existing database.
@@ -174,7 +284,30 @@ BACKUP_KEEP_MONTHLY='$BACKUP_KEEP_MONTHLY'
 # The image version, like 0.1.0. Empty follows the latest release.
 WAKEBIRD_VERSION='$WAKEBIRD_VERSION'
 EOF
-echo "Saved $DIR/$ENV_FILE."
+}
+
+# With a dot at the end, so that a line break there counts too.
+contents() { cat "$1" 2>/dev/null || :; echo .; }
+
+umask 077
+if [ -s "$COPY" ] && [ "$changed$added" = ' ' ]; then
+    echo "Nothing to change in $DIR/$ENV_FILE."
+else
+    if [ "$(contents "$ENV_FILE")" != "$(contents "$OLD")" ]; then
+        echo "$DIR/$ENV_FILE was changed while this ran, so nothing was saved. Run the install command again." >&2
+        exit 1
+    fi
+    if [ -e "$ENV_FILE" ] && [ ! -w "$ENV_FILE" ]; then
+        echo "Nothing was saved: $DIR/$ENV_FILE is read-only. Make it writable, and run the install command again." >&2
+        exit 1
+    fi
+    if [ -s "$COPY" ]; then changed_env >"$LOCK/new"; else new_env >"$LOCK/new"; fi
+    mv "$LOCK/new" "$ENV_FILE.new"
+    # Written into the old file, which may be a link and has an owner. When this fails, .env.new still has it all.
+    cat "$ENV_FILE.new" >"$ENV_FILE"
+    rm -f "$ENV_FILE.new"
+    echo "Saved $DIR/$ENV_FILE."
+fi
 
 curl -fsSL "$SOURCE/compose.yml" -o compose.yml.new
 # Until 0.1.5 compose.yml did not pass these on, so a number in .env had no effect.

@@ -89,7 +89,7 @@ On the server, run:
 curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It asks for the address you will open and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image, starts the app with Postgres 17 on a named volume, and prints a setup link. Open it to create your account. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
+It asks for the address you will open and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image, starts the app with Postgres 17 on a named volume, and prints a setup link. Open it to create your account. Run it again to change an answer: it keeps the secrets, so nobody is signed out, and it leaves your own lines in \`.env\` as they are.
 
 Set \`WAKEBIRD_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`BASE_URL\`. A script that needs the account too can set \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`. Put variables before \`sh\`, not before \`curl\`, or the script does not see them:
 
@@ -137,7 +137,7 @@ Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so the 
 
 ## Upgrading
 
-The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+The install command replaces \`compose.yml\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone. Your own lines in \`.env\` stay as they are.
 
 If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers first. A \`compose.yml\` from before 0.2.0 does not pass them to the app. Once the new one does, the next backup deletes the older backups beyond them, and they cannot be brought back.
 
@@ -155,7 +155,7 @@ It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/w
 
 ### Your own compose file
 
-The install command replaces \`compose.yml\` in its folder. Put your own changes in \`compose.override.yml\` next to it: Docker Compose reads both, and the install command leaves that file alone. Write the values for it in that file too, not in \`.env\`.
+The install command replaces \`compose.yml\` in its folder. Put your own changes in \`compose.override.yml\` next to it: Docker Compose reads both, and the install command leaves that file alone. It can use values from \`.env\`, where your own lines stay too.
 
 If you wrote your own compose file, or copied ours to another place, do this at each upgrade:
 

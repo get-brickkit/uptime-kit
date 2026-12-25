@@ -1573,7 +1573,12 @@ describe("teams", () => {
         signedIn({ route: AppRoute.Settings({ tab: "team" }), workspace, ...extra });
 
     it("parses /team and /invite/:id, and an invitation page is open to anyone once the session is known", () => {
-        expect(urlToRoute(url("/team"))._tag).toBe("Team");
+        for (const [path, tab] of [
+            ["/team", "team"],
+            ["/team/", "team"],
+            ["/settings", "profile"],
+        ] as const)
+            expect(urlToRoute(url(path))).toMatchObject({ _tag: "Settings", tab });
         expect(urlToRoute(url("/settings/security"))).toMatchObject({
             _tag: "Settings",
             tab: "security",
@@ -1631,6 +1636,51 @@ describe("teams", () => {
         );
         expect(done.model.fields["team.email"]).toBeUndefined();
         expect(names(done)).toContain("LoadWorkspace");
+    });
+
+    it("returns to the page that asked for sign-in, also by way of the other account pages", () => {
+        const user = { id: "u2", email: "eve@example.com", name: "eve" };
+        const home = (model: ModelType) =>
+            update(model, Message.SucceededAuth({ user })).commands?.find(
+                (c) => c.name === "Navigate",
+            )?.args;
+        const go = (model: ModelType, ...paths: string[]) =>
+            paths.reduce(
+                (m, path) => update(m, Message.ChangedUrl({ url: url(path) })).model,
+                model,
+            );
+        for (const [path, back] of [
+            ["/team", "/settings/team"],
+            ["/settings", "/settings/profile"],
+            ["/settings/locations", "/settings/locations"],
+            ["/monitors/m1", "/monitors/m1"],
+            ["/notifications", "/notifications"],
+            ["/status-pages", "/status-pages"],
+            ["/status-pages/p1", "/status-pages/p1"],
+            ["/maintenance", "/maintenance"],
+            ["/import", "/import"],
+            ["/docs", "/"],
+        ] as const) {
+            const out = update(init(url(path)).model, Message.LoadedSession({ user: null })).model;
+            expect(home(go(out, "/signup"))).toEqual({ href: back });
+            expect(home(go(out, "/forgot-password", "/signin"))).toEqual({ href: back });
+            // Reached from another page, not opened first.
+            const docs = update(init(url("/docs")).model, Message.LoadedSession({ user: null }));
+            expect(home(go(docs.model, path, "/signup"))).toEqual({ href: back });
+        }
+        const ended = update(
+            signedIn({ route: AppRoute.Maintenance() }),
+            Message.LoadedSession({ user: null }),
+        ).model;
+        expect(home(go(ended, "/signup"))).toEqual({ href: "/maintenance" });
+    });
+
+    it("forgets where a person came in once they are signed in, and when they sign out", () => {
+        const user = { id: "u1", email: "ada@example.com", name: "ada" };
+        const came = update(init(url("/import")).model, Message.LoadedSession({ user })).model;
+        expect(came.returnTo).toBeNull();
+        const left = update(signedIn({ route: AppRoute.Import() }), Message.CompletedSignOut());
+        expect(left.model.returnTo).toBeNull();
     });
 
     it("sends role changes, removals and cancellations to Better Auth's routes", () => {
@@ -1713,8 +1763,8 @@ describe("settings pages and the app frame", () => {
         expect(names(at("/settings/team", open.model))).toEqual(["LoadWorkspace"]);
     });
 
-    it("sends /team to the Team tab and treats an unknown tab as the first", () => {
-        expect(names(at("/team"))).toEqual(["Replace"]);
+    it("opens the Team tab at /team and treats an unknown tab as the first", () => {
+        expect(names(at("/team"))).toEqual(["LoadWorkspace"]);
         expect(settingsTab(AppRoute.Settings({ tab: "nope" }))).toBe("profile");
         expect(settingsTab(AppRoute.Settings({ tab: "team" }))).toBe("team");
     });

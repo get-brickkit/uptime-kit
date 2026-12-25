@@ -3,9 +3,14 @@ import {
     appendFileSync,
     chmodSync,
     copyFileSync,
+    lstatSync,
     mkdtempSync,
     readFileSync,
+    readdirSync,
+    renameSync,
     rmSync,
+    statSync,
+    symlinkSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +46,7 @@ beforeAll(() => {
         join(bin, "docker"),
         `#!/bin/sh
 case "$*" in
+    "compose version") eval "\${MEANWHILE:-}" ;;
     "compose pull") exit "\${PULL:-0}" ;;
     "compose logs app")
         echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}old-token"
@@ -120,37 +126,200 @@ describe("install.sh", () => {
         expect((await install({}, first.dir)).env).toContain(kept);
     });
 
-    it("keeps settings that were added to .env by hand, in any quotes", async () => {
+    it("leaves an .env that needs no change as it is, byte for byte", async () => {
         instance = { setupNeeded: false };
         const { dir } = await install();
-        appendFileSync(
-            join(dir, ".env"),
-            [
-                "OIDC_ISSUER=https://id.example.com/realms/a",
-                'OIDC_NAME="Acme ID" # costs $5',
-                "PASSWORD_SIGN_IN='off'",
-                "export SSO_ALLOWED_DOMAINS = example.com # staff, $5 each",
-                "OIDC_CLIENT_SECRET=a#b",
-                `GITHUB_CLIENT_SECRET='"quoted"'`,
-                'GOOGLE_CLIENT_SECRET="a\\"b" # costs $5',
-                "BACKUP_S3_REGION=eu-west-1",
-                "BACKUP_KEEP_DAILY= 7 ",
-                "",
-            ].join("\n"),
-        );
-        const again = await install({}, dir);
-        for (const line of [
-            "OIDC_ISSUER='https://id.example.com/realms/a'",
-            "OIDC_NAME='Acme ID'",
+        const file = join(dir, ".env");
+        const own = [
+            "",
+            "# Ours: read before you change it. It's $5 `date` \\",
+            "COMPOSE_FILE=compose.yml:compose.extra.yml",
+            "  export  PROXY_TOKEN = a#b $HOME # staff, $5 each",
+            "PLAIN=$(touch pwned)`touch pwned`\\n%s*",
+            `SINGLE='a"b$c\\'d' # note`,
+            'DOUBLE="a\\"b\'$${c}"',
+            "YAML: 'style'",
+            "INHERITED",
+            "WINDOWS=1\r",
+            // Names inside a value over two lines set nothing.
+            'CERT="-----BEGIN-----',
+            "BASE_URL=https://wrong.example.com",
+            '  # not a comment \\"',
+            'PORT=1"',
+            "OIDC_ISSUER=https://id.example.com/realms/a",
+            'OIDC_NAME="Acme ID" # costs $5',
             "PASSWORD_SIGN_IN='off'",
-            "SSO_ALLOWED_DOMAINS='example.com'",
-            "OIDC_CLIENT_SECRET='a#b'",
+            "export SSO_ALLOWED_DOMAINS = example.com # staff, $5 each",
+            "OIDC_CLIENT_SECRET=a#b",
             `GITHUB_CLIENT_SECRET='"quoted"'`,
-            `GOOGLE_CLIENT_SECRET='a"b'`,
-            "BACKUP_S3_REGION='eu-west-1'",
-            "BACKUP_KEEP_DAILY='7'",
-        ])
-            expect(again.env.split("\n")).toContain(line);
+            'GOOGLE_CLIENT_SECRET="a\\"b" # costs $5',
+            "BACKUP_S3_REGION=eu-west-1",
+            "BACKUP_KEEP_DAILY= 7 ",
+            "",
+        ].join("\n");
+        appendFileSync(file, own);
+        const before = readFileSync(file, "utf8");
+        expect((await install({}, dir)).env).toBe(before);
+        expect(readdirSync(dir).sort()).toEqual([".env", "compose.yml"]);
+    });
+
+    it("changes only the line of a setting that has a new value, and adds a new one at the end", async () => {
+        instance = { setupNeeded: false };
+        const dir = tmp();
+        const lines = (issuer: string, domains: string) => [
+            "MINE='1' # first",
+            "OIDC_ISSUER=https://old.example.com",
+            "AUTH_SECRET: 'secret of thirty-two characters!'",
+            `PORT='${server.port}'`,
+            "BASE_URL=https://uptime.example.com",
+            "POSTGRES_PASSWORD=pw",
+            issuer,
+            domains,
+            "# last, and no line break",
+        ];
+        const before = lines(
+            "OIDC_ISSUER=https://id.example.com # ours",
+            'SSO_ALLOWED_DOMAINS="a.example,\nb.example"',
+        );
+        writeFileSync(join(dir, ".env"), before.join("\n"));
+        const { env } = await install(
+            {
+                OIDC_ISSUER: "https://new.example.com/$1&\\2",
+                SSO_ALLOWED_DOMAINS: "c.example",
+                OIDC_NAME: "Acme $ID",
+            },
+            dir,
+        );
+        const after = lines(
+            "OIDC_ISSUER='https://new.example.com/$1&\\2'",
+            "SSO_ALLOWED_DOMAINS='c.example'",
+        );
+        expect(env).toBe([...after, "OIDC_NAME='Acme $ID'", ""].join("\n"));
+        expect((await install({}, dir)).env).toBe(env);
+    });
+
+    it("stops at a quote with no end, names the setting and not its value", async () => {
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        for (const quote of ["'", '"']) {
+            writeFileSync(file, `BASE_URL=http://a.test\nTOKEN=${quote}hunter2\nPORT=1\n`);
+            const before = readFileSync(file, "utf8");
+            const failed = await install({}, dir).catch((error: Error) => error.message);
+            expect(failed).toContain("the value of TOKEN on line 2 has no closing quote");
+            expect(failed).not.toContain("hunter2");
+            expect(readFileSync(file, "utf8")).toBe(before);
+        }
+    });
+
+    it("saves nothing when .env is changed during the questions", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        const before = readFileSync(file, "utf8");
+        const MEANWHILE = "sed 1d .env > changed; cat changed > .env";
+        await expect(install({ MEANWHILE, OIDC_NAME: "Acme" }, dir)).rejects.toThrow(
+            "was changed while this ran, so nothing was saved",
+        );
+        expect(readFileSync(file, "utf8")).toBe(before.slice(before.indexOf("\n") + 1));
+        expect(readdirSync(dir).sort()).toEqual([".env", "changed", "compose.yml"]);
+    });
+
+    it("lets one run at a time into a folder, and tidies up when it is stopped", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        const both = await Promise.allSettled([
+            install({ OIDC_NAME: "Acme" }, dir),
+            install({ OIDC_NAME: "Acme", MEANWHILE: "sleep 1" }, dir),
+        ]);
+        expect(both.map((run) => run.status).sort()).toEqual(["fulfilled", "rejected"]);
+        const refused = both.find((run) => run.status === "rejected")!;
+        expect(String(refused.reason)).toContain("Another install is running in");
+        expect(String(refused.reason)).toContain("rm -r .install.lock");
+        expect(readFileSync(join(dir, ".env"), "utf8")).toBe(
+            env.replace("OIDC_NAME=''", "OIDC_NAME='Acme'"),
+        );
+        await expect(install({ MEANWHILE: "kill $PPID" }, dir)).rejects.toThrow('"code": 143');
+        expect(readdirSync(dir).sort()).toEqual([".env", "compose.yml"]);
+    });
+
+    it("needs no right to write an .env that stays the same, and says so when it does", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        chmodSync(join(dir, ".env"), 0o400);
+        expect((await install({}, dir)).out).toContain("Nothing to change in");
+        // Root may write to it all the same.
+        if (process.getuid?.() !== 0)
+            await expect(install({ OIDC_NAME: "Acme" }, dir)).rejects.toThrow("is read-only");
+        else return;
+        expect(readFileSync(join(dir, ".env"), "utf8")).toBe(env);
+        expect(readdirSync(dir).sort()).toEqual([".env", "compose.yml"]);
+    });
+
+    it("reads the first line behind a byte order mark", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        writeFileSync(
+            file,
+            "\uFEFFAUTH_SECRET='old'\nBASE_URL=http://a.test\nPOSTGRES_PASSWORD=pw\n",
+        );
+        const { env } = await install({}, dir);
+        expect(env).toStartWith("AUTH_SECRET='old'\n");
+        expect(env.match(/AUTH_SECRET/g)).toHaveLength(1);
+    });
+
+    it("stops at a second setting on one line", async () => {
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        for (const before of [
+            "OIDC_NAME='a' AUTH_SECRET='hunter2'\n",
+            "OIDC_NAME=\"a\nb\" AUTH_SECRET='hunter2'\n",
+        ]) {
+            writeFileSync(file, before);
+            const failed = await install({ OIDC_NAME: "b" }, dir).catch((e: Error) => e.message);
+            expect(failed).toContain(
+                "the value of OIDC_NAME on line 1 has more behind its closing quote",
+            );
+            expect(failed).not.toContain("hunter2");
+            expect(readFileSync(file, "utf8")).toBe(before);
+        }
+    });
+
+    it("writes through a link, and keeps the rights on the file", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        expect(statSync(file).mode & 0o777).toBe(0o600);
+        const kept = join(tmp(), "wakebird.env");
+        renameSync(file, kept);
+        chmodSync(kept, 0o640);
+        symlinkSync(kept, file);
+        await install({ OIDC_NAME: "Acme" }, dir);
+        expect(lstatSync(file).isSymbolicLink()).toBe(true);
+        expect(readFileSync(kept, "utf8")).toContain("OIDC_NAME='Acme'\n");
+        expect(statSync(kept).mode & 0o777).toBe(0o640);
+    });
+
+    it("stops when an earlier run left the only full copy, and says where it is", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        const file = join(dir, ".env");
+        writeFileSync(file, env.slice(0, 200));
+        writeFileSync(`${file}.new`, env);
+        await expect(install({}, dir)).rejects.toThrow(`All of them are in ${file}.new.`);
+        expect(readFileSync(file, "utf8")).toBe(env.slice(0, 200));
+        expect(readFileSync(`${file}.new`, "utf8")).toBe(env);
+        renameSync(`${file}.new`, file);
+        expect((await install({}, dir)).env).toBe(env);
+    });
+
+    it("drops the pin on the old name once a version is chosen", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        appendFileSync(join(dir, ".env"), "UPTIME_KIT_VERSION=0.1.3\n");
+        await expect(install({}, dir)).rejects.toThrow("pinned to Uptime Kit 0.1.3");
+        const { env } = await install({ WAKEBIRD_VERSION: "latest" }, dir);
+        expect(env).toContain("WAKEBIRD_VERSION='latest'\nUPTIME_KIT_VERSION=''\n");
     });
 
     it("says once that saved backup limits start to count, before it starts the app", async () => {
@@ -188,13 +357,13 @@ describe("install.sh", () => {
         instance = { setupNeeded: false };
         for (const [written, kept] of [
             ["1", "1"],
-            ["0", ""],
-            ["no", ""],
+            ["0", "''"],
+            ["no", "''"],
         ] as const) {
             const { dir } = await install();
             appendFileSync(join(dir, ".env"), `UPTIME_ALLOW_PRIVATE_TARGETS=${written}\n`);
             const { env } = await install({}, dir);
-            expect(env).toContain(`UPTIME_ALLOW_PRIVATE_TARGETS='${kept}'\n`);
+            expect(env).toEndWith(`\nUPTIME_ALLOW_PRIVATE_TARGETS=${kept}\n`);
         }
     });
 
