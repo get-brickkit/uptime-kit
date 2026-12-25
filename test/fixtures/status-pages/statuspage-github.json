@@ -1,0 +1,77 @@
+{
+    "page": {
+        "id": "kctbh9vrtdwd",
+        "name": "GitHub",
+        "url": "https://www.githubstatus.com",
+        "time_zone": "Etc/UTC",
+        "updated_at": "2026-12-25T00:28:45.171Z"
+    },
+    "components": [
+        {
+            "id": "8l4ygp009s5s",
+            "name": "Git Operations",
+            "status": "operational",
+            "created_at": "2017-01-31T20:05:05.370Z",
+            "updated_at": "2026-11-25T16:25:34.166Z",
+            "position": 1,
+            "description": "Performance of git clones, pulls, pushes, and associated operations",
+            "showcase": true,
+            "start_date": null,
+            "group_id": null,
+            "page_id": "kctbh9vrtdwd",
+            "group": false,
+            "only_show_if_degraded": false
+        },
+        {
+            "id": "4230lsnqdsld",
+            "name": "Webhooks",
+            "status": "operational",
+            "created_at": "2019-11-13T18:00:24.256Z",
+            "updated_at": "2026-12-13T19:30:35.050Z",
+            "position": 2,
+            "description": "Real time HTTP callbacks of user-generated and system events",
+            "showcase": true,
+            "start_date": null,
+            "group_id": null,
+            "page_id": "kctbh9vrtdwd",
+            "group": false,
+            "only_show_if_degraded": false
+        },
+        {
+            "id": "0l2p9nhqnxpd",
+            "name": "Visit www.githubstatus.com for more information",
+            "status": "operational",
+            "created_at": "2018-12-05T19:39:40.838Z",
+            "updated_at": "2025-03-19T05:00:21.309Z",
+            "position": 3,
+            "description": null,
+            "showcase": false,
+            "start_date": null,
+            "group_id": null,
+            "page_id": "kctbh9vrtdwd",
+            "group": false,
+            "only_show_if_degraded": false
+        },
+        {
+            "id": "brv1bkgrwx7q",
+            "name": "API Requests",
+            "status": "operational",
+            "created_at": "2017-01-31T20:01:46.621Z",
+            "updated_at": "2026-11-25T16:33:37.224Z",
+            "position": 4,
+            "description": "Requests for GitHub APIs",
+            "showcase": true,
+            "start_date": null,
+            "group_id": null,
+            "page_id": "kctbh9vrtdwd",
+            "group": false,
+            "only_show_if_degraded": false
+        }
+    ],
+    "incidents": [],
+    "scheduled_maintenances": [],
+    "status": {
+        "indicator": "none",
+        "description": "All Systems Operational"
+    }
+}

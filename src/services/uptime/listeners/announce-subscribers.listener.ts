@@ -1,8 +1,10 @@
 import * as Brick from "@brickkit/core";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import { describeDuration } from "../../../notify";
 import type { Update } from "../../../subscribers";
+import { isUnreadable } from "../../../../web/shared/status-page";
+import { incidents } from "../resources/incident/incidents.table";
 import { statusPages } from "../resources/status-page/status-pages.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { statusSubscribers } from "../tables/status-subscribers.table";
@@ -12,7 +14,15 @@ import { database, uptime } from "../uptime.service";
 
 type Post = { pageId: string; title: string; body: string; severity: string; resolved: boolean };
 type Change = { row: Post } | { before: Post; after: Post };
-type Monitor = { orgId: string; monitorId: string; name: string; durationMs?: number };
+type Monitor = {
+    orgId: string;
+    monitorId: string;
+    name: string;
+    incidentId: string;
+    since: number;
+    at: number;
+    reason?: string;
+};
 type Page = typeof statusPages.$inferSelect;
 
 const postUpdate = (change: Change): Update | null => {
@@ -51,13 +61,44 @@ export const announceSubscribers = uptime.listener({
             pages = pages.filter((p) => p.emailUpdates !== "off");
         } else {
             const p = delivery.payload as Monitor;
+            const down = delivery.name === events.monitorDown.name;
+            const incident = (where: SQL | undefined) =>
+                q(
+                    () =>
+                        db
+                            .select({ startedAt: incidents.startedAt, reason: incidents.reason })
+                            .from(incidents)
+                            .where(
+                                and(
+                                    where,
+                                    eq(incidents.monitorId, p.monitorId),
+                                    eq(incidents.orgId, p.orgId),
+                                ),
+                            )
+                            .limit(1) as Promise<{ startedAt: number; reason: string }[]>,
+                );
+            const [own] = down ? [] : yield* incident(eq(incidents.id, p.incidentId));
+            // Not being able to read a provider's status page is no news about the provider.
+            const reported = !isUnreadable(down ? p.reason : own?.reason);
+            if (down && !reported) return;
+            // One stretch of being down can be several incidents, each beginning as the one before it ends: an
+            // outage, then a page that is silent, then the outage again. Visitors hear of it once.
+            let since = reported ? p.since : null;
+            for (let start = p.since; ;) {
+                const [before] = yield* incident(eq(incidents.resolvedAt, start));
+                if (!before || before.startedAt >= start) break;
+                start = before.startedAt;
+                if (!isUnreadable(before.reason)) since = start;
+            }
+            if (since === null || (down && since !== p.since)) return;
+            const durationMs = p.at - since;
             update = {
                 monitorId: p.monitorId,
-                ...(delivery.name === events.monitorDown.name
+                ...(down
                     ? { title: `${p.name} is down`, detail: "" }
                     : {
                           title: `${p.name} is back up`,
-                          detail: `It was down for ${describeDuration(p.durationMs!)}.`,
+                          detail: `It was down for ${describeDuration(durationMs)}.`,
                       }),
             };
             pages = (yield* q(() =>

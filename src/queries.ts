@@ -1,9 +1,26 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    getTableColumns,
+    gte,
+    inArray,
+    isNotNull,
+    isNull,
+    like,
+    not,
+    or,
+    sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
+import { isUnreadable, UNREADABLE } from "../web/shared/status-page";
 import { MONITOR_KINDS, MONITOR_TYPES, type MonitorType } from "../web/shared/monitor-types";
 import { lookSettings } from "../web/shared/designs";
 import {
@@ -53,6 +70,8 @@ export const MonitorView = Schema.Struct({
     pushToken: Schema.String,
     matchers: Schema.String,
     alertExpiryHours: Schema.Number,
+    components: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    degradedIsDown: Schema.Boolean,
     alertLastCallAt: Num,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
@@ -178,6 +197,8 @@ const averageOf = (m: { type: MonitorType }, latency: unknown): number | null =>
         ? null
         : Math.round(Number(latency));
 
+const unreadable = (reason: Parameters<typeof like>[0]) => like(reason, `${UNREADABLE}%`);
+
 export function createQueries(db: any) {
     const q = <A>(run: () => PromiseLike<A>) => Effect.promise(run);
 
@@ -207,6 +228,7 @@ export function createQueries(db: any) {
                         eq(checks.monitorId, id),
                         gte(checks.checkedAt, from),
                         eq(checks.maintenance, false),
+                        or(isNull(checks.error), not(unreadable(checks.error))),
                     ),
                 );
             return row as { total: number; up: number; latency: number | null };
@@ -272,6 +294,8 @@ export function createQueries(db: any) {
                 pushToken: m.pushToken ?? "",
                 matchers: m.matchers,
                 alertExpiryHours: m.alertExpiryHours,
+                components: m.components,
+                degradedIsDown: m.degradedIsDown,
                 alertLastCallAt: m.alertLastCallAt,
                 badgeToken: m.badgeToken ?? "",
                 retryIntervalSec: m.retryIntervalSec,
@@ -403,6 +427,38 @@ export function createQueries(db: any) {
             };
         });
 
+    const openIncidents = (ids: readonly string[]) =>
+        q(async () =>
+            ids.length === 0
+                ? []
+                : ((await db
+                      .select()
+                      .from(incidents)
+                      .where(and(inArray(incidents.monitorId, ids), isNull(incidents.resolvedAt)))
+                      .orderBy(desc(incidents.startedAt))) as (typeof incidents.$inferSelect)[]),
+        );
+
+    /** The monitors that are down only because a provider's status page could not be read. */
+    const unknownOf = (open: readonly (typeof incidents.$inferSelect)[]) => {
+        // The newest comes first, so it is the last one written here.
+        const newest = new Map([...open].reverse().map((i) => [i.monitorId, i]));
+        return new Set(
+            [...newest.values()].flatMap((i) => (isUnreadable(i.reason) ? i.monitorId : [])),
+        );
+    };
+
+    /** The state for people outside the team, who should not read "down" where nobody said so. */
+    const publicState = (
+        m: MonitorRow,
+        ws: Window[],
+        unknown: ReadonlySet<string>,
+        now: number,
+    ) => {
+        if (inMaintenance(ws, m.id, now)) return "maintenance";
+        if (m.paused) return "paused";
+        return m.state === "down" && unknown.has(m.id) ? "unknown" : m.state;
+    };
+
     const publicPage = (slug: string, now = Date.now(), options: { certs?: boolean } = {}) =>
         Effect.gen(function* () {
             const [page] = (yield* q(() =>
@@ -421,8 +477,9 @@ export function createQueries(db: any) {
             const byId = new Map(rows.map((m) => [m.id, m]));
             const ws = yield* windows(page.orgId);
 
-            const stateOf = (m: MonitorRow) =>
-                inMaintenance(ws, m.id, now) ? "maintenance" : m.paused ? "paused" : m.state;
+            const open = yield* openIncidents(ids);
+            const unknown = unknownOf(open);
+            const stateOf = (m: MonitorRow) => publicState(m, ws, unknown, now);
             const groups = yield* Effect.forEach(page.groups, (g) =>
                 Effect.gen(function* () {
                     const list = yield* Effect.forEach(
@@ -473,17 +530,6 @@ export function createQueries(db: any) {
                         ? "operational"
                         : "unknown";
 
-            const open = ids.length
-                ? ((yield* q(() =>
-                      db
-                          .select()
-                          .from(incidents)
-                          .where(
-                              and(inArray(incidents.monitorId, ids), isNull(incidents.resolvedAt)),
-                          )
-                          .orderBy(desc(incidents.startedAt)),
-                  )) as (typeof incidents.$inferSelect)[])
-                : [];
             const posts = (yield* q(() =>
                 db
                     .select()
@@ -510,7 +556,7 @@ export function createQueries(db: any) {
                 groups,
                 incidents: open.flatMap((i) => {
                     const m = byId.get(i.monitorId);
-                    return m && !inMaintenance(ws, m.id, now)
+                    return m && !unknown.has(m.id) && !inMaintenance(ws, m.id, now)
                         ? [{ monitor: m.name, since: i.startedAt }]
                         : [];
                 }),
@@ -593,6 +639,8 @@ export function createQueries(db: any) {
                 detail: string;
             };
             const out: Change[] = [];
+            // An incident that ends as the next begins was replaced: the monitor stayed down.
+            const starts = new Set(list.map((i) => `${i.monitorId}:${i.startedAt}`));
             for (const i of list) {
                 if (i.startedAt >= since)
                     out.push({
@@ -602,7 +650,11 @@ export function createQueries(db: any) {
                         monitor: i.monitorName,
                         detail: i.reason,
                     });
-                if (i.resolvedAt !== null && i.resolvedAt >= since)
+                if (
+                    i.resolvedAt !== null &&
+                    i.resolvedAt >= since &&
+                    !starts.has(`${i.monitorId}:${i.resolvedAt}`)
+                )
                     out.push({
                         at: i.resolvedAt,
                         event: "up",
@@ -651,7 +703,7 @@ export function createQueries(db: any) {
             const month = sum(days);
             return {
                 name: m.name,
-                state: inMaintenance(ws, m.id, now) ? "maintenance" : m.paused ? "paused" : m.state,
+                state: publicState(m, ws, unknownOf(yield* openIncidents([m.id])), now),
                 uptime24h: uptimePct(Number(day.up), Number(day.total)),
                 uptime7d: uptimePct(week.up, week.total),
                 uptime30d: uptimePct(month.up, month.total),
@@ -676,20 +728,31 @@ export function createQueries(db: any) {
                   )) as { id: string; name: string }[])
                 : [];
             const names = new Map(rows.map((m) => [m.id, m.name]));
+            // Where an outage of a status page was closed because the page went silent, not because it ended.
+            const silent = alias(incidents, "silent");
             const list = names.size
                 ? ((yield* q(() =>
                       db
-                          .select()
+                          .select({ ...getTableColumns(incidents), silent: silent.id })
                           .from(incidents)
+                          .leftJoin(
+                              silent,
+                              and(
+                                  eq(silent.monitorId, incidents.monitorId),
+                                  eq(silent.startedAt, incidents.resolvedAt),
+                                  unreadable(silent.reason),
+                              ),
+                          )
                           .where(
                               and(
                                   inArray(incidents.monitorId, [...names.keys()]),
+                                  not(unreadable(incidents.reason)),
                                   or(isNull(incidents.resolvedAt), gte(incidents.startedAt, since)),
                               ),
                           )
                           .orderBy(desc(incidents.startedAt))
                           .limit(50),
-                  )) as (typeof incidents.$inferSelect)[])
+                  )) as (typeof incidents.$inferSelect & { silent: string | null })[])
                 : [];
             const posts = (yield* q(() =>
                 db
@@ -715,7 +778,7 @@ export function createQueries(db: any) {
                     body:
                         i.resolvedAt === null
                             ? "Investigating."
-                            : `Resolved after ${Math.max(1, Math.round((i.resolvedAt - i.startedAt) / 60_000))} min.`,
+                            : `${i.silent ? "There is no data after" : "Resolved after"} ${Math.max(1, Math.round((i.resolvedAt - i.startedAt) / 60_000))} min.`,
                     at: i.startedAt,
                 })),
             ].sort((a, b) => b.at - a.at);

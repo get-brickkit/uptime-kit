@@ -90,6 +90,25 @@ export const Heartbeat = Schema.Struct({
     maintenance: Schema.Boolean,
 });
 
+/** A provider's status page, as `lookAtStatusPage` describes it. */
+export const PageView = Schema.Struct({
+    kind: Schema.String,
+    name: Schema.String,
+    url: Schema.String,
+    problem: Schema.NullOr(Schema.String),
+    degraded: Schema.NullOr(Schema.String),
+    components: Schema.Array(
+        Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            group: Schema.String,
+            status: Schema.String,
+            down: Schema.Literals(["yes", "degraded", "no"]),
+        }),
+    ),
+});
+export type PageView = typeof PageView.Type;
+
 export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
@@ -115,6 +134,8 @@ export const MonitorView = Schema.Struct({
     pushToken: Schema.String,
     matchers: Schema.String,
     alertExpiryHours: Schema.Number,
+    components: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    degradedIsDown: Schema.Boolean,
     alertLastCallAt: NullNumber,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,

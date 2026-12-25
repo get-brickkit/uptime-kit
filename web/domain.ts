@@ -1,5 +1,6 @@
 import { MONITOR_KINDS, type MonitorType } from "./shared/monitor-types";
 import type { MonitorView } from "./schemas";
+import { isUnreadable } from "./shared/status-page";
 import type { Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
@@ -13,7 +14,10 @@ export function statusOf(m: MonitorView, checking = false): Status {
     if (checking) return { tone: "idle", label: "Checking" };
     if (m.maintenance) return { tone: "maintenance", label: "Maintenance" };
     if (m.paused) return { tone: "idle", label: "Paused" };
-    if (m.state === "down") return { tone: "down", label: "Down" };
+    if (m.state === "down")
+        return isUnreadable(m.last?.error)
+            ? { tone: "warn", label: "No answer" }
+            : { tone: "down", label: "Down" };
     if (m.state === "pending" && m.last === null) return { tone: "idle", label: "Waiting" };
     if (m.failures > 0) return { tone: "warn", label: `Retrying ${m.failures}/${m.retries}` };
     if (m.state === "pending") return { tone: "warn", label: "Retrying" };

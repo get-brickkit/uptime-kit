@@ -41,6 +41,9 @@ const base: Target = {
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    orgId: "team",
+    components: [],
+    degradedIsDown: false,
     intervalSec: 60,
 };
 const run = (target: Partial<Target>, w = world()) =>
@@ -403,6 +406,8 @@ suite("failures that quote text Postgres does not take", () => {
         ["an emoji cut in half", `${long}\u{1f525}`, `${long}\ufffd`],
         ["a NUL byte", "disk\0 full", "disk full"],
         ["only a NUL byte", "\0", "reported down"],
+        // Those words are Wakebird's own, for a page that gave no answer. A job that says them is down.
+        ["Wakebird's words", "Cannot read the status page", '"Cannot read the status page"'],
     ] as const)
         it(`takes a push down with ${what} in its message`, async () => {
             const x = await open();
@@ -414,6 +419,7 @@ suite("failures that quote text Postgres does not take", () => {
             await x.settle();
             expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
             expect(await x.rows(incidents)).toMatchObject([{ monitorId: m.id, reason }]);
+            expect(await x.rows(dailyStats)).toMatchObject([{ total: 1, up: 0 }]);
         });
 
     for (const [what, value, quoted] of [

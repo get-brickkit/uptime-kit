@@ -65,6 +65,8 @@ export const fakeProbe = (w: World) =>
             w.down.has(url)
                 ? Effect.fail(new ProbeFailed({ reason: "no upgrade" }))
                 : Effect.succeed({ latencyMs: w.latencyMs }),
+        statusPage: ({ now = Date.now() }) =>
+            Effect.succeed({ at: now, error: "no status page here" }),
         cert: ({ host }) =>
             w.down.has(host)
                 ? Effect.fail(new ProbeFailed({ reason: "handshake failed" }))

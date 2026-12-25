@@ -4,6 +4,7 @@ import { ApiError, type ReadApi } from "./api";
 import { MCP_WRITE_SCOPE } from "./auth";
 import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
+import { MAX_FOLLOWED } from "../web/shared/status-page";
 import { MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
 import { CORNERS, DESIGNS, DESIGN_IDS, HISTORY, WIDTHS } from "../web/shared/designs";
 import { BrandColor, ImageUrl, oneOf } from "./services/uptime/shared";
@@ -176,6 +177,20 @@ export const MONITOR_FIELDS = {
         ).annotate({
             description:
                 "alertmanager: drop a firing alert that is not repeated for this many hours. Default 24; keep it above repeat_interval",
+        }),
+    ),
+    components: Schema.optional(
+        Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(250)))
+            .check(Schema.isMaxLength(MAX_FOLLOWED))
+            .annotate({
+                description:
+                    "statuspage: follow only these components, by name (Group/Name when two share a name) or id, from read_status_page. Empty follows the whole page",
+            }),
+    ),
+    degradedIsDown: Schema.optional(
+        Schema.Boolean.annotate({
+            description:
+                "statuspage: also down when the provider says degraded performance. Default false",
         }),
     ),
     channelIds: Schema.optional(

@@ -1,4 +1,4 @@
-import { MONITOR_KINDS } from "./shared/monitor-types";
+import { asksOnDemand, MONITOR_KINDS } from "./shared/monitor-types";
 import { Effect, Option, Schema, Stream } from "effect";
 import { Command, Dom, type Update } from "foldkit";
 import { api, describe, LoadAdmin, LoadDetail, LoadMonitors, Navigate } from "./commands";
@@ -39,7 +39,7 @@ export type Row = {
 export const LIMIT = 50;
 
 const CANDIDATES: Record<Mode, (m: MonitorView) => boolean> = {
-    check: (m) => MONITOR_KINDS[m.type].source === "probe",
+    check: (m) => asksOnDemand(m.type),
     pause: (m) => !m.paused,
     resume: (m) => m.paused,
 };

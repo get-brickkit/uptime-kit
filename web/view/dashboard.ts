@@ -1,3 +1,4 @@
+import { Option } from "effect";
 import type { Html } from "foldkit/html";
 import {
     ago,
@@ -19,7 +20,9 @@ import { samePlace } from "../shared/address";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
+import { isUnreadable, READABLE_KINDS } from "../shared/status-page";
 import {
+    asksOnDemand,
     hasSetting,
     isMonitorType,
     MONITOR_KINDS,
@@ -346,7 +349,7 @@ const copyable = (
 const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html => {
     const url = m.pushToken === "" ? null : secretUrl(origin(), m.type, m.pushToken);
     const { source } = MONITOR_KINDS[m.type];
-    if (url === null || source === "probe") return h.empty;
+    if (url === null || source === "probe" || source === "page") return h.empty;
     switch (source) {
         case "heartbeat":
             return section(
@@ -469,6 +472,144 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
 const channelChoices = (model: Model) =>
     model.channels.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }));
 
+const LIST_WITHOUT_FILTER = 12;
+
+/** What came of looking at the status page typed above, and its components to choose from. */
+const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Html => {
+    const { look } = model;
+    const key = `${prefix}.components`;
+    const chosen = model.picks[key] ?? [];
+    const page = look?.page ?? null;
+    const listed = page?.components ?? [];
+    const strict = model.fields[`${prefix}.degradedIsDown`] === "true";
+    const problem = strict ? page?.degraded : page?.problem;
+    const chosenDown = listed.some(
+        (c) => chosen.includes(c.id) && (c.down === "yes" || (strict && c.down === "degraded")),
+    );
+    // The saved choice shows even while the page gives no answer, or no longer lists it.
+    const missing = (saved?.components ?? []).filter(
+        (c) => chosen.includes(c.id) && !listed.some((x) => x.id === c.id),
+    );
+    const all = [
+        ...missing.map((c) => ({
+            id: c.id,
+            name: c.name,
+            group: page ? "no longer on the page" : "",
+            status: "",
+            down: "no" as const,
+        })),
+        ...listed,
+    ];
+    const searchable = all.length > LIST_WITHOUT_FILTER;
+    const q = searchable
+        ? (model.fields[`${prefix}.componentFilter`] ?? "").trim().toLowerCase()
+        : "";
+    const filtered = all.filter((c) => `${c.name} ${c.group}`.toLowerCase().includes(q));
+    const said = !look
+        ? [h.span([h.Class("muted")], [`Works with ${READABLE_KINDS}.`])]
+        : look.error !== null
+          ? [look.error]
+          : page === null
+            ? [h.span([h.Class("muted")], ["Looking at the page…"])]
+            : [
+                  h.span(
+                      [],
+                      [
+                          h.strong([], [page.name]),
+                          `, a page made with ${page.kind}. `,
+                          problem ? `Right now: ${problem}.` : "It reports no outage right now.",
+                      ],
+                  ),
+              ];
+    return h.div(
+        [h.Class("stack page-look")],
+        [
+            h.p([h.Class(look?.error ? "small problem" : "small"), h.Role("status")], said),
+            // Said before it is saved: a page with many parts nearly always has one in trouble.
+            !saved && (chosen.length === 0 ? problem : chosenDown)
+                ? h.p(
+                      [h.Class("banner warn"), h.Role("status")],
+                      [
+                          all.length === 0 || chosen.length > 0
+                              ? "This monitor would be down as soon as you save it."
+                              : "This monitor would be down as soon as you save it. Choose the components you use.",
+                      ],
+                  )
+                : h.empty,
+            all.length === 0
+                ? h.empty
+                : h.fieldset(
+                      [h.Class("checks")],
+                      [
+                          h.legend([], ["Only these components"]),
+                          h.p(
+                              [h.Class("hint")],
+                              [
+                                  chosen.length === 0
+                                      ? "None chosen: the monitor follows the whole page, and is down when any part has an outage."
+                                      : `${chosen.length} chosen. The rest of the page does not count.`,
+                              ],
+                          ),
+                          searchable
+                              ? h.input([
+                                    h.Type("search"),
+                                    h.Value(model.fields[`${prefix}.componentFilter`] ?? ""),
+                                    h.Placeholder(`Search ${all.length} components`),
+                                    h.AriaLabel("Search components"),
+                                    // Enter would send the form this field is in.
+                                    h.OnKeyDownPreventDefault((key) =>
+                                        key === "Enter"
+                                            ? Option.some(Message.CompletedNavigate())
+                                            : Option.none(),
+                                    ),
+                                    h.OnInput((value) =>
+                                        Message.UpdatedField({
+                                            key: `${prefix}.componentFilter`,
+                                            value,
+                                        }),
+                                    ),
+                                ])
+                              : h.empty,
+                          h.div(
+                              [h.Class("check-grid component-list")],
+                              filtered.length === 0
+                                  ? [h.p([h.Class("muted small")], ["No component matches"])]
+                                  : filtered.map((c) =>
+                                        h.keyed("label")(
+                                            c.id,
+                                            [h.Class("check")],
+                                            [
+                                                h.input([
+                                                    h.Type("checkbox"),
+                                                    h.Checked(chosen.includes(c.id)),
+                                                    h.OnChange(() =>
+                                                        Message.ToggledPick({ key, value: c.id }),
+                                                    ),
+                                                ]),
+                                                h.span(
+                                                    [],
+                                                    [
+                                                        c.name,
+                                                        ...[c.group, c.status]
+                                                            .filter((x) => x && x !== "Operational")
+                                                            .map((x) =>
+                                                                h.span(
+                                                                    [h.Class("muted small")],
+                                                                    [` · ${x}`],
+                                                                ),
+                                                            ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                          ),
+                      ],
+                  ),
+        ],
+    );
+};
+
 const monitorFields = (
     h: H,
     model: Model,
@@ -541,7 +682,8 @@ const monitorFields = (
                   textField(h, model, {
                       key: f("url"),
                       label: "Address",
-                      type: "url",
+                      // A status page's address may be typed without https://, which a url field refuses.
+                      type: has("statusPage") ? "text" : "url",
                       placeholder: kind.example,
                       required: creating,
                       wide: true,
@@ -551,6 +693,21 @@ const monitorFields = (
                           : movesHeaders
                             ? "Another server: type the header values again under Advanced. The saved ones are not sent there."
                             : "Leave empty to keep the current address",
+                  }),
+              ]
+            : []),
+        ...(has("statusPage")
+            ? [
+                  pageFields(h, model, prefix, saved),
+                  selectField(h, model, {
+                      key: f("degradedIsDown"),
+                      label: "Degraded performance counts as",
+                      choices: [
+                          ["false", "up"],
+                          ["true", "down"],
+                      ],
+                      fallback: "false",
+                      hint: "Partial and major outages are down. Maintenance is not",
                   }),
               ]
             : []),
@@ -632,9 +789,12 @@ const monitorFields = (
                               : "Check every (seconds)",
                       type: "number",
                       placeholder: "60",
-                      hint: `At least ${MIN_INTERVAL_SEC}`,
+                      hint:
+                          source === "page"
+                              ? "A page is asked once a minute at most"
+                              : `At least ${MIN_INTERVAL_SEC}`,
                   }),
-                  ...(source !== "probe"
+                  ...(!asksOnDemand(type)
                       ? []
                       : [
                             textField(h, model, {
@@ -655,7 +815,10 @@ const monitorFields = (
                       label: "Retry every (seconds)",
                       type: "number",
                       placeholder: "0",
-                      hint: "While retrying. 0 waits 20 seconds",
+                      hint:
+                          source === "page"
+                              ? "While retrying. At least a minute, whatever is set"
+                              : "While retrying. 0 waits 20 seconds",
                   }),
               ];
     const request = [
@@ -913,7 +1076,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
 const detailActions = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const checking = isBusy(model, `check:${m.id}`);
     return [
-        MONITOR_KINDS[m.type].source !== "probe"
+        !asksOnDemand(m.type)
             ? h.empty
             : button(h, checking ? "Checking" : "Check now", Message.ClickedCheck({ id: m.id }), {
                   variant: "primary",
@@ -961,6 +1124,30 @@ const responseStats = (h: H, model: Model, m: MonitorView): Html[] => [
           ),
 ];
 
+const followsCard = (h: H, m: MonitorView): Html =>
+    !hasSetting(m.type, "statusPage")
+        ? h.empty
+        : section(h, { title: "Follows", variant: "card" }, [
+              h.p(
+                  [],
+                  [
+                      m.components.length === 0
+                          ? "The whole page at "
+                          : `${m.components.map((c) => c.name).join(", ")} on `,
+                      h.a(
+                          [h.Href(m.target), h.Target("_blank"), h.Rel("noopener noreferrer")],
+                          [m.target.replace(/^https?:\/\/|\/$/g, "")],
+                      ),
+                  ],
+              ),
+              h.p(
+                  [h.Class("muted small")],
+                  [
+                      `Down when the provider reports ${m.degradedIsDown ? "degraded performance, " : ""}a partial or a major outage. The page is asked once a minute at most.`,
+                  ],
+              ),
+          ]);
+
 const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const detail = model.detail?.id === m.id ? model.detail.data : null;
     return [
@@ -968,9 +1155,11 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
         problem(h, model, "form:list"),
         m.state === "down" && m.downSince !== null
             ? h.p(
-                  [h.Class("banner problem")],
+                  [h.Class(`banner ${isUnreadable(m.last?.error) ? "warn" : "problem"}`)],
                   [
-                      `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
+                      isUnreadable(m.last?.error)
+                          ? `${m.last!.error}. This does not mean that the service is down.`
+                          : `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
                   ],
               )
             : m.failures > 0 && !m.maintenance
@@ -1000,6 +1189,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
               )
             : h.empty,
         callCard(h, model, m),
+        followsCard(h, m),
         kpiStrip(h, [
             stat(h, "Uptime, 24 h", formatPct(m.uptime24h)),
             stat(h, "Uptime, 30 days", formatPct(m.uptime30d)),
