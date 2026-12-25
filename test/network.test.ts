@@ -511,10 +511,13 @@ describe("a name with more than one address", () => {
         const mails: string[] = [];
         const smtp = createServer((socket) => {
             let data = false;
+            let message = "";
             socket.write("220 hi\r\n");
             socket.on("data", (chunk) => {
                 const line = String(chunk);
-                if (data && !line.includes("\r\n.\r\n")) return;
+                // The end of the message may be split over chunks, so it is looked for in all that has come.
+                if (data && !(message += line).includes("\r\n.\r\n")) return;
+                message = "";
                 if (data) mails.push("mail");
                 data = !data && line.startsWith("DATA");
                 socket.write(data ? "354 go\r\n" : "250 ok\r\n");
