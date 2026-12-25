@@ -80,7 +80,7 @@ Each monitor has one type. All of them record a result and the heartbeat bar (th
 
 ## Push monitors
 
-A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took. The address accepts one call a second at most.
+A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took, a day at most. The address accepts one call a second at most.
 
 The monitor goes down when no call arrives within its interval plus 10 seconds. Incidents and alerts are the same as for any other monitor.
 
@@ -116,7 +116,7 @@ route:
 Alertmanager has to reach your server over the network.
 
 - **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. Separate them with commas, and quote a value that has a space. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
-- **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident within about 10 seconds. So a retry that really is late can open an incident that closes only when the alert expires.
+- **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident, usually within about 10 seconds; one hanging site can delay that to about 25 seconds with the default timeout of 10 seconds, and longer with a longer one. So a retry that really is late can open an incident that closes only when the alert expires. When a sender's clock falls behind after it was right, a "resolved" can be ignored until the alert expires.
 - **Silent alerts** are dropped. An alert that fires and is never repeated or resolved, for example after Alertmanager is reinstalled, is forgotten after 24 hours (1 to 720, your choice), and the incident says so. Keep this above your \`repeat_interval\`, or alerts that still fire are dropped between repeats.
 - **Calls** are accepted up to 2 MB and 300 a minute for each address. A call over 2 MB is answered 413, and the same call fails again. A call over 300 a minute is answered 429, and Alertmanager sends it again at the group's next \`group_interval\`. Leave \`max_alerts\` unset: a truncated call leaves alerts out.
 - **A paused monitor** answers and ignores the call. An alert that resolves while it is paused stays until it expires, counted from when you resume.
@@ -692,6 +692,25 @@ Set variables in the environment of the process. The install script writes them 
 | \`AUTH_SECRET\` | Made for you in development | Signs sessions and seals the saved mail password. 32 or more characters. Required when \`NODE_ENV=production\`. Keep it with your backups |
 | \`BASE_URL\` | \`http://localhost:5179\` (Docker: \`http://localhost:8080\`) | The address you open in the browser. Sign-in is refused from any other origin. Use the https address of your proxy |
 | \`DATABASE_URL\` | \`postgresql://localhost:5432/uptime_kit\` | Postgres. The compose file sets it |
+
+If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
+
+If the secret leaked, do this in \`~/wakebird\`, or in the folder you installed it in:
+
+1. Stop the app, but not the database. An app that still runs accepts whatever is signed with the old secret, so stop every copy of it.
+2. Sign out every agent. The app has no button for that yet, and signing yourself out does not do it. This also cancels sign-ins that an agent has just started, and open password reset links.
+3. Put a new \`AUTH_SECRET\` in \`.env\`, and start the app again.
+4. Change the mail password at your mail provider, and enter the new one under Settings, Mail.
+5. Revoke the API keys and make new ones. API keys and push addresses do not come from the secret, so they outlive the change.
+
+For steps 1 and 2:
+
+\`\`\`sh
+docker compose stop app
+docker compose exec db psql -U uptime -d uptime_kit -c 'DELETE FROM oauth_refresh_token; DELETE FROM verification;'
+\`\`\`
+
+For step 3, after the change in \`.env\`: \`docker compose up -d\`.
 
 ## Edition and first account
 

@@ -9,6 +9,7 @@ import {
     pushOverdue,
     reminderDue,
     statusAccepted,
+    utcDay,
 } from "../src/logic";
 import { Probe, probeLayer } from "../src/probe";
 import { dailyStats, incidents, monitors } from "../src/schema";
@@ -439,6 +440,21 @@ suite("failures that quote text Postgres does not take", () => {
         });
 });
 
+suite("a check that breaks", () => {
+    for (const invert of [false, true])
+        it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
+            const x = await open();
+            const a = await x.signUp();
+            await x.addMonitor(a, { retries: 0, jsonPath: "a", jsonExpected: "ok", invert });
+            const deep = 400_000;
+            x.world.body = `{"a":${"[".repeat(deep)}${"]".repeat(deep)}}`;
+            await x.checkDue();
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect((await x.rows(incidents))[0].reason).toStartWith("the check broke: ");
+        });
+});
+
 suite("push monitors", () => {
     const push = (x: any, token: string, query = "", method = "GET") =>
         x.app.handle(new Request(`http://localhost/api/push/${token}${query}`, { method }));
@@ -481,6 +497,26 @@ suite("push monitors", () => {
         expect(overview).toMatchObject({ state: "up", last: { ok: true, latencyMs: 42 } });
         await new Promise((r) => setTimeout(r, 1010));
         expect((await push(x, m.pushToken, "", "POST")).status).toBe(200);
+    });
+
+    it("records a push whose time is far too large, and the next one that day", async () => {
+        const { x, a, m } = await start();
+        const job = await a.call("/api/uptime/monitor", { name: "j2", type: "push", retries: 0 });
+        const down = await push(x, m.pushToken, "?status=down&msg=x&ping=3000000000");
+        expect(down.status).toBe(200);
+        const [failed] = (await crudOf(a, "monitor").list()).filter((r) => r.id === m.id);
+        expect(failed.state).toBe("down");
+        await x.db.insert(dailyStats).values({
+            id: `${job.id}:${utcDay(Date.now())}`,
+            monitorId: job.id,
+            day: utcDay(Date.now()),
+            total: 1,
+            up: 1,
+            latencySum: 2_147_483_000,
+        });
+        expect((await push(x, job.pushToken, "?ping=2147483647")).status).toBe(200);
+        const [day] = (await x.rows(dailyStats)).filter((d: any) => d.monitorId === job.id);
+        expect(day).toMatchObject({ total: 2, up: 2, latencySum: 2_147_483_647 });
     });
 
     it("answers an unknown or malformed token with 404, and a hammering one with 429", async () => {
