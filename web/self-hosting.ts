@@ -106,7 +106,7 @@ Run the install command again. It keeps your answers and secrets, fetches the la
 docker compose pull && docker compose up -d
 \`\`\`
 
-It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [releases](https://github.com/get-brickkit/wakebird/releases) list the versions.
+It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [changelog](https://wakebird.dev/changelog) lists the versions and what to do before you upgrade to each one.
 
 ### From Uptime Kit
 

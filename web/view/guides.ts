@@ -13,7 +13,7 @@ export const page = (h: H, model: Model, sections: readonly Html[]): Html =>
         [marketingBar(h, model), h.main([h.Id("main"), h.Class("lp")], sections), siteFooter(h)],
     );
 
-const band = (h: H, content: readonly Html[]): Html =>
+export const band = (h: H, content: readonly Html[]): Html =>
     h.section([h.Class("guide-band")], [h.div([h.Class("guide-inner")], content)]);
 
 const body = (h: H, markdown: string): Html =>
