@@ -120,6 +120,7 @@ const actions = (model: Model): Row[] => [
 const morePages = (): Row[] => [
     page("Import", "/import"),
     page("Switch to Wakebird", "/guides", "Docs", ["Guides"]),
+    page("Changelog", "/changelog", "Docs", ["Releases"]),
     ...DOCS.map((d) => page(d.title, `/docs/${d.slug}`, "Docs")),
     page("Self-host Wakebird", `/guides/${SELF_HOST_SLUG}`, "Docs"),
     ...DEPLOYS.map((d) => page(d.title, `/guides/${DEPLOY_PREFIX}${d.slug}`, "Docs")),

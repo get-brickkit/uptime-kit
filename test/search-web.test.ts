@@ -159,6 +159,8 @@ describe("the Ctrl+K menu", () => {
         expect(found(typed("api key"))).toContain("API keys");
         expect(found(typed("settings"))).toContain("Profile");
         expect(found(typed("importing"))).toContain("Importing");
+        expect(commands(enter(typed("changelog")))).toEqual([["Navigate", { href: "/changelog" }]]);
+        expect(found(typed("releases"))).toEqual(["Changelog"]);
         expect(found(typed("maintenance"))).toContain("Start maintenance");
     });
 
