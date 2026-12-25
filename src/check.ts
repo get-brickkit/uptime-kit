@@ -1,5 +1,5 @@
 import * as Brick from "@brickkit/core";
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, notLike, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { isFraming } from "../web/shared/address";
 import type { Timing } from "../web/shared/timing";
@@ -58,6 +58,8 @@ export interface Outcome {
     timing?: Timing | null;
     /** When a status page gave the answer this goes by. Monitors share it, and each counts it once. */
     askedAt?: number;
+    /** There was no page to read at all, so nothing in it can have ended an outage it reported. */
+    silent?: boolean;
 }
 
 const failed = (error: string): Outcome => ({
@@ -195,7 +197,11 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
                     now,
                 });
                 if ("error" in look)
-                    return { ...failed(`${UNREADABLE}: ${look.error}`), askedAt: look.at };
+                    return {
+                        ...failed(`${UNREADABLE}: ${look.error}`),
+                        askedAt: look.at,
+                        silent: true,
+                    };
                 const error = verdict(look.page, m);
                 return {
                     ...failed(""),
@@ -262,6 +268,8 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
 };
 
 const AS_REPORTED = ", as last reported. ";
+/** How long an outage is taken to go on after the page that reported it can no longer be read. */
+const REPORT_TTL_MS = DAY_MS;
 
 /** Whether the row still follows what the check looked at. An edit in between makes its answer one to another question. */
 const sameFollowed = (a: MonitorRow, b: MonitorRow): boolean =>
@@ -297,7 +305,7 @@ export function createChecks(deps: {
         Effect.gen(function* () {
             const outcome = yield* judge(m, now);
             if (alreadyCounted(m, outcome)) return outcome;
-            return yield* record(m, yield* asLastReported(m, outcome), now);
+            return yield* record(m, yield* asLastReported(m, outcome, now), now);
         });
 
     /** The statements that keep one check: its row, and its day's totals when it says something about them. */
@@ -371,31 +379,30 @@ export function createChecks(deps: {
             ([open]) => open?.reason ?? null,
         );
 
-    /** Why the last check failed, while the retries are not used up and there is no incident. */
-    const lastError = (m: MonitorRow) =>
-        Effect.map(
-            q(
+    /**
+     * A page that goes silent during an outage it reported does not take the outage back, for a day. `lastCheckedAt`
+     * is null after a change of what is followed: the last report was about something else then.
+     */
+    const asLastReported = (m: MonitorRow, outcome: Outcome, now: number) =>
+        Effect.gen(function* () {
+            if (!outcome.silent || m.lastCheckedAt === null) return outcome;
+            const [heard] = yield* q(
                 () =>
                     db
-                        .select({ error: checks.error })
+                        .select({ error: checks.error, at: checks.checkedAt })
                         .from(checks)
-                        .where(eq(checks.monitorId, m.id))
+                        .where(
+                            and(
+                                eq(checks.monitorId, m.id),
+                                or(isNull(checks.error), notLike(checks.error, `%${AS_REPORTED}%`)),
+                            ),
+                        )
                         .orderBy(desc(checks.checkedAt))
-                        .limit(1) as Promise<{ error: string | null }[]>,
-            ),
-            ([last]) => last?.error ?? null,
-        );
-
-    /** A page that goes silent during an outage it reported does not take the outage back. */
-    const asLastReported = (m: MonitorRow, outcome: Outcome) =>
-        Effect.gen(function* () {
-            if (m.failures === 0 || outcome.askedAt === undefined || !isUnreadable(outcome.error))
-                return outcome;
-            const said = yield* m.state === "down" ? openReason(db, m) : lastError(m);
-            const [reported] = said?.split(AS_REPORTED) ?? [];
-            return !reported || isUnreadable(reported)
+                        .limit(1) as Promise<{ error: string | null; at: number }[]>,
+            );
+            return !heard?.error || isUnreadable(heard.error) || now - heard.at >= REPORT_TTL_MS
                 ? outcome
-                : { ...outcome, error: `${reported}${AS_REPORTED}${outcome.error}` };
+                : { ...outcome, error: `${heard.error}${AS_REPORTED}${outcome.error}` };
         });
 
     /**
@@ -426,15 +433,18 @@ export function createChecks(deps: {
                     ? now
                     : (m.failingSince ?? now);
 
-            // A page that can be read again and now does report an outage is news, though the state stays "down".
-            // The outage gets an incident of its own: nobody knows of one from before.
-            const learned =
+            // From "no answer" to a reported outage, or back after a day of silence: that is news, though the state
+            // stays "down". What is known from now on gets an incident of its own.
+            const opened =
                 next.state === "down" &&
+                next.transition === null &&
                 !quiet &&
-                outcome.askedAt !== undefined &&
-                !isUnreadable(outcome.error) &&
-                isUnreadable(yield* openReason(db, m));
-            if (learned) {
+                outcome.askedAt !== undefined
+                    ? yield* openReason(db, m)
+                    : null;
+            const switched =
+                opened !== null && isUnreadable(opened) !== isUnreadable(outcome.error);
+            if (switched) {
                 yield* tx
                     .update(incidents)
                     .set({ resolvedAt: now, durationMs: now - m.failingSince! })
@@ -445,7 +455,7 @@ export function createChecks(deps: {
                 failingSince = now;
             }
 
-            if (next.transition === "down" || learned) {
+            if (next.transition === "down" || switched) {
                 const since = failingSince ?? now;
                 alerted = now;
                 yield* Brick.emitEvent(events.monitorDown, {
@@ -456,6 +466,7 @@ export function createChecks(deps: {
                     since,
                     at: now,
                     reason: outcome.error ?? "check failed",
+                    replaces: switched,
                 });
             } else if (
                 next.state === "down" &&

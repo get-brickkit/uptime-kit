@@ -676,6 +676,23 @@ describe("forms", () => {
             expect(kept.fields["monitor.new.name"]).toBe("Mine");
         });
 
+        it("warns before saving when the whole page is in trouble, until components are chosen", () => {
+            const url = "status.pay.test";
+            const warning = "would be down as soon as you save it";
+            const found = (page: typeof PAGE) =>
+                update(typed(url).model, Message.LookedAtPage({ url, page })).model;
+            expect(drawn(found(PAGE))).not.toContain(warning);
+            const bad = found({ ...PAGE, problem: "Major outage: Docs" as never });
+            expect(drawn(bad)).toContain(warning);
+            const chosen = Message.ToggledPick({ key: "monitor.new.components", value: "1" });
+            const picked = update(bad, chosen).model;
+            expect(drawn(picked)).not.toContain(warning);
+            // Closed and opened again: the address is still there, and so is the choice.
+            const closed = update(picked, Message.ClickedCloseCreate()).model;
+            const again = update(closed, Message.ClickedOpenCreate({ kind: "monitor" })).model;
+            expect(again.picks["monitor.new.components"]).toEqual(["1"]);
+        });
+
         it("says at once when it is not a page that can be followed", () => {
             const url = "example.com/x";
             const failed = update(

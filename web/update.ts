@@ -579,9 +579,9 @@ export const update = (model: Model, message: Message): Result =>
                 errors: withError(model, CREATE[kind]?.scope ?? "", null),
             };
             // An address left in the form from before is looked at again.
-            return kind === "monitor"
-                ? lookWhenTyped({ ...next, look: null }, "monitor.new.url")
-                : { model: next };
+            if (kind !== "monitor") return { model: next };
+            const looked = lookWhenTyped({ ...next, look: null }, "monitor.new.url");
+            return { ...looked, model: { ...looked.model, picks: model.picks } };
         },
         ClickedAddChannel: ({ kind }) => ({
             model: {
@@ -669,9 +669,10 @@ export const update = (model: Model, message: Message): Result =>
                             (id) => listed.has(id) || kept.includes(id),
                         ),
                     },
-                    fields: model.fields[name]?.trim()
-                        ? model.fields
-                        : { ...model.fields, [name]: page.name },
+                    fields:
+                        form === "set" || model.fields[name]?.trim()
+                            ? model.fields
+                            : { ...model.fields, [name]: page.name },
                 },
             };
         },

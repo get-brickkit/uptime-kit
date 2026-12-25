@@ -22,7 +22,7 @@ import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
 import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
-import { Network } from "../../context";
+import { Db, Network } from "../../context";
 import { Probe } from "../../../../probe";
 import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
 import { MAX_FOLLOWED } from "../../../../../web/shared/status-page";
@@ -73,12 +73,57 @@ const LOOK_MS = 10_000;
 const pageToFollow = (team: string, url: string, components: readonly Component[]) =>
     Effect.gen(function* () {
         const probe = yield* Probe;
-        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS, again: true });
+        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS });
         if ("error" in look) return error.BAD_REQUEST(refusalOf(look.error));
         const chosen = chosenParts(look.page, components);
         if (typeof chosen === "string") return error.BAD_REQUEST(chosen);
         return { url: look.page.url, components: chosen };
     });
+
+type Followed = Pick<typeof monitors.$inferSelect, "type" | "url" | "components">;
+type Following = { url?: unknown; components?: unknown };
+
+/** What an update makes a status page monitor follow, and whether the page has to say if that exists. */
+const following = (seen: Followed, data: Following) => {
+    const saved = ({ id }: Component) => {
+        const named = seen.components.filter((c) => c.name.toLowerCase() === id.toLowerCase());
+        return (
+            seen.components.find((c) => c.id === id) ?? (named.length === 1 ? named[0] : undefined)
+        );
+    };
+    const wanted = (data.components ?? seen.components) as readonly Component[];
+    const moved = data.url !== undefined && pageAddress(String(data.url))?.href !== seen.url;
+    const kept = [...new Set(wanted.flatMap((c) => saved(c) ?? []))];
+    // The page is asked only when it has to be, so other settings can be saved while it is away.
+    const ask = moved || wanted.some((c) => !saved(c));
+    return { url: String(data.url ?? seen.url), wanted, kept, ask, moved };
+};
+
+/**
+ * Reads the page before the write opens its transaction, which then finds the answer kept. A page that hangs must not
+ * hold a database connection: there are ten, and every check needs one.
+ */
+const readBefore = function* ({ operation, input }: { operation: string; input: any }) {
+    const org = (yield* Actor).org.id;
+    if (
+        operation === "create" &&
+        input.type &&
+        MONITOR_KINDS[input.type as MonitorType].source === "page"
+    )
+        yield* pageToFollow(org, String(input.url ?? ""), input.components ?? []);
+    const { url, components } = (operation === "update" && input.data) || {};
+    if (url === undefined && components === undefined) return;
+    const db = yield* Db;
+    const [seen] = yield* Effect.promise((): Promise<Followed[]> =>
+        db
+            .select()
+            .from(monitors)
+            .where(and(eq(monitors.id, String(input.id)), eq(monitors.orgId, org))),
+    );
+    if (!seen || MONITOR_KINDS[seen.type].source !== "page") return;
+    const next = following(seen, { url, components });
+    if (next.ask) yield* pageToFollow(org, next.url, next.wanted);
+};
 
 const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
     switch (m.type) {
@@ -130,7 +175,7 @@ export const monitor = Brick.crud(uptime, {
     name: "monitor",
     table: monitors,
     id: monitors.id,
-    access: inOrg(monitors),
+    access: { ...inOrg(monitors), guard: readBefore },
     fields: {
         id: { read: true, filter: ["eq"] },
         name: {
@@ -400,28 +445,22 @@ export const monitor = Brick.crud(uptime, {
             );
             if (problem) error.BAD_REQUEST(problem);
             if (MONITOR_KINDS[seen.type].source === "page") {
-                const wanted = (data.components ?? seen.components) as Component[];
-                const saved = new Map(seen.components.map((c) => [c.id, c]));
-                const moved =
-                    data.url !== undefined && pageAddress(String(data.url))?.href !== seen.url;
-                // The page is asked only when it has to be, so other settings can be saved while it is away.
-                if (moved || wanted.some((c) => !saved.has(c.id)))
-                    Object.assign(
-                        data,
-                        yield* pageToFollow(org, String(data.url ?? seen.url), wanted),
-                    );
+                const { url, wanted, kept, ask, moved } = following(seen, data);
+                if (ask) Object.assign(data, yield* pageToFollow(org, url, wanted));
                 else {
                     if (data.url !== undefined) data.url = seen.url;
-                    if (data.components !== undefined)
-                        data.components = [...new Set(wanted.map((c) => saved.get(c.id)!))];
+                    if (data.components !== undefined) data.components = kept;
                 }
-                const chosen = new Set(wanted.map((c) => c.id));
-                const other =
-                    chosen.size !== saved.size || [...chosen].some((id) => !saved.has(id));
+                const ids = (list: readonly Component[]) =>
+                    list
+                        .map((c) => c.id)
+                        .sort()
+                        .join("\n");
                 // Looked at again within seconds, so the change shows.
                 if (
                     moved ||
-                    other ||
+                    ids((data.components ?? seen.components) as Component[]) !==
+                        ids(seen.components) ||
                     (data.degradedIsDown ?? seen.degradedIsDown) !== seen.degradedIsDown
                 )
                     data.lastCheckedAt = null;

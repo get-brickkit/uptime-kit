@@ -92,61 +92,71 @@ export function cutText(text: string, length: number): string {
 }
 
 /**
- * Plain text on one line: no control or direction characters, no half emoji, no mention of a whole channel. Each `<`
- * and `>` becomes a sign that looks the same and starts no tag. Tags are not cut out: what is left can be a new one,
- * and "from < 5 s to > 9 s" would lose its middle.
+ * Plain text on one line, for a page as for a chat channel: no control, direction or other hidden characters and no half
+ * emoji. The signs that start a tag, a link or a mention become ones that look like them and start nothing. They are
+ * not cut out: what is left could start a new one, and "from < 5 s to > 9 s" would lose its middle.
  */
 export const plain = (text: string, length = MAX_NAME): string =>
     cutText(
         text
-            .slice(0, 4096)
+            // First, so that no pattern below ever sees a long text.
+            .slice(0, 4 * length)
+            .replace(/(?![\u200c\u200d])[\p{Cf}\p{Cs}]/gu, "")
+            .replace(/[\p{Cc}\s]+/gu, " ")
             .replaceAll("<", "‹")
             .replaceAll(">", "›")
-            .replace(/[\p{Surrogate}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
-            .replace(/[\p{Cc}\s]+/gu, " ")
-            // Only from the first of a run: a name of nothing but @ would be tried from each of them.
-            .replace(/(?<!@)@+(?=(?:everyone|here|channel|all)\b)/gi, "")
+            .replaceAll("[", "(")
+            .replaceAll("]", ")")
+            .replaceAll("@", "＠")
+            .replaceAll("://", ":⁄⁄")
             .trim(),
         length,
     );
 
 const Str = Schema.String;
 const MaybeStr = Schema.optional(Schema.NullOr(Str));
-const list = <S extends Schema.Top>(item: S) => Schema.optional(Schema.NullOr(Schema.Array(item)));
+
+/** The entries of a list that have the shape. One that does not is skipped, and hides nothing the others say. */
+const Entries = Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown)));
+const valid = <S extends Schema.Codec<any, any>>(
+    entry: S,
+    entries: readonly unknown[] | null | undefined,
+    most: number,
+): S["Type"][] => {
+    const decode = Schema.decodeUnknownOption(entry);
+    return (entries ?? []).slice(0, most).flatMap((e) => Option.toArray(decode(e)));
+};
 
 const Statuspage = Schema.Struct({
     page: Schema.Struct({ name: Str }),
     status: Schema.Struct({ indicator: Str }),
-    components: Schema.Array(
-        Schema.Struct({
-            id: Str,
-            name: Str,
-            status: Str,
-            group: Schema.optional(Schema.NullOr(Schema.Boolean)),
-            group_id: MaybeStr,
-        }),
-    ),
-    incidents: list(
-        Schema.Struct({ name: Str, components: list(Schema.Struct({ id: MaybeStr })) }),
-    ),
+    components: Schema.Array(Schema.Unknown),
+    incidents: Entries,
 });
+const StatuspageComponent = Schema.Struct({
+    id: Str,
+    name: Str,
+    status: Str,
+    group: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    group_id: MaybeStr,
+});
+const StatuspageIncident = Schema.Struct({ name: Str, components: Entries });
+const Affected = Schema.Struct({ id: Str });
 
 const InstatusSummary = Schema.Struct({
     page: Schema.Struct({
         name: Str,
         status: Schema.Literals(["UP", "HASISSUES", "UNDERMAINTENANCE"]),
     }),
-    activeIncidents: list(Schema.Struct({ name: Str, impact: MaybeStr })),
+    activeIncidents: Entries,
 });
-const InstatusComponents = Schema.Struct({
-    components: Schema.Array(
-        Schema.Struct({
-            id: Str,
-            name: Str,
-            status: Str,
-            group: Schema.optional(Schema.NullOr(Schema.Struct({ id: Str, name: Str }))),
-        }),
-    ),
+const InstatusIncident = Schema.Struct({ name: Str, impact: MaybeStr });
+const InstatusComponents = Schema.Struct({ components: Schema.Array(Schema.Unknown) });
+const InstatusComponent = Schema.Struct({
+    id: Str,
+    name: Str,
+    status: Str,
+    group: Schema.optional(Schema.NullOr(Schema.Struct({ id: Str, name: Str }))),
 });
 
 const WakebirdInstance = Schema.Struct({ domainSlug: Schema.NullOr(Str) });
@@ -154,14 +164,12 @@ const WakebirdPage = Schema.Struct({
     title: Str,
     locked: Schema.Boolean,
     overall: Str,
-    groups: Schema.Array(
-        Schema.Struct({
-            name: Str,
-            monitors: Schema.Array(Schema.Struct({ name: Str, state: Str })),
-        }),
-    ),
-    posts: Schema.Array(Schema.Struct({ title: Str, severity: Str, resolved: Schema.Boolean })),
+    groups: Schema.Array(Schema.Unknown),
+    posts: Entries,
 });
+const WakebirdGroup = Schema.Struct({ name: Str, monitors: Schema.Array(Schema.Unknown) });
+const WakebirdMonitor = Schema.Struct({ name: Str, state: Str });
+const WakebirdPost = Schema.Struct({ title: Str, severity: Str, resolved: Schema.Boolean });
 
 const words = (pairs: Record<string, Status>, other: Status) => {
     const known = new Map(Object.entries(pairs));
@@ -210,6 +218,13 @@ const worst = (statuses: readonly Status[], from: Status): Status =>
 /** One of each id: of two with the same, the one in more trouble. */
 function partsOf(parts: readonly Part[]): Part[] {
     const byId = new Map<string, Part>();
+    // Thousands of components can share one group.
+    const groups = new Map<string, string>();
+    const groupName = (name: string) => {
+        const known = groups.get(name) ?? plain(name);
+        groups.set(name, known);
+        return known;
+    };
     for (const part of parts.slice(0, MAX_PARTS)) {
         const id = plain(part.id, 250);
         const same = byId.get(id);
@@ -218,7 +233,7 @@ function partsOf(parts: readonly Part[]): Part[] {
             ...part,
             id,
             name: plain(part.name) || "Unnamed",
-            group: plain(part.group),
+            group: groupName(part.group),
             status,
         });
     }
@@ -235,10 +250,11 @@ type Read = (address: URL, ask: Ask) => Promise<Omit<Page, "kind">>;
 
 const readStatuspage: Read = async (address, ask) => {
     const found = await ask("/api/v2/summary.json", Statuspage);
-    const groups = new Map(found.components.filter((c) => c.group).map((c) => [c.id, c.name]));
-    const parentOf = new Map(found.components.map((c) => [c.id, c.group_id]));
+    const components = valid(StatuspageComponent, found.components, MAX_PARTS);
+    const groups = new Map(components.filter((c) => c.group).map((c) => [c.id, c.name]));
+    const parentOf = new Map(components.map((c) => [c.id, c.group_id]));
     const parts = partsOf(
-        found.components.map((c) => ({
+        components.map((c) => ({
             id: c.id,
             name: c.name,
             group: groups.get(c.group_id ?? "") ?? "",
@@ -254,11 +270,10 @@ const readStatuspage: Read = async (address, ask) => {
             statuspageIndicator(found.status.indicator),
         ),
         parts,
-        notices: (found.incidents ?? []).slice(0, MAX_NOTICES).map((i) => ({
+        notices: valid(StatuspageIncident, found.incidents, MAX_NOTICES).map((i) => ({
             title: plain(i.name),
-            parts: (i.components ?? [])
-                .slice(0, MAX_PARTS)
-                .flatMap(({ id }) => (id ? [id, parentOf.get(id) ?? ""] : []))
+            parts: valid(Affected, i.components, MAX_PARTS)
+                .flatMap(({ id }) => [id, parentOf.get(id) ?? ""])
                 .filter(Boolean),
         })),
     };
@@ -266,7 +281,8 @@ const readStatuspage: Read = async (address, ask) => {
 
 const readInstatus: Read = async (address, ask) => {
     const { page, activeIncidents } = await ask("/summary.json", InstatusSummary);
-    const { components } = await ask("/v2/components.json", InstatusComponents);
+    const listed = await ask("/v2/components.json", InstatusComponents);
+    const components = valid(InstatusComponent, listed.components, MAX_PARTS);
     const groups = new Set(components.flatMap((c) => c.group?.id ?? []));
     const parts = partsOf(
         components.map((c) => ({
@@ -277,7 +293,7 @@ const readInstatus: Read = async (address, ask) => {
             status: instatusStatus(c.status),
         })),
     );
-    const incidents = (activeIncidents ?? []).slice(0, MAX_NOTICES);
+    const incidents = valid(InstatusIncident, activeIncidents, MAX_NOTICES);
     return {
         name: plain(page.name),
         url: address.href,
@@ -316,8 +332,8 @@ const readWakebird: Read = async (address, ask) => {
     );
     if (found.locked) throw new Error("the page asks for a password");
     const parts = partsOf(
-        found.groups.flatMap((g) =>
-            g.monitors.map((m) => ({
+        valid(WakebirdGroup, found.groups, MAX_PARTS).flatMap((g) =>
+            valid(WakebirdMonitor, g.monitors, MAX_PARTS).map((m) => ({
                 // Its public answer has no ids, so a monitor goes by its group and name.
                 id: `${g.name}/${m.name}`,
                 name: m.name,
@@ -335,9 +351,8 @@ const readWakebird: Read = async (address, ask) => {
             found.overall === "maintenance" ? "maintenance" : "operational",
         ),
         parts,
-        notices: found.posts
+        notices: valid(WakebirdPost, found.posts, MAX_NOTICES)
             .filter((p) => !p.resolved && p.severity !== "info")
-            .slice(0, MAX_NOTICES)
             .map((p) => ({ title: plain(p.title), parts: [] })),
     };
 };
@@ -369,7 +384,9 @@ export function pageAddress(text: string): URL | null {
 const NOT_READABLE = "it is not of a kind Wakebird reads";
 
 export const refusalOf = (why: string) =>
-    `Wakebird cannot read a status page there${why === NOT_READABLE ? "" : `: ${why}`}. It reads pages made with ${READABLE_KINDS}`;
+    why === NOT_READABLE
+        ? `Wakebird cannot read a status page there. It reads pages made with ${READABLE_KINDS}`
+        : `Wakebird cannot read a status page there: ${why}. It asks a page once a minute, so wait before you try again. It reads pages made with ${READABLE_KINDS}`;
 
 async function read(net: Net, address: URL, known: PageKind | undefined, signal: AbortSignal) {
     let refused: string | null = null;
@@ -418,13 +435,11 @@ export interface LookOptions {
     readonly url: string;
     readonly timeoutMs: number;
     readonly now?: number;
-    /** A person is waiting for this one: ask again after a failure, not only after a minute. */
-    readonly again?: boolean;
 }
 
-/** Looks at pages, each at most once a minute for a team: in between, the last answer is given again. */
+/** Looks at pages, each at most once a minute for a team: in between, the last answer or failure is given again. */
 export function createPageReader(net: Net) {
-    type Asked = { at: number; failed: boolean; look: Promise<Look> };
+    type Asked = { at: number; look: Promise<Look> };
     const asked = new Map<string, Asked>();
     const kinds = new Map<string, { at: number; kind: PageKind }>();
 
@@ -435,42 +450,28 @@ export function createPageReader(net: Net) {
         const started = performance.now();
         const entry: Asked = {
             at: now,
-            failed: false,
             look: read(net, address, kinds.get(key)?.kind, AbortSignal.timeout(ASK_EVERY_MS)).then(
                 (page): Look => {
                     kinds.set(key, { at: now, kind: page.kind });
                     return { at: now, page, latencyMs: Math.round(performance.now() - started) };
                 },
-                (cause): Look => {
-                    entry.failed = true;
-                    return { at: now, error: plain(errorMessage(cause), 120) };
-                },
+                (cause): Look => ({ at: now, error: plain(errorMessage(cause), 120) }),
             ),
         };
         asked.set(key, entry);
         return entry;
     };
 
-    return async ({
-        team,
-        url,
-        timeoutMs,
-        now = Date.now(),
-        again,
-    }: LookOptions): Promise<Look> => {
+    return async ({ team, url, timeoutMs, now = Date.now() }: LookOptions): Promise<Look> => {
         const address = pageAddress(url);
         if (!address) return { at: now, error: "that is not a web address" };
         const key = `${team} ${address.href}`;
         const last = asked.get(key);
         const age = last ? now - last.at : Infinity;
-        const entry =
-            last && age >= 0 && age < ASK_EVERY_MS && !(again && last.failed)
-                ? last
-                : ask(key, address, now);
+        const entry = last && age >= 0 && age < ASK_EVERY_MS ? last : ask(key, address, now);
         // Each monitor waits as long as it is set to. The request itself goes on for the others.
         const late = Promise.withResolvers<Look>();
         const timer = setTimeout(() => {
-            entry.failed = true;
             late.resolve({ at: entry.at, error: `timed out after ${timeoutMs / 1000}s` });
         }, timeoutMs);
         try {

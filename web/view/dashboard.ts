@@ -522,6 +522,17 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
         [h.Class("stack page-look")],
         [
             h.p([h.Class(look?.error ? "small problem" : "small"), h.Role("status")], said),
+            // Said before it is saved: a page with many parts nearly always has one in trouble.
+            !saved && page?.problem && chosen.length === 0
+                ? h.p(
+                      [h.Class("banner warn"), h.Role("status")],
+                      [
+                          all.length === 0
+                              ? "This monitor would be down as soon as you save it."
+                              : "This monitor would be down as soon as you save it. Choose the components you use.",
+                      ],
+                  )
+                : h.empty,
             all.length === 0
                 ? h.empty
                 : h.fieldset(

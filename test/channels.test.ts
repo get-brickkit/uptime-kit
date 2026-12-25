@@ -202,6 +202,20 @@ describe("what each kind sends", () => {
         expect(body(out[0]!).payload.severity).toBe("info");
     });
 
+    it("closes the alert that a down notice replaces before it opens the new one, under one key", () => {
+        const next = { ...down, replaces: true };
+        const pager = outgoing(cfg("pagerduty", { routingKey: "RK" }), next).map(body);
+        expect(pager.map((b) => b.event_action)).toEqual(["resolve", "trigger"]);
+        expect(new Set(pager.map((b) => b.dedup_key)).size).toBe(1);
+        const genie = outgoing(cfg("opsgenie", { apiKey: "GK", region: "us" }), next);
+        expect(genie.map((o) => new URL(o.url).pathname)).toEqual([
+            "/v2/alerts/uptime-kit%3Am1/close",
+            "/v2/alerts",
+        ]);
+        const hook = body(only(cfg("webhook", { url: "https://x.test" }), next));
+        expect(hook).toEqual(body(only(cfg("webhook", { url: "https://x.test" }), down)));
+    });
+
     it("opsgenie creates an alert with an alias on down and closes it by alias on up, in its region", () => {
         const us = cfg("opsgenie", { apiKey: "GK", region: "us" });
         const create = only(us, down);

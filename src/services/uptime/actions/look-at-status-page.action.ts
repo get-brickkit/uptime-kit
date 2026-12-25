@@ -40,7 +40,6 @@ export const lookAtStatusPage = uptime.action({
             team,
             url: input.url,
             timeoutMs: LOOK_MS,
-            again: true,
         });
         if ("error" in look) return yield* new Brick.BadRequest({ message: refusalOf(look.error) });
         const { kind, name, url, parts } = look.page;
