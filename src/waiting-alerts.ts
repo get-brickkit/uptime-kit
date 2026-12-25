@@ -26,7 +26,7 @@ export interface AlertPayload {
     channelId?: string;
     /** A service took no message that named this one among others, so it goes by itself. */
     alone?: boolean;
-    /** Not woken before: some of the Apprise URLs got it, and the others get their next try then. */
+    /** Not woken before: the service may have it, or some of the Apprise URLs, and it has its own tries. */
     notBefore?: number;
 }
 export interface WaitingAlert {
@@ -178,37 +178,39 @@ export const olderNoticeWaits = (db: any, id: string, locationId: string, at: nu
         return rows.length > 0;
     });
 
-const waitsFor = (channelId: string, now: number) =>
+const waitsAt = (channelId: string) =>
     and(
         eq(outbox.listener, "notify"),
         eq(outbox.status, "pending"),
         sql`${outbox.payload}->>'channelId' = ${channelId}`,
-        sql`coalesce((${outbox.payload}->>'notBefore')::numeric, 0) <= ${now}::numeric`,
     )!;
+const notBefore = sql`coalesce((${outbox.payload}->>'notBefore')::numeric, 0)`;
+const waitsFor = (channelId: string, now: number) =>
+    and(waitsAt(channelId), sql`${notBefore} <= ${now}::numeric`)!;
+/** Of each monitor, the oldest alert that waits for the channel: the others come after it. */
+const oldest = (channelId: string) => sql`
+    select distinct on (${outbox.payload}->>'monitorId') ${outbox.id}, ${outbox.attempts}, ${outbox.seq}, ${notBefore} as not_before
+    from ${outbox} where ${waitsAt(channelId)}
+    order by ${outbox.payload}->>'monitorId', (${outbox.payload}->>'at')::numeric, ${outbox.seq}`;
 
 /**
- * Wakes one of the alerts that wait for a channel, if any does. An alert that was tried comes after the
- * others, and else chance decides, so that one which the service never takes cannot hold up the rest. Of a monitor, the
- * oldest goes first.
+ * Wakes one of the alerts that wait for a channel, and says when it comes: at `at`, or later if none may come then. An
+ * alert that was tried comes after the others, and else chance decides, so that one which the service never takes cannot
+ * hold up the rest.
  */
 export const wakeOne = (db: any, channelId: string, at: number) =>
-    q(async (): Promise<"woken" | "taken" | "nobody"> => {
-        const waiting = waitsFor(channelId, at);
+    q(async (): Promise<number | "taken" | "nobody"> => {
         const [row] = await db.execute(sql`
             with pick as (
-                select ${outbox.payload}->>'monitorId' as monitor from ${outbox} where ${waiting}
-                order by ${outbox.attempts}, random() limit 1
+                select id, greatest(not_before, ${at}::numeric) as comes from (${oldest(channelId)}) first
+                order by comes, attempts, random() limit 1
             ), woken as (
-                update ${outbox} set available_at = ${new Date(at).toISOString()}::timestamptz
-                where ${outbox.status} = 'pending' and ${outbox.id} = (
-                    select ${outbox.id} from ${outbox} where ${waiting}
-                    and ${outbox.payload}->>'monitorId' = (select monitor from pick)
-                    order by (${outbox.payload}->>'at')::numeric limit 1
-                )
-                returning 1
+                update ${outbox} set available_at = to_timestamp(pick.comes / 1000) from pick
+                where ${outbox.id} = pick.id and ${outbox.status} = 'pending'
+                returning pick.comes
             )
-            select (select count(*)::int from pick) as found, (select count(*)::int from woken) as woken`);
-        return row.woken > 0 ? "woken" : row.found > 0 ? "taken" : "nobody";
+            select (select count(*)::int from pick) as found, (select comes::float8 from woken) as comes`);
+        return row.comes !== null ? row.comes : row.found > 0 ? "taken" : "nobody";
     });
 
 /** Keeps the alerts asleep that would come before the channel may be asked again. */
@@ -247,6 +249,8 @@ export const takeWaiting = (
     db: any,
     channelId: string,
     claimedAt: Date,
+    /** Now, for what may not come before its time. */
+    now: number,
     options:
         | {
               /** The one that will speak for them all in one message. */
@@ -268,16 +272,17 @@ export const takeWaiting = (
             const self = speaks ? options.speaker : "";
             // One message can hold both, unless the older one is not in it.
             const which = speaks
-                ? sql`(o.status = 'claimed' or not o.payload ? 'channelId' or o.payload ? 'alone')`
+                ? sql`(o.status = 'claimed' or not o.payload ? 'channelId' or o.payload ? 'alone' or coalesce((o.payload->>'notBefore')::numeric, 0) > ${now}::numeric)`
                 : sql`true`;
-            const waits = waitsFor(channelId, claimedAt.getTime());
+            const waits = waitsFor(channelId, now);
             const waiting = and(
                 waits,
                 speaks
                     ? sql`not ${outbox.payload} ? 'alone'`
                     : // To look for an older one is slow for thousands, so only the next few are looked at.
                       sql`${outbox.id} = any(array(
-                          select id from ${outbox} where ${waits} order by attempts, seq limit ${options.most * 3}::int
+                          select id from (${oldest(channelId)}) first where not_before <= ${now}::numeric
+                          order by attempts, seq limit ${options.most * 3}::int
                       ))`,
                 sql`not ${older(channelId, sql`${outbox.payload}->>'monitorId'`, sql`(${outbox.payload}->>'at')::numeric`, which, self)}`,
             );

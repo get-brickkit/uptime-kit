@@ -9,6 +9,13 @@ interface State {
     speaking: boolean;
     /** Whether anything got through since the server started. */
     works: boolean;
+    /** It takes alerts and does not answer in time. */
+    slow: boolean;
+    /** When it first gave no good answer since something got through. */
+    silentSince: number | null;
+    /** Messages about many that ended in a 5xx, one after the other, and whether an alert by itself got through since. */
+    brokenMany: number;
+    singleWorks: boolean;
     /** Its first failure or refusal since something got through. */
     troubleSince: number | null;
     /** Failures and refusals since then. Several at the same time count once. */
@@ -17,6 +24,8 @@ interface State {
     tried: Set<string>;
     /** Alerts may wait in the outbox. After a start nobody knows. */
     waiting: boolean;
+    /** Counts those that went back there. */
+    parked: number;
     /** When the alert that was woken for the others comes. */
     leader: number;
     /** The time given to the last one that waits. */
@@ -27,8 +36,11 @@ interface State {
 
 /** For programs a little less than the half second between two looks into the outbox, or every other look would be too soon. */
 const BEGIN = { people: { most: 5, ms: 3000 }, programs: { most: 20, ms: 400 } };
-/** Sends at the same time. A channel that hangs must not fill Brick's slots, so it is asked with care. */
-const AT_ONCE = { works: 20, unknown: 5, trouble: 1 };
+/**
+ * Sends at the same time. A channel that hangs must not fill Brick's slots, so it is asked with care. Those that wait
+ * come together and share a slot, so there may be more of them.
+ */
+const AT_ONCE = { together: 50, works: 20, unknown: 5, trouble: 1 };
 /** Those that wait are woken. If the server that would do it is gone, they come by themselves after this. */
 const FAR_MS = 60_000;
 const GAP_MS = 25;
@@ -46,9 +58,15 @@ export const GIVE_UP_MS = 60 * 60_000;
 
 /**
  * `rejected`: the service takes no such message, which says nothing about the next one. `partly`: of the Apprise URLs,
- * only some that fail were left.
+ * only some that fail were left. `slow`: it has the alert maybe, and gave no answer in time.
  */
-export type Went = "sent" | "failed" | "rejected" | "partly" | { limited: number | undefined };
+export type Went =
+    | "sent"
+    | "failed"
+    | "rejected"
+    | "partly"
+    | "slow"
+    | { limited: number | undefined };
 type Reader = keyof typeof BEGIN;
 export interface Trouble {
     /** When the channel may be asked again. */
@@ -77,10 +95,15 @@ export const makePace = (clock: () => number = Date.now) => {
                 quietUntil: 0,
                 speaking: false,
                 works: false,
+                slow: false,
+                silentSince: null,
+                brokenMany: 0,
+                singleWorks: false,
                 troubleSince: null,
                 troubles: 0,
                 tried: new Set(),
                 waiting: true,
+                parked: 0,
                 leader: 0,
                 line: 0,
                 settings: undefined,
@@ -99,9 +122,11 @@ export const makePace = (clock: () => number = Date.now) => {
         const atOnce =
             s.troubleSince !== null || (waited && reader === "people")
                 ? AT_ONCE.trouble
-                : s.works
-                  ? AT_ONCE.works
-                  : AT_ONCE.unknown;
+                : waited && (s.works || s.slow)
+                  ? AT_ONCE.together
+                  : s.works && !s.slow
+                    ? AT_ONCE.works
+                    : AT_ONCE.unknown;
         const free = s.speaking ? 0 : Math.max(0, atOnce - s.sending);
         const at = Math.max(now, s.quietUntil, s.begun.length >= most ? s.begun[0]! + ms : 0);
         return { at, free, now: at > now ? 0 : Math.min(free, most - s.begun.length) };
@@ -111,6 +136,7 @@ export const makePace = (clock: () => number = Date.now) => {
         for (let i = 0; i < count; i++) s.begun.push(now);
     };
     return {
+        now: clock,
         /** A channel with other settings is another channel: what failed says nothing about it. */
         settings: (id: string, settings: string) => {
             const s = of(id);
@@ -120,6 +146,10 @@ export const makePace = (clock: () => number = Date.now) => {
                 s.troubles = 0;
                 s.quietUntil = 0;
                 s.works = false;
+                s.slow = false;
+                s.silentSince = null;
+                s.brokenMany = 0;
+                s.singleWorks = false;
                 s.tried.clear();
             }
             s.settings = hash;
@@ -151,7 +181,7 @@ export const makePace = (clock: () => number = Date.now) => {
             const s = of(id);
             const now = clock();
             s.leader = 0;
-            const count = room(s, reader, false, now).now;
+            const count = room(s, reader, true, now).now;
             start(s, count, now);
             return count;
         },
@@ -177,7 +207,15 @@ export const makePace = (clock: () => number = Date.now) => {
                 if (went === "sent") s.quietUntil = Math.max(s.quietUntil, now + AFTER_MANY_MS);
             }
             if (went === "sent") {
-                s.works = true;
+                if (spoke) {
+                    s.brokenMany = 0;
+                    s.singleWorks = false;
+                } else if (s.brokenMany > 1) s.singleWorks = true;
+            }
+            if (went === "sent" || went === "slow") {
+                s.works ||= went === "sent";
+                s.slow = went === "slow";
+                s.silentSince = went === "sent" ? null : (s.silentSince ?? now);
                 s.troubleSince = null;
                 s.troubles = 0;
                 s.tried.clear();
@@ -185,6 +223,7 @@ export const makePace = (clock: () => number = Date.now) => {
                 s.quietUntil = Math.max(s.quietUntil, now + LEAST_WAIT_MS);
             else if (went !== "partly") {
                 s.troubleSince ??= now;
+                s.silentSince ??= now;
                 // A clock that was set back must not make it longer.
                 if (s.troubleSince > now) s.troubleSince = now;
                 if (now >= s.quietUntil || s.troubles === 0) s.troubles++;
@@ -195,11 +234,12 @@ export const makePace = (clock: () => number = Date.now) => {
                         : Math.min(MOST_WAIT_AFTER_FAILURE_MS, growing);
                 s.quietUntil = Math.max(s.quietUntil, now + Math.max(LEAST_WAIT_MS, wait));
             }
+            if (s.silentSince !== null && s.silentSince > now) s.silentSince = now;
             const lasts = s.troubleSince === null ? 0 : now - s.troubleSince;
             return {
                 until: s.quietUntil,
                 far: Math.max(now, s.quietUntil) + FAR_MS,
-                show: lasts >= SHOW_AFTER_MS,
+                show: s.silentSince !== null && now - s.silentSince >= SHOW_AFTER_MS,
                 giveUpBefore: lasts >= GIVE_UP_MS ? now - GIVE_UP_MS : null,
             };
         },
@@ -213,26 +253,46 @@ export const makePace = (clock: () => number = Date.now) => {
         forget: (id: string, alerts: readonly string[]) => {
             for (const alert of alerts) of(id).tried.delete(alert);
         },
+        /**
+         * A message about many ended in a 5xx. True when the service takes single alerts and not this one: it happened
+         * twice, and an alert by itself got through since.
+         */
+        brokeMany: (id: string) => {
+            const s = of(id);
+            s.brokenMany++;
+            return s.brokenMany > 1 && s.singleWorks;
+        },
+        /** Whether the next one goes by itself, to find that out. */
+        single: (id: string) => of(id).brokenMany > 1 && !of(id).singleWorks,
         /** The one that was woken for the others has nothing to say. */
         left: (id: string) => void (of(id).leader = 0),
         /** An alert has gone back to the outbox. */
-        waits: (id: string) => void (of(id).waiting = true),
-        /** No alert waits there. */
-        nobody: (id: string) => {
+        waits: (id: string) => {
             const s = of(id);
-            s.waiting = false;
-            s.leader = 0;
+            s.waiting = true;
+            s.parked++;
         },
+        /** No alert waited there. False when one went back since `next` said `parked`. */
+        nobody: (id: string, parked: number) => {
+            const s = of(id);
+            s.leader = 0;
+            if (s.parked !== parked) return false;
+            s.waiting = false;
+            return true;
+        },
+        /** The one that was woken comes later than asked. */
+        leads: (id: string, at: number) => void (of(id).leader = at),
         /** When to wake the next one that waits. Null: nobody waits, or somebody else will do it. */
         next: (id: string, reader: Reader) => {
             const s = of(id);
             const now = clock();
-            if (!s.waiting || (s.leader > now - LEADER_LATE_MS && s.leader <= now + MOST_WAIT_MS))
-                return null;
+            if (!s.waiting) return null;
             const { at, free } = room(s, reader, true, now);
-            if (free === 0) return null;
+            // One that comes later than the channel is free holds up nobody.
+            const comes = s.leader > now - LEADER_LATE_MS && s.leader <= at + LEAST_WAIT_MS;
+            if (free === 0 || comes) return null;
             s.leader = at;
-            return { at, wait: at - now };
+            return { at, wait: at - now, parked: s.parked };
         },
     };
 };

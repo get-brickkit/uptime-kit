@@ -282,7 +282,9 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 
 ## When many monitors go down at once
 
-The first five alerts go out at once, one for each monitor. When more than five others wait for the same channel, they go out as one message. It has the number of monitors, up to 20 names and a link to the dashboard. Monitors that are back up have a count and a list of their own, and so do outages that ended for another reason, such as an Alertmanager alert that was dropped without a repeat. If more monitors follow, the next message comes after about 10 seconds.
+The first five alerts go out at once, one for each monitor. When more than five others wait for the same channel, they go out as one message. It has the number of monitors, up to 20 names and a link to the dashboard. Monitors that are back up have a count and a list of their own, and so do outages that ended for another reason, such as an Alertmanager alert that was dropped without a repeat. If more monitors follow, the next message comes after about 10 seconds. A service that breaks on such a message (HTTP 5xx, twice) but takes a single alert gets them one by one.
+
+An alert that comes more than 5 minutes late says when it was: "went down at 14:05 UTC".
 
 This is for the channels that people read: chat, email and push. PagerDuty, Opsgenie, webhooks and Apprise always get one alert for each monitor, so 1,000 of them can take half a minute.
 
@@ -293,6 +295,8 @@ Each channel has its own line. One that is slow or broken does not hold up the o
 Wakebird tries again until the channel works, for up to an hour. While a channel fails, one alert at a time asks it: after 1 second, then 2, 4 and so on, and at least once a minute. The other alerts for that channel wait, and all of them go as soon as one gets through. When a service answers that it gets too many messages (HTTP 429), Wakebird waits as long as the service asks, but at most 5 minutes.
 
 An alert is given up when it has waited for an hour since the channel began to fail or to refuse. A restart of Wakebird starts that hour again. An alert that fails while others get through is given up after 8 tries.
+
+A service can take an alert and not answer within 10 seconds, such as a webhook that opens a ticket first. Wakebird cannot know whether it has the alert, so it sends that one again, up to 8 times in about 4 minutes, and does not hold up the others. **Such a webhook can get the same alert up to 8 times.** Let it answer first and do its work after that, or have it skip an alert that it knows: \`monitor.id\`, \`event\` and \`at\` are the same each time.
 
 When a service does not take one message about many monitors (HTTP 400, 413 or 422), a name in it may be the reason. The monitors it named then get an alert each, and the others go out together.
 
@@ -338,7 +342,7 @@ If the server asks for a password, enter the login as \`user:password\`.
 
 A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
 
-A send fails when any service fails. When some services got the alert and others failed, Wakebird tries up to 8 times, which takes about 2 minutes. With a configuration key, it also tries only 8 times when the Apprise server does not answer in time, because some services may have the alert. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+A send fails when any service fails. When some services got the alert and others failed, Wakebird tries up to 8 times, which takes about 2 minutes. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
 
 Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
 

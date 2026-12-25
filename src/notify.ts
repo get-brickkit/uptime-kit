@@ -23,7 +23,12 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly limited?: { readonly waitMs: number | undefined };
     /** The service does not take this message (400, 413 or 422, or a mail server's 5xx to the mail itself), so something in it may be wrong. */
     readonly rejected?: boolean;
-    /** An Apprise configuration told some of its services ("some"), or may have ("maybe"). Each try tells them again. */
+    /** The service answered with a 5xx. */
+    readonly broken?: boolean;
+    /**
+     * Another try may repeat the alert. "maybe": it was sent, and no answer came in time. "some": an Apprise configuration
+     * told only some of its services.
+     */
     readonly told?: "some" | "maybe";
 }> {
     // What Brick stores in the outbox and writes to the log.
@@ -193,10 +198,10 @@ const slackText = (text: string) =>
     text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 /**
  * A name such as `@all` must not call anybody. These services have no switch for that, so a space without a width
- * follows the sign. An email address stays as it is.
+ * follows the sign. An email address and a link stay as they are.
  */
 const withoutMentions = (text: string) =>
-    text.replace(/(?<![a-zA-Z0-9])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
+    text.replace(/(?<![a-zA-Z0-9/])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
 
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
@@ -400,7 +405,8 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             const send = (path: string, body: unknown): Outgoing => ({
                 ...json(`${c.server}${path}`, body, headers),
                 verify: appriseAnswer(test, channel.name ?? "Apprise"),
-                timeoutMs: APPRISE_LIMIT_MS,
+                // Before the time of the whole channel is over, which does not say whether the request was sent.
+                timeoutMs: APPRISE_LIMIT_MS - 250,
             });
             // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
             return c.key
@@ -428,6 +434,7 @@ type Requester = (
 
 const post = (net: Net, request: Requester, out: Outgoing) => {
     const limit = out.timeoutMs ?? 10_000;
+    let sent = false;
     return Effect.tryPromise({
         try: async (signal) => {
             const answer = await request(net, out.url, {
@@ -436,6 +443,7 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 headers: out.headers,
                 readBody: (status) => out.verify !== undefined || status === 429,
                 signal,
+                onSent: () => (sent = true),
             });
             if (answer.status === 429)
                 throw new NotifyFailed({
@@ -460,6 +468,7 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 return new NotifyFailed({
                     reason: cause.message,
                     rejected: /^answered HTTP (400|413|422)$/.test(cause.message),
+                    broken: /^answered HTTP 5/.test(cause.message),
                     told:
                         out.several && cause.message.startsWith("answered HTTP 424")
                             ? "some"
@@ -479,8 +488,8 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
         Effect.catchTag("TimeoutError", () =>
             Effect.fail(
                 new NotifyFailed({
-                    reason: `timed out after ${limit / 1000}s`,
-                    told: out.several ? "maybe" : undefined,
+                    reason: `timed out after ${Math.round(limit / 1000)}s`,
+                    told: sent ? "maybe" : undefined,
                 }),
             ),
         ),
@@ -491,15 +500,10 @@ export const APPRISE_AT_ONCE = 5;
 export const APPRISE_LIMIT_MS = 15_000;
 
 /** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
-export const within = (
-    deadline: number,
-    { key }: ChannelConfig,
-    send: Effect.Effect<void, NotifyFailed>,
-) => {
+export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
     const late = Effect.fail(
         new NotifyFailed({
             reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
-            told: key ? "maybe" : undefined,
         }),
     );
     return Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -510,12 +514,12 @@ export const within = (
 };
 
 /** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
-const postAll = (net: Net, request: Requester, config: ChannelConfig, outs: Outgoing[]) =>
+const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
         Effect.forEach(
             outs,
             (out, i) =>
-                within(now + APPRISE_LIMIT_MS, config, post(net, request, out)).pipe(
+                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
                         Effect.succeed({
@@ -556,7 +560,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               text: notice.text,
                           })
                         : channel.kind === "apprise"
-                          ? postAll(net, request, channel.config, outgoing(channel, notice))
+                          ? postAll(net, request, outgoing(channel, notice))
                           : Effect.forEach(
                                 outgoing(channel, notice),
                                 (out) => post(net, request, out),
@@ -573,41 +577,72 @@ export const describeDuration = (ms: number) => {
     return `${Math.round(minutes / 60)} h`;
 };
 
+/** Such as "14:05 UTC", with the date when that was another day. */
+const timeOf = (at: number, now: number) => {
+    const [day, time] = new Date(at).toISOString().split("T") as [string, string];
+    const today = new Date(now).toISOString().startsWith(day);
+    return `${time.slice(0, 5)} UTC${today ? "" : ` on ${day}`}`;
+};
+/** An alert older than this says when it was, for it may be over. */
+const LATE_MS = 5 * 60_000;
+const lateAt = (at: number, now: number, when = at) =>
+    now - at > LATE_MS ? timeOf(when, now) : null;
+
 export const downNotice = (
     monitor: { id: string; name: string; url?: string },
     reason: string,
     at: number,
-    reminder = false,
-): Notice => ({
-    ...(reminder ? { reminder } : {}),
-    event: "monitor.down",
-    ...(isUnreadable(reason)
-        ? {
-              title: `[NO ANSWER] ${monitor.name}`,
-              text: `${monitor.name}: ${reason}. This does not mean that the service is down.`,
-          }
-        : {
-              title: `[DOWN] ${monitor.name}`,
-              text: `${monitor.name} is down: ${reason}`,
-          }),
-    monitor,
-    at,
-});
+    {
+        reminder = false,
+        since = at,
+        now = at,
+    }: { reminder?: boolean; since?: number; now?: number } = {},
+): Notice => {
+    const { name } = monitor;
+    const late = lateAt(at, now, reminder ? at : since);
+    const unreadable = isUnreadable(reason);
+    const text = unreadable
+        ? late
+            ? `${name}, at ${late}: ${reason}. This does not mean that the service was down.`
+            : `${name}: ${reason}. This does not mean that the service is down.`
+        : late
+          ? `${name} ${reminder ? "was still down" : "went down"} at ${late}: ${reason}`
+          : `${name} is down: ${reason}${reminder ? " (still down)" : ""}`;
+    return {
+        ...(reminder ? { reminder } : {}),
+        event: "monitor.down",
+        title: `${unreadable ? "[NO ANSWER]" : "[DOWN]"} ${name}`,
+        text,
+        monitor,
+        at,
+    };
+};
 
 export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
     { note = "", reason = "" }: { note?: string; reason?: string } = {},
-): Notice => ({
-    event: "monitor.up",
-    title: `[UP] ${monitor.name}`,
-    text: isUnreadable(reason)
-        ? `${monitor.name}: the status page can be read again after ${describeDuration(durationMs)}, and reports no outage.`
-        : `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
-    monitor,
-    at,
-});
+    now = at,
+): Notice => {
+    const { name } = monitor;
+    const late = lateAt(at, now);
+    const after = `after ${describeDuration(durationMs)}`;
+    const end = note ? ` ${note}.` : "";
+    return {
+        event: "monitor.up",
+        title: `[UP] ${name}`,
+        text: isUnreadable(reason)
+            ? late
+                ? `${name}: the status page could be read again at ${late}, ${after}, and reported no outage.`
+                : `${name}: the status page can be read again ${after}, and reports no outage.`
+            : late
+              ? `${name} came back up at ${late}, ${after}.${end}`
+              : `${name} is back up ${after}.${end}`,
+        monitor,
+        at,
+    };
+};
 
 const MOST_NAMES = 20;
 /** With the rest of the message it stays under 1,024 characters, the least that a service takes (Pushover). */
@@ -635,21 +670,21 @@ const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` 
 const STATES = {
     down: {
         tag: "[DOWN]",
-        says: (n: number) => counted(n, "monitor is down", "monitors are down"),
+        says: (n: number) => counted(n, "monitor went down", "monitors went down"),
     },
     unreadable: {
         tag: "[NO ANSWER]",
         says: (n: number) =>
-            counted(n, "status page cannot be read", "status pages cannot be read"),
+            counted(n, "status page could not be read", "status pages could not be read"),
     },
     up: {
         tag: "[UP]",
-        says: (n: number) => counted(n, "monitor is back up", "monitors are back up"),
+        says: (n: number) => counted(n, "monitor came back up", "monitors came back up"),
     },
     readable: {
         tag: "[ANSWERS AGAIN]",
         says: (n: number) =>
-            `${counted(n, "status page", "status pages")} can be read again, with no outage`,
+            `${counted(n, "status page", "status pages")} could be read again, with no outage`,
     },
     quiet: {
         tag: "[NO REPEAT]",
@@ -665,7 +700,7 @@ const ORDER = Object.keys(STATES) as MonitorState[];
 export const endedAs = ({ note = "", reason = "" }: { note?: string; reason?: string } = {}) =>
     isUnreadable(reason) ? "readable" : /(^|\. )Dropped after /.test(note) ? "quiet" : "up";
 
-/** One message about many monitors, each with where it is now. `named` are those it has the names of. */
+/** One message about many monitors, each with the last that is known. It may have waited, so it speaks of the past. `named` are those it has the names of. */
 export const manyNotice = <T extends { name: string; state: MonitorState }>(
     monitors: readonly T[],
     link: string,

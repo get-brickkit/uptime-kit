@@ -250,6 +250,8 @@ export interface RequestOptions {
     signal?: AbortSignal;
     /** How long `signal` leaves, so that every address of the name gets its turn. */
     limitMs?: number;
+    /** The connection was there, and the request is on its way. */
+    onSent?: () => void;
 }
 export interface Answer {
     status: number;
@@ -404,6 +406,7 @@ async function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
         );
         request.on("error", reject);
         request.end(options.body);
+        options.onSent?.();
     });
     return seen.finally(() => socket.destroy());
 }

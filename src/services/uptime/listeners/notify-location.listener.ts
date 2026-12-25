@@ -29,7 +29,7 @@ import { channels } from "../resources/channel/channels.table";
 import { locations } from "../tables/locations.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { uptime } from "../uptime.service";
-import { mayRepeat, passOn, shownAs, targets, wentOf } from "./notify.listener";
+import { passOn, shownAs, targets, wentOf } from "./notify.listener";
 
 const { events } = uptime;
 const REFUSED = ":refused";
@@ -142,9 +142,7 @@ export const notifyLocation = uptime.listener({
                             return Effect.map(
                                 once(
                                     part.key,
-                                    channel.kind === "apprise"
-                                        ? within(deadline, channel.config, send)
-                                        : send,
+                                    channel.kind === "apprise" ? within(deadline, send) : send,
                                 ),
                                 (result) => ({ url: part.url, result }),
                             );
@@ -165,8 +163,7 @@ export const notifyLocation = uptime.listener({
                                 trouble = latest;
                                 // As with alerts: a channel that fails uses up one try, and a refusal none.
                                 if (typeof went === "object") counts = false;
-                                if (went === "failed")
-                                    counts = pace.uses(channel.id, row.id) || mayRepeat(results);
+                                if (went === "failed") counts = pace.uses(channel.id, row.id);
                                 dead =
                                     (counts && delivery.attempt >= ALERT_ATTEMPTS) ||
                                     (latest.giveUpBefore !== null && p.at <= latest.giveUpBefore);

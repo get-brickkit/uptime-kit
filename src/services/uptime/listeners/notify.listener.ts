@@ -124,16 +124,16 @@ const endsOf = (db: any, rows: readonly WaitingAlert[]) =>
 const noticeOf = (db: any, row: WaitingAlert, monitor: Monitor) =>
     Effect.gen(function* () {
         const { name, payload: p } = row;
+        const now = yield* Clock.currentTimeMillis;
         const who = { id: monitor.id, name: p.name, url: targetOf(monitor) };
         if (isUp(row)) {
             // An up that only means the alerts went quiet must not read like a recovery.
             const ends = yield* endsOf(db, [row]);
-            return upNotice(who, p.durationMs, p.at, ends.get(`${p.orgId} ${p.incidentId}`));
+            return upNotice(who, p.durationMs, p.at, ends.get(`${p.orgId} ${p.incidentId}`), now);
         }
         const reminder = name === events.monitorReminder.name;
-        const reason = reminder && !isUnreadable(p.reason) ? `${p.reason} (still down)` : p.reason;
         const notice: Notice = {
-            ...downNotice(who, reason, p.at, reminder),
+            ...downNotice(who, p.reason, p.at, { reminder, since: p.since, now }),
             replaces: p.replaces,
         };
         return notice;
@@ -170,13 +170,9 @@ export const wentOf = (results: readonly Part["result"][]): Went => {
         return { limited: waits.length > 0 ? Math.max(...waits) : undefined };
     }
     if (failed.length === 0 || results.includes("sent")) return "sent";
-    return failed.length < results.length || failed.every((e) => e.told === "some")
-        ? "partly"
-        : "failed";
+    if (failed.length < results.length || failed.every((e) => e.told === "some")) return "partly";
+    return failed.some((e) => e.told === "maybe") ? "slow" : "failed";
 };
-/** Another try may tell services again that have the alert, so there are only a few. */
-export const mayRepeat = (results: readonly Part["result"][]) =>
-    results.some((result) => typeof result !== "string" && result.told !== undefined);
 
 /** What `lastFailure` adds to the reason. Null: it is not shown yet. */
 export const shownAs = (trouble: Trouble | undefined, dead: boolean) =>
@@ -211,11 +207,17 @@ const inTime = <A, R>(send: Effect.Effect<A, NotifyFailed, R>) =>
     Effect.timeoutOrElse(send, {
         duration: SEND_LIMIT_MS,
         orElse: () =>
-            Effect.fail(new NotifyFailed({ reason: `timed out after ${SEND_LIMIT_MS / 1000}s` })),
+            Effect.fail(
+                new NotifyFailed({
+                    reason: `timed out after ${SEND_LIMIT_MS / 1000}s`,
+                    told: "maybe",
+                }),
+            ),
     });
 
 /**
- * The alert goes back until the channel works. A channel that fails uses up one try of it, and not one for `each` time.
+ * The alert goes back until the channel works. A channel that fails uses up one try of it, and not one for each time. A
+ * slow one may have the alert, so each try counts, and the others do not wait for it.
  */
 const waitForChannel = (
     pace: ChannelPace,
@@ -224,11 +226,19 @@ const waitForChannel = (
     went: Went,
     { far }: Trouble,
     reason: string,
-    each = false,
+    now: number,
 ): Later => {
-    const first = went === "failed" && pace.uses(channel.id, alertKey(row.id, channel.id));
-    const counts = first || (each && went === "failed");
-    return { at: far, counts, reason, dead: counts && row.attempts >= ALERT_ATTEMPTS };
+    const slow = went === "slow";
+    const counts =
+        slow || (went === "failed" && pace.uses(channel.id, alertKey(row.id, channel.id)));
+    const again = now + backoff(row.attempts);
+    return {
+        at: slow ? Math.max(far, again) : far,
+        counts,
+        reason,
+        dead: counts && row.attempts >= ALERT_ATTEMPTS,
+        ...(slow ? { set: { notBefore: again } } : {}),
+    };
 };
 
 /** One alert about one monitor. */
@@ -263,7 +273,7 @@ const tellOne = (
                 const request = notifier.send(part.channel, notice);
                 const result = yield* (
                     channel.kind === "apprise"
-                        ? within(start + APPRISE_LIMIT_MS, channel.config, request)
+                        ? within(start + APPRISE_LIMIT_MS, request)
                         : inTime(request)
                 ).pipe(
                     Effect.as("sent" as const),
@@ -287,7 +297,7 @@ const tellOne = (
         let outcome: Outcome = "done";
         const judge = (results: readonly (Part & { channel: Channel })[]) => {
             const went = wentOf(results.map(({ result }) => result));
-            const now = Date.now();
+            const now = pace.now();
             trouble = turn.done(went);
             const problems = results.flatMap(({ channel: { name }, result }) =>
                 typeof result === "string" ? [] : [`${name}: ${result.reason}`],
@@ -295,8 +305,7 @@ const tellOne = (
             if (problems.length === 0) return;
             const reason = problems.join("; ");
             if (went !== "sent" && went !== "partly") {
-                const each = mayRepeat(results.map(({ result }) => result));
-                outcome = waitForChannel(pace, channel, row, went, trouble, reason, each);
+                outcome = waitForChannel(pace, channel, row, went, trouble, reason, now);
                 return;
             }
             // Only some of the Apprise URLs fail, so the alert goes to them again in its own time.
@@ -411,12 +420,16 @@ const tellMany = (
             yield* setLastFailure(db, channel, null);
             return "done";
         }
+        const splits = named.length > 0 && (e.rejected || (e.broken && pace.brokeMany(channel.id)));
         const went = e.limited
             ? { limited: e.limited.waitMs }
-            : e.rejected && named.length > 0
+            : splits
               ? "rejected"
-              : "failed";
+              : e.told === "maybe"
+                ? "slow"
+                : "failed";
         const trouble = turn.done(went);
+        const then = pace.now();
         const { reason } = e;
         // One of the names may be what the service does not take, so those that had theirs in the message go alone.
         const suspects = new Set(
@@ -424,7 +437,7 @@ const tellMany = (
         );
         const laters = new Map(
             current.map((row) => {
-                const later = waitForChannel(pace, channel, row, went, trouble, reason);
+                const later = waitForChannel(pace, channel, row, went, trouble, reason, then);
                 return [
                     row.id,
                     suspects.has(row.payload.monitorId)
@@ -465,13 +478,18 @@ export const passOn = (
                 gone.map((row) => alertKey(row.id, channel.id)),
             );
         }
-        const next = pace.next(channel.id, readerOf(channel.kind));
-        if (!next) return;
-        if (next.wait > LONG_WAIT_MS) yield* holdBack(db, channel.id, next.at);
-        const woken = yield* wakeOne(db, channel.id, next.at);
-        if (woken === "nobody") pace.nobody(channel.id);
-        // Somebody took it just now, and will pass on.
-        if (woken === "taken") pace.left(channel.id);
+        for (;;) {
+            const next = pace.next(channel.id, readerOf(channel.kind));
+            if (!next) return;
+            if (next.wait > LONG_WAIT_MS) yield* holdBack(db, channel.id, next.at);
+            const woken = yield* wakeOne(db, channel.id, next.at);
+            // An alert that went back meanwhile was too late to be seen, and left it to this one.
+            if (woken === "nobody" && !pace.nobody(channel.id, next.parked)) continue;
+            // Somebody took it just now, and will pass on.
+            if (woken === "taken") pace.left(channel.id);
+            if (typeof woken === "number") pace.leads(channel.id, woken);
+            return;
+        }
     }).pipe(
         Effect.catch(() =>
             Effect.logWarning(`Could not wake the alerts that wait for channel ${channel.id}`),
@@ -553,7 +571,9 @@ export const notify = uptime.listener({
                     const claimedAt = new Date(yield* Clock.currentTimeMillis);
                     yield* Effect.gen(function* (): Told<void> {
                         const most = turns.length;
-                        const others = yield* takeWaiting(db, channel.id, claimedAt, { most });
+                        const others = yield* takeWaiting(db, channel.id, claimedAt, pace.now(), {
+                            most,
+                        });
                         const still = yield* stillTold(db, channel, others);
                         const ids = new Set(still.map(({ row }) => row.id));
                         yield* release(
@@ -564,7 +584,7 @@ export const notify = uptime.listener({
                         );
                         const mine = turns.splice(0, still.length);
                         for (const turn of turns) turn.cancel();
-                        yield* Effect.forEach(
+                        const sends = Effect.forEach(
                             still,
                             ({ row, monitor }, i) =>
                                 Effect.gen(function* () {
@@ -595,6 +615,9 @@ export const notify = uptime.listener({
                                 ),
                             { concurrency: "unbounded", discard: true },
                         );
+                        // While these are on their way, more may follow: the service can be slow.
+                        const more = still.length > 0 ? passOn(db, pace, channel) : Effect.void;
+                        yield* Effect.all([sends, more], { concurrency: "unbounded" });
                     }).pipe(
                         Effect.onError(() =>
                             Effect.sync(() => turns.forEach((turn) => turn.cancel())),
@@ -620,6 +643,7 @@ export const notify = uptime.listener({
                         const one = tellOne(db, pace, channel, self, monitor!, turn);
                         // Only one that was woken looks for others: the first alerts go out as they come.
                         if (!waited || p.alone) return yield* one;
+                        if (reader === "people" && pace.single(channel.id)) return yield* one;
                         if (reader === "programs") {
                             const [exit] = yield* Effect.all([Effect.exit(one), takeAlong], {
                                 concurrency: "unbounded",
@@ -630,7 +654,13 @@ export const notify = uptime.listener({
                         }
                         const claimedAt = new Date(now);
                         const options = { speaker: self.id, least: MANY };
-                        const others = yield* takeWaiting(db, channel.id, claimedAt, options);
+                        const others = yield* takeWaiting(
+                            db,
+                            channel.id,
+                            claimedAt,
+                            pace.now(),
+                            options,
+                        );
                         return yield* others.length > 0
                             ? tellMany(db, pace, channel, self, others, claimedAt, turn)
                             : one;

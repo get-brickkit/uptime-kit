@@ -11,6 +11,7 @@ import {
     notifierLayer,
     NotifyFailed,
     outgoing,
+    upNotice,
     type Mail,
     type MonitorState,
     type Notice,
@@ -18,6 +19,7 @@ import {
 import { makePace, MOST_WAIT_MS, retryAfter, type Went } from "../src/pace";
 import { channels, incidents, locations, monitors, notificationLog, outbox } from "../src/schema";
 import { putBack, release, takeWaiting, wakeOne } from "../src/waiting-alerts";
+import { guardedRequest } from "../src/ssrf";
 import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { fakeNet, open } from "./helpers";
 
@@ -133,7 +135,7 @@ describe("the pace of one channel", () => {
         expect(pace.begin("another", "people", false)).toBeNull();
         at.now += 100;
         for (let i = 0; i < 5; i++) pace.done("c", "sent");
-        expect(pace.next("c", "people")).toEqual({ at: NOW + 3000, wait: 2900 });
+        expect(pace.next("c", "people")).toMatchObject({ at: NOW + 3000, wait: 2900 });
         // One is enough.
         expect(pace.next("c", "people")).toBeNull();
         at.now = NOW + 3000;
@@ -264,6 +266,44 @@ describe("the pace of one channel", () => {
         expect(pace.done("c", "failed")).toMatchObject({ show: false, giveUpBefore: null });
     });
 
+    it("lets the others go on while a channel is slow, and says so after two minutes", () => {
+        const { at, pace, programs, fill } = paced();
+        expect(fill(programs)).toBe(5);
+        for (let i = 0; i < 5; i++) pace.done("c", "slow");
+        at.now += SECOND;
+        expect(pace.more("c", "programs")).toBe(20);
+        at.now += SECOND;
+        expect(pace.more("c", "programs")).toBe(20);
+        // The first alerts each hold a slot of Brick, and those that wait share one.
+        expect(programs()).not.toBeNull();
+        at.now += SECOND;
+        expect(pace.more("c", "programs")).toBe(10);
+        at.now = NOW + 120_000;
+        expect(pace.done("c", "slow")).toMatchObject({ show: true, giveUpBefore: null });
+        at.now = NOW + 2 * 60 * 60_000;
+        expect(pace.done("c", "slow")).toMatchObject({ show: true, giveUpBefore: null });
+        expect(pace.done("c", "sent").show).toBe(false);
+    });
+
+    it("does not believe that nobody waits when an alert went back meanwhile", () => {
+        const { pace } = paced();
+        const asked = pace.next("c", "programs")!;
+        pace.waits("c");
+        expect(pace.nobody("c", asked.parked)).toBe(false);
+        const again = pace.next("c", "programs")!;
+        expect(again).not.toBeNull();
+        expect(pace.nobody("c", again.parked)).toBe(true);
+        expect(pace.next("c", "programs")).toBeNull();
+    });
+
+    it("wakes another when the one that was woken comes much later", () => {
+        const { at, pace } = paced();
+        pace.next("c", "programs");
+        pace.leads("c", at.now + 60_000);
+        expect(pace.next("c", "programs")).not.toBeNull();
+        expect(pace.next("c", "programs")).toBeNull();
+    });
+
     it("counts refusals of alerts that were on their way together once", () => {
         const { pace, people, fill } = paced();
         fill(people);
@@ -291,7 +331,7 @@ describe("one message for many", () => {
     it("has the count, at most 20 names, and a link", () => {
         const { title, text, event } = many({ down: names(100) });
         expect([title, event]).toEqual(["[DOWN] 100 monitors", "monitor.down"]);
-        expect(text).toBe(`100 monitors are down: ${names(20).join(", ")} and 80 more.\n${link}`);
+        expect(text).toBe(`100 monitors went down: ${names(20).join(", ")} and 80 more.\n${link}`);
         expect(many({ down: names(6) }).text).toContain("shop-4, shop-5 and shop-6.");
     });
 
@@ -303,9 +343,9 @@ describe("one message for many", () => {
         });
         expect(title).toBe("[DOWN] 2 monitors, [NO ANSWER] 1 monitor, [UP] 7 monitors");
         expect(text.split("\n")).toEqual([
-            "2 monitors are down: shop-1 and shop-2.",
-            "1 status page cannot be read: GitHub.",
-            "7 monitors are back up: api-1, api-2, api-3, api-4, api-5, api-6 and api-7.",
+            "2 monitors went down: shop-1 and shop-2.",
+            "1 status page could not be read: GitHub.",
+            "7 monitors came back up: api-1, api-2, api-3, api-4, api-5, api-6 and api-7.",
             link,
         ]);
         expect(event).toBe("monitor.down");
@@ -316,7 +356,7 @@ describe("one message for many", () => {
         const { title, text, event } = many({ quiet: names(2), readable: ["GitHub"] });
         expect(title).toBe("[ANSWERS AGAIN] 1 monitor, [NO REPEAT] 2 monitors");
         expect(text.split("\n")).toEqual([
-            "1 status page can be read again, with no outage: GitHub.",
+            "1 status page could be read again, with no outage: GitHub.",
             "2 monitors had alerts that were dropped without a repeat or a resolved notice. This does not mean that they are back up: shop-1 and shop-2.",
             link,
         ]);
@@ -373,6 +413,60 @@ describe("one message for many", () => {
     });
 });
 
+describe("an alert that comes late", () => {
+    const at = Date.UTC(2026, 11, 26, 14, 5, 30);
+    const m = { id: "m", name: "shop" };
+    const minutes = (n: number) => at + n * 60_000;
+
+    it("says when it was, and one that is on time stays as it is", () => {
+        const down = (now: number, reminder = false) =>
+            downNotice(m, "refused", at, { since: at, now, reminder }).text;
+        expect(down(minutes(5))).toBe("shop is down: refused");
+        expect(down(minutes(5), true)).toBe("shop is down: refused (still down)");
+        expect(down(minutes(6))).toBe("shop went down at 14:05 UTC: refused");
+        expect(down(minutes(6), true)).toBe("shop was still down at 14:05 UTC: refused");
+        expect(down(minutes(24 * 60))).toBe("shop went down at 14:05 UTC on 2026-12-26: refused");
+        const up = (now: number) => upNotice(m, 120_000, at, { note: "Kept" }, now).text;
+        expect(up(minutes(5))).toBe("shop is back up after 2 min. Kept.");
+        expect(up(minutes(6))).toBe("shop came back up at 14:05 UTC, after 2 min. Kept.");
+        const reason = "Cannot read the status page: HTTP 500";
+        expect(downNotice(m, reason, at, { now: minutes(6) }).text).toBe(
+            `shop, at 14:05 UTC: ${reason}. This does not mean that the service was down.`,
+        );
+        expect(upNotice(m, 120_000, at, { reason }, minutes(6)).text).toBe(
+            "shop: the status page could be read again at 14:05 UTC, after 2 min, and reported no outage.",
+        );
+    });
+});
+
+describe("a service that does not answer in time", () => {
+    it("has the alert maybe, unless the request never went out", async () => {
+        const told = async (sent: boolean) => {
+            const net = fakeNet({}, () => true);
+            const layer = notifierLayer(net, async (_net, _url, { onSent }) => {
+                if (sent) onSent!();
+                return new Promise(() => {});
+            }).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void })));
+            const target = { kind: "webhook" as const, config: { url: "https://x.test" } };
+            const notice = downNotice({ id: "m", name: "a" }, "refused", NOW);
+            const send = Effect.flatMap(Effect.service(Notifier), (n) => n.send(target, notice));
+            return (await Effect.runPromise(send.pipe(Effect.flip, Effect.provide(layer)))).told;
+        };
+        expect(await Promise.all([told(true), told(false)])).toEqual(["maybe", undefined]);
+    }, 20_000);
+
+    it("is told from one that nobody listens on", async () => {
+        const calls: string[] = [];
+        const net = { resolve: async () => ["127.0.0.1"], allowed: () => true };
+        const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+        const url = `http://127.0.0.1:${server.port}/`;
+        await guardedRequest(net, url, { onSent: () => calls.push("open") });
+        server.stop(true);
+        await guardedRequest(net, url, { onSent: () => calls.push("closed") }).catch(() => {});
+        expect(calls).toEqual(["open"]);
+    });
+});
+
 describe("a name that looks like a mention", () => {
     it("calls nobody, in one alert and in one for many", () => {
         expect(
@@ -383,6 +477,10 @@ describe("a name that looks like a mention", () => {
                 )[0]!.body,
             ).text,
         ).not.toMatch(/@all|@here/);
+        const link = "https://unpkg.com/@scope/pkg";
+        const linked = downNotice({ id: "m", name: link }, "refused", NOW);
+        const [out] = outgoing({ kind: "mattermost", config: { url: "https://x.test" } }, linked);
+        expect(JSON.parse(out!.body).text).toContain(link);
         const name = "@everyone <!channel> <@U1> a & b <users/all> ops@example.com";
         const one = downNotice({ id: "m", name }, "refused", NOW);
         const many = manyNotice([{ name, state: "down" }], "https://x.test", "id", NOW).notice;
@@ -641,6 +739,57 @@ describeDatabase("alerts in a storm", () => {
         expect((await s.channel("hook")).lastFailure).toBeNull();
     });
 
+    it("tells a slow service of all, each at most 8 times", async () => {
+        const s = await storm({ hook: "webhook" }, { dispatch: { timer: false } });
+        const slow = Effect.fail(
+            new NotifyFailed({ reason: "timed out after 10s", told: "maybe" }),
+        );
+        const calls = new Map<string, number>();
+        const order: string[] = [];
+        s.services.hook!.answer = ({ monitor }) => {
+            calls.set(monitor!.id, (calls.get(monitor!.id) ?? 0) + 1);
+            order.push(monitor!.id);
+            return slow;
+        };
+        await s.alert(await s.add(100));
+        await s.x.app.events!.drain();
+        for (let i = 0; i < 12 && calls.size < 100; i++) await s.next();
+        expect(calls.size).toBe(100);
+        // Nobody is told again long before the others are told once.
+        expect(order.length).toBeLessThan(160);
+        for (let i = 0; i < 400; i++) {
+            if (!(await s.states()).some((state: any) => state.startsWith("pending"))) break;
+            await s.next();
+        }
+        expect(await s.states()).toEqual(["dead 8"]);
+        expect(new Set(calls.values())).toEqual(new Set([8]));
+        expect((await s.channel("hook")).lastFailure).toMatchObject({
+            reason: "timed out after 10s",
+        });
+    }, 60_000);
+
+    it("sends one by one what a service breaks on when it is many", async () => {
+        const s = await storm({ chat: "slack" }, { dispatch: { timer: false } });
+        const broken = Effect.fail(new NotifyFailed({ reason: "answered HTTP 500", broken: true }));
+        s.services.chat!.answer = (notice) => (notice.many ? broken : Effect.void);
+        await s.waiting(await s.add(25));
+        for (let i = 0; i < 60 && (await s.logged("chat")).length < 25; i++) await s.next();
+        expect(new Set(await s.logged("chat")).size).toBe(25);
+        // Twice, once more after a single one got through, and for the few that were not named.
+        expect(s.services.chat!.calls).toBeLessThanOrEqual(25 + 4);
+        // A service that was only down gets one message.
+        const t = await storm({ chat: "slack" }, { dispatch: { timer: false } });
+        t.services.chat!.answer = () => broken;
+        await t.waiting(await t.add(25));
+        for (let i = 0; i < 5; i++) await t.next();
+        t.services.chat!.answer = () => Effect.void;
+        for (let i = 0; i < 4; i++) await t.next();
+        expect(t.services.chat!.sent.map((n) => (n.many ? "many" : "one"))).toEqual([
+            "one",
+            "many",
+        ]);
+    });
+
     it("goes past an alert that a service never takes, and gives that one up after 8 tries", async () => {
         const s = await storm({ hook: "webhook" }, { dispatch: { timer: false } });
         s.services.hook!.answer = (notice) => (notice.monitor!.id === "m1" ? boom : Effect.void);
@@ -841,7 +990,7 @@ describeDatabase("alerts in a storm", () => {
             "[UP] 4 monitors, [ANSWERS AGAIN] 1 monitor, [NO REPEAT] 4 monitors",
         );
         expect(notice!.text).toContain(
-            "4 monitors are back up: site-6, site-7, site-8 and site-9.",
+            "4 monitors came back up: site-6, site-7, site-8 and site-9.",
         );
         expect(notice!.text).toContain("dropped without a repeat");
     });
@@ -1065,7 +1214,7 @@ describeDatabase("alerts in a storm", () => {
                 .for("update");
             expect(mine).toHaveLength(1);
             const taken = await Effect.runPromise(
-                takeWaiting(s.x.db, s.ids.chat!, new Date(), { speaker: "", least: 1 }),
+                takeWaiting(s.x.db, s.ids.chat!, new Date(), Date.now(), { speaker: "", least: 1 }),
             );
             return taken.map((row) => row.id.split("-").slice(0, 2).join("-"));
         });
@@ -1083,7 +1232,7 @@ describeDatabase("alerts in a storm", () => {
         const later = { availableAt: new Date(Date.now() + 60_000) };
         await s.alert(all, "monitorDown", later, { channelId: s.ids.hook });
         const wake = () => Effect.runPromise(wakeOne(s.x.db, s.ids.hook!, Date.now()));
-        expect(await wake()).toBe("woken");
+        expect(await wake()).toBeNumber();
         let other: Promise<unknown> | undefined;
         await s.x.db.transaction(async (tx: any) => {
             await tx.update(outbox).set({ status: "claimed" });
@@ -1101,7 +1250,7 @@ describeDatabase("alerts in a storm", () => {
             await s.alert(part, "monitorDown", {}, { channelId: s.ids.hook });
         const from = performance.now();
         const taken = await Effect.runPromise(
-            takeWaiting(s.x.db, s.ids.hook!, new Date(), { most: 19 }),
+            takeWaiting(s.x.db, s.ids.hook!, new Date(), Date.now(), { most: 19 }),
         );
         expect(taken).toHaveLength(19);
         // Some 30 ms, and two seconds with a careless query.
@@ -1115,7 +1264,9 @@ describeDatabase("alerts in a storm", () => {
         const other = await open({ databaseUrl: TEST_DATABASE_URL });
         const taken = await Promise.all(
             [s.x.db, other.db].map((db) =>
-                Effect.runPromise(takeWaiting(db, chat!, new Date(), { speaker: "", least: 1 })),
+                Effect.runPromise(
+                    takeWaiting(db, chat!, new Date(), Date.now(), { speaker: "", least: 1 }),
+                ),
             ),
         );
         const ids = taken.flat().map((row) => row.id);

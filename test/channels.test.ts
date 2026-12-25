@@ -275,7 +275,7 @@ describe("what each kind sends", () => {
 
 describe("apprise", () => {
     const server = "https://apprise.test";
-    const reminder = downNotice(monitor, "HTTP 500 (still down)", AT, true);
+    const reminder = downNotice(monitor, "HTTP 500", AT, { reminder: true });
 
     it("sends a down, reminder, up and test as failure, warning, success and info", () => {
         const c = cfg("apprise", { server, key: "team" });
