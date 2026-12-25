@@ -12,7 +12,7 @@ import { CHANNEL_KINDS } from "../../../../schema";
 import { channels } from "./channels.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
-import { error, oneOf, inOrg } from "../../shared";
+import { dropUnset, error, oneOf, inOrg } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
 
@@ -71,6 +71,7 @@ export const channel = Brick.crud(uptime, {
             else data.config = made.config;
         },
         beforeUpdate: function* ({ id, data, tx }) {
+            dropUnset(data);
             if (data.config === undefined) return;
             const org = (yield* Actor).org.id;
             const [row]: (typeof channels.$inferSelect)[] = yield* tx

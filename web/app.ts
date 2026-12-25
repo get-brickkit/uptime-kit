@@ -13,7 +13,7 @@ import { docBySlug } from "./docs";
 import { guideBySlug } from "./guides";
 import { Message, Model, SESSION } from "./model";
 import { AppRoute, urlToRoute } from "./route";
-import { canSearch, shortcutStream } from "./search";
+import { canSearch, inTextField, shortcut, shortcutStream } from "./search";
 import { emptyModel, screenOf, update } from "./update";
 import { maintenance, notifications, statusPageEditor, statusPages } from "./view/admin";
 import { home, monitor } from "./view/dashboard";
@@ -35,7 +35,7 @@ import {
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
 import { statusDemo, statusPage, statusPreview } from "./view/status";
-import { PREVIEW_PAGE, PREVIEW_READY } from "./view/preview-frame";
+import { PREVIEW_PAGE, PREVIEW_READY, PREVIEW_SEARCH } from "./view/preview-frame";
 import { PublicPage } from "./schemas";
 import { invite } from "./view/team";
 import { confirmDialog } from "./view/dialog";
@@ -68,6 +68,15 @@ const decodePreview = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Struct({ page: PublicPage, now: Schema.Number })),
 );
 
+/** Ctrl+K in the preview frame opens the menu of the editor around it. */
+const passShortcut = (event: KeyboardEvent) => {
+    const message = shortcut(event, inTextField(event));
+    if (message === null) return;
+    event.preventDefault();
+    if (message._tag === "PressedShortcut")
+        window.parent.postMessage({ type: PREVIEW_SEARCH }, location.origin);
+};
+
 /** Pages the editor sends to the preview frame. Only the window that framed it, on this origin. */
 const fromEditor = Stream.callback<Message>((queue) =>
     Effect.acquireRelease(
@@ -80,10 +89,15 @@ const fromEditor = Stream.callback<Message>((queue) =>
                     Queue.offerUnsafe(queue, Message.ReceivedPreview(sent.value));
             };
             window.addEventListener("message", listen);
+            document.addEventListener("keydown", passShortcut);
             window.parent.postMessage({ type: PREVIEW_READY }, location.origin);
             return listen;
         }),
-        (listen) => Effect.sync(() => window.removeEventListener("message", listen)),
+        (listen) =>
+            Effect.sync(() => {
+                window.removeEventListener("message", listen);
+                document.removeEventListener("keydown", passShortcut);
+            }),
     ),
 );
 

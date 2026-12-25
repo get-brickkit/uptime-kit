@@ -427,6 +427,8 @@ Everything you create belongs to a team (an organization): monitors, channels, s
 
 Open Settings, then Team, and invite a person by email. They get a link to \`/invite/<id>\`. They sign up or sign in with the invited address and join your team. Only the account with that address can accept.
 
+An open invitation ends when the person who sent it leaves the team, is removed or is no longer owner or admin. It is then gone from the list, and an owner or admin can invite the person again.
+
 Invitations go by email, so set up a mail server first. Without one the link is only written to the server's log. See [Configuration](/docs/configuration).
 
 ## Roles

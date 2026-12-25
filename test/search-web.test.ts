@@ -444,6 +444,7 @@ describe("the Ctrl+K menu", () => {
         const done = send(
             acting.model,
             SearchMessage.Finished({
+                act: "check",
                 monitorId: "live",
                 who: " ",
                 text: "Paused live.",
@@ -470,6 +471,7 @@ describe("the Ctrl+K menu", () => {
             run(
                 running,
                 SearchMessage.Finished({
+                    act: "check",
                     monitorId: "api",
                     who: " ",
                     text: "Could not check api. Too many requests",
@@ -481,6 +483,62 @@ describe("the Ctrl+K menu", () => {
         expect(finished(false).search.said?.failed).toBe(true);
         expect(finished(true).session).toBe(SESSION.SignedOut);
         expect(finished(true).search.said).toBeNull();
+    });
+
+    it("a pause that ends leaves a check of the same monitor running", () => {
+        const model = open({ monitors: [monitor("api")], busy: ["check:api"] });
+        const ended = (act: "check" | "pause" | "resume") =>
+            run(
+                model,
+                SearchMessage.Finished({
+                    act,
+                    monitorId: "api",
+                    who: " ",
+                    text: "Done",
+                    failed: false,
+                    unauthorized: false,
+                }),
+            ).busy;
+        expect(ended("pause")).toEqual(["check:api"]);
+        expect(ended("resume")).toEqual(["check:api"]);
+        expect(ended("check")).toEqual([]);
+    });
+
+    it("says it too when another request found the session gone first", () => {
+        const out = update(
+            open({ monitors: [monitor("api")] }),
+            Message.FailedRequest({ scope: "overview", error: "No", unauthorized: true }),
+        ).model;
+        const late = run(
+            out,
+            SearchMessage.Finished({
+                act: "pause",
+                monitorId: "api",
+                who: "u1 o1",
+                text: "Could not pause api.",
+                failed: true,
+                unauthorized: true,
+            }),
+        );
+        expect(late.errors["form:signin"]).toContain("not saved");
+        expect(late.search.said).toBeNull();
+    });
+
+    it("says on the sign-in page that a pause was not saved, and nothing of the kind for a check", () => {
+        const ended = (act: "check" | "pause") =>
+            run(
+                open({ monitors: [monitor("api")] }),
+                SearchMessage.Finished({
+                    act,
+                    monitorId: "api",
+                    who: " ",
+                    text: "Could not",
+                    failed: true,
+                    unauthorized: true,
+                }),
+            ).errors["form:signin"];
+        expect(ended("pause")).toContain("not saved");
+        expect(ended("check")).toBeUndefined();
     });
 
     it("clears the last check's error when it starts a new one, as the page's button does", () => {
@@ -516,6 +574,7 @@ describe("the Ctrl+K menu", () => {
             },
         });
         const answer = SearchMessage.Finished({
+            act: "check",
             monitorId: "api",
             who: "u1 o1",
             text: "Paused api.",
