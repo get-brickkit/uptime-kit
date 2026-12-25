@@ -5,6 +5,7 @@ import type { Channel, MonitorView, StatusPage } from "./schemas";
 import { hasLocations, isLocated, SERVER_LOCATION } from "./shared/locations";
 import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
+import { hasSetting, isMonitorType, MONITOR_KINDS } from "./shared/monitor-types";
 import { browserZone, fromLocalInput } from "./domain";
 
 export type Fields = Readonly<Record<string, string>>;
@@ -119,46 +120,54 @@ export function monitorPayload(
     options: { creating: boolean },
 ): Built<Record<string, unknown>> {
     const f = (name: string) => fields[`${prefix}.${name}`]?.trim() ?? "";
-    const type = options.creating ? f("type") || "http" : undefined;
+    const chosen = f("type") || "http";
+    if (!isMonitorType(chosen)) return fail("Choose what to check");
     const name = f("name");
     if (name === "") return fail("Give the monitor a name");
     const data: Record<string, unknown> = { name };
-    if (options.creating) data.type = type;
+    if (options.creating) data.type = chosen;
 
-    const effectiveType = type ?? f("type");
-    if (["tcp", "ping", "dns"].includes(effectiveType)) {
+    const { address, source } = MONITOR_KINDS[chosen];
+    if (address === "host" || address === "hostPort") {
         const host = f("host");
         if (host === "")
             return fail(
-                effectiveType === "dns"
+                chosen === "dns"
                     ? "Enter the name to resolve"
-                    : `A ${effectiveType.toUpperCase()} monitor needs a host`,
+                    : `A ${chosen.toUpperCase()} monitor needs a host`,
             );
         data.host = host;
     }
-    if (effectiveType === "tcp") {
+    if (address === "hostPort") {
         const port = int(f("port"), "Port", 1, 65535);
         if (!port.ok) return port;
         data.port = port.value;
     }
-    if (["http", "cert", "websocket", ""].includes(effectiveType)) {
+    if (address === "url") {
         const url = f("url");
         if (options.creating && url === "") return fail("Enter the address to check");
         if (url !== "") data.url = url;
     }
 
-    const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
-    if (!interval.ok) return interval;
-    data.intervalSec = interval.value;
-    const retries = int(f("retries") || "1", "Retries", 0, 10);
-    if (!retries.ok) return retries;
-    data.retries = retries.value;
-    const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
-    if (!timeout.ok) return timeout;
-    data.timeoutMs = timeout.value * 1000;
-    const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
-    if (!retryInterval.ok) return retryInterval;
-    data.retryIntervalSec = retryInterval.value;
+    if (source === "alerts") {
+        const expiry = int(f("alertExpiry") || "24", "Drop after (hours)", 1, 720);
+        if (!expiry.ok) return expiry;
+        data.matchers = fields[`${prefix}.matchers`]?.trim() ?? "";
+        data.alertExpiryHours = expiry.value;
+    } else {
+        const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
+        if (!interval.ok) return interval;
+        data.intervalSec = interval.value;
+        const retries = int(f("retries") || "1", "Retries", 0, 10);
+        if (!retries.ok) return retries;
+        data.retries = retries.value;
+        const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
+        if (!timeout.ok) return timeout;
+        data.timeoutMs = timeout.value * 1000;
+        const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
+        if (!retryInterval.ok) return retryInterval;
+        data.retryIntervalSec = retryInterval.value;
+    }
     const resend = int(f("resend") || "0", "Reminder", 0, 10_080);
     if (!resend.ok) return resend;
     data.resendMinutes = resend.value;
@@ -168,14 +177,14 @@ export function monitorPayload(
     data.group = f("group");
     data.description = f("description");
 
-    if (effectiveType !== "push" && effectiveType !== "cert") {
+    if (hasSetting(chosen, "maxResponse")) {
         const slow = int(f("maxResponse") || "0", "Slowest response (ms)", 0, 60_000);
         if (!slow.ok) return slow;
         data.maxResponseMs = slow.value;
     }
-    if (effectiveType !== "push") data.invert = f("invert") === "true";
+    if (source === "probe") data.invert = f("invert") === "true";
 
-    if (effectiveType === "http" || effectiveType === "") {
+    if (hasSetting(chosen, "request")) {
         const codes = f("statusCodes") || "200-399";
         if (!STATUS_CODES.test(codes)) return fail("Accepted status codes look like 200-299,301");
         data.acceptedStatus = codes.replace(/\s+/g, "");
@@ -184,34 +193,35 @@ export function monitorPayload(
         if (!headers.ok) return headers;
         data.headers = headers.value;
         data.body = fields[`${prefix}.body`] ?? "";
-        data.ignoreTls = f("ignoreTls") === "true";
         data.followRedirects = f("followRedirects") !== "false";
+    }
+    if (hasSetting(chosen, "ignoreTls")) data.ignoreTls = f("ignoreTls") === "true";
+    if (hasSetting(chosen, "keyword")) {
         data.keyword = f("keyword");
         data.keywordMode = f("keywordMode") === "exclude" ? "exclude" : "include";
+    }
+    if (hasSetting(chosen, "json")) {
         data.jsonPath = f("jsonPath");
         data.jsonOp = f("jsonOp") || "==";
         data.jsonExpected = f("jsonExpected");
         if (data.jsonPath !== "" && data.jsonExpected === "")
             return fail("Enter the value the JSON path should have");
     }
-    if (effectiveType === "websocket") data.ignoreTls = f("ignoreTls") === "true";
-    if (effectiveType === "dns") {
+    if (hasSetting(chosen, "dnsRecord")) {
         data.dnsType = f("dnsType") || "A";
         data.dnsServer = f("dnsServer");
-        data.keyword = f("keyword");
-        data.keywordMode = f("keywordMode") === "exclude" ? "exclude" : "include";
     }
-    if (effectiveType === "cert") {
+    if (hasSetting(chosen, "certWarn")) {
         const days = int(f("certWarn") || "14", "Warn under (days)", 1, 365);
         if (!days.ok) return days;
         data.certWarnDays = days.value;
     }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
-    const chosen = picks[`${prefix}.locations`];
-    if (chosen !== undefined && hasLocations(effectiveType)) {
-        if (chosen.length === 0) return fail("Choose at least one location");
-        if (chosen.some((id) => id !== SERVER_LOCATION)) {
-            data.locationIds = [...chosen];
+    const places = picks[`${prefix}.locations`];
+    if (places !== undefined && hasLocations(chosen)) {
+        if (places.length === 0) return fail("Choose at least one location");
+        if (places.some((id) => id !== SERVER_LOCATION)) {
+            data.locationIds = [...places];
             data.locationRule = f("locationRule") || "most";
         } else if (!options.creating) data.locationIds = [];
     }
@@ -446,6 +456,8 @@ export function settingsFields(m: {
     keywordMode: string;
     certWarnDays: number;
     locationRule: string;
+    matchers: string;
+    alertExpiryHours: number;
 }): Record<string, string> {
     return {
         "set.locationRule": m.locationRule,
@@ -478,6 +490,8 @@ export function settingsFields(m: {
         "set.keyword": m.keyword,
         "set.keywordMode": m.keywordMode,
         "set.certWarn": String(m.certWarnDays),
+        "set.matchers": m.matchers,
+        "set.alertExpiry": String(m.alertExpiryHours),
     };
 }
 
@@ -491,7 +505,12 @@ export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
         ...now,
         unchecked: m.unchecked && located,
         undecided: m.undecided && located,
-        target: url || (row.type === "tcp" ? `${row.host}:${row.port}` : row.host) || m.target,
+        target:
+            url ||
+            (MONITOR_KINDS[row.type].address === "hostPort"
+                ? `${row.host}:${row.port}`
+                : row.host) ||
+            m.target,
         headerNames: headers.map((h) => h.name),
         pushToken: pushToken ?? "",
         badgeToken: badgeToken ?? "",

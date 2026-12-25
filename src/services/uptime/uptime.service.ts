@@ -40,6 +40,7 @@ import { checks } from "./tables/checks.table";
 import { locations } from "./tables/locations.table";
 import { locationChecks } from "./tables/location-checks.table";
 import { dailyStats } from "./tables/daily-stats.table";
+import { monitorAlerts } from "./tables/monitor-alerts.table";
 import { incidents } from "./resources/incident/incidents.table";
 import { channels } from "./resources/channel/channels.table";
 import { notificationLog } from "./tables/notification-log.table";
@@ -85,6 +86,7 @@ export const database = Brick.Database("uptime", {
         locations,
         locationChecks,
         dailyStats,
+        monitorAlerts,
         incidents,
         channels,
         notificationLog,

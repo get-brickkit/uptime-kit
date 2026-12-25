@@ -54,7 +54,7 @@ There is no cap on monitors, channels or status pages. A check runs at most ever
         summary: "The types of check, their options, timing and retries.",
         md: `## Types
 
-Each monitor has one type. All of them record a result, a response time and the heartbeat bar (the last 50 checks).
+Each monitor has one type. All of them record a result and the heartbeat bar (the last 50 checks), and all but Alertmanager a response time.
 
 | Type | Up when | Notes |
 | --- | --- | --- |
@@ -65,6 +65,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 | WebSocket | The \`ws://\` or \`wss://\` upgrade succeeds | |
 | Certificate | The TLS certificate of an HTTPS address has more than a set number of days left | Goes down under your warning threshold (14 days by default) |
 | Push (heartbeat) | A call arrives on time | The job calls Wakebird instead of the reverse: see below |
+| Prometheus Alertmanager | No alert that counts is firing | Alertmanager calls Wakebird: see below |
 
 ## HTTP options
 
@@ -81,6 +82,52 @@ Each monitor has one type. All of them record a result, a response time and the 
 A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took, a day at most. The address accepts one call a second at most.
 
 The monitor goes down when no call arrives within its interval plus 10 seconds. Incidents and alerts are the same as for any other monitor.
+
+## Prometheus Alertmanager
+
+An Alertmanager monitor has a secret address, \`POST /api/alertmanager/<token>\`, that takes Alertmanager's webhook (version 4). Until Alertmanager first calls, the monitor waits, as a new monitor does. After that it is down while at least one alert that counts is firing, and up when none is. An incident, its alerts and the status page follow as for any other monitor. The reason names the alerts, such as \`HighErrorRate, DiskFull and 3 more\`.
+
+The monitor's page shows the address and this block. Each monitor's receiver has a name of its own, \`wakebird-\` and the start of the monitor's id. Add the block to \`alertmanager.yml\` and send alerts to the receiver with a route:
+
+\`\`\`yaml
+receivers:
+  - name: wakebird-1a2b3c4d
+    webhook_configs:
+      - url: https://your-wakebird/api/alertmanager/<token>
+        send_resolved: true
+route:
+  receiver: wakebird-1a2b3c4d
+\`\`\`
+
+**If your file already has a \`receivers:\` key,** add only the \`- name:\` entry under it, indented like the others. A second \`receivers:\` key, like a name used twice, stops Alertmanager from loading the file: on a reload it keeps the old one, and after a restart it does not start. \`amtool check-config alertmanager.yml\` tells you first.
+
+If you already have a route, keep it. Add a first child route with your Wakebird receiver and \`continue: true\`, and a last child route that names your existing receiver: once a child route matches, Alertmanager no longer uses the parent's receiver.
+
+\`\`\`yaml
+route:
+  receiver: team # yours
+  routes:
+    - receiver: wakebird-1a2b3c4d
+      continue: true
+    - receiver: team
+\`\`\`
+
+Alertmanager has to reach your server over the network.
+
+- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. Separate them with commas, and quote a value that has a space. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
+- **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident, usually within about 10 seconds; one hanging site can delay that to about 25 seconds with the default timeout of 10 seconds, and longer with a longer one. So a retry that really is late can open an incident that closes only when the alert expires. When a sender's clock falls behind after it was right, a "resolved" can be ignored until the alert expires.
+- **Silent alerts** are dropped. An alert that fires and is never repeated or resolved, for example after Alertmanager is reinstalled, is forgotten after 24 hours (1 to 720, your choice), and the incident says so. Keep this above your \`repeat_interval\`, or alerts that still fire are dropped between repeats.
+- **Calls** are accepted up to 2 MB and 300 a minute for each address. A call over 2 MB is answered 413, and the same call fails again. A call over 300 a minute is answered 429, and Alertmanager sends it again at the group's next \`group_interval\`. Leave \`max_alerts\` unset: a truncated call leaves alerts out.
+- **A paused monitor** answers and ignores the call. An alert that resolves while it is paused stays until it expires, counted from when you resume.
+- **Quiet is up,** after the first call. Wakebird cannot tell an Alertmanager with nothing to say from one that cannot reach it. To watch Prometheus itself, give its always-firing \`Watchdog\` alert a route to a push monitor's address with \`group_interval: 1m\` and \`repeat_interval: 1m\`, and set that monitor to expect a push every 180 seconds. Alertmanager repeats only on a \`group_interval\`, which is 5 minutes by default.
+
+To see a monitor turn up, send your Alertmanager a test alert. It fires, the monitor leaves Waiting, and it resolves by itself after \`resolve_timeout\`, 5 minutes by default. With matchers, give the alert labels they accept, or the monitor shows up and stays up:
+
+\`\`\`sh
+amtool alert add alertname=WakebirdTest severity=critical --alertmanager.url=http://localhost:9093
+\`\`\`
+
+Uptime is measured over time from the first call, one sample a minute and one at every change. There is no response time, and no check now.
 
 ## Timing and retries
 
@@ -112,7 +159,7 @@ The monitor page shows the average of each part over the last 24 hours, and the 
 
 ## Organizing
 
-- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push can do this.
+- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push and Alertmanager can do this.
 - Description, up to 500 characters.
 - Tags, each a name and a colour, up to 10. You can filter the list by tag.
 - A group, which also groups the list.
@@ -120,7 +167,7 @@ The monitor page shows the average of each part over the last 24 hours, and the 
 
 ## What you see
 
-The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, for HTTP(S) where the time goes, the recent incidents and, for a certificate monitor, the days left.
+The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, for HTTP(S) where the time goes, the recent incidents and, for a certificate monitor, the days left. An Alertmanager monitor has no response times, so it shows no response figures or chart.
 
 ## What cannot be monitored
 
@@ -146,7 +193,7 @@ To run two locations on one machine, give the second container another name, suc
 
 ## Choose where a monitor is checked from
 
-Once you have a location, a monitor's settings list where to check it from. A monitor you do not change is checked from the server only, exactly as before. A push monitor has no locations, because the job calls Wakebird.
+Once you have a location, a monitor's settings list where to check it from. A monitor you do not change is checked from the server only, exactly as before. Push and Alertmanager monitors have no locations, because they call Wakebird.
 
 With two or more locations, choose when the monitor is down:
 
@@ -481,7 +528,7 @@ A monitor has badges only after you turn them on, from its page. That gives it a
 | Uptime | \`/badge/<token>/uptime/24h.svg\`, also \`7d\` and \`30d\` |
 | Response time | \`/badge/<token>/response-time.svg\` (average of the last 24 hours) |
 
-Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or not checked when every [location](/docs/locations) of the monitor is silent. The monitor's page has ready Markdown and HTML for each.
+Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or not checked when every [location](/docs/locations) of the monitor is silent. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
 
 Badges are plain SVG, cached for 60 seconds. The \`/badge\` route is not rate limited, so if you expose it to abuse, add limits at your proxy.`,
     },
@@ -553,7 +600,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | Endpoint | Returns |
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\` (false: nothing checks it and its state is old) and \`decided\` (false: too few locations answered the last time to change its state) |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
 | \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
@@ -609,7 +656,7 @@ All tools answer JSON text.
 | Tool | Arguments | What it gives |
 | --- | --- | --- |
 | \`list_monitors\` | none | State, uptime and last check of every monitor. A good first call |
-| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes |
+| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes. An Alertmanager monitor shows its matchers, expiry and last call instead of response times |
 | \`list_incidents\` | \`state\` (\`open\` or \`all\`), \`since\` (ISO time) | Incidents, newest first |
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
@@ -621,7 +668,7 @@ All tools answer JSON text.
 | Tool | What it does |
 | --- | --- |
 | \`setup_monitoring\` | One shot. Takes \`urls\`, an optional \`alert\` and an optional \`statusPage\` (\`title\`, \`slug\`). \`alert\` is given by channel kind: a string for the one required setting (a webhook URL, an email address, a PagerDuty key) or an object of the kind's settings. It reuses a channel or monitor that already exists, and returns ids and the status page address |
-| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`), name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags, \`channelIds\`, and \`locationIds\` with \`locationRule\`. A bad item fails alone |
+| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block), \`matchers\`, \`alertExpiryHours\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags, \`channelIds\`, and \`locationIds\` with \`locationRule\`. A bad item fails alone |
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
 | \`check_monitor_now\` | Check now and return the result |
 | \`create_channel\`, \`delete_channel\`, \`test_channel\` | Channels of any kind, from \`config\` (or \`target\` for a kind with one setting). \`sign\` makes a webhook's signing secret, returned once |

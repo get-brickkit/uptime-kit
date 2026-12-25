@@ -1,3 +1,5 @@
+import { MONITOR_KINDS, type MonitorType } from "./monitor-types";
+
 /** The location the server itself checks from. It has no row until someone renames it. */
 export const SERVER_LOCATION = "server";
 export const SERVER_NAME = "This server";
@@ -6,8 +8,7 @@ export type LocationRule = (typeof LOCATION_RULES)[number];
 export const MAX_LOCATIONS = 20;
 
 /** Only a check Wakebird makes itself can be made somewhere else: a push is received, not made. */
-const PROBED: readonly string[] = ["http", "tcp", "cert", "ping", "dns", "websocket"];
-export const hasLocations = (type: string): boolean => PROBED.includes(type);
+export const hasLocations = (type: MonitorType): boolean => MONITOR_KINDS[type].source === "probe";
 
 /** Checked from a worker, alone or beside the server: such a monitor is checked in rounds. */
 export const isLocated = (m: { locationIds: readonly string[] }): boolean =>

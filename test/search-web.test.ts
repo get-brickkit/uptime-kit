@@ -41,6 +41,9 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    matchers: "",
+    alertExpiryHours: 24,
+    alertLastCallAt: null,
     channelIds: [],
     locationIds: [],
     locationRule: "most",
@@ -466,6 +469,12 @@ describe("the Ctrl+K menu", () => {
         expect(found_).toContain("Pause a monitor");
         expect(found_).not.toContain("Resume a monitor");
         expect(found_).not.toContain("Check a monitor now");
+    });
+
+    it("offers no check on an Alertmanager monitor, and shows no made-up address for it", () => {
+        const monitors = [monitor("am", { type: "alertmanager", target: "alertmanager" })];
+        expect(found(typed("check", { monitors }))).not.toContain("Check a monitor now");
+        expect(results(typed("am", { monitors })).rows[0]).toMatchObject({ detail: "" });
     });
 
     it("shows a check as running until it ends, and signs you out if the session is gone", () => {

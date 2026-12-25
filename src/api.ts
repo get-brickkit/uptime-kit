@@ -4,6 +4,7 @@ import { asc, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Auth } from "./auth";
 import { member } from "./auth-schema";
+import { MONITOR_KINDS } from "../web/shared/monitor-types";
 import type { MonitorView, createQueries } from "./queries";
 
 type Queries = ReturnType<typeof createQueries>;
@@ -31,6 +32,9 @@ export const errorResponse = (
     headers?: HeadersInit,
 ) => jsonResponse({ error: { code, message } }, status, headers);
 
+/** An Alertmanager monitor is never asked anything, so it has no response time to report. */
+const timed = (m: typeof MonitorView.Type) => MONITOR_KINDS[m.type].source !== "alerts";
+
 const monitorSummary = (m: typeof MonitorView.Type) => ({
     id: m.id,
     name: m.name,
@@ -55,12 +59,19 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
     uptime24h: m.uptime24h,
     uptime30d: m.uptime30d,
     avgResponseMs: m.avgLatencyMs,
+    ...(timed(m)
+        ? {}
+        : {
+              matchers: m.matchers,
+              alertExpiryHours: m.alertExpiryHours,
+              lastCallAt: isoOrNull(m.alertLastCallAt),
+          }),
     lastCheck: m.last
         ? {
               at: iso(m.last.at),
               ok: m.last.ok,
               status: m.last.status,
-              responseMs: m.last.latencyMs,
+              responseMs: timed(m) ? m.last.latencyMs : null,
               error: m.last.error,
           }
         : null,
@@ -154,16 +165,18 @@ export function createReadApi(queries: Queries, baseURL = "") {
                                   : null,
                           })),
                       }),
-                badges: found.badgeToken ? badgeUrls(baseURL, found.badgeToken) : null,
+                badges: found.badgeToken
+                    ? badgeUrls(baseURL, found.badgeToken, timed(found))
+                    : null,
                 recentChecks: found.heartbeats
                     .map((b) => ({
                         at: iso(b.at),
                         ok: b.ok,
-                        responseMs: b.latencyMs,
+                        responseMs: timed(found) ? b.latencyMs : null,
                         maintenance: b.maintenance,
                     }))
                     .reverse(),
-                responseTimes: (detail?.series ?? []).map((s) => ({
+                responseTimes: (timed(found) ? (detail?.series ?? []) : []).map((s) => ({
                     at: iso(s.t),
                     avgResponseMs: s.latencyMs,
                     down: s.down,
@@ -175,6 +188,7 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     resolvedAt: isoOrNull(i.resolvedAt),
                     durationMs: i.durationMs,
                     reason: i.reason,
+                    note: i.note,
                 })),
             };
         },
@@ -212,6 +226,7 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     resolvedAt: isoOrNull(i.resolvedAt),
                     durationMs: i.durationMs,
                     reason: i.reason,
+                    note: i.note,
                 })),
             };
         },

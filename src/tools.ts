@@ -164,12 +164,27 @@ export const MONITOR_FIELDS = {
             Schema.isLessThanOrEqualTo(365),
         ).annotate({ description: "cert: down when fewer days than this are left. Default 14" }),
     ),
+    matchers: Schema.optional(
+        Schema.String.check(Schema.isMaxLength(1000)).annotate({
+            description:
+                'alertmanager: which alerts count, such as severity=critical, service=~"api|web". Empty counts all',
+        }),
+    ),
+    alertExpiryHours: Schema.optional(
+        Schema.Int.check(
+            Schema.isGreaterThanOrEqualTo(1),
+            Schema.isLessThanOrEqualTo(720),
+        ).annotate({
+            description:
+                "alertmanager: drop a firing alert that is not repeated for this many hours. Default 24; keep it above repeat_interval",
+        }),
+    ),
     channelIds: Schema.optional(
         ids("Channels (from list_channels) to alert when it goes down or up"),
     ),
     locationIds: Schema.optional(
         ids(
-            "Where to check it from (ids from list_locations; `server` is the server itself). Empty: the server alone. Not for push monitors",
+            "Where to check it from (ids from list_locations; `server` is the server itself). Empty: the server alone. Not for push or alertmanager monitors",
         ),
     ),
     locationRule: Schema.optional(

@@ -3,6 +3,7 @@ import type { LocationRule } from "../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { meanLatency, meanTiming } from "../web/shared/timing";
 import type { Outcome } from "./check";
+import { MONITOR_KINDS, unhandled, type MonitorType } from "../web/shared/monitor-types";
 import type { MonitorState } from "./schema";
 
 export const DAY_MS = 86_400_000;
@@ -257,11 +258,23 @@ export const pickOrg = <M extends { orgId: string }>(
     active: string | null | undefined,
 ): M | undefined => memberships.find((m) => m.orgId === active) ?? memberships[0];
 
-export const targetOf = (m: { type: string; url: string; host: string; port: number }): string =>
-    m.type === "tcp"
-        ? `${m.host}:${m.port}`
-        : m.type === "ping" || m.type === "dns"
-          ? m.host
-          : m.type === "push"
-            ? "push"
-            : redactUrl(m.url);
+export const targetOf = (m: {
+    type: MonitorType;
+    url: string;
+    host: string;
+    port: number;
+}): string => {
+    const { address } = MONITOR_KINDS[m.type];
+    switch (address) {
+        case "url":
+            return redactUrl(m.url);
+        case "host":
+            return m.host;
+        case "hostPort":
+            return `${m.host}:${m.port}`;
+        case "secret":
+            return m.type;
+        default:
+            return unhandled(address);
+    }
+};

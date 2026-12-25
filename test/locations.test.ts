@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { member, user } from "../src/auth-schema";
 import { combine, nextState } from "../src/logic";
@@ -423,16 +423,32 @@ suite("managing locations", () => {
         await add();
     });
 
-    it("refuses a push monitor a location, and a channel of another team", async () => {
-        const { x, a, fra } = await start();
-        await expectStatus(
-            await a.raw("/api/uptime/monitor", {
-                name: "job",
-                type: "push",
-                locationIds: [fra.id],
-            }),
-            400,
-        );
+    it("refuses a monitor that is not probed a location, and a channel of another team", async () => {
+        const { x, a, fra, add } = await start();
+        const monitor = crudOf(a, "monitor");
+        const located = await add();
+        for (const type of ["push", "alertmanager"]) {
+            const fields = { name: "job", type };
+            await expectStatus(
+                await a.raw("/api/uptime/monitor", { ...fields, locationIds: ["server", fra.id] }),
+                400,
+            );
+            const made = await a.call("/api/uptime/monitor", {
+                ...fields,
+                locationIds: ["server"],
+            });
+            expect(made.locationIds).toEqual([]);
+            await expectStatus(await monitor.update(made.id, { locationIds: [fra.id] }), 400);
+            // The type is fixed when a monitor is made, so a located one cannot turn into one of these.
+            await expectStatus(await monitor.update(located.id, { type }), 400);
+            await monitor.update(located.id, { type, name: "renamed" });
+        }
+        const rows = (await x.rows(monitors)) as any[];
+        expect(rows.map((m) => [m.type, m.locationIds.length]).sort()).toEqual([
+            ["alertmanager", 0],
+            ["http", 3],
+            ["push", 0],
+        ]);
         const stranger = await x.signUp("stranger@example.com");
         const theirs = await stranger.call("/api/uptime/channel", {
             name: "hook",
@@ -450,6 +466,42 @@ suite("managing locations", () => {
     });
 });
 
+suite("locations over MCP", () => {
+    it("can be chosen for a monitor that is probed, and for no other", async () => {
+        const { x, a, fra } = await start();
+        const { key } = await a.call("/api/uptime/create-api-key", { name: "k", access: "write" });
+        const tool = async (name: string, args: Record<string, unknown>) => {
+            const response = await x.send(
+                "/mcp",
+                "POST",
+                { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+                { accept: "application/json, text/event-stream", "x-api-key": key },
+            );
+            return ((await response.json()) as any).result;
+        };
+        const locationIds = ["server", fra.id];
+        const { content } = await tool("create_monitors", {
+            monitors: [
+                { url: "https://a.test/", locationIds },
+                { type: "alertmanager", locationIds },
+                { type: "alertmanager" },
+            ],
+        });
+        const { results } = JSON.parse(content[0].text);
+        expect(results.map((r: any) => r.ok)).toEqual([true, false, true]);
+        expect(JSON.stringify(results[1])).toContain(
+            "Monitors of type alertmanager have no locations",
+        );
+        const changed = await tool("update_monitor", { id: results[2].id, locationIds });
+        expect(changed.isError).toBe(true);
+        const rows = (await x.rows(monitors)) as any[];
+        expect(rows.map((m) => [m.type, m.locationIds]).sort()).toEqual([
+            ["alertmanager", []],
+            ["http", locationIds],
+        ]);
+    });
+});
+
 suite("a monitor with no other location", () => {
     it("is checked as before: at once, with one row and no round", async () => {
         const { x, a, view } = await start();
@@ -464,6 +516,30 @@ suite("a monitor with no other location", () => {
         expect(await view()).toMatchObject({ state: "down", locationIds: [], unchecked: false });
         const [row] = (await x.rows(monitors)) as any[];
         expect(row.roundAt).toBeNull();
+    });
+});
+
+suite("one sweep over every kind of monitor", () => {
+    it("opens a round, probes, and looks at the alerts, though one of them breaks", async () => {
+        const { x, a, add } = await start();
+        const alerts = await x.addMonitor(a, { name: "alerts", type: "alertmanager", url: "" });
+        await x.db.update(monitors).set({ alertLastCallAt: 1 }).where(eq(monitors.id, alerts.id));
+        const broken = await add({ name: "broken" });
+        const plain = await x.addMonitor(a, { name: "plain" });
+        const located = await add({ name: "located" });
+        const refuse = sql.raw(`check (monitor_id <> '${broken.id}')`);
+        await x.db.execute(sql`alter table location_checks add constraint broken ${refuse}`);
+        try {
+            await x.checkDue();
+        } finally {
+            await x.db.execute(sql`alter table location_checks drop constraint broken`);
+        }
+        const checked = ((await x.rows(checks)) as any[]).map((c) => [c.monitorId, c.ok]);
+        expect(Object.fromEntries(checked)).toEqual({ [alerts.id]: true, [plain.id]: true });
+        const rounds = ((await x.rows(locationChecks)) as any[]).map((c) => c.monitorId);
+        expect(rounds).toContain(located.id);
+        expect(rounds).not.toContain(broken.id);
+        expect(rounds).not.toContain(alerts.id);
     });
 });
 

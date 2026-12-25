@@ -22,10 +22,11 @@ import {
     settingsFields,
     smtpPayload,
 } from "../web/forms";
-import { badgeSnippets, certNote } from "../web/domain";
+import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { DEFAULT_LOOK } from "../web/shared/designs";
 import { responseChart } from "../web/view/ui";
+import { monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -60,6 +61,9 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    matchers: "",
+    alertExpiryHours: 24,
+    alertLastCallAt: null,
     channelIds: [],
     locationIds: [],
     locationRule: "most",
@@ -648,7 +652,7 @@ describe("a form opened right after a save", () => {
     });
 
     it("lists the new address of each type at once", () => {
-        const target = (type: string, at: object) =>
+        const target = (type: MonitorView["type"], at: object) =>
             update(
                 signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
                 Message.SucceededMutation({
@@ -660,6 +664,7 @@ describe("a form opened right after a save", () => {
         expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
         expect(target("ping", { host: "db.test" })).toBe("db.test");
         expect(target("push", {})).toBe("old");
+        expect(target("alertmanager", {})).toBe("old");
     });
 
     it("a second group on a status page is added to the first", () => {
@@ -1791,8 +1796,81 @@ describe("status page settings, passwords and badges", () => {
             });
     });
 
+    it("gives a monitor's receivers block its own name, and says what to do with a file that has receivers", () => {
+        const id = "1a2b3c4d-0000";
+        const model = signedIn({
+            monitors: [monitor(id, { type: "alertmanager", pushToken: "t" })],
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, id));
+        expect(drawn).toContain("- name: wakebird-1a2b3c4d");
+        expect(drawn).toContain("add only the - name: entry");
+    });
+
+    it("heads the address card of a monitor's page like the sections beside it", () => {
+        const heading = (type: "push" | "alertmanager", title: string) => {
+            const model = signedIn({ monitors: [monitor("m", { type, pushToken: "t" })] });
+            const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+            return drawn.match(
+                new RegExp(`"sel":"(h\\d)","data":\\{\\},"children":\\[\\{"text":"${title}"`),
+            )?.[1];
+        };
+        expect(heading("push", "Push address")).toBe("h2");
+        expect(heading("alertmanager", "Webhook address")).toBe("h2");
+    });
+
+    it("says when an Alertmanager monitor's details could not be loaded, though it has no chart", () => {
+        const model = signedIn({
+            monitors: [monitor("m", { type: "alertmanager" })],
+            errors: { "detail:m": "the server is busy" },
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+        expect(drawn).toContain("the server is busy");
+    });
+
+    it("says before badges are on that response time becomes public, where there is one", () => {
+        expect(badgeInvitation("http")).toContain("status, uptime and response time");
+        expect(badgeInvitation("alertmanager")).toContain("status and uptime");
+        expect(badgeInvitation("alertmanager")).not.toContain("response");
+    });
+
+    it("offers no response time badge for alerts, which are never asked anything", () => {
+        const urls = badgeSnippets("https://up.test", "tok", "am", "alertmanager").map(
+            (b) => b.url,
+        );
+        expect(urls).toHaveLength(4);
+        expect(urls.join()).not.toContain("response-time");
+    });
+
+    it("sends an Alertmanager monitor its matchers and nothing about schedules", () => {
+        const built = monitorPayload(
+            "m",
+            {
+                "m.name": "am",
+                "m.type": "alertmanager",
+                "m.matchers": " severity=critical ",
+                "m.alertExpiry": "48",
+            },
+            {},
+            { creating: true },
+        );
+        expect(built).toEqual({
+            ok: true,
+            value: {
+                type: "alertmanager",
+                name: "am",
+                matchers: "severity=critical",
+                alertExpiryHours: 48,
+                resendMinutes: 0,
+                tags: [],
+                group: "",
+                description: "",
+                channelIds: [],
+            },
+        });
+    });
+
     it("writes badge snippets for each figure, and words certificate days", () => {
-        const snippets = badgeSnippets("https://up.test", "tok", "My <site>");
+        const snippets = badgeSnippets("https://up.test", "tok", "My <site>", "http");
         expect(snippets.map((b) => b.url)).toEqual([
             "https://up.test/badge/tok/status.svg",
             "https://up.test/badge/tok/uptime/24h.svg",
@@ -1921,7 +1999,27 @@ describe("locations", () => {
             value: { locationIds: ["server", "fra"], locationRule: "most" },
         });
         expect(payload([])).toMatchObject({ ok: false, error: "Choose at least one location" });
-        expect(payload([], "push")).toMatchObject({ ok: true });
+        for (const type of ["push", "alertmanager"]) {
+            // Ticked for another type before this one was chosen.
+            const other = payload(["server", "fra"], type);
+            expect(other).toMatchObject({ ok: true, value: { type } });
+            expect(other.ok && "locationIds" in other.value).toBe(false);
+            expect(payload([], type)).toMatchObject({ ok: true });
+        }
+        const offered = (type: string) =>
+            JSON.stringify(
+                monitorPage(
+                    Html.inertHtml as never,
+                    { ...arrived, fields: { "monitor.new.type": type } },
+                    "none",
+                ),
+            ).includes("Check it from");
+        expect(["http", "ping", "push", "alertmanager"].map(offered)).toEqual([
+            true,
+            true,
+            false,
+            false,
+        ]);
     });
 
     it("goes back to the server alone when an edit unticks the others", () => {
