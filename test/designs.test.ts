@@ -360,6 +360,15 @@ describe("the editor's preview", () => {
         ).toBe("unknown");
     });
 
+    it("keeps the page being edited when an earlier page's answer comes late", () => {
+        const on = emptyModel(AppRoute.StatusPage({ id: "b" }), 0);
+        const mine = update(on, Message.LoadedPagePreview({ pageId: "b", page: saved })).model;
+        expect(mine.pagePreview?.pageId).toBe("b");
+        expect(
+            update(mine, Message.LoadedPagePreview({ pageId: "a", page: saved })).model.pagePreview,
+        ).toEqual(mine.pagePreview);
+    });
+
     it("stays on the page it was sent, whatever is clicked in it", () => {
         const model = emptyModel(AppRoute.Preview(), 0);
         const got = update(model, Message.ReceivedPreview({ page: saved, now: 5 }));

@@ -253,9 +253,9 @@ export const previewPane = (h: H, model: Model, page: StatusPage): Html => {
                 ],
             ),
             saved === null
-                ? model.errors.preview === undefined
+                ? model.errors[`preview:${page.id}`] === undefined
                     ? h.p([h.Class("preview-box muted")], ["Loading the preview…"])
-                    : problem(h, model, "preview")
+                    : problem(h, model, `preview:${page.id}`)
                 : h.keyed("div")(
                       `preview-${page.id}`,
                       [

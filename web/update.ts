@@ -281,13 +281,17 @@ export const update = (model: Model, message: Message): Result =>
         CompletedNavigate: () => ({ model }),
         CompletedMountBackdrop: () => ({ model }),
         CompletedMountPreview: () => ({ model }),
-        LoadedPagePreview: ({ pageId, page }) => ({
-            model: {
-                ...model,
-                pagePreview: { pageId, page },
-                errors: withError(model, "preview", null),
-            },
-        }),
+        // A late answer for a page the person has left must not replace the one they are on.
+        LoadedPagePreview: ({ pageId, page }) =>
+            model.route._tag === "StatusPage" && model.route.id === pageId
+                ? {
+                      model: {
+                          ...model,
+                          pagePreview: { pageId, page },
+                          errors: withError(model, `preview:${pageId}`, null),
+                      },
+                  }
+                : { model },
         ReceivedPreview: ({ page, now }) => ({ model: { ...model, framed: page, now } }),
         ClickedDemo: () => ({
             model: { ...model, demo: model.demo === "down" ? "recovered" : "down" },

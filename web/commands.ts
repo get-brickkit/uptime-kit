@@ -504,7 +504,7 @@ export const LoadPagePreview = Command.define("LoadPagePreview", {
     execute: ({ pageId }) =>
         call(() => api().uptime.previewStatusPage({ id: pageId })).pipe(
             Effect.map((page) => Message.LoadedPagePreview({ pageId, page })),
-            Effect.catch(failed("preview")),
+            Effect.catch(failed(`preview:${pageId}`)),
         ),
 });
 
