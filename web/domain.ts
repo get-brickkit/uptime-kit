@@ -147,10 +147,10 @@ export function chartGeometry(series: readonly ChartPoint[], now: number): Chart
     const drawn = runs.filter((run) => run.length > 0);
 
     const downs: { from: number; to: number }[] = [];
-    for (const p of series) {
+    for (const [i, p] of series.entries()) {
         if (!p.down) continue;
-        const last = downs[downs.length - 1];
-        if (last && p.t <= last.to) last.to = p.t + SAMPLE;
+        // The sample before decides, not the time between them: an hourly monitor has an hour between samples.
+        if (series[i - 1]?.down) downs[downs.length - 1]!.to = p.t + SAMPLE;
         else downs.push({ from: p.t, to: p.t + SAMPLE });
     }
 

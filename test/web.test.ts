@@ -1021,6 +1021,18 @@ describe("what the screens say", () => {
         expect(chartGeometry([], now).line).toBe("");
     });
 
+    it("joins failed samples in a row into one outage, however far apart the checks are", () => {
+        const hour = 3_600_000;
+        const now = 24 * hour;
+        const series = [true, true, true, false, true].map((down, i) => ({
+            t: i * 6 * hour,
+            latencyMs: down ? null : 100,
+            down,
+        }));
+        expect(chartGeometry(series.slice(0, 4), now).downs).toEqual([{ left: 0, width: 50.69 }]);
+        expect(chartGeometry(series, now).downs).toHaveLength(2);
+    });
+
     it("fills nothing under the response chart when every check failed", () => {
         const drawn = (latencyMs: number | null) =>
             JSON.stringify(
