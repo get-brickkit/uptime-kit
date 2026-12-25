@@ -201,6 +201,31 @@ endpoints: [{ name: a, url: "https://a.example.com" }]
         ]);
     });
 
+    it("does not compare an answer with a value that had to be cut", async () => {
+        const plan = await readDb({
+            monitor: [
+                site(1, { type: "keyword", keyword: "x".repeat(201), invert_keyword: 1 }),
+                site(2, { type: "json-query", json_path: "a", expected_value: "x".repeat(501) }),
+            ],
+        });
+        expect(plan.monitors.map((m) => m.spec.keyword ?? m.spec.jsonPath)).toEqual([
+            undefined,
+            undefined,
+        ]);
+        expect(plan.warnings.join("\n")).toContain("Site 1 (too long), Site 2 (too long)");
+    });
+
+    it("Gatus: reads host names without the last dot, and no status from conditions it cannot read", async () => {
+        const text = `
+endpoints:
+  - { name: ns, url: "1.1.1.1", dns: { query-name: a.com, query-type: NS }, conditions: ["[BODY] == pat(*.iana.net.)"] }
+  - { name: text, url: "https://a.example.com", conditions: "[STATUS] == 200" }
+`;
+        const [ns, broken] = (await parseImport({ source: "gatus", text }, net)).monitors;
+        expect(ns!.spec.keyword).toBe(".iana.net");
+        expect(broken!.spec.acceptedStatus).toBeUndefined();
+    });
+
     it("Checkmate: names a page without monitors, and does not use an ntfy password as a token", async () => {
         const plan = parseCheckmate({
             monitors: [{ id: "1", name: "Box", type: "docker" }],
@@ -225,6 +250,38 @@ endpoints: [{ name: a, url: "https://a.example.com" }]
 });
 
 describeDatabase("a second import", () => {
+    it("keeps a window off a new page when two entries of the file become one monitor", async () => {
+        const x = await open({ maxConnections: 1 });
+        const ann = await x.signUp();
+        const preview = async (tables: Record<string, Row[]>) => {
+            const form = new FormData();
+            form.append("source", "uptime-kuma");
+            form.append("file", new File([dbOf(tables) as BlobPart], "kuma.db"));
+            const response = await x.app.handle(
+                new Request("http://localhost/api/uptime/import-preview", {
+                    method: "POST",
+                    headers: { cookie: ann.cookie, origin: "http://localhost:5179" },
+                    body: form,
+                }),
+            );
+            return (await response.json()) as any;
+        };
+        const twins = [site(1), site(2, { url: "https://s1.example.com/" })];
+        const { token } = await preview({ monitor: twins });
+        await ann.call("/api/uptime/import-apply", { token });
+        const p = page(1, "a", 1);
+        const again = await preview({
+            monitor: twins,
+            status_page: [p.status_page],
+            group: [p.group],
+            monitor_group: [p.monitor_group],
+            maintenance: [{ ...WINDOW, id: 1 }],
+            monitor_maintenance: [{ id: 1, maintenance_id: 1, monitor_id: 2 }],
+        });
+        expect(again.windows).toEqual([]);
+        expect(again.skipped).toMatchObject([{ kind: "window", name: "Firewall change" }]);
+    });
+
     it("says before it runs what is there, what is new and what is made again, and publishes no window", async () => {
         const x = await open({ maxConnections: 1 });
         const ann = await x.signUp();

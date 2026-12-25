@@ -192,7 +192,7 @@ export const GUIDES: readonly Guide[] = [
                 title: "Your config file",
                 steps: [
                     "Find the config.yaml (or the file the GATUS_CONFIG_PATH variable names).",
-                    "If it uses ${VARIABLES} for secrets, they are kept as written and flagged: fill in the real values after the import.",
+                    "If it uses ${VARIABLES} for secrets, the preview names them. A channel or monitor whose address needs one is left out: add it by hand. Other values are kept as written: fill in the real ones after the import.",
                 ],
                 code: "docker cp gatus:/config/config.yaml .",
             },

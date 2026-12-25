@@ -356,7 +356,7 @@ describe("Gatus config", () => {
             method: "POST",
             body: '{"ping":true}',
             headers: [{ name: "Authorization", value: "Bearer abc" }],
-            acceptedStatus: "200-299",
+            acceptedStatus: "100-299",
             keyword: "pong",
             keywordMode: "include",
             intervalSec: 30,

@@ -9,6 +9,7 @@ import { APPRISE_URL } from "./channels";
 import {
     ImportError,
     Losses,
+    NOT_COMPARED,
     NOT_PUBLISHED,
     bool,
     clamp,
@@ -133,7 +134,7 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
             return need("ntfy", {
                 server: s("ntfyserverurl") || "https://ntfy.sh",
                 topic: s("ntfytopic"),
-                ...(s("ntfyaccesstoken") && s("ntfyAuthenticationMethod") !== "usernamePassword"
+                ...(s("ntfyaccesstoken") && s("ntfyAuthenticationMethod") === "accessToken"
                     ? { token: s("ntfyaccesstoken") }
                     : {}),
                 ...(s("ntfyPriority") ? { priority: s("ntfyPriority") } : {}),
@@ -622,7 +623,7 @@ function readMonitor(
     const resend = int(m, 0, "resendInterval", "resend_interval");
     if (resend > 0)
         spec.resendMinutes = losses.fit(
-            Math.ceil((resend * interval) / 60),
+            Math.ceil((resend * int(m, 60, "interval")) / 60),
             1,
             10_080,
             name,
@@ -696,10 +697,14 @@ function readMonitor(
         const accepted = acceptedCodes(losses, name, m);
         if (accepted) spec.acceptedStatus = accepted;
         if (type === "keyword") {
-            spec.keyword = losses.cut(text(m, "keyword"), 200, name, "keyword");
-            spec.keywordMode = bool(pick(m, "invertKeyword", "invert_keyword"))
-                ? "exclude"
-                : "include";
+            const keyword = text(m, "keyword");
+            const isInverted = bool(pick(m, "invertKeyword", "invert_keyword"));
+            // Cut short, it would refuse more answers than before.
+            if (isInverted && keyword.length > 200) losses.add(NOT_COMPARED, name, "too long");
+            else {
+                spec.keyword = losses.cut(keyword, 200, name, "keyword");
+                spec.keywordMode = isInverted ? "exclude" : "include";
+            }
         }
         if (type === "json-query") jsonQuery(losses, name, m, spec);
         httpLosses(losses, name, m, type);
@@ -733,10 +738,12 @@ function jsonQuery(losses: Losses, name: string, m: Row, spec: MonitorSpec) {
             "The JSON query is an expression, and Wakebird reads a plain path such as data.items[0].status. Check these",
             name,
         );
-    spec.jsonPath = losses.cut(path, 200, name, "JSON path");
     const op = text(m, "jsonPathOperator", "json_path_operator") || "==";
     const [mapped, expected] = withoutEqual(op, text(m, "expectedValue", "expected_value"));
-    spec.jsonExpected = losses.cut(expected, 500, name, "expected value");
+    if (path.length > 200 || expected.length > 500)
+        return losses.add(NOT_COMPARED, name, "too long");
+    spec.jsonPath = path;
+    spec.jsonExpected = expected;
     const known = JSON_OPS.find((x) => x === op);
     spec.jsonOp = JSON_OPS.find((x) => x === mapped) ?? "==";
     if (!known)

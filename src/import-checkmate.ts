@@ -2,6 +2,7 @@ import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
     Losses,
+    NOT_COMPARED,
     NOT_PUBLISHED,
     bool,
     clamp,
@@ -188,25 +189,21 @@ export function parseCheckmate(data: CheckmateData): Plan {
                     const op = MATCH[str(m.matchMethod)] ?? "==";
                     const pattern = op === "regex" ? str(m.expectedValue) : "";
                     const isTooLong =
-                        op === "==" && str(m.jsonPath) !== "" && str(m.expectedValue).length > 500;
+                        str(m.jsonPath).length > 200 ||
+                        (str(m.jsonPath) !== "" && str(m.expectedValue).length > 500);
                     if (
                         isTooLong ||
                         (pattern && (!str(m.jsonPath) || pattern.length > MAX_PATTERN))
                     )
                         losses.add(
-                            "The expected value cannot be used in Wakebird, so the answer is not compared",
+                            NOT_COMPARED,
                             name,
                             isTooLong ? "too long" : "a regular expression",
                         );
                     else if (str(m.jsonPath)) {
-                        spec.jsonPath = losses.cut(str(m.jsonPath), 200, name, "JSON path");
+                        spec.jsonPath = str(m.jsonPath);
                         spec.jsonOp = op;
-                        spec.jsonExpected = losses.cut(
-                            str(m.expectedValue),
-                            500,
-                            name,
-                            "expected value",
-                        );
+                        spec.jsonExpected = str(m.expectedValue);
                     } else {
                         spec.keyword = losses.cut(str(m.expectedValue), 200, name, "keyword");
                         spec.keywordMode = "include";

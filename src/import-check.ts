@@ -205,13 +205,18 @@ export async function comparePlan(db: any, orgId: string, plan: Plan): Promise<P
         })
         .from(monitors)
         .where(eq(monitors.orgId, orgId));
-    const idOf = new Map(rows.map((row) => [targetKey(row), row.id]));
-    const existing = new Map<string, string>();
+    // Every monitor with the target counts: the import may link to any of them.
+    const idsOf = Map.groupBy(rows, targetKey);
+    const existing = new Map<string, string[]>();
     for (const m of plan.monitors) {
         const fields = monitorFields(m.spec);
         if (MONITOR_KINDS[(fields.type ?? "http") as MonitorType].address === "secret") continue;
-        const id = idOf.get(targetKey(fields));
-        if (id) existing.set(m.ref, id);
+        const found = idsOf.get(targetKey(fields));
+        if (found)
+            existing.set(
+                m.ref,
+                found.map((row) => row.id),
+            );
     }
     if (existing.size === 0) return plan;
 
@@ -219,16 +224,22 @@ export async function comparePlan(db: any, orgId: string, plan: Plan): Promise<P
         .select({ title: statusPages.title, slug: statusPages.slug, groups: statusPages.groups })
         .from(statusPages)
         .where(eq(statusPages.orgId, orgId));
+    const existingIds = (refs: readonly string[]) => refs.flatMap((ref) => existing.get(ref) ?? []);
+    const planned = plan.statusPages.map((p) => ({
+        title: p.title,
+        slug: p.slug ?? "",
+        groups: p.groups.map((g) => ({ monitorIds: existingIds(g.monitorRefs) })),
+    }));
     const skipped = [...plan.skipped];
     const maintenance = plan.maintenance.filter((w) => {
-        const ids = new Set(w.monitorRefs.map((ref) => existing.get(ref)));
-        const exposed = pages.filter(
+        const ids = new Set(existingIds(w.monitorRefs));
+        const exposed = [...pages, ...planned].filter(
             (p) =>
                 !(w.shownOn ?? []).includes(p.slug) &&
                 p.groups.some((g) => g.monitorIds.some((id) => ids.has(id))),
         );
         if (exposed.length === 0) return true;
-        const reason = newlyPublic(exposed.map((p) => p.title));
+        const reason = newlyPublic([...new Set(exposed.map((p) => p.title))]);
         skipped.push({ kind: "window", name: w.title, reason });
         return false;
     });

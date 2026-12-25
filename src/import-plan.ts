@@ -96,6 +96,8 @@ export const counted = (names: readonly string[]) =>
         .join(", ");
 
 const CUT = "Longer than Wakebird allows, so the end was cut off";
+export const NOT_COMPARED =
+    "The expected value cannot be used in Wakebird, so the answer is not compared";
 export const NOT_PUBLISHED = "it is not published, and in Wakebird anyone could open it";
 
 /**

@@ -46,7 +46,12 @@ const isAdmin = (model: Model) =>
 
 const SHOWN = 100;
 
-const table = (h: H, head: readonly string[], rows: readonly (readonly string[])[]): Html =>
+const table = (
+    h: H,
+    head: readonly string[],
+    rows: readonly (readonly string[])[],
+    limit = SHOWN,
+): Html =>
     h.div(
         [h.Class("import-table"), h.Tabindex(0), h.Role("region"), h.AriaLabel(head.join(", "))],
         [
@@ -65,7 +70,7 @@ const table = (h: H, head: readonly string[], rows: readonly (readonly string[])
                     h.tbody(
                         [],
                         rows
-                            .slice(0, SHOWN)
+                            .slice(0, limit)
                             .map((r) =>
                                 h.tr(
                                     [],
@@ -73,8 +78,8 @@ const table = (h: H, head: readonly string[], rows: readonly (readonly string[])
                                 ),
                             )
                             .concat(
-                                rows.length > SHOWN
-                                    ? [h.tr([], [h.td([], [`and ${rows.length - SHOWN} more`])])]
+                                rows.length > limit
+                                    ? [h.tr([], [h.td([], [`and ${rows.length - limit} more`])])]
                                     : [],
                             ),
                     ),
@@ -339,6 +344,7 @@ const reportView = (h: H, r: ImportReport): Html => {
                           h,
                           ["Monitor", "URL"],
                           r.pushUrls.map((u) => [u.name, u.url]),
+                          Infinity,
                       ),
                   ],
               )

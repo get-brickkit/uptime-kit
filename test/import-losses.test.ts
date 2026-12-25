@@ -464,8 +464,7 @@ endpoints:
   - { name: b, url: "https://b.example.com", conditions: ["[BODY] != error"] }
   - { name: c, url: "https://c.example.com", conditions: ["[STATUS] != 500"] }
 `);
-        // It must not count a 500 as up.
-        expect(gatus.monitors[2]!.spec.acceptedStatus).toBeUndefined();
+        expect(gatus.monitors[2]!.spec.acceptedStatus).toBe("100-499,501-599");
         const more = parseGatusConfig(`
 endpoints:
   - { name: d, url: "https://d.example.com", conditions: ["200 == [STATUS]", "[BODY].t > 24h"] }

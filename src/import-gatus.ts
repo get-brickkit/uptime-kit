@@ -130,25 +130,31 @@ function acceptedStatus(
     name: string,
     rules: [string, string][],
 ): string | undefined {
-    let lo = 0;
-    let hi = 599;
-    let understood = true;
-    const exact: number[] = [];
+    const tests: ((code: number) => boolean)[] = [];
     for (const [op, right] of rules) {
-        const any = inner(right, "any");
-        const values = (any ?? right).split(",").map((v) => Number(unwrap(v)));
-        if (values.some((n) => !Number.isInteger(n)) || op === "!=") {
-            understood = false;
-            losses.add(DROPPED, name, "[STATUS]");
-        } else if (op === "==") exact.push(...values);
-        else if (op === "<") hi = Math.min(hi, values[0]! - 1);
-        else if (op === "<=") hi = Math.min(hi, values[0]!);
-        else if (op === ">") lo = Math.max(lo, values[0]! + 1);
-        else lo = Math.max(lo, values[0]!);
+        const values = (inner(right, "any") ?? right).split(",").map((v) => Number(unwrap(v)));
+        const n = values[0]!;
+        if (values.some((v) => !Number.isInteger(v))) losses.add(DROPPED, name, "[STATUS]");
+        else if (op === "==") tests.push((code) => values.includes(code));
+        else if (op === "!=") tests.push((code) => !values.includes(code));
+        else if (op === "<") tests.push((code) => code < n);
+        else if (op === "<=") tests.push((code) => code <= n);
+        else if (op === ">") tests.push((code) => code > n);
+        else tests.push((code) => code >= n);
     }
-    if (exact.length) return [...new Set(exact)].join(",");
-    if (lo === 0 && hi === 599) return understood ? "100-599" : undefined;
-    return `${lo === 0 ? 200 : Math.max(lo, 100)}-${Math.min(hi, 599)}`;
+    if (tests.length === 0) return undefined;
+    const ranges: [number, number][] = [];
+    for (let code = 100; code <= 599; code++) {
+        if (!tests.every((passes) => passes(code))) continue;
+        const last = ranges.at(-1);
+        if (last?.[1] === code - 1) last[1] = code;
+        else ranges.push([code, code]);
+    }
+    if (ranges.length === 0) {
+        losses.add(DROPPED, name, "[STATUS]");
+        return undefined;
+    }
+    return ranges.map(([lo, hi]) => (lo === hi ? `${lo}` : `${lo}-${hi}`)).join(",");
 }
 
 const REGEX_CHARS = /[.+?^${}()|[\]\\]/g;
@@ -216,14 +222,21 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             const longest = parts.toSorted((a, b) => b.length - a.length)[0]!;
             // Text that must be absent may not get looser: it would refuse more answers than before.
             const isLoose = pat !== null && pat.startsWith("*") && pat.endsWith("*");
-            if (longest === "" || (op === "!=" && (parts.length > 1 || !isLoose))) {
+            if (
+                longest === "" ||
+                (op === "!=" && (parts.length > 1 || !isLoose || longest.length > 200))
+            ) {
                 drop();
                 continue;
             }
             if (parts.length > 1 || (!isLoose && (pat !== null || spec.type !== "dns"))) change();
-            spec.keyword = losses.cut(longest, 200, name, "keyword");
+            // Gatus writes these records with a dot at the end, and the resolver here without it.
+            const isName = spec.type === "dns" && /^(NS|CNAME|MX)$/.test(spec.dnsType ?? "");
+            const word = isName ? longest.replace(/\.$/, "") : longest;
+            spec.keyword = losses.cut(word, 200, name, "keyword");
             spec.keywordMode = op === "==" ? "include" : "exclude";
         } else if (/^\[BODY\][.[]/i.test(left) && isHttp) {
+            const path = left.slice("[BODY]".length).replace(/^\./, "");
             const any = inner(right, "any");
             const pat = inner(right, "pat");
             const pattern =
@@ -245,16 +258,11 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
                       expected.length > 500 ||
                       /^\[[A-Z_]+\]/i.test(expected) ||
                       (["<", ">"].includes(jsonOp) && toNumber(expected) === null);
-            if (spec.jsonPath !== undefined || unusable) {
+            if (spec.jsonPath !== undefined || unusable || path.length > 200) {
                 drop();
                 continue;
             }
-            spec.jsonPath = losses.cut(
-                left.slice("[BODY]".length).replace(/^\./, ""),
-                200,
-                name,
-                "JSON path",
-            );
+            spec.jsonPath = path;
             if (pattern !== null) {
                 spec.jsonOp = "regex";
                 spec.jsonExpected = pattern;
@@ -510,14 +518,16 @@ export function parseGatusConfig(yamlText: string): Plan {
             if (bool(client["ignore-redirect"])) spec.followRedirects = false;
             endpointLosses(losses, label, e);
 
-            if (e.conditions !== undefined && !Array.isArray(e.conditions))
-                losses.add("The conditions could not be read", label);
             const { certDays } = conditions(
                 losses,
                 label,
                 spec,
                 Array.isArray(e.conditions) ? e.conditions : [],
             );
+            if (e.conditions !== undefined && !Array.isArray(e.conditions)) {
+                losses.add("The conditions could not be read", label);
+                delete spec.acceptedStatus;
+            }
             const { refs, retries } = alertsOf(label, e);
             if (retries !== undefined) spec.retries = retries;
             if (certDays !== null && spec.type === "cert") spec.certWarnDays = certDays;
