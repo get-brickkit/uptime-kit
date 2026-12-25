@@ -13,6 +13,7 @@ export function testRegexAll(
     pattern: string,
     texts: readonly string[],
     timeoutMs = REGEX_TIMEOUT_MS,
+    flags = "",
 ): Promise<boolean[] | "invalid" | "slow"> {
     if (pattern.length > MAX_PATTERN) return Promise.resolve("invalid");
     const worker = new Worker(new URL("./regex-worker.ts", import.meta.url));
@@ -26,7 +27,7 @@ export function testRegexAll(
             worker.terminate();
             resolve(e.data ?? "invalid");
         };
-        worker.postMessage({ pattern, texts });
+        worker.postMessage({ pattern, flags, texts });
     });
 }
 

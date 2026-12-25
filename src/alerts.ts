@@ -2,7 +2,7 @@
  * The alerts an Alertmanager monitor holds. Everything that takes `tx` runs while the monitor's row is locked,
  * so two calls at once for one monitor take turns.
  */
-import { and, asc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import {
     cut,
@@ -19,6 +19,8 @@ const HOUR_MS = 3_600_000;
 /** Beyond this many per monitor, the ones that do not fire or do not match are forgotten first. */
 export const MAX_TRACKED = 5000;
 export const MAX_NOTE = 600;
+/** How long a firing notice that followed a resolved one waits for a newer resolved, before it counts. */
+export const HOLD_MS = 5000;
 
 type Held = { id: string; orgId: string; matchers: string };
 type Row = typeof monitorAlerts.$inferSelect;
@@ -149,6 +151,29 @@ export const applyCall = (
                 offset ${MAX_TRACKED}
             )
         `);
+    });
+
+// Resolved, then said to fire again: see `nextAlert`. Its `seenAt` is when the firing notice came.
+const held = (m: Held) =>
+    and(own(m), isNotNull(monitorAlerts.endsAt), isNull(monitorAlerts.resolvedAt));
+
+/**
+ * Held alerts that no newer resolved notice followed are firing. Returns when the next one still held will be
+ * ready, or null when none waits.
+ */
+export const openHeld = (tx: any, m: Held, now: number) =>
+    Effect.gen(function* () {
+        yield* tx
+            .update(monitorAlerts)
+            .set({ endsAt: null })
+            .where(and(held(m), lte(monitorAlerts.seenAt, now - HOLD_MS)));
+        const [next] = (yield* tx
+            .select({ seenAt: monitorAlerts.seenAt })
+            .from(monitorAlerts)
+            .where(held(m))
+            .orderBy(asc(monitorAlerts.seenAt))
+            .limit(1)) as Pick<Row, "seenAt">[];
+        return next ? next.seenAt + HOLD_MS : null;
     });
 
 /** Forgets firing alerts that have not been repeated in time, and names the ones that counted. */

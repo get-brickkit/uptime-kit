@@ -9,6 +9,8 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
     /** A `once` mail that the server took in and never answered for. */
     readonly maybeSent?: boolean;
+    /** The mail server refused the recipient or the message with a 5xx: another try gets the same answer. */
+    readonly permanent?: boolean;
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {

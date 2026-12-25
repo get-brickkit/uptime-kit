@@ -440,7 +440,8 @@ export const monitor = Brick.crud(uptime, {
                             and(
                                 eq(monitorAlerts.monitorId, row.id),
                                 eq(monitorAlerts.orgId, org),
-                                isNull(monitorAlerts.endsAt),
+                                // Firing, or held after a resolved notice.
+                                isNull(monitorAlerts.resolvedAt),
                             ),
                         );
             }
