@@ -36,7 +36,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
             sed -E -e "s/^'((\\\\'|[^'])*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
                 -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
     fi
-    case $env_value in *"'"*) echo "Leave out the ' character in $key." >&2; exit 1 ;; esac
+    case $env_value in *"'"* | *\\) echo "Leave out the ' character and a \\ at the end in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"
 done
 

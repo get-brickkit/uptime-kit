@@ -1102,6 +1102,8 @@ export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] 
         screen = model.session === SESSION.SignedIn ? "Home" : "SignIn";
     // With no account there is nothing to sign in to: every way in shows how to make one.
     const wayIn = screen === "signIn" || screen === "SignIn" || screen === "SignUp";
+    // Until the server has answered, nobody knows which ways in it has.
+    if (wayIn && model.instance === null && model.errors.instance === undefined) return "loading";
     return wayIn && model.instance?.setupNeeded ? "Setup" : screen;
 }
 

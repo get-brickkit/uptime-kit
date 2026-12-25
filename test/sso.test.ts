@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { account, invitation, member, organization, user } from "../src/auth-schema";
 import { bootstrapAdmin, issueSetupLink, linkDigest } from "../src/bootstrap";
 import { setupLink, verification } from "../src/db-schema";
-import { ssoFromEnv } from "../src/sso";
+import { join, NO_SSO, ssoFromEnv } from "../src/sso";
 import { signedQuery } from "../web/commands";
 import { hasDatabase } from "./db";
 import { expectStatus, open } from "./helpers";
@@ -286,7 +286,7 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         }
         expect(await s.users()).toHaveLength(1);
 
-        const dee = await signIn(s.x, { email: "Dee@Example.ORG", name: undefined });
+        const dee = await signIn(s.x, { email: "Dee@Example.ORG", name: "\0" });
         expect(dee.error).toBeNull();
         expect((await s.users()).find((u) => u.id === dee.user!.id)).toMatchObject({ name: "Dee" });
         expect(await s.teamsOf(dee.user!.id)).toMatchObject([
@@ -317,6 +317,36 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         }
         const bob = await signIn(s.x, { email: "bob@example.com" });
         expect(await s.teamsOf(bob.user!.id)).toHaveLength(1);
+    });
+
+    it("does not let in a person whose invitation is cancelled while they sign in", async () => {
+        const s = await server();
+        const id = await s.invite("bob@example.com");
+        const [bob] = await s.db
+            .insert(user)
+            .values({
+                id: "bob",
+                name: "Bob",
+                email: "bob@example.com",
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            })
+            .returning();
+        // The invitation is read as pending, and cancelled before the membership is written.
+        const late = new Proxy(s.db, {
+            get: (db, key) =>
+                key !== "transaction"
+                    ? Reflect.get(db, key).bind(db)
+                    : async (run: unknown) => {
+                          await db.update(invitation).set({ status: "canceled" });
+                          return db.transaction(run);
+                      },
+        });
+        await expect(join(late, NO_SSO, bob.id, bob.email)).rejects.toThrow("invitation is gone");
+        expect(await s.teamsOf(bob.id)).toHaveLength(0);
+        expect(await s.db.select().from(invitation).where(eq(invitation.id, id))).toMatchObject([
+            { status: "canceled" },
+        ]);
     });
 
     it("does not put a removed person back on the team", async () => {

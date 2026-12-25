@@ -154,11 +154,14 @@ export async function join(db: any, sso: Sso, userId: string, email: string): Pr
             role: place.role,
             createdAt: new Date(),
         });
-        if (place.invitationId)
-            await tx
-                .update(invitation)
-                .set({ status: "accepted" })
-                .where(eq(invitation.id, place.invitationId));
+        if (!place.invitationId) return;
+        // An admin may have cancelled it since it was read.
+        const taken = await tx
+            .update(invitation)
+            .set({ status: "accepted" })
+            .where(and(eq(invitation.id, place.invitationId), eq(invitation.status, "pending")))
+            .returning({ id: invitation.id });
+        if (taken.length === 0) throw new Error("The invitation is gone");
     });
 }
 
@@ -173,6 +176,13 @@ const PASSWORD_PATHS = new Set([
 ]);
 
 export const SETUP_HEADER = "x-wakebird-setup";
+
+/** A name from outside, as it can be stored: Postgres takes no null character in text. */
+const short = (value: unknown) =>
+    String(value ?? "")
+        .replaceAll("\0", "")
+        .trim()
+        .slice(0, 100);
 
 const refuse = (error: "account_not_linked" | "invite_required" | "setup_link") => ({ error });
 
@@ -197,12 +207,6 @@ export function ssoAuth(options: {
         const link = state?.serverContext?.setup;
         const email = who.email.toLowerCase();
         if (typeof link !== "string" || who.emailVerified !== true || !isEmail(email)) return;
-        // Postgres stores no null character in text.
-        const short = (value: unknown) =>
-            String(value ?? "")
-                .replaceAll("\0", "")
-                .trim()
-                .slice(0, 100);
         await createOwner(
             auth(),
             db,
@@ -254,8 +258,7 @@ export function ssoAuth(options: {
                           mapProfileToUser: (profile) => ({
                               emailVerified: verified(profile),
                               name:
-                                  String(profile.name ?? "").trim() ||
-                                  String(profile.email ?? "").split("@")[0]!,
+                                  short(profile.name) || String(profile.email ?? "").split("@")[0]!,
                           }),
                       },
                   ],

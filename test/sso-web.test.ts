@@ -68,6 +68,14 @@ describe("provider buttons", () => {
         }
     });
 
+    it("wait for the server to say which there are", () => {
+        for (const route of [AppRoute.SignIn(), AppRoute.SignUp()]) {
+            expect(screenOf({ ...at(route), instance: null })).toBe("loading");
+            const failed = { ...at(route), instance: null, errors: { instance: "No answer" } };
+            expect(screenOf(failed)).toBe(route._tag);
+        }
+    });
+
     it("are nowhere when no provider is set", () => {
         for (const page of PAGES)
             expect(textOf({ ...page, instance: { ...page.instance!, providers: [] } })).not.toMatch(

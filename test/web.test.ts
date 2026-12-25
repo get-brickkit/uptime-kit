@@ -88,6 +88,16 @@ const url = (pathname: string) => ({
     hash: Option.none(),
 });
 
+const instance = {
+    edition: "cloud",
+    signUpOpen: true,
+    setupNeeded: false,
+    appUrl: "https://app.test",
+    domainSlug: null,
+    passwordSignIn: true,
+    providers: [],
+};
+
 describe("routes and the first screen", () => {
     it("parses the app's addresses, and the public status page by slug", () => {
         expect(urlToRoute(url("/"))._tag).toBe("Home");
@@ -1102,7 +1112,9 @@ describe("teams", () => {
         const out = { ...emptyModel(AppRoute.Invite({ id: "i" }), 0), session: SESSION.SignedOut };
         expect(screenOf(out)).toBe("Invite");
         expect(screenOf(emptyModel(AppRoute.Invite({ id: "i" }), 0))).toBe("loading");
-        expect(screenOf({ ...out, route: AppRoute.Settings({ tab: "team" }) })).toBe("signIn");
+        expect(screenOf({ ...out, instance, route: AppRoute.Settings({ tab: "team" }) })).toBe(
+            "signIn",
+        );
     });
 
     it("loads the workspace, then the team of that organization", () => {
@@ -1347,7 +1359,7 @@ describe("API keys and agents", () => {
         });
         expect(urlToRoute(url("/oauth/consent"))._tag).toBe("OAuthConsent");
         const out = { ...emptyModel(AppRoute.OAuthConsent(), 0), session: SESSION.SignedOut };
-        expect(screenOf(out)).toBe("signIn");
+        expect(screenOf({ ...out, instance })).toBe("signIn");
         expect(screenOf({ ...out, session: SESSION.SignedIn })).toBe("OAuthConsent");
     });
 
