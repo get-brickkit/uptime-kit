@@ -4,6 +4,7 @@ import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
+    bucketOf,
     chartGeometry,
     formatPct,
     stats,
@@ -990,6 +991,29 @@ describe("what the screens say", () => {
         expect(formatPct(99.95)).toBe("99.95%");
         expect(formatPct(100)).toBe("100%");
         expect(formatPct(null)).toBe("n/a");
+    });
+
+    it("counts each monitor once, the same for the cards and the filter", () => {
+        const fresh = { state: "pending", last: null } as const;
+        const all = [
+            monitor("up"),
+            monitor("retrying", { failures: 1 }),
+            monitor("down", { state: "down" }),
+            monitor("new", fresh),
+            monitor("never up", { state: "pending", failures: 1 }),
+            monitor("window", { state: "down", maintenance: true }),
+            monitor("off", { ...fresh, paused: true }),
+        ];
+        expect(all.map(bucketOf)).toEqual([
+            "up",
+            "up",
+            "down",
+            "waiting",
+            "waiting",
+            "maintenance",
+            "paused",
+        ]);
+        expect(stats(all)).toMatchObject({ total: 7, up: 2, down: 1, waiting: 2 });
     });
 
     it("draws the response chart: a line over the answers, a break at a gap, a mark at an outage", () => {

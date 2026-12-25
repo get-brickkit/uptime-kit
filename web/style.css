@@ -1392,6 +1392,7 @@ ui-dialog-content.dialog.lg {
 }
 .seg {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--line);
