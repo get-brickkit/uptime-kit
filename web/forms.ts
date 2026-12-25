@@ -490,7 +490,12 @@ export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
     return {
         ...m,
         ...row,
-        target: url || (row.type === "tcp" ? `${row.host}:${row.port}` : row.host) || m.target,
+        target:
+            url ||
+            (MONITOR_KINDS[row.type].address === "hostPort"
+                ? `${row.host}:${row.port}`
+                : row.host) ||
+            m.target,
         headerNames: headers.map((h) => h.name),
         pushToken: pushToken ?? "",
         badgeToken: badgeToken ?? "",
