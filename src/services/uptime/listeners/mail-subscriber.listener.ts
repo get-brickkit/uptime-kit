@@ -1,8 +1,9 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { Mailer, NotifyFailed } from "../../../notify";
 import { pageLink } from "../../../pages";
 import { subscriberMail } from "../../../subscribers";
+import { monitors } from "../resources/monitor/monitors.table";
 import { statusPages } from "../resources/status-page/status-pages.table";
 import { statusSubscribers } from "../tables/status-subscribers.table";
 import { q } from "../shared";
@@ -17,6 +18,10 @@ export const mailSubscriber = uptime.listener({
     name: "mail-subscriber",
     on: uptime.events.subscriberMail,
     concurrency: 4,
+    // Waits double up to five minutes, so a mail server has about an hour to come back.
+    maxAttempts: 20,
+    // Above the longest send: connecting, then about ten answers of up to two minutes each (src/mail.ts).
+    claimTimeout: "30 minutes",
     run: function* ({ payload: { subscriberId, update } }) {
         const db = yield* Db;
         const [found] = (yield* q(() =>
@@ -32,6 +37,20 @@ export const mailSubscriber = uptime.listener({
         // Removed, switched off, or (for a confirmation) confirmed since the event was recorded.
         if (!found || found.page.emailUpdates === "off") return;
         if ((found.subscriber.confirmedAt === null) !== (update === null)) return;
+        // An outage mail can wait through retries: the page or the monitor may have changed since.
+        const outage = update?.monitorId;
+        if (outage !== undefined) {
+            const { page } = found;
+            if (page.emailUpdates !== "all") return;
+            if (!page.groups.some((g) => g.monitorIds.includes(outage))) return;
+            const [monitor] = (yield* q(() =>
+                db
+                    .select({ id: monitors.id })
+                    .from(monitors)
+                    .where(and(eq(monitors.id, outage), eq(monitors.orgId, page.orgId))),
+            )) as { id: string }[];
+            if (!monitor) return;
+        }
         const smtp = yield* Smtp;
         // Without a mail server the mailer would print the address and its links to the log.
         if (!(yield* q(() => smtp.configured()))) return;
@@ -53,9 +72,13 @@ export const mailSubscriber = uptime.listener({
                 }),
             )
             .pipe(
-                Effect.mapError(
-                    (e) => new NotifyFailed({ reason: e.reason.replaceAll(to, "the subscriber") }),
-                ),
+                Effect.catch((e) => {
+                    const reason = e.reason.replaceAll(to, "the subscriber");
+                    // Retrying would mail a slow server's subscriber again and again.
+                    return e.maybeSent
+                        ? Effect.logWarning(`Subscriber mail not answered, not resent: ${reason}`)
+                        : Effect.fail(new NotifyFailed({ reason }));
+                }),
             );
     },
 });

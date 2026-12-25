@@ -51,13 +51,15 @@ export const announceSubscribers = uptime.listener({
             pages = pages.filter((p) => p.emailUpdates !== "off");
         } else {
             const p = delivery.payload as Monitor;
-            update =
-                delivery.name === events.monitorDown.name
+            update = {
+                monitorId: p.monitorId,
+                ...(delivery.name === events.monitorDown.name
                     ? { title: `${p.name} is down`, detail: "" }
                     : {
                           title: `${p.name} is back up`,
                           detail: `It was down for ${describeDuration(p.durationMs!)}.`,
-                      };
+                      }),
+            };
             pages = (yield* q(() =>
                 db
                     .select()

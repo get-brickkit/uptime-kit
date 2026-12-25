@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Option } from "effect";
 import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
+import { describe as explain } from "../web/commands";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
     chartGeometry,
@@ -86,6 +87,23 @@ const url = (pathname: string) => ({
     pathname,
     search: Option.none(),
     hash: Option.none(),
+});
+
+describe("a visitor who tries too often", () => {
+    it("reads how many minutes to wait, in plain words", () => {
+        const limited = (retryAfterSeconds: number) =>
+            explain({
+                cause: {
+                    name: "ActionExecutionError",
+                    code: "RATE_LIMITED",
+                    status: 429,
+                    message: `Too many calls to 'subscribe'; retry in ${retryAfterSeconds} s`,
+                    details: { retryAfterSeconds },
+                },
+            }).error;
+        expect(limited(597)).toBe("Too many tries. Try again in 10 minutes.");
+        expect(limited(12)).toBe("Too many tries. Try again in 1 minute.");
+    });
 });
 
 describe("routes and the first screen", () => {

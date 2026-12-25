@@ -14,7 +14,16 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
         message?: string;
         status?: number;
         errors?: { path?: string; message?: string }[];
+        code?: string;
+        details?: { retryAfterSeconds?: number };
     };
+    if (e?.code === "RATE_LIMITED" && e.details?.retryAfterSeconds) {
+        const minutes = Math.ceil(e.details.retryAfterSeconds / 60);
+        return {
+            error: `Too many tries. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+            unauthorized: false,
+        };
+    }
     if (e?.name === "ActionExecutionError")
         return { error: e.message ?? "The request failed", unauthorized: e.status === 401 };
     if (e?.name === "ValidationError") {

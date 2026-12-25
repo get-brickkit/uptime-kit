@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { domainToASCII } from "node:url";
 import type { Mail } from "./notify";
 import { sameText, xml } from "./pages";
 
@@ -12,7 +13,11 @@ const ADDRESS =
     /^[^\s\p{C}<>()[\]\\,;:"@]{1,64}@(?:[^\s\p{C}<>()[\]\\,;:"@.]+\.)+[^\s\p{C}<>()[\]\\,;:"@.]{2,}$/u;
 
 export function normalizeEmail(raw: string): string | null {
-    const email = raw.trim().toLowerCase();
+    const [local, domain, extra] = raw.trim().normalize("NFC").toLowerCase().split("@");
+    // `domainToASCII` reads a URL host: it would cut at these, or decode them, into another domain.
+    if (!local || !domain || extra !== undefined || /[\s\p{C}%/?#]/u.test(domain)) return null;
+    // The form the mail goes to, however the domain was typed (full-width and styled letters too).
+    const email = `${local}@${domainToASCII(domain)}`;
     return email.length <= 254 && ADDRESS.test(email) ? email : null;
 }
 
@@ -46,6 +51,8 @@ export const readUnsubscribeToken = (secret: string, token: string) => {
 export interface Update {
     title: string;
     detail: string;
+    /** Set on an outage mail, so it is checked against the page again when it is sent. */
+    monitorId?: string;
 }
 
 /** The mail to one subscriber: the confirmation when `update` is null. A locked page tells nothing but its title. */
@@ -75,6 +82,7 @@ export function subscriberMail(input: {
                 ];
     return {
         to,
+        once: true,
         subject,
         text: `${body}\n\nStatus page: ${page.link}\nUnsubscribe: ${unsubscribe}\n`,
         headers: {

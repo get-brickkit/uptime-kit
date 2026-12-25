@@ -232,7 +232,7 @@ export async function open(
             ...fields,
         });
     const settle = async () => {
-        for (let i = 0; i < 20; i++) {
+        for (let i = 0; i < 50; i++) {
             await made.app.events!.drain();
             const counts = await made.app.events!.counts();
             if (!counts.pending && !counts.claimed) return;

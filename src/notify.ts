@@ -6,6 +6,8 @@ import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
+    /** A `once` mail that the server took in and never answered for. */
+    readonly maybeSent?: boolean;
 }> {}
 
 export interface Notice {
@@ -21,6 +23,8 @@ export interface Mail {
     subject: string;
     text: string;
     headers?: Record<string, string>;
+    /** Better lost than twice: wait long for the server's last answer, and say when it may have the mail. */
+    once?: boolean;
 }
 
 export class Mailer extends Context.Service<

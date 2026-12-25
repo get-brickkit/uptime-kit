@@ -25,7 +25,7 @@ export const subscribe = uptime.action({
         { per: "ip", max: 5, windowMs: 10 * 60_000 },
         { per: ({ input }) => `page:${input.slug}`, max: 50, windowMs: 60 * 60_000 },
         {
-            per: ({ input }) => `email:${input.email.trim().toLowerCase()}`,
+            per: ({ input }) => `email:${normalizeEmail(input.email) ?? input.email}`,
             max: 5,
             windowMs: 60 * 60_000,
         },

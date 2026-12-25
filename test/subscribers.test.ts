@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
+import nodemailer from "nodemailer";
 import { clientIp } from "../src/client-ip";
+import { createMailer } from "../src/mail";
 import { Mailer, NotifyFailed, type Mail } from "../src/notify";
 import { unlockToken } from "../src/pages";
 import { notificationLog, outbox, statusSubscribers } from "../src/schema";
@@ -14,19 +17,31 @@ import {
 } from "../src/subscribers";
 import { csvOf } from "../web/shared/csv";
 import { hasDatabase } from "./db";
-import { crudOf, expectStatus, open as openApp, type Account } from "./helpers";
+import { crudOf, expectStatus, fakeNet, open as openApp, type Account } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
 const SECRET = "x".repeat(40);
+
+const SPELLINGS = [
+    "example.com",
+    "EXAMPLE.com",
+    "\uff45xample.com",
+    "\u{1d41e}xample.com",
+    "ex\uff41mple.com",
+    "example.\uff43om",
+    "\u24d4xample.com",
+];
 
 const fakeMailer = () => {
     const sent: Mail[] = [];
     const bad = new Set<string>();
     let gate: Promise<void> | undefined;
     let open: (() => void) | undefined;
+    const outage = { sends: 0 };
     return {
         sent,
         bad,
+        outage,
         hold: () => void (gate = new Promise((resolve) => (open = resolve))),
         release: () => {
             gate = undefined;
@@ -36,7 +51,7 @@ const fakeMailer = () => {
             send: (mail) =>
                 Effect.promise(async () => gate).pipe(
                     Effect.flatMap(() =>
-                        bad.has(mail.to)
+                        outage.sends-- > 0 || bad.has(mail.to)
                             ? Effect.fail(
                                   new NotifyFailed({ reason: `550 no such user ${mail.to}` }),
                               )
@@ -46,6 +61,61 @@ const fakeMailer = () => {
         }),
     };
 };
+
+/** A mail server that takes the whole message, then answers its end after `delay` ms, or never (-1). */
+async function slowSmtp() {
+    const got: string[] = [];
+    const answer = { delay: 0, final: "250 ok", silentAt: "" };
+    const sockets = new Set<Socket>();
+    const server = createServer((socket) => {
+        sockets.add(socket);
+        let buffer = "";
+        let body = false;
+        const say = (line: string) => void (socket.destroyed || socket.write(`${line}\r\n`));
+        socket.on("error", () => {});
+        socket.on("data", (chunk) => {
+            buffer += chunk;
+            if (body) {
+                if (!buffer.endsWith("\r\n.\r\n")) return;
+                got.push(buffer);
+                buffer = "";
+                body = false;
+                if (answer.delay >= 0) setTimeout(say, answer.delay, answer.final);
+                return;
+            }
+            for (let end; (end = buffer.indexOf("\r\n")) >= 0;) {
+                const verb = buffer.slice(0, 4).toUpperCase();
+                buffer = buffer.slice(end + 2);
+                if (verb === answer.silentAt) continue;
+                if (verb === "DATA") body = true;
+                say(verb === "DATA" ? "354 go" : verb === "QUIT" ? "221 bye" : "250 ok");
+            }
+        });
+        say("220 sink");
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const mailer = createMailer({
+        db: null,
+        secret: SECRET,
+        net: fakeNet({}, () => true),
+        selfHosted: false,
+        env: {
+            SMTP_URL: `smtp://127.0.0.1:${(server.address() as AddressInfo).port}`,
+            MAIL_FROM: "status@acme.test",
+        },
+        // Every wait for the server, a hundred times shorter.
+        createTransport: ((options: { socketTimeout: number }) =>
+            nodemailer.createTransport({
+                ...options,
+                socketTimeout: options.socketTimeout / 100,
+            })) as unknown as typeof nodemailer.createTransport,
+    });
+    const close = () => {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+    };
+    return { got, answer, mailer, close };
+}
 
 async function setup(
     page: Record<string, unknown> = {},
@@ -150,6 +220,48 @@ describe("subscriber mail", () => {
         ])
             expect(normalizeEmail(bad)).toBeNull();
     });
+
+    it("reads every spelling of a domain as the one the mail goes to", () => {
+        for (const domain of SPELLINGS)
+            expect(normalizeEmail(`victim@${domain}`)).toBe("victim@example.com");
+        expect(normalizeEmail("a@bücher.de")).toBe("a@xn--bcher-kva.de");
+        for (const bad of ["a@example.com/x.y", "a@%65xample.com", "a@exa\u00admple.com"])
+            expect(normalizeEmail(bad)).toBeNull();
+    });
+
+    it("waits for a slow answer, and tells a mail that may have left from one that did not", async () => {
+        const sink = await slowSmtp();
+        const send = (once: boolean) =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({
+                        to: "a@b.com",
+                        subject: "s",
+                        text: "t",
+                        once,
+                    });
+                    return "sent" as const;
+                }).pipe(
+                    Effect.catch((e) => Effect.succeed(e.maybeSent ? "maybe" : "retry")),
+                    Effect.provide(sink.mailer.layer),
+                ),
+            );
+        try {
+            sink.answer.delay = 600;
+            expect(await send(true)).toBe("sent");
+            sink.answer.delay = -1;
+            expect(await send(true)).toBe("maybe");
+            // A team alert is worth hearing twice: it is always retried.
+            expect(await send(false)).toBe("retry");
+            sink.answer.delay = 0;
+            sink.answer.final = "451 try later";
+            expect(await send(true)).toBe("retry");
+            sink.answer.silentAt = "RCPT";
+            expect(await send(true)).toBe("retry");
+        } finally {
+            sink.close();
+        }
+    }, 30_000);
 
     it("keeps the page's title on one line of the subject, and says nothing of a locked page", () => {
         const base = {
@@ -274,6 +386,17 @@ suite("subscribing", () => {
         expect(await t.rows()).toHaveLength(1);
         // The five an hour for one address are used up: the next is refused, known or not.
         await expectStatus(await t.subscribe("ann@example.com"), 429);
+    });
+
+    it("counts every spelling of one inbox as that inbox", async () => {
+        const t = await setup();
+        const answers: number[] = [];
+        for (const domain of SPELLINGS)
+            answers.push((await t.subscribe(`victim@${domain}`)).status);
+        await t.x.settle();
+        expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
+        expect((await t.rows()).map((r) => r.email)).toEqual(["victim@example.com"]);
+        expect(t.mail.sent).toHaveLength(1);
     });
 
     it("starts over after 48 hours, and refuses an old or altered link", async () => {
@@ -479,6 +602,66 @@ suite("updates by email", () => {
         expect(((await t.x.rows(notificationLog)) as unknown[]).length).toBe(1);
     });
 
+    for (const [what, delay, dispatch] of [
+        ["never answers", -1, { timer: false, maxBackoffMs: 1 }],
+        ["outlasts the usual claim", 400, { timer: false, maxBackoffMs: 1, claimTimeoutMs: 100 }],
+    ] as const)
+        it(`hands a mail over once to a mail server that ${what}`, async () => {
+            const sink = await slowSmtp();
+            sink.answer.delay = delay;
+            try {
+                const t = await setup({}, { mailer: sink.mailer.layer, dispatch });
+                await t.x.db.insert(statusSubscribers).values({
+                    orgId: t.owner.orgId,
+                    pageId: t.page.id,
+                    email: "ann@example.com",
+                    confirmedAt: Date.now(),
+                });
+                await t.post({});
+                await Bun.sleep(500);
+                expect(sink.got).toHaveLength(1);
+            } finally {
+                sink.close();
+            }
+        }, 30_000);
+
+    it("keeps trying while the mail server is down for longer than a moment", async () => {
+        const t = await setup();
+        await t.confirmed("ann@example.com");
+        t.mail.outage.sends = 15;
+        await t.post({});
+        expect(t.mail.sent).toHaveLength(1);
+    });
+
+    for (const [change, mails] of [
+        ["nothing", 1],
+        ["the page to posts only", 0],
+        ["the monitor off the page", 0],
+        ["the monitor deleted", 0],
+    ] as const)
+        it(`checks again before a waiting outage mail, after changing ${change}`, async () => {
+            const t = await setup({}, { dispatch: { timer: false, maxBackoffMs: 60_000 } });
+            await t.confirmed("ann@example.com");
+            t.mail.bad.add("ann@example.com");
+            t.x.world.down.add("https://site.test/");
+            await t.x.checkDue(Date.now() + 3_600_000);
+            for (let i = 0; i < 3; i++) await t.x.app.events!.drain();
+            const pages = crudOf(t.owner, "status-page");
+            if (change === "the page to posts only")
+                await expectStatus(await pages.update(t.page.id, { emailUpdates: "posts" }), 200);
+            if (change === "the monitor off the page")
+                await expectStatus(await pages.update(t.page.id, { groups: [] }), 200);
+            if (change === "the monitor deleted")
+                await expectStatus(await crudOf(t.owner, "monitor").remove(t.monitor.id), 200);
+            t.mail.bad.clear();
+            await t.x.db
+                .update(outbox)
+                .set({ availableAt: new Date(0) })
+                .where(eq(outbox.listener, "mail-subscriber"));
+            await t.x.settle();
+            expect(t.mail.sent).toHaveLength(mails);
+        });
+
     it("alerts the team while a thousand mails wait", async () => {
         const t = await setup({}, { dispatch: { intervalMs: 20 } });
         const channel = await t.owner.call<{ id: string }>("/api/uptime/channel", {
@@ -495,8 +678,10 @@ suite("updates by email", () => {
                 confirmedAt: Date.now(),
             })),
         );
+        // How long a thousand mails take is the machine's business: wait for them, inside the test's limit.
         const until = async (done: () => boolean) => {
-            for (let i = 0; i < 1000 && !done(); i++) await Bun.sleep(10);
+            for (const end = Date.now() + 240_000; !done() && Date.now() < end;)
+                await Bun.sleep(10);
             expect(done()).toBe(true);
         };
         t.mail.hold();
@@ -515,7 +700,7 @@ suite("updates by email", () => {
         }
         await until(() => t.mail.sent.length >= 2000);
         expect(new Set(t.mail.sent.map((m) => `${m.to} ${m.subject}`)).size).toBe(2000);
-    }, 120_000);
+    }, 300_000);
 });
 
 suite("subscribers in the app and for agents", () => {
