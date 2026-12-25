@@ -86,6 +86,21 @@ describe("provider buttons", () => {
 });
 
 describe("what a failed sign-in says", () => {
+    it("is on the sign-in page, and on the setup page that takes its place", () => {
+        const before = Object.getOwnPropertyDescriptor(globalThis, "location");
+        const location = { search: "?error=access_denied" };
+        Object.defineProperty(globalThis, "location", { value: location, configurable: true });
+        try {
+            for (const setupNeeded of [false, true]) {
+                const text = textOf(at(AppRoute.SignIn(), { setupNeeded }));
+                expect(text).toContain("The sign-in was cancelled at the provider.");
+            }
+        } finally {
+            if (before) Object.defineProperty(globalThis, "location", before);
+            else delete (globalThis as { location?: unknown }).location;
+        }
+    });
+
     it("is gone once another way in worked", () => {
         const failed = at(AppRoute.SignIn(), {}, { errors: { "form:provider": "No." } });
         const user = { id: "u", email: "a@example.com", name: "A" };

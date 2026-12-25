@@ -124,7 +124,9 @@ describe("install.sh", () => {
                 "SSO_ALLOWED_DOMAINS=example.com # staff",
                 "OIDC_CLIENT_SECRET=a#b",
                 `GITHUB_CLIENT_SECRET='"quoted"'`,
+                'GOOGLE_CLIENT_SECRET="a\\"b" # escaped',
                 "BACKUP_S3_REGION=eu-west-1",
+                "BACKUP_KEEP_DAILY=7",
                 "",
             ].join("\n"),
         );
@@ -136,7 +138,9 @@ describe("install.sh", () => {
             "SSO_ALLOWED_DOMAINS='example.com'",
             "OIDC_CLIENT_SECRET='a#b'",
             `GITHUB_CLIENT_SECRET='"quoted"'`,
+            `GOOGLE_CLIENT_SECRET='a"b'`,
             "BACKUP_S3_REGION='eu-west-1'",
+            "BACKUP_KEEP_DAILY='7'",
         ])
             expect(again.env.split("\n")).toContain(line);
     });
