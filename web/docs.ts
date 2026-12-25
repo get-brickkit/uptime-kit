@@ -171,7 +171,9 @@ If the server asks for a password, enter the login as \`user:password\`.
 
 A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
 
-A send fails when any service fails or when Apprise warns that it skipped or ignored something, and Wakebird tries a failed alert up to 8 times. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+A send fails when any service fails, and Wakebird tries a failed alert up to 8 times. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+
+Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
 
 Wakebird checks the address of the Apprise server, not the addresses inside your Apprise URLs: the Apprise server makes those connections.
 
@@ -179,7 +181,7 @@ Wakebird checks the address of the Apprise server, not the addresses inside your
 
 Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL, the last four characters of a key, or the scheme of an Apprise URL. Edit a channel and leave a secret empty to keep the saved one.
 
-A saved secret is only sent where it was saved for. A server address takes no \`user:password@\`. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), send the token or key again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
+A saved secret is only sent where it was saved for. A server address takes no \`user:password@\`. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), send the token, key, URLs or login again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
 
 ## Send on recovery
 

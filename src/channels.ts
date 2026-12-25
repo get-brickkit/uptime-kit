@@ -121,11 +121,17 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     if (missing.length > 0) {
         const names = missing.map((f) => {
             const label = f.label.split(/[,(]/)[0]!.trim();
-            return `the ${label[0]!.toLowerCase()}${label.slice(1)}`;
+            // Apprise is a name, and keeps its capital.
+            return label.startsWith("Apprise")
+                ? `the ${label}`
+                : `the ${label[0]!.toLowerCase()}${label.slice(1)}`;
         });
         const what = kind === "webhook" ? "address" : "server address";
         said.push(`Enter ${names.join(" and ")} again: the ${what} changed.`);
-        const optional = missing.filter((f) => !f.required).map((f) => `"${f.name}": ""`);
+        // An Apprise channel cannot do without its key or URLs, only without the login.
+        const optional = missing
+            .filter((f) => !f.required && (kind !== "apprise" || f.name === "login"))
+            .map((f) => `"${f.name}": ""`);
         if (optional.length > 0) said.push(`To save without, send ${optional.join(" and ")}.`);
     }
     if (kind === "webhook" && keep[SIGNING_FIELD] && input[SIGNING_FIELD] !== "")

@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import postgres from "postgres";
 import { CHANNEL_KINDS, CHANNEL_SPECS, PUBLIC_FIELDS } from "../web/shared/channel-kinds";
 import { maskConfig, normalizeConfig, parseHeaderLines, renderTemplate } from "../src/channels";
@@ -350,6 +351,20 @@ describe("apprise", () => {
         expect(normalizeConfig("apprise", { server }, saved).config).toEqual(saved);
     });
 
+    it("asks for the key or URLs again for a new server, and offers to drop only the login", () => {
+        const saved = { server, login: "me:pw" };
+        for (const [kept, name] of [
+            [{ key: "team" }, "configuration key"],
+            [{ urls: "ntfy://t" }, "Apprise URLs"],
+        ] as const)
+            expect(
+                normalizeConfig("apprise", { server: "https://b.test" }, { ...saved, ...kept })
+                    .problem,
+            ).toBe(
+                `Enter the ${name} and the login again: the server address changed. To save without, send "login": "".`,
+            );
+    });
+
     it("shows a key and URLs only as hints", () => {
         const masked = maskConfig({
             server,
@@ -370,11 +385,12 @@ describe("apprise", () => {
     const answer = async (
         channel: ChannelTarget,
         reply: (sent: { urls?: string }) => { status: number; body: string },
+        notice: Notice = test,
     ) => {
         const seen: { urls?: string; readBody?: boolean }[] = [];
         const result = await Effect.runPromise(
             Effect.gen(function* () {
-                return yield* (yield* Notifier).send(channel, down);
+                return yield* (yield* Notifier).send(channel, notice);
             }).pipe(
                 Effect.provide(
                     notifierLayer(
@@ -394,15 +410,16 @@ describe("apprise", () => {
     const byKey = cfg("apprise", { server, key: "SECRETKEY" });
     const ok = { status: 200, body: '{"error":null,"details":[]}' };
 
-    it("counts a send only on a clean 200 from Apprise", async () => {
+    const warning = (line: string) => ({
+        status: 200,
+        body: JSON.stringify({ error: null, details: [["WARNING", "t", line]] }),
+    });
+
+    it("passes a test only on a clean 200 from Apprise", async () => {
         expect((await answer(byKey, () => ok)).reason).toBeNull();
         // Older servers ignore the log level and send every line.
         const chatty = '{"error":null,"details":[["INFO","t","Notifying 1 service(s)."]]}';
         expect((await answer(byKey, () => ({ status: 200, body: chatty }))).reason).toBeNull();
-        const warning = (line: string) => ({
-            status: 200,
-            body: JSON.stringify({ error: null, details: [["WARNING", "t", line]] }),
-        });
         // Wordings from Apprise 2.4.0.
         for (const harmless of [
             "Unknown timezone specified: Mars/Base",
@@ -413,6 +430,14 @@ describe("apprise", () => {
             "Invalid retry value specified (x); using default",
             "Matrix E2EE automatic device verification did not complete; continuing without confirming device trust.",
             "Discord payload trimmed to stay within the configured payload_max_size of 10 characters.",
+            "Unsupported overflow mode specified 'nope'",
+            "Unsupported format specified 'nope'",
+            "Dropped invalid Carbon Copy email (nope) specified.",
+            "Dropped invalid Postmark Blind Carbon Copy email (nope) specified.",
+            "The specified Bark sound (nope) was not found",
+            "Attempt 1/2 for 'JSON' failed; trying again.",
+            "Discord rate limiting in effect; blocking for 11.40 second(s)",
+            "Matrix server requested we throttle back 500ms; retries left 1.",
         ])
             expect((await answer(byKey, () => warning(harmless))).reason).toBeNull();
         for (const skipped of [
@@ -427,6 +452,7 @@ describe("apprise", () => {
             "You can not specify a retry count as part of a service tag on line 2; use ?retry=N in the URL instead.",
             "You can not specify a retry count as part of a service tag (YAML entry #2, item #1); use the 'retry:' key instead.",
             "A json:// entry was skipped; it is waiting on a configuration value",
+            "Matrix server requested we throttle back, but our retry budget is exhausted; giving up.",
             "Something a later Apprise might say",
         ]) {
             const { reason } = await answer(byKey, () => warning(skipped));
@@ -450,6 +476,40 @@ describe("apprise", () => {
             expect(reason).toStartWith(`answered HTTP ${status}`);
             expect(reason).not.toContain("SECRET");
         }
+    });
+
+    it("counts an alert Apprise took as sent, whatever it warned about", async () => {
+        const skipped = warning("A json:// entry was skipped; SECRETTOKEN");
+        const error = '{"error":null,"details":[["ERROR","t","Unparseable URL nope://x"]]}';
+        for (const reply of [skipped, { status: 200, body: error }])
+            expect((await answer(byKey, () => reply, down)).reason).toBeNull();
+        for (const [status, text] of [
+            [424, "{}"],
+            [200, "<html>Sign in</html>"],
+        ] as const)
+            expect((await answer(byKey, () => ({ status, body: text }), down)).reason).toStartWith(
+                `answered HTTP ${status}`,
+            );
+    });
+
+    it("gives one Apprise request all the time its channel has", async () => {
+        let reply!: (value: { status: number; body: string }) => void;
+        const slow = notifierLayer(
+            fakeNet({}, () => true),
+            () => new Promise((resolve) => void (reply = resolve)),
+        ).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void })));
+        const result = await Effect.runPromise(
+            Effect.gen(function* () {
+                const sending = yield* Effect.forkChild(
+                    Effect.result((yield* Notifier).send(byKey, down)),
+                );
+                // A Discord rate limit: Apprise waits about 11 seconds and then delivers.
+                yield* TestClock.adjust("12 seconds");
+                reply(ok);
+                return yield* Fiber.join(sending);
+            }).pipe(Effect.provide(slow), Effect.provide(TestClock.layer())),
+        );
+        expect(result._tag).toBe("Success");
     });
 
     it("tries every URL, and says which failed without naming it", async () => {
@@ -939,6 +999,12 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
                                 : `SECRET-${f.name}`,
                 ]),
             );
+        // Apprise takes a key or URLs, never both, and no query in its address: one channel for each.
+        const login = "SECRET-user:SECRET-password";
+        const server = "https://SECRET-server.test/SECRET";
+        configs.apprise = { server, key: "SECRET-key", tag: "SECRET-tag", login };
+        const urls = "json://SECRET-one.test/SECRET\njson://SECRET-two.test/SECRET";
+        const listed = { server, urls, login };
         const mailer = createMailer({
             db: null,
             secret: "s".repeat(40),
@@ -978,6 +1044,8 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
             if (kind === "webhook")
                 await a.call("/api/uptime/rotate-channel-secret", { id: made.id });
         }
+        const list = { name: "to a list", kind: "apprise", config: listed };
+        channelIds.push((await a.call("/api/uptime/channel", list)).id);
         const [hook] = (await x.rows(channels)).filter((r: any) => r.kind === "webhook");
         const logged: string[] = [];
         const keep = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
@@ -1002,12 +1070,55 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
                     ? "to email: the mail server refused the recipient (550 5.1.1, no such mailbox)"
                     : `to ${kind}: the request failed (ECONNREFUSED)`,
             );
+        for (const url of [1, 2])
+            expect(errors[0]).toContain(`to a list URL ${url}: the request failed (ECONNREFUSED)`);
         expect(logged.join("\n")).toContain("to slack: the request failed (ECONNREFUSED)");
         for (const written of [errors[0]!, logged.join("\n")]) {
             expect(written).not.toContain("SECRET");
             expect(written).not.toContain("XYZZY");
             expect(written).not.toContain(hook.config.secret);
         }
+    });
+});
+
+describe.skipIf(!hasDatabase)("an Apprise warning on a real alert", () => {
+    it("neither repeats the alert nor hides: one line in the log, without secrets", async () => {
+        const seen: string[] = [];
+        const skipped = [["WARNING", "t", "A json:// entry was skipped: json://SECRET@x.test"]];
+        const x = await open({
+            notifier: notifierLayer(
+                fakeNet({}, () => true),
+                async (_net, url) => {
+                    seen.push(url);
+                    return {
+                        status: 200,
+                        body: JSON.stringify({ error: null, details: skipped }),
+                    };
+                },
+            ).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void }))),
+        });
+        const a = await x.signUp();
+        const config = { server: "https://apprise.test", key: "SECRETKEY" };
+        const made = await a.call("/api/uptime/channel", { name: "ops", kind: "apprise", config });
+        const logged: string[] = [];
+        const keep = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+        const spies = (["log", "warn", "error"] as const).map((level) =>
+            spyOn(console, level).mockImplementation(keep),
+        );
+        try {
+            const m = await x.addMonitor(a, { retries: 0, channelIds: [made.id] });
+            x.world.down.add("https://site.test/");
+            await a.call("/api/uptime/check", { id: m.id });
+            await x.settle();
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+        expect(seen).toHaveLength(1);
+        const rows = (await x.rows(outbox)).filter((r: any) => r.listener === "notify");
+        expect(rows.map((r: any) => r.lastError)).toEqual([null]);
+        expect(logged.filter((line) => line.includes('channel "ops"'))).toHaveLength(1);
+        expect(logged.join("\n")).not.toContain("SECRET");
+        expect((await a.call("/api/uptime/test-channel", { id: made.id })).ok).toBe(false);
     });
 });
 

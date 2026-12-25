@@ -51,6 +51,8 @@ export const MailerConsole = Layer.succeed(Mailer, {
 });
 
 export interface ChannelTarget {
+    /** Only for the log. */
+    name?: string;
     kind: ChannelKind;
     config: ChannelConfig;
 }
@@ -72,6 +74,8 @@ export interface Outgoing {
     body: string;
     /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
     verify?: (status: number, body: string) => string | null;
+    /** How long to wait for the answer, when 10 seconds is too short. */
+    timeoutMs?: number;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -106,17 +110,18 @@ const APPRISE_ANSWERS: Record<number, string> = {
 };
 
 /**
- * The warnings of Apprise 2.4.0 after which the notice still goes out. Any other warning or error counts as a failure:
- * too many say that an entry was skipped to list those instead.
+ * The warnings of Apprise 2.4.0 after which a test still passes. Any other warning or error fails it: too many say
+ * that an entry was skipped to list those instead.
  */
 const APPRISE_HARMLESS =
-    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state))|payload trimmed to stay within/;
+    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state)|Unsupported (format|overflow mode) specified|Dropped invalid .*Carbon Copy email|The specified Bark sound .* was not found|Attempt \d+\/\d+ for .* failed; trying again|(Discord|Revolt|Fluxer) rate limiting in effect|Matrix server requested we throttle back \d)|payload trimmed to stay within/;
 
 /**
- * Apprise answers 200 when it skips an entry it cannot read and only logs it, so the log is read too.
- * Its log lines hold URLs, so none of the answer goes into the reason.
+ * Apprise answers 200 when it skips an entry it cannot read, and only logs it. A retry cannot repair a saved entry and
+ * would send the alert again to every service that works, so an alert counts as sent and the warning goes to the log.
+ * A test fails on it, because then a person is looking. Apprise's lines hold URLs, so none of them is passed on.
  */
-function appriseAnswer(status: number, body: string): string | null {
+const appriseAnswer = (test: boolean, name: string) => (status: number, body: string) => {
     if (status !== 200) {
         const why = APPRISE_ANSWERS[status];
         return `answered HTTP ${status}${why ? `: ${why}` : ""}`;
@@ -127,17 +132,21 @@ function appriseAnswer(status: number, body: string): string | null {
     } catch {}
     if (typeof answer !== "object" || answer === null || Array.isArray(answer))
         return "answered HTTP 200, but not as an Apprise API server does";
-    const logged =
+    const warned =
         Array.isArray(answer.details) &&
         answer.details.some(
             (line) =>
                 /^(WARNING|ERROR|CRITICAL)$/.test(String(line?.[0])) &&
-                !(line[0] === "WARNING" && APPRISE_HARMLESS.test(String(line[2]))),
+                !(test && line[0] === "WARNING" && APPRISE_HARMLESS.test(String(line[2]))),
         );
-    return answer.error || logged
-        ? "answered HTTP 200, but Apprise reported an error or skipped an entry"
-        : null;
-}
+    if (answer.error || (test && warned))
+        return "answered HTTP 200, but Apprise reported an error or skipped an entry";
+    if (warned)
+        console.warn(
+            `[notify] channel "${name}": Apprise took the alert but warned that something was skipped or failed. Send a test to check the channel.`,
+        );
+    return null;
+};
 
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
@@ -328,7 +337,8 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             };
             const send = (path: string, body: unknown): Outgoing => ({
                 ...json(`${c.server}${path}`, body, headers),
-                verify: appriseAnswer,
+                verify: appriseAnswer(test, channel.name ?? "Apprise"),
+                timeoutMs: APPRISE_LIMIT_MS,
             });
             // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
             return c.key
@@ -346,8 +356,9 @@ type Requester = (
     options: RequestOptions,
 ) => Promise<{ status: number; body?: string }>;
 
-const post = (net: Net, request: Requester, out: Outgoing) =>
-    Effect.tryPromise({
+const post = (net: Net, request: Requester, out: Outgoing) => {
+    const limit = out.timeoutMs ?? 10_000;
+    return Effect.tryPromise({
         try: async (signal) => {
             const answer = await request(net, out.url, {
                 method: out.method,
@@ -379,11 +390,12 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
             });
         },
     }).pipe(
-        Effect.timeout(10_000),
+        Effect.timeout(limit),
         Effect.catchTag("TimeoutError", () =>
-            Effect.fail(new NotifyFailed({ reason: "timed out after 10s" })),
+            Effect.fail(new NotifyFailed({ reason: `timed out after ${limit / 1000}s` })),
         ),
     );
+};
 
 /** How many of a channel's Apprise URLs are sent at once, and how long they all have together. */
 export const APPRISE_AT_ONCE = 5;
