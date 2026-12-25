@@ -93,7 +93,7 @@ The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gat
 
 The example adds `smtp`: the monitor is up when a mail server answers with its `220` greeting. The `host` and `port` columns exist, so no database change is needed.
 
-Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `probeIt` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
+Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `ask` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
 
 1. **`web/shared/monitor-types.ts`**: add `"smtp"` to `MONITOR_TYPES`, and an entry to `MONITOR_KINDS`: its label, what it is pointed at, where its checks come from and which extra settings it has. For `smtp` it is `smtp: { label: "Mail server (SMTP)", address: "hostPort", source: "probe", settings: ["maxResponse"] }`. The database type, the API's validation, the form's fields and the `create_monitors` tool come from these two.
 2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Connect through `firstAddress`**: it refuses a host in the server's private network, and tries every address of a name until one answers. Connect to the `address` it hands you, never to `host`, and stop when its signal says so: another address won, or the time is up.
