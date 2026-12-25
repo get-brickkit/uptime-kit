@@ -30,7 +30,10 @@ import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
 import { dropUnset, error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
-import { Network } from "../../context";
+import { Db, Network } from "../../context";
+import { Probe } from "../../../../probe";
+import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
+import { MAX_FOLLOWED } from "../../../../../web/shared/status-page";
 import { uptime } from "../../uptime.service";
 
 /**
@@ -106,6 +109,63 @@ const urlProblem = (net: Net, url: string, protocols: string[]) => {
     return refuseTarget(net, host, url, protocols);
 };
 
+type Component = { id: string; name: string };
+const LOOK_MS = 10_000;
+/** The transaction uses the answer from just before it, even if that turned a minute old since. */
+const IN_WRITE_MS = 45_000;
+
+/** What is kept of a status page that is about to be followed: its address, and its own names for the components. */
+const pageToFollow = (team: string, url: string, components: readonly Component[], graceMs = 0) =>
+    Effect.gen(function* () {
+        const probe = yield* Probe;
+        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS, graceMs });
+        if ("error" in look) return error.BAD_REQUEST(refusalOf(look));
+        const chosen = chosenParts(look.page, components);
+        if (typeof chosen === "string") return error.BAD_REQUEST(chosen);
+        return { url: look.page.url, components: chosen };
+    });
+
+type Followed = Pick<typeof monitors.$inferSelect, "type" | "url" | "components">;
+type Following = { url?: unknown; components?: unknown };
+
+/** What an update makes a status page monitor follow, and whether the page has to say if that exists. */
+const following = (seen: Followed, data: Following) => {
+    const saved = ({ id }: Component) => seen.components.find((c) => c.id === id);
+    const wanted = (data.components ?? seen.components) as readonly Component[];
+    const moved = data.url !== undefined && pageAddress(String(data.url))?.href !== seen.url;
+    const kept = [...new Set(wanted.flatMap((c) => saved(c) ?? []))];
+    // The page is asked only when it has to be, so other settings can be saved while it is away.
+    const ask = moved || wanted.some((c) => !saved(c));
+    return { url: String(data.url ?? seen.url), wanted, kept, ask, moved };
+};
+
+/**
+ * Reads the page before the write opens its transaction, which then finds the answer kept. A page that hangs must not
+ * hold a database connection: there are ten, and every check needs one.
+ */
+const readBefore = function* ({ operation, input }: { operation: string; input: any }) {
+    const org = (yield* Actor).org.id;
+    if (
+        operation === "create" &&
+        input.type &&
+        MONITOR_KINDS[input.type as MonitorType].source === "page"
+    )
+        yield* pageToFollow(org, String(input.url ?? ""), input.components ?? []);
+    const { url, components } = (operation === "update" && input.data) || {};
+    // This runs before the hook that drops what is `null`.
+    if (url == null && components == null) return;
+    const db = yield* Db;
+    const [seen] = yield* Effect.promise((): Promise<Followed[]> =>
+        db
+            .select()
+            .from(monitors)
+            .where(and(eq(monitors.id, String(input.id)), eq(monitors.orgId, org))),
+    );
+    if (!seen || MONITOR_KINDS[seen.type].source !== "page") return;
+    const next = following(seen, { url: url ?? undefined, components: components ?? undefined });
+    if (next.ask) yield* pageToFollow(org, next.url, next.wanted);
+};
+
 export const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
     switch (m.type) {
         case "push":
@@ -133,6 +193,8 @@ export const monitorProblem = async (net: Net, m: Shape): Promise<string | null>
             return urlProblem(net, m.url, ["https:"]);
         case "websocket":
             return urlProblem(net, m.url, ["ws:", "wss:"]);
+        case "statuspage":
+            return urlProblem(net, pageAddress(m.url)?.href ?? m.url, ["http:", "https:"]);
         case "http":
             if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
                 return "Accepted status codes look like 200-299,301";
@@ -154,7 +216,7 @@ export const monitor = Brick.crud(uptime, {
     name: "monitor",
     table: monitors,
     id: monitors.id,
-    access: inOrg(monitors),
+    access: { ...inOrg(monitors), guard: readBefore },
     fields: {
         id: { read: true, filter: ["eq"] },
         name: {
@@ -293,6 +355,19 @@ export const monitor = Brick.crud(uptime, {
                 Schema.isLessThanOrEqualTo(720),
             ),
         },
+        components: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.Array(
+                Schema.Struct({
+                    id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(250)),
+                    /** The page's own name is what is kept. */
+                    name: Schema.String.check(Schema.isMaxLength(250)),
+                }),
+            ).check(Schema.isMaxLength(MAX_FOLLOWED)),
+        },
+        degradedIsDown: { read: true, create: true, update: true },
         alertLastCallAt: { read: true },
         badgeToken: { read: true },
         retryIntervalSec: {
@@ -392,6 +467,16 @@ export const monitor = Brick.crud(uptime, {
                 monitorProblem(guardFor(net, chosen.list), merged),
             );
             if (problem) error.BAD_REQUEST(problem);
+            if (MONITOR_KINDS[type].source === "page")
+                Object.assign(
+                    data,
+                    yield* pageToFollow(
+                        org,
+                        merged.url,
+                        (data.components ?? []) as Component[],
+                        IN_WRITE_MS,
+                    ),
+                );
             if (merged.intervalSec !== undefined && Number(merged.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (!(yield* ownIds(tx, channels, data.channelIds, org)))
@@ -419,6 +504,27 @@ export const monitor = Brick.crud(uptime, {
                 monitorProblem(guardFor(net, locationIds), { ...seen, ...data } as Shape),
             );
             if (problem) error.BAD_REQUEST(problem);
+            if (MONITOR_KINDS[seen.type].source === "page") {
+                const { url, wanted, kept, ask, moved } = following(seen, data);
+                if (ask) Object.assign(data, yield* pageToFollow(org, url, wanted, IN_WRITE_MS));
+                else {
+                    if (data.url !== undefined) data.url = seen.url;
+                    if (data.components !== undefined) data.components = kept;
+                }
+                const ids = (list: readonly Component[]) =>
+                    list
+                        .map((c) => c.id)
+                        .sort()
+                        .join("\n");
+                // Looked at again within seconds, so the change shows.
+                if (
+                    moved ||
+                    ids((data.components ?? seen.components) as Component[]) !==
+                        ids(seen.components) ||
+                    (data.degradedIsDown ?? seen.degradedIsDown) !== seen.degradedIsDown
+                )
+                    data.lastCheckedAt = null;
+            }
             // Locked after the DNS lookup, which can be slow and would hold back this monitor's checks. Until the
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
@@ -429,6 +535,13 @@ export const monitor = Brick.crud(uptime, {
                 row.locationIds.join() !== seen.locationIds.join()
             )
                 error.BAD_REQUEST("The monitor's locations changed just now. Save again.");
+            // The components were looked up on the page as it was read above.
+            if (
+                MONITOR_KINDS[row.type].source === "page" &&
+                (data.url !== undefined || data.components !== undefined) &&
+                row.url !== seen.url
+            )
+                error.CONFLICT("Someone else changed the address just now. Try again");
             // An empty update stays empty: Brick answers it with 400.
             if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {
                 Object.assign(data, ALERT_MONITOR);

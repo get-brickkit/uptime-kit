@@ -33,9 +33,12 @@ export const SyncRequest = Schema.Struct({
     results: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_SLOTS)),
 });
 
+/** What only the server uses: it reads the status page of a provider itself. */
+type ServerOnly = "orgId" | "components" | "degradedIsDown";
+
 export interface Job {
     lease: string;
-    monitor: Target;
+    monitor: Omit<Target, ServerOnly>;
 }
 
 export interface SyncResponse {

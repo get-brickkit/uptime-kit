@@ -11,7 +11,7 @@ export const updateMonitorTool = uptime.tool(
             id: id("A monitor id from list_monitors"),
             url: Schema.optional(
                 Schema.String.check(Schema.isMaxLength(2048)).annotate({
-                    description: "The new address (http and cert)",
+                    description: "The new address (http, cert, websocket and statuspage)",
                 }),
             ),
             host: Schema.optional(

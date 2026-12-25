@@ -5,6 +5,7 @@ import type { Channel, MonitorView, StatusPage } from "./schemas";
 import { hasLocations, isLocated, SERVER_LOCATION } from "./shared/locations";
 import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
+import { MAX_FOLLOWED } from "./shared/status-page";
 import { hasSetting, isMonitorType, MONITOR_KINDS } from "./shared/monitor-types";
 import { browserZone, fromLocalInput } from "./domain";
 
@@ -215,6 +216,13 @@ export function monitorPayload(
         const days = int(f("certWarn") || "14", "Warn under (days)", 1, 365);
         if (!days.ok) return days;
         data.certWarnDays = days.value;
+    }
+    if (hasSetting(chosen, "statusPage")) {
+        const components = picks[`${prefix}.components`] ?? [];
+        if (components.length > MAX_FOLLOWED)
+            return fail(`Choose at most ${MAX_FOLLOWED} components, or none for the whole page`);
+        data.components = components.map((id) => ({ id, name: "" }));
+        data.degradedIsDown = f("degradedIsDown") === "true";
     }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
     const places = picks[`${prefix}.locations`];
@@ -458,6 +466,7 @@ export function settingsFields(m: {
     locationRule: string;
     matchers: string;
     alertExpiryHours: number;
+    degradedIsDown: boolean;
 }): Record<string, string> {
     return {
         "set.locationRule": m.locationRule,
@@ -492,6 +501,7 @@ export function settingsFields(m: {
         "set.certWarn": String(m.certWarnDays),
         "set.matchers": m.matchers,
         "set.alertExpiry": String(m.alertExpiryHours),
+        "set.degradedIsDown": String(m.degradedIsDown),
     };
 }
 

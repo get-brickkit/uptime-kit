@@ -66,6 +66,7 @@ Each monitor has one type. All of them record a result and the heartbeat bar (th
 | Certificate | The TLS certificate of an HTTPS address has more than a set number of days left | Goes down under your warning threshold (14 days by default) |
 | Push (heartbeat) | A call arrives on time | The job calls Wakebird instead of the reverse: see below |
 | Prometheus Alertmanager | No alert that counts is firing | Alertmanager calls Wakebird: see below |
+| Status page of a provider | The provider's own status page reports no outage | Atlassian Statuspage, Instatus and Wakebird pages: see below |
 
 ## HTTP options
 
@@ -129,6 +130,25 @@ amtool alert add alertname=WakebirdTest severity=critical --alertmanager.url=htt
 
 Uptime is measured over time from the first call, one sample a minute and one at every change. There is no response time, and no check now.
 
+## The status page of a provider
+
+This monitor answers "is it us or is it them?". Give it the address of the public status page of a service you depend on, such as \`https://www.githubstatus.com\`. It goes down when the provider reports an outage, and the reason is what they say, such as \`Partial outage: API (Payments are delayed)\`.
+
+Wakebird finds out by itself what the page is made with, and reads three kinds: **Atlassian Statuspage** (also pages that answer in its format, such as those of incident.io), **Instatus** and another **Wakebird**. Any other page is refused when you add the monitor. A Wakebird page behind a password cannot be read. Do not follow a page that lists this same monitor: once it is down, it reads its own state there and stays down.
+
+| The provider says | The monitor is |
+| --- | --- |
+| Partial outage, major outage | Down |
+| Degraded performance | Up, unless you set it to count as down |
+| Maintenance | Up |
+
+- **Components.** Choose the parts you depend on, and the rest of the page does not count. With none chosen, the monitor follows the whole page and is down when any part of it has an outage. The page of a large provider with hundreds of locations nearly always has one, so choose there. Instatus and Wakebird pages do not say which components an incident is about, so the reason of a chosen component has no incident title.
+- **Once a minute at most.** Wakebird asks a page once a minute, also when the last answer was an error, when several monitors of your team follow it or their interval is shorter. A retry waits for the next answer. Instatus needs two requests for one answer. With the default of 1 retry, you hear about an outage a minute after it is first seen. Set retries to 0 to hear at once.
+- **When the page cannot be read**, that is not an outage of the service. After the retries the monitor shows "No answer" and sends a notice titled \`[NO ANSWER]\`, with the reason "Cannot read the status page". It counts as down in your dashboard, but not in the uptime figures, and your own status page shows "No data" and mails nobody. The same happens when a component you chose is no longer listed, or has a state Wakebird does not know. If the page comes back with an outage, you get a "down" notice then. A page that goes silent during an outage it reported changes nothing: the monitor stays down, with the outage "as last reported". After 24 hours without a page that can be read, that turns into "No answer".
+- **Limits.** An answer may be 2 MB. The address rules below apply, also after a redirect. The response time is that of the status page, not of the service.
+
+Your own status page never shows the provider's words, only the name you gave the monitor and its state.
+
 ## Timing and retries
 
 | Setting | Meaning |
@@ -159,7 +179,7 @@ The monitor page shows the average of each part over the last 24 hours, and the 
 
 ## Organizing
 
-- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push and Alertmanager can do this.
+- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push, Alertmanager and the status page of a provider can do this.
 - Description, up to 500 characters.
 - Tags, each a name and a colour, up to 10. You can filter the list by tag.
 - A group, which also groups the list.
@@ -193,7 +213,7 @@ To run two locations on one machine, give the second container another name, suc
 
 ## Choose where a monitor is checked from
 
-Once you have a location, a monitor's settings list where to check it from. A monitor you do not change is checked from the server only, exactly as before. Push and Alertmanager monitors have no locations, because they call Wakebird.
+Once you have a location, a monitor's settings list where to check it from. A monitor you do not change is checked from the server only, exactly as before. Push and Alertmanager monitors have no locations, because they call Wakebird. Neither has a monitor that follows a provider's status page: the server reads that page.
 
 With two or more locations, choose when the monitor is down:
 
@@ -528,7 +548,7 @@ A monitor has badges only after you turn them on, from its page. That gives it a
 | Uptime | \`/badge/<token>/uptime/24h.svg\`, also \`7d\` and \`30d\` |
 | Response time | \`/badge/<token>/response-time.svg\` (average of the last 24 hours) |
 
-Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or not checked when every [location](/docs/locations) of the monitor is silent. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
+Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, unknown when a provider's status page cannot be read, or not checked when every [location](/docs/locations) of the monitor is silent. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
 
 Badges are plain SVG, cached for 60 seconds. The \`/badge\` route is not rate limited, so if you expose it to abuse, add limits at your proxy.`,
     },
@@ -600,7 +620,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | Endpoint | Returns |
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\` (false: nothing checks it and its state is old) and \`decided\` (false: too few locations answered the last time to change its state) |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. A monitor of a provider's status page adds \`components\` (names, empty for the whole page) and \`degradedIsDown\` (in the list too). An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
 | \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
@@ -645,7 +665,7 @@ Claude Desktop reaches a remote server through \`mcp-remote\`. Settings, then AP
 
 ## Read and write
 
-A key or token with read access can use the read tools below. Every other tool changes something, and without write access it answers with a tool error that says so.
+A key or token with read access can use the read tools below. Every other tool needs write access, and without it answers with a tool error that says so. All of them change something but \`read_status_page\`, which sends requests to an address you name.
 
 Writes are not a second implementation. Each tool does what the page does, as your team, so the public-address rule and the ownership checks apply to an agent too. Write tools are rate limited per key or account.
 
@@ -668,8 +688,9 @@ All tools answer JSON text.
 | Tool | What it does |
 | --- | --- |
 | \`setup_monitoring\` | One shot. Takes \`urls\`, an optional \`alert\` and an optional \`statusPage\` (\`title\`, \`slug\`). \`alert\` is given by channel kind: a string for the one required setting (a webhook URL, an email address, a PagerDuty key) or an object of the kind's settings. It reuses a channel or monitor that already exists, and returns ids and the status page address |
-| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block), \`matchers\`, \`alertExpiryHours\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags, \`channelIds\`, and \`locationIds\` with \`locationRule\`. A bad item fails alone |
+| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block, \`statuspage\` for the status page of a provider), \`matchers\`, \`alertExpiryHours\`, \`components\`, \`degradedIsDown\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags, \`channelIds\`, and \`locationIds\` with \`locationRule\`. A bad item fails alone |
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
+| \`read_status_page\` | Look at the public status page of a provider by \`url\`: whether Wakebird can follow it, what it reports and its components. Creates nothing |
 | \`check_monitor_now\` | Check now and return the result |
 | \`create_channel\`, \`delete_channel\`, \`test_channel\` | Channels of any kind, from \`config\` (or \`target\` for a kind with one setting). \`sign\` makes a webhook's signing secret, returned once |
 | \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\` (\`auto\`, \`light\` or \`dark\`), \`design\` (the page's theme: ${DESIGN_IDS.map((id) => `\`${id}\``).join(", ")}), \`brandColor\` (\`#rrggbb\`), \`brandUp\`, \`corners\`, \`width\`, \`history\`, \`headerUrl\`, \`showCertExpiry\`, \`noindex\`, \`emailUpdates\` (\`off\`, \`posts\` or \`all\`) and a write-only \`password\` (empty removes it on update) |

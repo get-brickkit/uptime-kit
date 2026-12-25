@@ -52,7 +52,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 
 ## What you get
 
-- **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds. Prometheus Alertmanager can send its alerts in, and they become incidents.
+- **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds. Prometheus Alertmanager can send its alerts in, and they become incidents. A monitor can also follow the public status page of a provider (Atlassian Statuspage, Instatus or another Wakebird), to tell "us" from "them".
 - **Locations:** check from several places, and go down only when most of them fail. Each one is the same image on another machine, with no database and no open port.
 - **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 8 more, one of which is [Apprise](https://github.com/caronc/apprise) with its own long list of services. You get one alert per outage and one when it ends.
 - **Status pages:** ten themes with your brand colour, your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.

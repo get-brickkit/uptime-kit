@@ -16,6 +16,7 @@ const STATE_LABEL: Record<string, [Tone, string]> = {
     pending: ["idle", "Waiting"],
     unchecked: ["warn", "Not checked"],
     paused: ["idle", "Paused"],
+    unknown: ["idle", "No data"],
     maintenance: ["maintenance", "Maintenance"],
 };
 
@@ -78,9 +79,15 @@ export const sentence = (page: PublicPage): string => {
         return all.length === 1 ? `${down[0]} is down.` : "Every service is down.";
     if (page.overall === "degraded")
         return `${down.length} of ${all.length} services ${down.length === 1 ? "is" : "are"} down: ${names(down)}.`;
-    if (page.overall === "unchecked") {
-        const lost = all.filter((m) => m.state === "unchecked").map((m) => m.name);
-        return `${lost.length} of ${all.length} services ${lost.length === 1 ? "is" : "are"} not being checked right now: ${names(lost)}.`;
+    if (page.overall === "unchecked" || page.overall === "nodata") {
+        const nodata = page.overall === "nodata";
+        const lost = all
+            .filter((m) => m.state === (nodata ? "unknown" : "unchecked"))
+            .map((m) => m.name);
+        const what = nodata
+            ? `${lost.length === 1 ? "has" : "have"} no data`
+            : `${lost.length === 1 ? "is" : "are"} not being checked`;
+        return `${lost.length} of ${all.length} services ${what} right now: ${names(lost)}.`;
     }
     return all.every((m) => m.state === "paused")
         ? "Checks are paused."
@@ -93,6 +100,7 @@ const HERO: Record<string, string> = {
     outage: "Nothing is working right now",
     maintenance: "Planned maintenance is under way",
     unchecked: "Some things are not being checked",
+    nodata: "There is no data for some things",
     unknown: "Nothing to report yet",
 };
 

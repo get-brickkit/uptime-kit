@@ -9,6 +9,8 @@ export const uptimeEvents = {
         since: Schema.Number,
         at: Schema.Number,
         reason: Schema.String,
+        /** The monitor was down already, for another reason, and that incident is over. */
+        replaces: Schema.optional(Schema.Boolean),
     }),
     monitorReminder: Schema.Struct({
         orgId: Schema.String,

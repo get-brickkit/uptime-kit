@@ -43,6 +43,8 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     certWarnDays: 14,
     matchers: "",
     alertExpiryHours: 24,
+    components: [],
+    degradedIsDown: false,
     alertLastCallAt: null,
     channelIds: [],
     locationIds: [],

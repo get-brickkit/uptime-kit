@@ -18,6 +18,8 @@ import { incidents } from "../resources/incident/incidents.table";
 import { monitors } from "../resources/monitor/monitors.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { q } from "../shared";
+import { MONITOR_KINDS } from "../../../../web/shared/monitor-types";
+import { isUnreadable } from "../../../../web/shared/status-page";
 import { Db } from "../context";
 import { uptime } from "../uptime.service";
 
@@ -29,6 +31,7 @@ type Down = {
     since: number;
     at: number;
     reason: string;
+    replaces?: boolean;
 };
 type Up = {
     orgId: string;
@@ -95,19 +98,38 @@ export const notify = uptime.listener({
                     ),
                 ),
         )) as (typeof channels.$inferSelect)[];
+        // Late, after another incident took its place: it would speak of, and reopen, what is over.
+        const current = `${monitor.id}-${monitor.failingSince}`;
+        if (
+            MONITOR_KINDS[monitor.type].source === "page" &&
+            delivery.name !== events.monitorUp.name &&
+            monitor.state === "down" &&
+            p.incidentId !== current
+        )
+            return;
         const who = { id: monitor.id, name: p.name, url: targetOf(monitor) };
         // An up that only means the alerts went quiet must not read like a recovery.
         const [incident] = (yield* q(() =>
             db
-                .select({ note: incidents.note })
+                .select({ note: incidents.note, reason: incidents.reason })
                 .from(incidents)
                 .where(and(eq(incidents.id, p.incidentId), eq(incidents.orgId, p.orgId))),
-        )) as { note: string }[];
+        )) as { note: string; reason: string }[];
         const reminder = delivery.name === events.monitorReminder.name;
         const notice: Notice =
             delivery.name === events.monitorUp.name
-                ? upNotice(who, p.durationMs, p.at, incident?.note)
-                : downNotice(who, reminder ? `${p.reason} (still down)` : p.reason, p.at, reminder);
+                ? upNotice(who, p.durationMs, p.at, incident)
+                : {
+                      ...downNotice(
+                          who,
+                          reminder && !isUnreadable(p.reason)
+                              ? `${p.reason} (still down)`
+                              : p.reason,
+                          p.at,
+                          reminder,
+                      ),
+                      replaces: p.replaces,
+                  };
         const notifier = yield* Notifier;
         const recovered = delivery.name === events.monitorUp.name;
 

@@ -581,6 +581,24 @@ export const CheckMonitor = Command.define("CheckMonitor", {
         ),
 });
 
+export const WaitForTyping = Command.define("WaitForTyping", {
+    args: { url: Schema.String },
+    messages: [Message.PausedTyping],
+    execute: ({ url }) => Effect.sleep(500).pipe(Effect.as(Message.PausedTyping({ url }))),
+});
+
+export const LookAtPage = Command.define("LookAtPage", {
+    args: { url: Schema.String },
+    messages: [Message.LookedAtPage, Message.FailedLook],
+    execute: ({ url }) =>
+        call(() => api().uptime.lookAtStatusPage({ url })).pipe(
+            Effect.map((page) => Message.LookedAtPage({ url, page })),
+            Effect.catch((cause) =>
+                Effect.succeed(Message.FailedLook({ url, ...describe(cause) })),
+            ),
+        ),
+});
+
 export const SignChannel = Command.define("SignChannel", {
     args: { id: Schema.String, name: Schema.String },
     messages: [Message.CreatedChannelSecret, Message.FailedRequest],

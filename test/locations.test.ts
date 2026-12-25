@@ -527,6 +527,8 @@ suite("one sweep over every kind of monitor", () => {
         const broken = await add({ name: "broken" });
         const plain = await x.addMonitor(a, { name: "plain" });
         const located = await add({ name: "located" });
+        const page = await x.addMonitor(a, { name: "page" });
+        await x.db.update(monitors).set({ type: "statuspage" }).where(eq(monitors.id, page.id));
         const refuse = sql.raw(`check (monitor_id <> '${broken.id}')`);
         await x.db.execute(sql`alter table location_checks add constraint broken ${refuse}`);
         try {
@@ -535,7 +537,11 @@ suite("one sweep over every kind of monitor", () => {
             await x.db.execute(sql`alter table location_checks drop constraint broken`);
         }
         const checked = ((await x.rows(checks)) as any[]).map((c) => [c.monitorId, c.ok]);
-        expect(Object.fromEntries(checked)).toEqual({ [alerts.id]: true, [plain.id]: true });
+        expect(Object.fromEntries(checked)).toEqual({
+            [alerts.id]: true,
+            [plain.id]: true,
+            [page.id]: false,
+        });
         const rounds = ((await x.rows(locationChecks)) as any[]).map((c) => c.monitorId);
         expect(rounds).toContain(located.id);
         expect(rounds).not.toContain(broken.id);

@@ -11,6 +11,7 @@ export const MONITOR_TYPES = [
     "websocket",
     "push",
     "alertmanager",
+    "statuspage",
 ] as const;
 export type MonitorType = (typeof MONITOR_TYPES)[number];
 
@@ -21,7 +22,8 @@ export type MonitorSetting =
     | "json"
     | "dnsRecord"
     | "certWarn"
-    | "maxResponse";
+    | "maxResponse"
+    | "statusPage";
 
 /** What the monitor is pointed at. "secret" is an address Wakebird makes, which is called from outside. */
 type Address =
@@ -31,8 +33,11 @@ type Address =
 
 export type MonitorKind = Address & {
     readonly label: string;
-    /** Where its checks come from: a probe from this server, a job's heartbeat, or the alerts sent to it. */
-    readonly source: "probe" | "heartbeat" | "alerts";
+    /**
+     * Where its checks come from: a probe of the service, a job's heartbeat, the alerts sent to it, or the page
+     * where a provider says how it is doing.
+     */
+    readonly source: "probe" | "heartbeat" | "alerts" | "page";
     /** The settings only some types have. */
     readonly settings: readonly MonitorSetting[];
 };
@@ -83,7 +88,24 @@ export const MONITOR_KINDS: Readonly<Record<MonitorType, MonitorKind>> = {
         source: "alerts",
         settings: [],
     },
+    statuspage: {
+        label: "Status page of a provider",
+        address: "url",
+        example: "https://status.example.com",
+        source: "page",
+        settings: ["statusPage"],
+    },
 };
+
+const ASKS_ON_DEMAND: Readonly<Record<MonitorKind["source"], boolean>> = {
+    probe: true,
+    page: true,
+    heartbeat: false,
+    alerts: false,
+};
+/** Whether Wakebird asks an address, so that the check has a timeout and a person can have it made now. */
+export const asksOnDemand = (type: MonitorType): boolean =>
+    ASKS_ON_DEMAND[MONITOR_KINDS[type].source];
 
 export const isMonitorType = (value: string): value is MonitorType =>
     (MONITOR_TYPES as readonly string[]).includes(value);

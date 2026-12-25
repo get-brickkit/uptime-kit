@@ -1,0 +1,51 @@
+{
+    "components": [
+        {
+            "id": "cmg6u37x903v2ai0qzh8fpuw7",
+            "name": "Console",
+            "description": "The console available at https://console.deno.com",
+            "status": "OPERATIONAL",
+            "group": {
+                "id": "cmgz2x3ux02d91wzrf1ok8vnp",
+                "name": "Deno Deploy",
+                "description": ""
+            }
+        },
+        {
+            "id": "cmgz2x3ux02d91wzrf1ok8vnp",
+            "name": "Deno Deploy",
+            "description": "",
+            "status": "OPERATIONAL",
+            "group": null
+        },
+        {
+            "id": "cl0i8tqp1163131zfopanabzx4c",
+            "name": "API",
+            "description": "The API used by the `deployctl` command line tool, and the `denoland/deployctl` GitHub Action.",
+            "status": "OPERATIONAL",
+            "group": null
+        },
+        {
+            "id": "cmg6u5l5k093hndqg6srmhal2",
+            "name": "Managed Network",
+            "description": "The managed Deno Deploy network hosting your deployed applications under 'deno.net' and custom domains.",
+            "status": "OPERATIONAL",
+            "group": {
+                "id": "cmgz2x3ux02d91wzrf1ok8vnp",
+                "name": "Deno Deploy",
+                "description": ""
+            }
+        },
+        {
+            "id": "cl0tm9vbu4056058nmylhh2yr08",
+            "name": "cdn.deno.land",
+            "description": "",
+            "status": "OPERATIONAL",
+            "group": {
+                "id": "cl0ij519b262388urob4zocdixf",
+                "name": "Module Registry",
+                "description": ""
+            }
+        }
+    ]
+}

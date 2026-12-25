@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Clock, Context, Data, Effect, Layer } from "effect";
 import { SIGNING_FIELD } from "../web/shared/channel-kinds";
+import { isUnreadable } from "../web/shared/status-page";
 import {
     appriseUrls,
     parseHeaderLines,
@@ -32,6 +33,8 @@ export interface Notice {
     at: number;
     /** A down that was already told, sent again while the monitor stays down. */
     reminder?: boolean;
+    /** Takes the place of an earlier down notice, which may have been acknowledged. */
+    replaces?: boolean;
 }
 
 export interface Mail {
@@ -178,7 +181,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                       message: notice.text,
                       time: new Date(notice.at).toISOString(),
                   })
-                : JSON.stringify({ ...notice, reminder: undefined });
+                : JSON.stringify({ ...notice, reminder: undefined, replaces: undefined });
             const headers: Record<string, string> = { ...JSON_HEADERS };
             for (const [name, value] of parseHeaderLines(c.headers ?? "") ?? [])
                 headers[name.toLowerCase()] = value;
@@ -251,7 +254,14 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 event_action: "resolve",
                 dedup_key: key,
             });
-            return down ? [trigger] : test ? [trigger, resolve] : [resolve];
+            // The key stays the same, and an alert that is open does not page again. So the old one is closed first.
+            return down
+                ? notice.replaces
+                    ? [resolve, trigger]
+                    : [trigger]
+                : test
+                  ? [trigger, resolve]
+                  : [resolve];
         }
         case "pushover": {
             const priority = Number(c.priority ?? "0");
@@ -330,7 +340,13 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 { note: notice.text },
                 auth,
             );
-            return down ? [create] : test ? [create, close] : [close];
+            return down
+                ? notice.replaces
+                    ? [close, create]
+                    : [create]
+                : test
+                  ? [create, close]
+                  : [close];
         }
         case "apprise": {
             const message = {
@@ -488,8 +504,15 @@ export const downNotice = (
 ): Notice => ({
     ...(reminder ? { reminder } : {}),
     event: "monitor.down",
-    title: `[DOWN] ${monitor.name}`,
-    text: `${monitor.name} is down: ${reason}`,
+    ...(isUnreadable(reason)
+        ? {
+              title: `[NO ANSWER] ${monitor.name}`,
+              text: `${monitor.name}: ${reason}. This does not mean that the service is down.`,
+          }
+        : {
+              title: `[DOWN] ${monitor.name}`,
+              text: `${monitor.name} is down: ${reason}`,
+          }),
     monitor,
     at,
 });
@@ -498,11 +521,13 @@ export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
-    note = "",
+    { note = "", reason = "" }: { note?: string; reason?: string } = {},
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
+    text: isUnreadable(reason)
+        ? `${monitor.name}: the status page can be read again after ${describeDuration(durationMs)}, and reports no outage.`
+        : `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
     monitor,
     at,
 });

@@ -52,7 +52,8 @@ export async function runWorker(env: Record<string, string | undefined> = proces
     const run = async ({ lease, monitor }: Job) => {
         running++;
         try {
-            const outcome = await Effect.runPromise(judge(monitor).pipe(Effect.provide(probes)));
+            const target = { ...monitor, orgId: "", components: [], degradedIsDown: false };
+            const outcome = await Effect.runPromise(judge(target).pipe(Effect.provide(probes)));
             finished.push({ lease, ...outcome, timing: outcome.timing ?? null });
         } catch (cause) {
             // Nothing is sent: the server closes the round without this location.
