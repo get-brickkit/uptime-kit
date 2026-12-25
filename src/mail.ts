@@ -81,7 +81,8 @@ const SPAM = "refused as spam or against its rules";
 const NO_LOGIN_MATCH = "wrong user or password";
 const APP_PASSWORD = "it wants an app password";
 
-// By enhanced status code (RFC 3463), with its class or without, then by reply code.
+// The most exact key wins: both codes, the enhanced one (RFC 3463) with its class or without, the reply code with the
+// enhanced one's subject, the reply code.
 const COMMON: Words = {
     "1.1": "no such mailbox",
     "1.2": "domain not found",
@@ -93,13 +94,17 @@ const COMMON: Words = {
     "4.2.1": TOO_MANY,
     "2.2": FULL,
     "2.3": TOO_BIG,
+    "3.1": "the mail server's disk is full",
     "3.4": TOO_BIG,
     "4.5": TOO_MANY,
     "7.1": DENIED,
     "4.7.1": LATER,
+    // How Postfix refuses to relay. Greylisting answers 450 or 451.
+    "454 4.7.1": DENIED,
     "7.23": "the sender's domain does not allow this mail server",
     "7.26": "the sender's domain does not allow this mail server",
     "7.28": TOO_MANY,
+    "550 5.7": "refused by the server's policy, or relay denied",
     421: "busy or too many mails, try again later",
     450: LATER,
     451: LATER,
@@ -131,7 +136,7 @@ const STEPS: Record<string, { what: string; words: Words }> = {
     },
     DATA: {
         what: "the message",
-        words: { ...COMMON, "7.0": SPAM, "7.1": SPAM, 550: SPAM, 554: SPAM },
+        words: { ...COMMON, "7.0": SPAM, "7.1": SPAM, "550 5.7": SPAM, 550: SPAM, 554: SPAM },
     },
 };
 const CONNECTION = { what: "the connection", words: COMMON };
@@ -158,8 +163,13 @@ function failureReason(cause: unknown): string {
     if (response) {
         const { what, words } = STEPS[command.startsWith("AUTH") ? "AUTH" : command] ?? CONNECTION;
         const [, basic = "", enhanced = ""] = REPLY.exec(response) ?? [];
-        const why = words[enhanced] ?? words[enhanced.slice(2)] ?? words[basic];
         const codes = [basic, enhanced].filter(Boolean).join(" ");
+        const why =
+            words[codes] ??
+            words[enhanced] ??
+            words[enhanced.slice(2)] ??
+            words[`${basic} ${enhanced.slice(0, 3)}`] ??
+            words[basic];
         const detail = [codes, why].filter(Boolean).join(", ");
         return `the mail server refused ${what}${detail && ` (${detail})`}`;
     }
