@@ -25,8 +25,17 @@ const EXCEPTIONS: { licence: Record<string, string>; installScript: Record<strin
     installScript: {},
 };
 
-type Lock = { packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]> };
-type Manifest = { trustedDependencies?: string[]; patchedDependencies?: Record<string, string> };
+type Lock = {
+    packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]>;
+};
+type Manifest = {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    overrides?: Record<string, string | { "."?: string }>;
+    trustedDependencies?: string[];
+    patchedDependencies?: Record<string, string>;
+};
 type Bunfig = {
     install?: {
         minimumReleaseAge?: number;
@@ -39,7 +48,12 @@ type Published = {
     time: Record<string, string>;
     versions: Record<
         string,
-        { license?: unknown; licenses?: unknown; scripts?: Record<string, string> } | undefined
+        | {
+              license?: unknown;
+              licenses?: unknown;
+              scripts?: Record<string, string>;
+          }
+        | undefined
     >;
 };
 
@@ -199,6 +213,29 @@ for (const name of manifest.trustedDependencies ?? [])
             "package.json",
             `${name} may run its install script. Give the reason in scripts/ci/review-dependencies.ts.`,
         );
+
+// npm refuses such a package.json, and the site build runs npm. Bun installs the version of the override without a word.
+const wanted = {
+    ...manifest.optionalDependencies,
+    ...manifest.devDependencies,
+    ...manifest.dependencies,
+};
+for (const [name, override] of Object.entries(manifest.overrides ?? {})) {
+    const version = typeof override === "string" ? override : override["."];
+    const forced = version?.startsWith("$") ? (wanted[version.slice(1)] ?? "no version") : version;
+    if (forced === "no version")
+        report(
+            "error",
+            "package.json",
+            `overrides sets ${name} to ${version}, which is no dependency.`,
+        );
+    else if (wanted[name] && forced && forced !== "*" && forced !== wanted[name])
+        report(
+            "error",
+            "package.json",
+            `overrides holds ${name} at ${forced}, and the dependency asks for ${wanted[name]}. Write "$${name}" as the override, so that it follows the dependency.`,
+        );
+}
 
 const addedSince = (now: string[] = [], then: string[] = []) =>
     now.filter((name) => !then.includes(name));

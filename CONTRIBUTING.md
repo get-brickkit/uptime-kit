@@ -38,6 +38,8 @@ CI looks at each package version that a pull request adds. It fails when a versi
 - does not come from the npm registry,
 - has a known hole of high or critical severity (`bun audit --audit-level=high`).
 
+It fails when an entry in `overrides` asks for another version than the dependency of the same name. npm refuses such a `package.json`, and the site build runs npm. Write `"$name"` as the override, so that it follows the dependency.
+
 It also fails when a patch in `patches/` is for a version that `bun.lock` does not have, or does not apply. Make the patch again for the new version with `bun patch`.
 
 No package runs an install script: `trustedDependencies` in `package.json` is empty. CI and the Dockerfile use the Bun version in `.bun-version`, so change both together.
