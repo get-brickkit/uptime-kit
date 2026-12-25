@@ -2,7 +2,16 @@
  * Every monitor type, and what sets it apart. A new type is added to MONITOR_TYPES first: the compiler then
  * lists each table and `switch` that has to answer for it.
  */
-export const MONITOR_TYPES = ["http", "tcp", "cert", "ping", "dns", "websocket", "push"] as const;
+export const MONITOR_TYPES = [
+    "http",
+    "tcp",
+    "cert",
+    "ping",
+    "dns",
+    "websocket",
+    "push",
+    "alertmanager",
+] as const;
 export type MonitorType = (typeof MONITOR_TYPES)[number];
 
 export type MonitorSetting =
@@ -22,8 +31,8 @@ type Address =
 
 export type MonitorKind = Address & {
     readonly label: string;
-    /** Where its checks come from: a probe from this server, or a job's heartbeat. */
-    readonly source: "probe" | "heartbeat";
+    /** Where its checks come from: a probe from this server, a job's heartbeat, or the alerts sent to it. */
+    readonly source: "probe" | "heartbeat" | "alerts";
     /** The settings only some types have. */
     readonly settings: readonly MonitorSetting[];
 };
@@ -64,6 +73,14 @@ export const MONITOR_KINDS: Readonly<Record<MonitorType, MonitorKind>> = {
         path: "/api/push/",
         defaultName: "Heartbeat",
         source: "heartbeat",
+        settings: [],
+    },
+    alertmanager: {
+        label: "Prometheus Alertmanager",
+        address: "secret",
+        path: "/api/alertmanager/",
+        defaultName: "Alertmanager",
+        source: "alerts",
         settings: [],
     },
 };

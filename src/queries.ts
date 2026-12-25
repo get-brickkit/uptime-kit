@@ -4,7 +4,7 @@ import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
-import { MONITOR_TYPES } from "../web/shared/monitor-types";
+import { MONITOR_KINDS, MONITOR_TYPES, type MonitorType } from "../web/shared/monitor-types";
 import {
     checks,
     dailyStats,
@@ -49,6 +49,9 @@ export const MonitorView = Schema.Struct({
     dnsType: Schema.String,
     dnsServer: Schema.String,
     pushToken: Schema.String,
+    matchers: Schema.String,
+    alertExpiryHours: Schema.Number,
+    alertLastCallAt: Num,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -108,6 +111,7 @@ export const Detail = Schema.Struct({
             resolvedAt: Num,
             durationMs: Num,
             reason: Schema.String,
+            note: Schema.String,
         }),
     ),
 });
@@ -152,6 +156,12 @@ export const PublicPage = Schema.Struct({
 });
 
 type MonitorRow = typeof monitors.$inferSelect;
+
+/** Null too for a type that has no response time to average. */
+const averageOf = (m: { type: MonitorType }, latency: unknown): number | null =>
+    latency === null || MONITOR_KINDS[m.type].source === "alerts"
+        ? null
+        : Math.round(Number(latency));
 
 export function createQueries(db: any) {
     const q = <A>(run: () => PromiseLike<A>) => Effect.promise(run);
@@ -245,6 +255,9 @@ export function createQueries(db: any) {
                 dnsType: m.dnsType,
                 dnsServer: m.dnsServer,
                 pushToken: m.pushToken ?? "",
+                matchers: m.matchers,
+                alertExpiryHours: m.alertExpiryHours,
+                alertLastCallAt: m.alertLastCallAt,
                 badgeToken: m.badgeToken ?? "",
                 retryIntervalSec: m.retryIntervalSec,
                 resendMinutes: m.resendMinutes,
@@ -282,7 +295,7 @@ export function createQueries(db: any) {
                     .reverse(),
                 uptime24h: uptimePct(Number(day.up), Number(day.total)),
                 uptime30d: uptimePct(month.up, month.total),
-                avgLatencyMs: day.latency === null ? null : Math.round(Number(day.latency)),
+                avgLatencyMs: averageOf(m, day.latency),
             };
         });
 
@@ -370,6 +383,7 @@ export function createQueries(db: any) {
                     resolvedAt: i.resolvedAt,
                     durationMs: i.durationMs,
                     reason: i.reason,
+                    note: i.note,
                 })),
             };
         });
@@ -621,7 +635,7 @@ export function createQueries(db: any) {
                 uptime24h: uptimePct(Number(day.up), Number(day.total)),
                 uptime7d: uptimePct(week.up, week.total),
                 uptime30d: uptimePct(month.up, month.total),
-                avgLatencyMs: day.latency === null ? null : Math.round(Number(day.latency)),
+                avgLatencyMs: averageOf(m, day.latency),
             };
         });
 

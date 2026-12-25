@@ -1,0 +1,53 @@
+{
+    "receiver": "capped",
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "JobFailed",
+                "instance": "a",
+                "service": "batch",
+                "severity": "critical"
+            },
+            "annotations": {
+                "summary": "a failed"
+            },
+            "startsAt": "2026-12-25T02:55:01Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://prometheus:9090/graph?g0.expr=up",
+            "fingerprint": "50ecc4657cf4ddb7"
+        },
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "JobFailed",
+                "instance": "b",
+                "service": "batch",
+                "severity": "critical"
+            },
+            "annotations": {
+                "summary": "b failed"
+            },
+            "startsAt": "2026-12-25T02:55:01Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://prometheus:9090/graph?g0.expr=up",
+            "fingerprint": "f0c69e3acd54a354"
+        }
+    ],
+    "notification_reason": "new alerts added",
+    "groupLabels": {
+        "service": "batch"
+    },
+    "commonLabels": {
+        "alertname": "JobFailed",
+        "service": "batch",
+        "severity": "critical"
+    },
+    "commonAnnotations": {},
+    "routeLabels": {},
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}/{service=\"batch\"}:{service=\"batch\"}",
+    "truncatedAlerts": 2
+}

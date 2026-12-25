@@ -1,5 +1,5 @@
 import * as Brick from "@brickkit/core";
-import { eq, lt, sql } from "drizzle-orm";
+import { desc, eq, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
@@ -17,7 +17,27 @@ import {
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
-import { checks, dailyStats, maintenance, monitors, notificationLog } from "./schema";
+import {
+    checks,
+    dailyStats,
+    incidents,
+    maintenance,
+    monitorAlerts,
+    monitors,
+    notificationLog,
+} from "./schema";
+import { reasonOf, type Alert, type Verdict } from "./alertmanager";
+import {
+    applyCall,
+    dropSilent,
+    droppedNote,
+    firingAlerts,
+    matchCall,
+    MAX_NOTE,
+    rematch,
+    storeVerdicts,
+    type Rematched,
+} from "./alerts";
 import { MONITOR_KINDS, unhandled } from "../web/shared/monitor-types";
 
 export type MonitorRow = typeof monitors.$inferSelect;
@@ -155,6 +175,8 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
             }
             case "push":
                 return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
+            case "alertmanager":
+                return yield* Effect.die(new Error("An Alertmanager monitor is not probed"));
             case "http": {
                 const seen = yield* probe.http({
                     url: m.url,
@@ -196,6 +218,9 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
             return isDue(m, now);
         case "heartbeat":
             return pushOverdue(m, now);
+        // Nothing is asked of Alertmanager: what it last said is written down on the usual rhythm.
+        case "alerts":
+            return isDue(m, now);
         default:
             return unhandled(source);
     }
@@ -223,48 +248,49 @@ export function createChecks(deps: {
             return yield* record(m, yield* judge(m), now);
         });
 
+    /** The statements that keep one check: its row, and its day's totals unless it was in maintenance. */
+    const logged = (x: any, m: MonitorRow, outcome: Outcome, quiet: boolean, now: number) => {
+        const day = utcDay(now);
+        const up = outcome.ok ? 1 : 0;
+        const latency = outcome.ok ? outcome.latencyMs : 0;
+        const check = x.insert(checks).values({
+            monitorId: m.id,
+            ok: outcome.ok,
+            status: outcome.status,
+            latencyMs: outcome.latencyMs,
+            ...outcome.timing,
+            certDaysLeft: outcome.certDaysLeft,
+            error: outcome.error,
+            maintenance: quiet,
+            checkedAt: now,
+        });
+        if (quiet) return [check];
+        const totals = x
+            .insert(dailyStats)
+            .values({
+                id: `${m.id}:${day}`,
+                monitorId: m.id,
+                day,
+                total: 1,
+                up,
+                latencySum: latency,
+            })
+            .onConflictDoUpdate({
+                target: dailyStats.id,
+                set: {
+                    total: sql`${dailyStats.total} + 1`,
+                    up: sql`${dailyStats.up} + ${up}`,
+                    latencySum: sql`${dailyStats.latencySum} + ${latency}`,
+                },
+            });
+        return [check, totals];
+    };
+
     const record = (m: MonitorRow, outcome: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
-            yield* q(() =>
-                db.insert(checks).values({
-                    monitorId: m.id,
-                    ok: outcome.ok,
-                    status: outcome.status,
-                    latencyMs: outcome.latencyMs,
-                    ...outcome.timing,
-                    certDaysLeft: outcome.certDaysLeft,
-                    error: outcome.error,
-                    maintenance: quiet,
-                    checkedAt: now,
-                }),
-            );
-            if (!quiet) {
-                const day = utcDay(now);
-                const up = outcome.ok ? 1 : 0;
-                const latency = outcome.ok ? outcome.latencyMs : 0;
-                yield* q(() =>
-                    db
-                        .insert(dailyStats)
-                        .values({
-                            id: `${m.id}:${day}`,
-                            monitorId: m.id,
-                            day,
-                            total: 1,
-                            up,
-                            latencySum: latency,
-                        })
-                        .onConflictDoUpdate({
-                            target: dailyStats.id,
-                            set: {
-                                total: sql`${dailyStats.total} + 1`,
-                                up: sql`${dailyStats.up} + ${up}`,
-                                latencySum: sql`${dailyStats.latencySum} + ${latency}`,
-                            },
-                        }),
-                );
-            }
+            for (const statement of logged(db, m, outcome, quiet, now)) yield* q(() => statement);
 
             yield* Brick.runInTransaction(yield* brickDb, (tx) =>
                 decide(tx, m.id, outcome, quiet, now),
@@ -349,6 +375,98 @@ export function createChecks(deps: {
                 .where(eq(monitors.id, m.id)) as Effect.Effect<unknown, Error>;
         });
 
+    /**
+     * A call from Alertmanager, or (with none) the regular look at what it last said. A look is always written
+     * down, so uptime is measured over time; a call only when it changes the monitor, however often it repeats.
+     */
+    const heed = (given: MonitorRow, call: readonly Alert[] | null, now?: number) =>
+        Effect.gen(function* () {
+            let m = given;
+            for (;;) {
+                const verdict = yield* q(() => matchCall(m, call ?? []));
+                const stale = yield* q(() => rematch(db, m));
+                const ws = yield* windows(m.orgId);
+                const done = yield* Brick.runInTransaction(yield* brickDb, (tx: any) =>
+                    heedLocked(tx, m, call, { verdict, stale }, ws, now),
+                );
+                if (!("changed" in done)) return done.outcome;
+                m = done.changed;
+            }
+        });
+
+    /** `changed` is the row when its matchers were edited after the verdicts were worked out: nothing is written. */
+    const heedLocked = (
+        tx: any,
+        m: MonitorRow,
+        call: readonly Alert[] | null,
+        { verdict, stale }: { verdict: Verdict; stale: Rematched },
+        ws: Window[],
+        now?: number,
+    ) =>
+        Effect.gen(function* () {
+            const [held] = (yield* tx
+                .select()
+                .from(monitors)
+                .where(eq(monitors.id, m.id))
+                .for("update")) as MonitorRow[];
+            if (!held || held.paused) return { outcome: null };
+            if (held.matchers !== m.matchers) return { changed: held };
+            // Read under the lock, so that the later of two calls also has the later time.
+            const at = now ?? Date.now();
+            yield* storeVerdicts(tx, held, stale);
+            if (call) {
+                yield* applyCall(tx, held, call, verdict, at);
+                yield* tx
+                    .update(monitors)
+                    .set({ alertLastCallAt: at })
+                    .where(eq(monitors.id, m.id));
+            }
+            const dropped = yield* dropSilent(tx, held, at);
+            const firing = yield* firingAlerts(tx, held);
+            const outcome: Outcome =
+                firing.length === 0
+                    ? { ...failed(""), ok: true, error: null }
+                    : failed(reasonOf(firing));
+            const quiet = inMaintenance(ws, m.id, at);
+            const [last] = (yield* tx
+                .select({ id: checks.id, ok: checks.ok, quiet: checks.maintenance })
+                .from(checks)
+                .where(eq(checks.monitorId, m.id))
+                .orderBy(desc(checks.checkedAt))
+                .limit(1)) as { id: string; ok: boolean; quiet: boolean }[];
+            if (!call || !last || last.ok !== outcome.ok || last.quiet !== quiet) {
+                for (const statement of logged(tx, held, outcome, quiet, at))
+                    yield* statement as Effect.Effect<unknown, Error>;
+                yield* decide(tx, m.id, outcome, quiet, at);
+            } else if (!outcome.ok)
+                // Still down, maybe for other alerts: the newest check says which, and uptime gets
+                // no extra sample. The groups of one outage arrive a call at a time.
+                yield* tx
+                    .update(checks)
+                    .set({ error: outcome.error })
+                    .where(eq(checks.id, last.id));
+            if (dropped.length > 0 && held.state === "down" && held.failingSince !== null) {
+                const note = droppedNote(dropped, held.alertExpiryHours);
+                yield* tx
+                    .insert(incidents)
+                    .values({
+                        id: `${held.id}-${held.failingSince}`,
+                        orgId: held.orgId,
+                        monitorId: held.id,
+                        startedAt: held.failingSince,
+                        note,
+                    })
+                    .onConflictDoUpdate({
+                        target: incidents.id,
+                        set: {
+                            // Newest first: what the limit cuts off is the oldest.
+                            note: sql`left(concat_ws('. ', ${note}::text, nullif(${incidents.note}, '')), ${MAX_NOTE}::int)`,
+                        },
+                    });
+            }
+            return { outcome };
+        }) as Effect.Effect<{ outcome: Outcome | null } | { changed: MonitorRow }, Error>;
+
     const checkDue = (now = Date.now()) =>
         Effect.gen(function* () {
             const all = (yield* q(() =>
@@ -358,7 +476,10 @@ export function createChecks(deps: {
             yield* Effect.forEach(
                 due,
                 (m) =>
-                    checkMonitor(m, now).pipe(
+                    (MONITOR_KINDS[m.type].source === "alerts"
+                        ? heed(m, null, now)
+                        : checkMonitor(m, now)
+                    ).pipe(
                         Effect.catchCause((cause) =>
                             Effect.sync(() =>
                                 console.error(`[uptime] check of ${m.name} broke:`, cause),
@@ -380,7 +501,10 @@ export function createChecks(deps: {
             yield* q(() =>
                 db.delete(notificationLog).where(lt(notificationLog.sentAt, now - 30 * DAY_MS)),
             );
+            yield* q(() =>
+                db.delete(monitorAlerts).where(lt(monitorAlerts.resolvedAt, now - DAY_MS)),
+            );
         });
 
-    return { checkMonitor, record, checkDue, prune, windows };
+    return { checkMonitor, record, heed, checkDue, prune, windows };
 }

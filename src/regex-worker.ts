@@ -1,9 +1,10 @@
-addEventListener("message", (e: MessageEvent<{ pattern: string; text: string }>) => {
-    let ok: boolean | null;
+addEventListener("message", (e: MessageEvent<{ pattern: string; texts: string[] }>) => {
+    let found: boolean[] | null;
     try {
-        ok = new RegExp(e.data.pattern).test(e.data.text);
+        const re = new RegExp(e.data.pattern);
+        found = e.data.texts.map((text) => re.test(text));
     } catch {
-        ok = null;
+        found = null;
     }
-    postMessage(ok);
+    postMessage(found);
 });

@@ -3,7 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { ApiError } from "./api";
 import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "../web/shared/channel-kinds";
 import { normalizeConfig } from "./channels";
-import { MONITOR_KINDS, secretUrl, type MonitorType } from "../web/shared/monitor-types";
+import { receiversBlock } from "../web/shared/alertmanager";
+import { MONITOR_KINDS, secretUrl, unhandled, type MonitorType } from "../web/shared/monitor-types";
 import { channels, monitors } from "./schema";
 
 export type Call = (name: string, input?: unknown) => Promise<any>;
@@ -33,6 +34,8 @@ export type MonitorSpec = {
     dnsServer?: string;
     retryIntervalSec?: number;
     resendMinutes?: number;
+    matchers?: string;
+    alertExpiryHours?: number;
     description?: string;
     tags?: { name: string; color: string }[];
     group?: string;
@@ -177,6 +180,20 @@ export async function findMonitor(
     return existing;
 }
 
+/** What whoever made a monitor that is called needs, to set up the caller. */
+const howToCall = (type: MonitorType, address: string) => {
+    const { source } = MONITOR_KINDS[type];
+    switch (source) {
+        case "alerts":
+            return { webhookUrl: address, receivers: receiversBlock(address) };
+        case "heartbeat":
+        case "probe":
+            return { pushUrl: address };
+        default:
+            return unhandled(source);
+    }
+};
+
 const checkPassword = (password: string | undefined) => {
     if (password && password.length < 6)
         throw new ApiError(400, "bad_request", "A page password needs 6 characters or more");
@@ -192,7 +209,7 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
                 id: made.id as string,
                 name: made.name as string,
                 type: type as string,
-                ...(address ? { pushUrl: address } : {}),
+                ...(address ? howToCall(type, address) : {}),
             };
         },
         update: (call: Call, id: string, data: Record<string, unknown>) =>

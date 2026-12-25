@@ -10,6 +10,7 @@ import { MONITOR_KINDS, type MonitorKind } from "../../../../web/shared/monitor-
 const NOT_ON_DEMAND: Record<MonitorKind["source"], string | null> = {
     probe: null,
     heartbeat: "A push monitor is checked when it is pushed to",
+    alerts: "An Alertmanager monitor changes when Alertmanager calls it",
 };
 
 export const check = uptime.action({

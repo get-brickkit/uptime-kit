@@ -12,6 +12,7 @@ import {
     summarize,
     type Bucket,
 } from "../domain";
+import { receiversBlock } from "../shared/alertmanager";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
@@ -20,6 +21,8 @@ import {
     isMonitorType,
     MONITOR_KINDS,
     MONITOR_TYPES,
+    secretUrl,
+    unhandled,
     type MonitorSetting,
     type MonitorType,
 } from "../shared/monitor-types";
@@ -124,7 +127,14 @@ const row = (h: H, model: Model, m: MonitorView) => {
             h.span([h.Class(`status tone-${status.tone}`)], [dot(h, status.tone), status.label]),
             heartbeatBar(h, m, 30),
             h.span([h.Class("num")], [formatPct(m.uptime24h)]),
-            h.span([h.Class("num muted")], [m.last?.ok ? formatMs(m.last.latencyMs) : "n/a"]),
+            h.span(
+                [h.Class("num muted")],
+                [
+                    MONITOR_KINDS[m.type].source !== "alerts" && m.last?.ok
+                        ? formatMs(m.last.latencyMs)
+                        : "n/a",
+                ],
+            ),
         ],
     };
 };
@@ -299,11 +309,85 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((x) => [x,
 const JSON_OPS = ["==", "!=", "contains", "<", ">", "regex"].map((x) => [x, x] as const);
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS"].map((x) => [x, x] as const);
 
-export const pushUrl = (token: string) =>
-    `${typeof location === "undefined" ? "https://uptime.example.com" : location.origin}/api/push/${token}`;
-
 const origin = () =>
     typeof location === "undefined" ? "https://uptime.example.com" : location.origin;
+
+const copyable = (
+    h: H,
+    model: Model,
+    id: string,
+    title: string,
+    text: string,
+    aria: string,
+): Html =>
+    h.div(
+        [h.Class("snippet")],
+        [
+            h.div(
+                [h.Class("snippet-head")],
+                [
+                    h.span([h.Class("muted small")], [title]),
+                    button(
+                        h,
+                        model.done[`copy:${id}`] ?? "Copy",
+                        Message.ClickedCopy({ id, text }),
+                        { aria },
+                    ),
+                ],
+            ),
+            h.pre([h.Class("snippet-body")], [h.code([], [text])]),
+        ],
+    );
+
+/** The address a monitor is called on, and what to paste to have it called. */
+const callCard = (h: H, model: Model, m: MonitorView): Html => {
+    const url = m.pushToken === "" ? null : secretUrl(origin(), m.type, m.pushToken);
+    const { source } = MONITOR_KINDS[m.type];
+    if (url === null || source === "probe") return h.empty;
+    switch (source) {
+        case "heartbeat":
+            return section(
+                h,
+                {
+                    title: "Push address",
+                    level: 3,
+                    description: `Call it at least every ${m.intervalSec} seconds with GET or POST. Add ?status=down&msg=... to report a failure.`,
+                },
+                [copyable(h, model, `push:${m.id}`, "Push URL", url, "Copy the push URL")],
+            );
+        case "alerts":
+            return section(
+                h,
+                {
+                    title: "Webhook address",
+                    level: 3,
+                    description:
+                        "Add this receiver to alertmanager.yml and send it alerts with a route. The address is a secret.",
+                },
+                [
+                    copyable(h, model, `hook:${m.id}`, "Webhook URL", url, "Copy the webhook URL"),
+                    copyable(
+                        h,
+                        model,
+                        `receivers:${m.id}`,
+                        "alertmanager.yml",
+                        receiversBlock(url),
+                        "Copy the receivers block",
+                    ),
+                    h.p(
+                        [h.Class("muted small")],
+                        [
+                            m.alertLastCallAt === null
+                                ? "Nothing received yet. Alertmanager calls only when it has an alert to send."
+                                : `Last call ${ago(model.now, m.alertLastCallAt)}.`,
+                        ],
+                    ),
+                ],
+            );
+        default:
+            return unhandled(source);
+    }
+};
 
 const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
     section(
@@ -313,13 +397,13 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
             level: 3,
             description:
                 m.badgeToken === ""
-                    ? "Show this monitor's status, uptime and response time as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on."
-                    : "Anyone with these addresses sees this monitor's status, uptime and average response time, and nothing else. Add ?label=Text to change the left side.",
+                    ? "Show this monitor's status and uptime as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on."
+                    : "Anyone with these addresses sees what the images show about this monitor, and nothing else. Add ?label=Text to change the left side.",
         },
         [
             ...(m.badgeToken === ""
                 ? []
-                : badgeSnippets(origin(), m.badgeToken, m.name).flatMap((b) => [
+                : badgeSnippets(origin(), m.badgeToken, m.name, m.type).flatMap((b) => [
                       h.p([h.Class("badge-img")], [h.img([h.Src(b.url), h.Alt(b.title)])]),
                       ...(["markdown", "html"] as const).map((kind) =>
                           h.div(
@@ -496,40 +580,65 @@ const monitorFields = (
                   }),
               ]
             : []),
+        ...(source === "alerts"
+            ? [
+                  textArea(
+                      h,
+                      model,
+                      f("matchers"),
+                      "Only these alerts (matchers)",
+                      'severity=critical, service=~"api|web"',
+                      { mono: true, rows: 2, hint: "Empty counts every alert" },
+                  ),
+                  textField(h, model, {
+                      key: f("alertExpiry"),
+                      label: "Drop a silent alert after (hours)",
+                      type: "number",
+                      placeholder: "24",
+                      hint: "With no repeat and no resolved notice. Keep it above repeat_interval",
+                  }),
+              ]
+            : []),
     ];
-    const schedule = [
-        textField(h, model, {
-            key: f("interval"),
-            label:
-                source === "heartbeat" ? "Expect a push every (seconds)" : "Check every (seconds)",
-            type: "number",
-            placeholder: "60",
-            hint: `At least ${MIN_INTERVAL_SEC}`,
-        }),
-        ...(source !== "probe"
+    // Nothing is scheduled for a monitor that only hears what it is told.
+    const schedule =
+        source === "alerts"
             ? []
             : [
                   textField(h, model, {
-                      key: f("timeout"),
-                      label: "Timeout (seconds)",
+                      key: f("interval"),
+                      label:
+                          source === "heartbeat"
+                              ? "Expect a push every (seconds)"
+                              : "Check every (seconds)",
                       type: "number",
-                      placeholder: "10",
+                      placeholder: "60",
+                      hint: `At least ${MIN_INTERVAL_SEC}`,
                   }),
-              ]),
-        textField(h, model, {
-            key: f("retries"),
-            label: "Retries before down",
-            type: "number",
-            placeholder: "1",
-        }),
-        textField(h, model, {
-            key: f("retryInterval"),
-            label: "Retry every (seconds)",
-            type: "number",
-            placeholder: "0",
-            hint: "While retrying. 0 waits 20 seconds",
-        }),
-    ];
+                  ...(source !== "probe"
+                      ? []
+                      : [
+                            textField(h, model, {
+                                key: f("timeout"),
+                                label: "Timeout (seconds)",
+                                type: "number",
+                                placeholder: "10",
+                            }),
+                        ]),
+                  textField(h, model, {
+                      key: f("retries"),
+                      label: "Retries before down",
+                      type: "number",
+                      placeholder: "1",
+                  }),
+                  textField(h, model, {
+                      key: f("retryInterval"),
+                      label: "Retry every (seconds)",
+                      type: "number",
+                      placeholder: "0",
+                      hint: "While retrying. 0 waits 20 seconds",
+                  }),
+              ];
     const request = [
         ...(has("request")
             ? [
@@ -685,7 +794,10 @@ const addDialog = (h: H, model: Model): Html => {
     return dialog(h, {
         open: model.creating === "monitor",
         title: "Add a monitor",
-        description: "The first check runs within seconds.",
+        description:
+            MONITOR_KINDS[type].source === "alerts"
+                ? "Once added, its page shows the webhook address and the block for alertmanager.yml."
+                : "The first check runs within seconds.",
         size: "lg",
         onClose: Message.ClickedCloseCreate(),
         onSubmit: Message.SubmittedNewMonitor(),
@@ -712,6 +824,7 @@ const incidentList = (
         resolvedAt: number | null;
         durationMs: number | null;
         reason: string;
+        note: string;
     }[],
 ): Html =>
     listCard(
@@ -728,6 +841,7 @@ const incidentList = (
                             : `lasted ${formatDuration(i.durationMs ?? 0)}`,
                     ),
                     ...(i.reason ? [meta(h, i.reason)] : []),
+                    ...(i.note ? [meta(h, i.note)] : []),
                 ],
                 end: [
                     pill(
@@ -754,6 +868,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
                 ? []
                 : [
                       monitorFields(h, model, "set", m.type, false),
+                      MONITOR_KINDS[m.type].source === "alerts" ? callCard(h, model, m) : h.empty,
                       badgesCard(h, model, m),
                       problem(h, model, "form:settings"),
                   ],
@@ -804,6 +919,23 @@ const LEGEND_BARS = [
     ["none", "No data"],
 ] as const;
 
+const responseStats = (h: H, model: Model, m: MonitorView): Html[] => [
+    stat(h, "Avg response", formatMs(m.avgLatencyMs)),
+    m.type === "cert"
+        ? stat(
+              h,
+              "Certificate",
+              m.last?.certDaysLeft == null ? "n/a" : `${m.last.certDaysLeft} days left`,
+              `warns under ${m.certWarnDays} days`,
+          )
+        : stat(
+              h,
+              "Current response",
+              m.last?.ok ? formatMs(m.last.latencyMs) : "n/a",
+              m.last ? `checked ${ago(model.now, m.last.at)}` : "not checked yet",
+          ),
+];
+
 const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const detail = model.detail?.id === m.id ? model.detail.data : null;
     return [
@@ -842,70 +974,25 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   ],
               )
             : h.empty,
-        m.type === "push" && m.pushToken !== ""
-            ? section(
-                  h,
-                  {
-                      title: "Push address",
-                      description: `Call it at least every ${m.intervalSec} seconds with GET or POST. Add ?status=down&msg=... to report a failure.`,
-                  },
-                  [
-                      h.div(
-                          [h.Class("snippet")],
-                          [
-                              h.div(
-                                  [h.Class("snippet-head")],
-                                  [
-                                      h.span([h.Class("muted small")], ["Push URL"]),
-                                      button(
-                                          h,
-                                          model.done[`copy:push:${m.id}`] ?? "Copy",
-                                          Message.ClickedCopy({
-                                              id: `push:${m.id}`,
-                                              text: pushUrl(m.pushToken),
-                                          }),
-                                          { aria: "Copy the push URL" },
-                                      ),
-                                  ],
-                              ),
-                              h.pre(
-                                  [h.Class("snippet-body")],
-                                  [h.code([], [pushUrl(m.pushToken)])],
-                              ),
-                          ],
-                      ),
-                  ],
-              )
-            : h.empty,
+        callCard(h, model, m),
         kpiStrip(h, [
             stat(h, "Uptime, 24 h", formatPct(m.uptime24h)),
             stat(h, "Uptime, 30 days", formatPct(m.uptime30d)),
-            stat(h, "Avg response", formatMs(m.avgLatencyMs)),
-            m.type === "cert"
-                ? stat(
-                      h,
-                      "Certificate",
-                      m.last?.certDaysLeft == null ? "n/a" : `${m.last.certDaysLeft} days left`,
-                      `warns under ${m.certWarnDays} days`,
-                  )
-                : stat(
-                      h,
-                      "Current response",
-                      m.last?.ok ? formatMs(m.last.latencyMs) : "n/a",
-                      m.last ? `checked ${ago(model.now, m.last.at)}` : "not checked yet",
-                  ),
+            ...(MONITOR_KINDS[m.type].source === "alerts" ? [] : responseStats(h, model, m)),
         ]),
-        section(h, { title: "Response time", variant: "card" }, [
-            detail
-                ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
-                : model.errors[`detail:${m.id}`]
-                  ? h.p(
-                        [h.Class("problem"), h.Role("alert")],
-                        [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
-                    )
-                  : loader(h, "Loading chart…"),
-            timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
-        ]),
+        MONITOR_KINDS[m.type].source === "alerts"
+            ? h.empty
+            : section(h, { title: "Response time", variant: "card" }, [
+                  detail
+                      ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
+                      : model.errors[`detail:${m.id}`]
+                        ? h.p(
+                              [h.Class("problem"), h.Role("alert")],
+                              [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
+                          )
+                        : loader(h, "Loading chart…"),
+                  timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
+              ]),
         h.div(
             [h.Class("stack")],
             [

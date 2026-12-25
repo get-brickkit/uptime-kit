@@ -57,6 +57,9 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    matchers: "",
+    alertExpiryHours: 24,
+    alertLastCallAt: null,
     channelIds: [],
     paused: false,
     state: "up",
@@ -1600,8 +1603,44 @@ describe("status page settings, passwords and badges", () => {
             });
     });
 
+    it("offers no response time badge for alerts, which are never asked anything", () => {
+        const urls = badgeSnippets("https://up.test", "tok", "am", "alertmanager").map(
+            (b) => b.url,
+        );
+        expect(urls).toHaveLength(4);
+        expect(urls.join()).not.toContain("response-time");
+    });
+
+    it("sends an Alertmanager monitor its matchers and nothing about schedules", () => {
+        const built = monitorPayload(
+            "m",
+            {
+                "m.name": "am",
+                "m.type": "alertmanager",
+                "m.matchers": " severity=critical ",
+                "m.alertExpiry": "48",
+            },
+            {},
+            { creating: true },
+        );
+        expect(built).toEqual({
+            ok: true,
+            value: {
+                type: "alertmanager",
+                name: "am",
+                matchers: "severity=critical",
+                alertExpiryHours: 48,
+                resendMinutes: 0,
+                tags: [],
+                group: "",
+                description: "",
+                channelIds: [],
+            },
+        });
+    });
+
     it("writes badge snippets for each figure, and words certificate days", () => {
-        const snippets = badgeSnippets("https://up.test", "tok", "My <site>");
+        const snippets = badgeSnippets("https://up.test", "tok", "My <site>", "http");
         expect(snippets.map((b) => b.url)).toEqual([
             "https://up.test/badge/tok/status.svg",
             "https://up.test/badge/tok/uptime/24h.svg",

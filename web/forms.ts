@@ -137,18 +137,25 @@ export function monitorPayload(
         if (url !== "") data.url = url;
     }
 
-    const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
-    if (!interval.ok) return interval;
-    data.intervalSec = interval.value;
-    const retries = int(f("retries") || "1", "Retries", 0, 10);
-    if (!retries.ok) return retries;
-    data.retries = retries.value;
-    const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
-    if (!timeout.ok) return timeout;
-    data.timeoutMs = timeout.value * 1000;
-    const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
-    if (!retryInterval.ok) return retryInterval;
-    data.retryIntervalSec = retryInterval.value;
+    if (source === "alerts") {
+        const expiry = int(f("alertExpiry") || "24", "Drop after (hours)", 1, 720);
+        if (!expiry.ok) return expiry;
+        data.matchers = fields[`${prefix}.matchers`]?.trim() ?? "";
+        data.alertExpiryHours = expiry.value;
+    } else {
+        const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
+        if (!interval.ok) return interval;
+        data.intervalSec = interval.value;
+        const retries = int(f("retries") || "1", "Retries", 0, 10);
+        if (!retries.ok) return retries;
+        data.retries = retries.value;
+        const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
+        if (!timeout.ok) return timeout;
+        data.timeoutMs = timeout.value * 1000;
+        const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
+        if (!retryInterval.ok) return retryInterval;
+        data.retryIntervalSec = retryInterval.value;
+    }
     const resend = int(f("resend") || "0", "Reminder", 0, 10_080);
     if (!resend.ok) return resend;
     data.resendMinutes = resend.value;
@@ -371,6 +378,8 @@ export function settingsFields(m: {
     keyword: string;
     keywordMode: string;
     certWarnDays: number;
+    matchers: string;
+    alertExpiryHours: number;
 }): Record<string, string> {
     return {
         "set.name": m.name,
@@ -402,6 +411,8 @@ export function settingsFields(m: {
         "set.keyword": m.keyword,
         "set.keywordMode": m.keywordMode,
         "set.certWarn": String(m.certWarnDays),
+        "set.matchers": m.matchers,
+        "set.alertExpiry": String(m.alertExpiryHours),
     };
 }
 

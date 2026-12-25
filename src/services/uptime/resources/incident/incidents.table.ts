@@ -11,6 +11,8 @@ export const incidents = pgTable(
         resolvedAt: ms("resolved_at"),
         durationMs: ms("duration_ms"),
         reason: text("reason").notNull().default(""),
+        /** What else to know about how it went, such as alerts that were dropped unresolved. */
+        note: text("note").notNull().default(""),
     },
     (t) => [index("incidents_by_monitor").on(t.monitorId, t.startedAt)],
 );

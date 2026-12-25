@@ -1,3 +1,4 @@
+import { MONITOR_KINDS, type MonitorType } from "./shared/monitor-types";
 import type { MonitorView } from "./schemas";
 import type { Timing } from "./shared/timing";
 
@@ -274,8 +275,9 @@ export const BADGES = [
     ["Response time", "response-time"],
 ] as const;
 
-export function badgeSnippets(origin: string, token: string, name: string) {
-    return BADGES.map(([title, path]) => {
+export function badgeSnippets(origin: string, token: string, name: string, type: MonitorType) {
+    const timed = MONITOR_KINDS[type].source !== "alerts";
+    return BADGES.filter(([, path]) => timed || path !== "response-time").map(([title, path]) => {
         const url = `${origin}/badge/${token}/${path}.svg`;
         return {
             title,

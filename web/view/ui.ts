@@ -1,3 +1,4 @@
+import { MONITOR_KINDS } from "../shared/monitor-types";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import {
     chartGeometry,
@@ -517,7 +518,7 @@ export const heartbeatBar = (h: H, m: MonitorView, slots = 50): Html => {
                 tick(
                     h,
                     b.maintenance ? "maint" : b.ok ? "up" : "down",
-                    `${new Date(b.at).toLocaleTimeString()} · ${b.maintenance ? "maintenance" : b.ok ? `${b.latencyMs} ms` : "failed"}`,
+                    `${new Date(b.at).toLocaleTimeString()} · ${b.maintenance ? "maintenance" : MONITOR_KINDS[m.type].source === "alerts" ? (b.ok ? "no alerts" : "alerts firing") : b.ok ? `${b.latencyMs} ms` : "failed"}`,
                 ),
             ),
         ],

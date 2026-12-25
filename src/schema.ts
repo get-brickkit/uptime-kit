@@ -25,6 +25,7 @@ export { MAINTENANCE_KINDS, type MaintenanceKind } from "../web/shared/maintenan
 export { monitors } from "./services/uptime/resources/monitor/monitors.table";
 export { checks } from "./services/uptime/tables/checks.table";
 export { dailyStats } from "./services/uptime/tables/daily-stats.table";
+export { monitorAlerts } from "./services/uptime/tables/monitor-alerts.table";
 export { incidents } from "./services/uptime/resources/incident/incidents.table";
 export { channels } from "./services/uptime/resources/channel/channels.table";
 export { notificationLog } from "./services/uptime/tables/notification-log.table";

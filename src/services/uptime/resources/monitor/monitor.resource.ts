@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { isIP } from "node:net";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
@@ -15,6 +15,8 @@ import { channels } from "../channel/channels.table";
 import { checks } from "../../tables/checks.table";
 import { dailyStats } from "../../tables/daily-stats.table";
 import { incidents } from "../incident/incidents.table";
+import { monitorAlerts } from "../../tables/monitor-alerts.table";
+import { parseMatchers } from "../../../../alertmanager";
 import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
@@ -31,7 +33,11 @@ type Shape = {
     dnsServer?: string;
     jsonOp?: string;
     jsonExpected?: string;
+    matchers?: string;
 };
+
+/** An alert counts at once, Alertmanager already waited, and there is nothing to schedule or turn around. */
+const ALERT_MONITOR = { retries: 0, intervalSec: 60, invert: false };
 
 const urlProblem = (net: Net, url: string, protocols: string[]) => {
     let host = "";
@@ -45,6 +51,10 @@ const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
     switch (m.type) {
         case "push":
             return null;
+        case "alertmanager": {
+            const matchers = parseMatchers(m.matchers ?? "");
+            return typeof matchers === "string" ? matchers : null;
+        }
         case "tcp":
             return HOST.test(m.host.trim()) && m.port >= 1 && m.port <= 65535
                 ? refuseTarget(net, m.host.trim())
@@ -209,6 +219,22 @@ export const monitor = Brick.crud(uptime, {
             schema: Schema.String.check(Schema.isMaxLength(45)),
         },
         pushToken: { read: true },
+        matchers: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.String.check(Schema.isMaxLength(1000)),
+        },
+        alertExpiryHours: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.Int.check(
+                Schema.isGreaterThanOrEqualTo(1),
+                Schema.isLessThanOrEqualTo(720),
+            ),
+        },
+        alertLastCallAt: { read: true },
         badgeToken: { read: true },
         retryIntervalSec: {
             read: true,
@@ -288,6 +314,7 @@ export const monitor = Brick.crud(uptime, {
                 data.pushToken = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
                     "base64url",
                 );
+            if (MONITOR_KINDS[type].source === "alerts") Object.assign(data, ALERT_MONITOR);
             const merged = {
                 type: "http",
                 url: "",
@@ -310,6 +337,28 @@ export const monitor = Brick.crud(uptime, {
                 .from(monitors)
                 .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
             if (!row) return;
+            if (MONITOR_KINDS[row.type].source === "alerts") {
+                Object.assign(data, ALERT_MONITOR);
+                // Looked at again within seconds, so the change shows without waiting for a call.
+                if (
+                    data.matchers !== undefined ||
+                    data.alertExpiryHours !== undefined ||
+                    data.paused === false
+                )
+                    Object.assign(data, { lastCheckedAt: null });
+                // Repeats were ignored while paused, so silence then says nothing: the clock starts again.
+                if (row.paused && data.paused === false)
+                    yield* tx
+                        .update(monitorAlerts)
+                        .set({ seenAt: Date.now() })
+                        .where(
+                            and(
+                                eq(monitorAlerts.monitorId, row.id),
+                                eq(monitorAlerts.orgId, org),
+                                isNull(monitorAlerts.endsAt),
+                            ),
+                        );
+            }
             if (data.headers !== undefined)
                 data.headers = (data.headers as { name: string; value: string }[]).map((h) => ({
                     name: h.name,
@@ -338,6 +387,7 @@ export const monitor = Brick.crud(uptime, {
             yield* tx.delete(checks).where(eq(checks.monitorId, key));
             yield* tx.delete(dailyStats).where(eq(dailyStats.monitorId, key));
             yield* tx.delete(incidents).where(eq(incidents.monitorId, key));
+            yield* tx.delete(monitorAlerts).where(eq(monitorAlerts.monitorId, key));
         },
     },
 });

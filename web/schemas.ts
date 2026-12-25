@@ -112,6 +112,9 @@ export const MonitorView = Schema.Struct({
     dnsType: Schema.String,
     dnsServer: Schema.String,
     pushToken: Schema.String,
+    matchers: Schema.String,
+    alertExpiryHours: Schema.Number,
+    alertLastCallAt: NullNumber,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -166,6 +169,7 @@ export const Detail = Schema.Struct({
             resolvedAt: NullNumber,
             durationMs: NullNumber,
             reason: Schema.String,
+            note: Schema.String,
         }),
     ),
 });

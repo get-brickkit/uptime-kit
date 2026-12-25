@@ -8,14 +8,14 @@ export const createMonitorsTool = uptime.tool(
     write({
         name: "create_monitors",
         description:
-            "Start monitoring up to 50 addresses at once. Each item needs only a url: https://example.com (checked over HTTP), host:port or tcp://host:port (a TCP connection), ping://host (ICMP ping), ws://host/path (a WebSocket upgrade), or a bare host name (HTTPS). Set type push for a heartbeat monitor (no url; the answer has the address the job must call) and type dns to resolve a name (url is the name; set dnsType). Each is created on its own, so one bad address does not stop the rest; the answer lists an id or an error for every item.",
+            "Start monitoring up to 50 addresses at once. Each item needs only a url: https://example.com (checked over HTTP), host:port or tcp://host:port (a TCP connection), ping://host (ICMP ping), ws://host/path (a WebSocket upgrade), or a bare host name (HTTPS). Set type push for a heartbeat monitor (no url; the answer has the address the job must call), type alertmanager for alerts from Prometheus (no url; the answer has the webhook address and the receivers block for alertmanager.yml) and type dns to resolve a name (url is the name; set dnsType). Each is created on its own, so one bad address does not stop the rest; the answer lists an id or an error for every item.",
         input: Schema.Struct({
             monitors: Schema.Array(
                 Schema.Struct({
                     url: Schema.optional(
                         Schema.String.check(Schema.isMaxLength(2048)).annotate({
                             description:
-                                "What to watch. Not needed for push. ping://host or a bare host with type ping; a host name with type dns; ws:// or wss:// for websocket",
+                                "What to watch. Not needed for push or alertmanager. ping://host or a bare host with type ping; a host name with type dns; ws:// or wss:// for websocket",
                         }),
                     ),
                     type: Schema.optional(oneOf(MONITOR_TYPES)),

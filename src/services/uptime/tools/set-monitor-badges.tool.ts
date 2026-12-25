@@ -15,8 +15,8 @@ export const setMonitorBadgesTool = uptime.tool(
         }),
         annotations: { ...writing, idempotentHint: true },
         execute: async ({ input, call, baseURL }) => {
-            const { token } = await call("setMonitorBadges", input);
-            return { ok: true, badges: token ? badgeUrls(baseURL, token) : null };
+            const { token, timed } = await call("setMonitorBadges", input);
+            return { ok: true, badges: token ? badgeUrls(baseURL, token, timed) : null };
         },
     }),
 );
