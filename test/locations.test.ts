@@ -10,6 +10,7 @@ import {
     offlineNotice,
     onlineNotice,
     type Mail,
+    Notifier,
     NotifyFailed,
 } from "../src/notify";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
@@ -1083,6 +1084,41 @@ suite("a location that stops calling", () => {
             setSystemTime();
         }
         expect(x.notifier.sent.map((s) => s.target)).toEqual(["json://good", "json://bad"]);
+    });
+
+    it("leaves a notice that was given up or refused for good on its channel, with the location", async () => {
+        for (const permanent of [false, true]) {
+            let tries = 0;
+            const { x, a, fra, bom } = await start({
+                notifier: Layer.succeed(Notifier, {
+                    send: () =>
+                        Effect.suspend(() => {
+                            tries++;
+                            return Effect.fail(new NotifyFailed({ reason: "refused", permanent }));
+                        }),
+                }),
+            });
+            const channel = await a.call("/api/uptime/channel", {
+                name: "ops",
+                kind: "webhook",
+                config: { url: "https://hooks.test/ops" },
+            });
+            await a.call("/api/uptime/save-location", {
+                id: fra.id,
+                name: "Frankfurt",
+                channelId: channel.id,
+            });
+            await x.db.delete(locations).where(eq(locations.id, bom.id));
+            await x.sweep(later());
+            await x.settle();
+            expect(tries).toBe(permanent ? 1 : 8);
+            const [row] = await crudOf(a, "channel").list();
+            expect(row.lastFailure).toMatchObject({
+                reason: "refused",
+                monitor: null,
+                location: { id: fra.id, name: "Frankfurt" },
+            });
+        }
     });
 
     it("says in the notice that monitors wait for it for up to 10 minutes", () => {

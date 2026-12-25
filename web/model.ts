@@ -138,6 +138,7 @@ export const Message = defineMessageUnion({
         verified: Schema.Boolean,
         error: Schema.NullOr(Schema.String),
     },
+    LoadedChannels: { channels: Schema.Array(Channel) },
     LoadedLocations: { locations: Schema.Array(Location) },
     SubmittedLocation: {},
     CreatedLocation: { name: Schema.String, command: Schema.String },
@@ -274,3 +275,6 @@ export const Message = defineMessageUnion({
     GotSearch: { message: SearchMessage },
 });
 export type Message = typeof Message.Type;
+
+export const isAdmin = (model: Model) =>
+    model.workspace?.role === "owner" || model.workspace?.role === "admin";

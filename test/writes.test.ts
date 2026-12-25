@@ -415,6 +415,7 @@ describeDatabase("MCP write tools", () => {
                         priority: "3",
                     },
                     sendOnRecovery: false,
+                    lastFailure: null,
                 },
             ]),
         );

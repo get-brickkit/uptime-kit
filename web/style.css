@@ -594,6 +594,10 @@ input.mono {
     font-size: var(--t-base);
     font-weight: 500;
 }
+.banner > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 .banner a {
     margin-left: auto;
     color: inherit;
@@ -1979,6 +1983,12 @@ input.chart-keys {
 }
 .list-meta.mono {
     font-size: var(--t-xs);
+}
+.list-meta.problem-text {
+    color: var(--down);
+}
+.list-meta.ok-text {
+    color: var(--up);
 }
 .list-end {
     display: flex;

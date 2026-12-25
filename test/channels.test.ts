@@ -1088,7 +1088,9 @@ describeDatabase("a delivery that fails", () => {
         for (const url of [1, 2])
             expect(errors[0]).toContain(`to a list URL ${url}: the request failed (ECONNREFUSED)`);
         expect(logged.join("\n")).toContain("to slack: the request failed (ECONNREFUSED)");
-        for (const written of [errors[0]!, logged.join("\n")]) {
+        const kept = (await crudOf(a, "channel").list()).map((c) => c.lastFailure?.reason);
+        expect(kept.filter((reason) => typeof reason === "string")).toHaveLength(channelIds.length);
+        for (const written of [errors[0]!, logged.join("\n"), kept.join("\n")]) {
             expect(written).not.toContain("SECRET");
             expect(written).not.toContain("XYZZY");
             expect(written).not.toContain(hook.config.secret);

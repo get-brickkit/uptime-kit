@@ -8,6 +8,7 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "../../../../channels";
+import { LastFailure } from "../../../../last-failure";
 import { CHANNEL_KINDS } from "../../../../schema";
 import { channels } from "./channels.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
@@ -59,6 +60,7 @@ export const channel = Brick.crud(uptime, {
             scrub: ({ value }) => Effect.sync(() => maskConfig((value ?? {}) as ChannelConfig)),
         },
         sendOnRecovery: { read: true, create: true, update: true },
+        lastFailure: { read: true, schema: Schema.NullOr(LastFailure) },
     },
     hooks: {
         beforeCreate: function* ({ data }) {

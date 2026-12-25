@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Semaphore } from "effect";
 import { appriseUrls } from "../../../channels";
+import { ALERT_ATTEMPTS, keepLastFailure, type Part } from "../../../last-failure";
 import { targetOf } from "../../../logic";
 import {
     APPRISE_AT_ONCE,
@@ -56,8 +57,9 @@ export const targets = (
 ) => {
     const key = `${deliveryId}:${channel.id}`;
     const urls = channel.kind === "apprise" ? appriseUrls(channel.config.urls ?? "") : [];
-    if (urls.length === 0) return [{ key, channel }];
+    if (urls.length === 0) return [{ key, channel, url: 0 }];
     const all = urls.map((url, i) => ({
+        url: urls.length > 1 ? i + 1 : 0,
         key: `${key}:${createHash("sha256").update(url).digest("hex").slice(0, 16)}`,
         channel: {
             ...channel,
@@ -76,6 +78,7 @@ export const targets = (
 export const notify = uptime.listener({
     name: "notify",
     on: [events.monitorDown, events.monitorReminder, events.monitorUp],
+    maxAttempts: ALERT_ATTEMPTS,
     run: function* (delivery) {
         const db = yield* Db;
         const p = delivery.payload as Down & Up;
@@ -133,21 +136,19 @@ export const notify = uptime.listener({
         const recovered = delivery.name === events.monitorUp.name;
 
         const send = (key: string, channel: (typeof rows)[number], deadline: number) =>
-            Effect.gen(function* () {
+            Effect.gen(function* (): Effect.fn.Return<Part["result"], unknown> {
                 const sent = yield* q(() =>
                     db.select().from(notificationLog).where(eq(notificationLog.id, key)),
                 );
-                if ((sent as unknown[]).length > 0) return null;
+                if ((sent as unknown[]).length > 0) return "skipped";
                 const request = notifier.send(channel, notice);
-                const problem = yield* (
+                const result = yield* (
                     channel.kind === "apprise" ? within(deadline, request) : request
                 ).pipe(
-                    Effect.as(null),
-                    Effect.catchTag("NotifyFailed", (e) =>
-                        Effect.succeed(`${channel.name}: ${e.reason}`),
-                    ),
+                    Effect.as("sent" as const),
+                    Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e)),
                 );
-                if (problem === null)
+                if (result === "sent")
                     yield* q(() =>
                         db
                             .insert(notificationLog)
@@ -159,24 +160,45 @@ export const notify = uptime.listener({
                             })
                             .onConflictDoNothing(),
                     );
-                return problem;
+                return result;
             });
 
         // One of the four slots for each channel. Its Apprise URLs share it, and one time limit that is far below
         // the delivery's 60 s claim.
+        const slots = yield* Semaphore.make(4);
+        const about = { monitor: { id: monitor.id, name: p.name }, location: null };
         const problems = yield* Effect.forEach(
             rows.filter((channel) => !recovered || channel.sendOnRecovery),
-            (channel) =>
-                Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            (channel) => {
+                const parts = targets(delivery.deliveryId, channel, delivery.attempt);
+                const all = Effect.flatMap(Clock.currentTimeMillis, (now) =>
                     Effect.forEach(
-                        targets(delivery.deliveryId, channel, delivery.attempt),
-                        (part) => send(part.key, part.channel, now + APPRISE_LIMIT_MS),
+                        parts,
+                        (part) =>
+                            Effect.map(
+                                send(part.key, part.channel, now + APPRISE_LIMIT_MS),
+                                (result) => ({ ...part, result }),
+                            ),
                         { concurrency: APPRISE_AT_ONCE },
                     ),
-                ),
-            { concurrency: 4 },
+                );
+                // Around the wait for a slot too: a channel that never gets one has not been told either.
+                return keepLastFailure(
+                    db,
+                    channel,
+                    delivery.attempt,
+                    parts.map((part) => part.key),
+                    about,
+                    slots.withPermit(all),
+                );
+            },
+            { concurrency: "unbounded" },
         );
-        const failures = problems.flat().filter((x) => x !== null);
+        const failures = problems
+            .flat()
+            .flatMap(({ channel, result }) =>
+                typeof result === "string" ? [] : [`${channel.name}: ${result.reason}`],
+            );
         // Failing the delivery retries it later; the log keeps the channels that already got it from hearing twice.
         if (failures.length > 0)
             return yield* Effect.fail(new NotifyFailed({ reason: failures.join("; ") }));

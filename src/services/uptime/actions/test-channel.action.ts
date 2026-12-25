@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { and, eq } from "drizzle-orm";
+import { setLastFailure } from "../../../last-failure";
 import { Notifier, testNotice } from "../../../notify";
 import { channels } from "../resources/channel/channels.table";
 import { Actor } from "../actor";
@@ -25,6 +26,7 @@ export const testChannel = uptime.action({
         if (!channel) return yield* new Brick.NotFound({ message: "No such channel" });
         const notifier = yield* Notifier;
         return yield* notifier.send(channel, testNotice(Date.now())).pipe(
+            Effect.tap(() => setLastFailure(db, channel, null)),
             Effect.as({ ok: true, error: null as string | null }),
             Effect.catchTag("NotifyFailed", (e) =>
                 Effect.succeed({ ok: false, error: e.reason as string | null }),

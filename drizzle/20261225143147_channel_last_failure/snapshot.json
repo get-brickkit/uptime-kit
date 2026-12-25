@@ -1,0 +1,48 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "682dee0e-8da9-4562-8362-5c537cfb9d6d",
+  "prevIds": [
+    "c901a90e-8f55-4a92-bccb-2924a96cc774",
+    "c93ff70f-6131-4002-9259-671e9d011a8b"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "channels",
+        "last_failure"
+      ],
+      "writes": [
+        "s|col|public.channels.last_failure",
+        "n|col|public.channels.last_failure",
+        "e|col|public.channels.last_failure"
+      ],
+      "reads": [
+        "n|tbl|public.channels",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "channels",
+        "name": "last_failure",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}
