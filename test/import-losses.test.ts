@@ -317,7 +317,7 @@ describe("Uptime Kuma: one bad row does not end the import", () => {
             }),
         );
         expect(names(plan)).toEqual(["Site 1", "Site 2", "Site 3", "Site 4"]);
-        expect(plan.monitors[0]!.spec.acceptedStatus).toBeUndefined();
+        expect(plan.monitors[0]!.spec.acceptedStatus).toBe("200-299");
         expect(warned(plan, "The accepted status codes could not be read")).toBe("Site 1");
         expect(warned(plan, "The request headers could not be read")).toBe("Site 2");
         expect(warned(plan, "A tag could not be read")).toBe("Site 3");
@@ -469,6 +469,30 @@ endpoints:
         expect(warned(plan, "Monitors with a ${...} placeholder")).toBe("start");
     });
 
+    it("keeps every answer that passed before: a value at the limit, and any status in Gatus", () => {
+        const gatus = parseGatusConfig(`
+endpoints:
+  - { name: a, url: "https://a.example.com", conditions: ["[CONNECTED] == true", "[BODY].n >= 1"] }
+  - { name: b, url: "https://b.example.com", conditions: ["[BODY] != error"] }
+`);
+        expect(gatus.monitors[0]!.spec).toMatchObject({
+            acceptedStatus: "100-599",
+            jsonOp: ">",
+            jsonExpected: "0",
+        });
+        expect(gatus.monitors[1]!.spec.keyword).toBeUndefined();
+        const kuma = backup([
+            site(1, {
+                type: "json-query",
+                jsonPath: "n",
+                jsonPathOperator: "<=",
+                expectedValue: "5",
+            }),
+        ]);
+        expect(kuma.monitors[0]!.spec).toMatchObject({ jsonOp: "<", jsonExpected: "6" });
+        expect(warned(kuma, "The comparison of a JSON value")).toBe("Site 1 (<= became < 6)");
+    });
+
     it("Checkmate: does not look for a regular expression as if it were text", () => {
         const plan = parseCheckmateExport([
             {
@@ -482,7 +506,9 @@ endpoints:
             },
         ]);
         expect(plan.monitors[0]!.spec.keyword).toBeUndefined();
-        expect(warned(plan, "The regular expression cannot be used")).toBe("Api");
+        expect(warned(plan, "The expected value cannot be used")).toBe(
+            "Api (a regular expression)",
+        );
     });
 
     it("Uptime Kuma: reads a long JSON path at once, and cuts CSS by its bytes", () => {

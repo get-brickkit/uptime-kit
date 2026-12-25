@@ -215,6 +215,13 @@ export const durationSec = (v: unknown): number | null => {
     return parts.reduce((sum, p) => sum + Number(p[1]) * UNITS[p[2]!]!, 0);
 };
 
+/** Wakebird has no `<=` and `>=`. The next whole number keeps every value that passed before, and so gives no false alarm. */
+export const withoutEqual = (op: string, expected: string): [op: string, expected: string] => {
+    const n = num(expected);
+    if (n === null || (op !== "<=" && op !== ">=")) return [op, expected];
+    return op === "<=" ? ["<", String(Math.floor(n) + 1)] : [">", String(Math.ceil(n) - 1)];
+};
+
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const NAMED: Record<string, string> = {
     grey: "#6b7280",

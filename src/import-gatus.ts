@@ -11,6 +11,7 @@ import {
     readObject,
     str,
     toNumber,
+    withoutEqual,
     type Plan,
     type PlanChannel,
 } from "./import-plan";
@@ -211,12 +212,12 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             const core = pat?.replace(/^\*+|\*+$/g, "") ?? unwrap(right);
             const parts = pat === null ? [core] : core.split("*");
             const longest = parts.toSorted((a, b) => b.length - a.length)[0]!;
-            // Without one of its parts, a text that must be absent would refuse more answers than before.
-            if (longest === "" || (op === "!=" && parts.length > 1)) {
+            // Text that must be absent may not get looser: it would refuse more answers than before.
+            const isLoose = pat !== null && pat.startsWith("*") && pat.endsWith("*");
+            if (longest === "" || (op === "!=" && (parts.length > 1 || !isLoose))) {
                 drop();
                 continue;
             }
-            const isLoose = pat !== null && pat.startsWith("*") && pat.endsWith("*");
             if (parts.length > 1 || (!isLoose && (pat !== null || spec.type !== "dns"))) change();
             spec.keyword = losses.cut(longest, 200, name, "keyword");
             spec.keywordMode = op === "==" ? "include" : "exclude";
@@ -233,7 +234,12 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
                       ? patToRegex(pat)
                       : null;
             // Neither the opposite of a pattern nor a pattern without its end says what was meant.
-            const unusable = pattern !== null && (op !== "==" || pattern.length > MAX_PATTERN);
+            const [mapped, expected] = withoutEqual(op, unwrap(right));
+            const jsonOp = JSON_OPS.find((x) => x === mapped);
+            const unusable =
+                pattern !== null
+                    ? op !== "==" || pattern.length > MAX_PATTERN
+                    : !jsonOp || expected.length > 500;
             if (spec.jsonPath !== undefined || unusable) {
                 drop();
                 continue;
@@ -248,16 +254,15 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
                 spec.jsonOp = "regex";
                 spec.jsonExpected = pattern;
             } else {
-                const mapped = op === "<=" ? "<" : op === ">=" ? ">" : op;
-                spec.jsonOp = JSON_OPS.find((x) => x === mapped) ?? "==";
-                spec.jsonExpected = losses.cut(unwrap(right), 500, name, "expected value");
+                spec.jsonOp = jsonOp;
+                spec.jsonExpected = expected;
                 if (mapped !== op) change();
             }
         } else drop();
     }
     if (isHttp) {
-        const accepted = acceptedStatus(losses, name, status);
-        if (accepted) spec.acceptedStatus = accepted;
+        // Without a condition on it, Gatus takes any status.
+        spec.acceptedStatus = acceptedStatus(losses, name, status) ?? "100-599";
     }
     return { certDays };
 }

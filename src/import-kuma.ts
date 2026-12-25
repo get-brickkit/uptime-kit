@@ -21,6 +21,7 @@ import {
     str,
     tagColor,
     toNumber,
+    withoutEqual,
     warn,
     type Plan,
     type PlanWindow,
@@ -214,7 +215,6 @@ const NOT_COPIED: Record<string, readonly Option[]> = {
             "https://events.pagerduty.com/v2/enqueue",
         ],
         ["pagerdutyPriority", "severity", "warning"],
-        ["pagerdutyAutoResolve", "auto resolve", "0"],
     ],
     pushover: [
         ["pushoverdevice", "device"],
@@ -273,6 +273,8 @@ function channelLosses(losses: Losses, name: string, config: Row) {
                 name,
             );
     }
+    if (type === "pagerduty" && config.pagerdutyAutoResolve !== "resolve")
+        losses.add("Wakebird resolves the PagerDuty incident when the monitor recovers", name);
     if (type === "webhook") {
         losses.add(
             "Webhooks get Wakebird's own JSON, not Uptime Kuma's. Change what receives them, or set a body template",
@@ -382,7 +384,7 @@ function acceptedCodes(losses: Losses, name: string, m: Row) {
     const list = readArray(pick(m, "accepted_statuscodes", "accepted_statuscodes_json"));
     if (list === null) {
         losses.add("The accepted status codes could not be read. 200-299 is used", name);
-        return undefined;
+        return "200-299";
     }
     const codes = list.map(str);
     const accepted = codes.filter((c) => /^\d{3}(-\d{3})?$/.test(c));
@@ -499,9 +501,11 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
     });
 
     const imported = new Set(plan.monitors.map((m) => m.ref));
-    const usedGroups = new Set(
-        family.monitors.filter((m) => imported.has(`m:${m.id}`)).flatMap(family.above),
-    );
+    const usedGroups = new Set<Row>();
+    for (const m of family.monitors)
+        if (imported.has(`m:${m.id}`))
+            for (let g = family.parentOf(m); g && !usedGroups.has(g); g = family.parentOf(g))
+                usedGroups.add(g);
     for (const g of family.groups) {
         const name = nameOf(g);
         const parent = family.parentOf(g);
@@ -725,16 +729,18 @@ function jsonQuery(losses: Losses, name: string, m: Row, spec: MonitorSpec) {
             name,
         );
     spec.jsonPath = losses.cut(path, 200, name, "JSON path");
-    const expected = text(m, "expectedValue", "expected_value");
-    spec.jsonExpected = losses.cut(expected, 500, name, "expected value");
     const op = text(m, "jsonPathOperator", "json_path_operator") || "==";
+    const [mapped, expected] = withoutEqual(op, text(m, "expectedValue", "expected_value"));
+    spec.jsonExpected = losses.cut(expected, 500, name, "expected value");
     const known = JSON_OPS.find((x) => x === op);
-    spec.jsonOp = known ?? (op === "<=" ? "<" : op === ">=" ? ">" : "==");
+    spec.jsonOp = JSON_OPS.find((x) => x === mapped) ?? "==";
     if (!known)
         losses.add(
             "The comparison of a JSON value is not supported, so a near one is used",
             name,
-            ["<=", ">="].includes(op) ? `${op} became ${spec.jsonOp}` : `it became ${spec.jsonOp}`,
+            ["<=", ">="].includes(op)
+                ? `${op} became ${spec.jsonOp} ${expected}`
+                : `it became ${spec.jsonOp}`,
         );
 }
 

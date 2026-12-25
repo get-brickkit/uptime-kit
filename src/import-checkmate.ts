@@ -177,10 +177,16 @@ export function parseCheckmate(data: CheckmateData): Plan {
                 if (bool(m.useAdvancedMatching) && str(m.expectedValue)) {
                     const op = MATCH[str(m.matchMethod)] ?? "==";
                     const pattern = op === "regex" ? str(m.expectedValue) : "";
-                    if (pattern && (!str(m.jsonPath) || pattern.length > MAX_PATTERN))
+                    const isTooLong =
+                        op === "==" && str(m.jsonPath) !== "" && str(m.expectedValue).length > 500;
+                    if (
+                        isTooLong ||
+                        (pattern && (!str(m.jsonPath) || pattern.length > MAX_PATTERN))
+                    )
                         losses.add(
-                            "The regular expression cannot be used on this answer, so the answer is not compared",
+                            "The expected value cannot be used in Wakebird, so the answer is not compared",
                             name,
+                            isTooLong ? "too long" : "a regular expression",
                         );
                     else if (str(m.jsonPath)) {
                         spec.jsonPath = losses.cut(str(m.jsonPath), 200, name, "JSON path");
