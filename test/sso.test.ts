@@ -127,11 +127,57 @@ async function signIn(
     return finish(x, callback, cookie);
 }
 
+/** Links a provider on the profile page, signed in with `cookie`. */
+async function link(x: Server, cookie: string, claims: Record<string, unknown>) {
+    signedInAs(claims);
+    const flow = await start(
+        x,
+        { callbackURL: "/settings/profile", errorCallbackURL: "/settings/profile" },
+        { cookie },
+        "/api/auth/link-social",
+    );
+    return finish(x, flow.callback, flow.cookie);
+}
+
+/** A sign-in with GitHub, which answers as told here. */
+async function gitHubSignIn(x: Server, email: string, verified: boolean) {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url === "https://github.com/login/oauth/access_token")
+            return Response.json({ access_token: "gh-token", token_type: "bearer" });
+        if (url === "https://api.github.com/user")
+            return Response.json({ id: 7, login: "someone", email: null });
+        if (url === "https://api.github.com/user/emails")
+            return Response.json([{ email, primary: true, verified }]);
+        return real(input, init);
+    }) as typeof fetch;
+    try {
+        const started = await x.send(
+            "/api/auth/sign-in/social",
+            "POST",
+            { provider: "github", callbackURL: "/", errorCallbackURL: "/signin" },
+            ip(),
+        );
+        const url = new URL(((await started.json()) as { url: string }).url);
+        expect(url.host).toBe("github.com");
+        expect(url.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/github`);
+        expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+        const callback = new URL(`${ORIGIN}/api/auth/callback/github`);
+        callback.searchParams.set("code", "c");
+        callback.searchParams.set("state", url.searchParams.get("state")!);
+        return await finish(x, callback, cookiesOf(started));
+    } finally {
+        globalThis.fetch = real;
+    }
+}
+
 /** A self-hosted server with its owner. */
 async function server(more: Record<string, string> = {}) {
+    const sso = ssoFromEnv(env(more));
     const x = await open({
         edition: "self-hosted",
-        sso: ssoFromEnv(env(more)),
+        sso,
         // Enough for requests that run at the same time.
         maxConnections: 6,
     });
@@ -170,7 +216,7 @@ async function server(more: Record<string, string> = {}) {
             organizationId: string;
             role: string;
         }[];
-    return { x, db, team, owner, prove, invite, users, accountsOf, teamsOf };
+    return { x, db, sso, team, owner, prove, invite, users, accountsOf, teamsOf };
 }
 
 describe("sign-in settings", () => {
@@ -777,16 +823,6 @@ describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
         }[];
     const unlink = (x: Server, cookie: string, accountId: string) =>
         x.send("/api/auth/unlink-account", "POST", { accountId }, { cookie });
-    const link = async (x: Server, cookie: string, claims: Record<string, unknown>) => {
-        signedInAs(claims);
-        const flow = await start(
-            x,
-            { callbackURL: "/settings/profile", errorCallbackURL: "/settings/profile" },
-            { cookie },
-            "/api/auth/link-social",
-        );
-        return finish(x, flow.callback, flow.cookie);
-    };
 
     it("links one and removes one, never the last", async () => {
         const s = await server();
@@ -821,6 +857,7 @@ describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
         ])
             expect((await link(s.x, admin.cookie, claims)).error).not.toBeNull();
         expect(await s.accountsOf(s.owner.id)).toHaveLength(1);
+        expect(await s.x.rows(user)).toMatchObject([{ emailVerified: false }]);
     });
 });
 
@@ -851,6 +888,36 @@ describe.skipIf(!hasDatabase)("the cloud edition with providers", () => {
         expect(forged.error).toBe("account_not_linked");
         expect(forged.user).toBeNull();
         expect(await x.rows(account)).toMatchObject([{ userId: planted.id }]);
+    });
+
+    it("links by itself after a password reset, also when passwords are off again", async () => {
+        const mails: { text: string }[] = [];
+        const sso = ssoFromEnv(env({ PASSWORD_SIGN_IN: "off" }));
+        const x = await open({
+            edition: "cloud",
+            sso,
+            mailer: Layer.succeed(Mailer, {
+                send: (mail) => Effect.sync(() => void mails.push(mail)),
+            }),
+        });
+        sso.passwordSignIn = true;
+        const pat = await x.signUp("pat@anywhere.test");
+        sso.passwordSignIn = false;
+        expect((await signIn(x, { email: "pat@anywhere.test" })).error).toBe("account_not_linked");
+
+        // What the refusal tells Pat to do.
+        sso.passwordSignIn = true;
+        await x.send(
+            "/api/auth/request-password-reset",
+            "POST",
+            { email: "pat@anywhere.test" },
+            ip(),
+        );
+        const token = /reset-password\/([^?\s]+)/.exec(mails.at(-1)!.text)![1]!;
+        const body = { token, newPassword: `${PASSWORD} 2` };
+        await expectStatus(await x.send("/api/auth/reset-password", "POST", body, ip()), 200);
+        sso.passwordSignIn = false;
+        expect((await signIn(x, { email: "pat@anywhere.test" })).user?.id).toBe(pat.id);
     });
 });
 
@@ -917,45 +984,11 @@ describe.skipIf(!hasDatabase)("GitHub", () => {
             ADMIN_PASSWORD: PASSWORD,
         });
         await db.update(user).set({ emailVerified: true });
-        let verified = false;
-        const real = globalThis.fetch;
-        globalThis.fetch = (async (input: any, init?: any) => {
-            const url = String(input instanceof Request ? input.url : input);
-            if (url === "https://github.com/login/oauth/access_token")
-                return Response.json({ access_token: "gh-token", token_type: "bearer" });
-            if (url === "https://api.github.com/user")
-                return Response.json({ id: 7, login: "admin", email: null });
-            if (url === "https://api.github.com/user/emails")
-                return Response.json([{ email: "admin@example.com", primary: true, verified }]);
-            return real(input, init);
-        }) as typeof fetch;
-        try {
-            const go = async () => {
-                const started = await x.send(
-                    "/api/auth/sign-in/social",
-                    "POST",
-                    { provider: "github", callbackURL: "/", errorCallbackURL: "/signin" },
-                    ip(),
-                );
-                const url = new URL(((await started.json()) as { url: string }).url);
-                expect(url.host).toBe("github.com");
-                expect(url.searchParams.get("redirect_uri")).toBe(
-                    `${ORIGIN}/api/auth/callback/github`,
-                );
-                expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-                const callback = new URL(`${ORIGIN}/api/auth/callback/github`);
-                callback.searchParams.set("code", "c");
-                callback.searchParams.set("state", url.searchParams.get("state")!);
-                return finish(x, callback, cookiesOf(started));
-            };
-            expect((await go()).error).toBe("account_not_linked");
-            verified = true;
-            const admin = await go();
-            expect(admin.error).toBeNull();
-            expect(admin.user?.email).toBe("admin@example.com");
-        } finally {
-            globalThis.fetch = real;
-        }
+        const go = (verified: boolean) => gitHubSignIn(x, "admin@example.com", verified);
+        expect((await go(false)).error).toBe("account_not_linked");
+        const admin = await go(true);
+        expect(admin.error).toBeNull();
+        expect(admin.user?.email).toBe("admin@example.com");
     });
 });
 
@@ -1122,6 +1155,36 @@ describe.skipIf(!hasDatabase)("an account whose address was never proven", () =>
         expect(real.error).toBe("account_not_linked");
         expect(real.user).toBeNull();
         expect((await s.accountsOf(s.planted.id)).map((a) => a.providerId)).toEqual(["credential"]);
+    });
+
+    it("is proven by linking a provider, so turning passwords off takes nothing away", async () => {
+        const s = await server({ GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "gh-secret" });
+        const omar = await s.x.signIn("admin@example.com", PASSWORD);
+        await s.db.insert(passkey).values({
+            id: "omars",
+            userId: s.owner.id,
+            publicKey: "k",
+            credentialID: "c",
+            counter: 0,
+            deviceType: "singleDevice",
+            backedUp: false,
+        });
+        expect((await link(s.x, omar.cookie, { email: "admin@example.com" })).error).toBeNull();
+
+        s.sso.passwordSignIn = false;
+        const other = await gitHubSignIn(s.x, "admin@example.com", true);
+        expect(other.user?.id).toBe(s.owner.id);
+        expect(other.cookie).not.toContain("wakebird_claimed");
+        expect((await s.accountsOf(s.owner.id)).map((a) => a.providerId).sort()).toEqual([
+            "credential",
+            "github",
+            "oidc",
+        ]);
+        expect(await s.x.rows(passkey)).toHaveLength(1);
+        await expectStatus(
+            await s.x.send("/api/uptime/overview", "GET", undefined, { cookie: omar.cookie }),
+            200,
+        );
     });
 
     it("goes to the real person when passwords are off, and nothing old opens it", async () => {

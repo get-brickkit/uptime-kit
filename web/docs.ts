@@ -327,6 +327,8 @@ Everything you create belongs to a team (an organization): monitors, channels, s
 
 Open Settings, then Team, and invite a person by email. They get a link to \`/invite/<id>\`. They sign up or sign in with the invited address and join your team. Only the account with that address can accept.
 
+After you remove a person, check the pending invitations in the same place. Cancel any for their address, and any they sent that you do not know: those still work.
+
 Invitations go by email, so set up a mail server first. Without one the link is only written to the server's log. See [Configuration](/docs/configuration).
 
 ## Roles
@@ -373,7 +375,7 @@ On a self-hosted server a provider does not open the door by itself. These peopl
 - Someone with a pending invitation for that address. A new person joins the team at once, with the role of the invitation. Someone who already has an account opens the invitation and accepts it.
 - Someone whose address is in a domain you list in \`SSO_ALLOWED_DOMAINS\`. They join the first team as \`SSO_DEFAULT_ROLE\`. Only the exact domain counts: \`example.com\` does not cover \`sub.example.com\`.
 
-Everyone else reads "Ask an admin of this server to invite you". Removing someone from the team is final: an allowed domain does not put them back. To let them in again, invite them.
+Everyone else reads "Ask an admin of this server to invite you". Removing someone from the team is final: an allowed domain does not put them back. To let them in again, invite them. After you remove a person, check the pending invitations too: one for their address, or one they sent, still works.
 
 The first account can be made with a provider too. It still needs the setup link from the server's log.
 
@@ -387,8 +389,10 @@ Some providers do not say. Then nobody new can sign in, and you have two ways ou
 
 An account made with a password has an address that nobody checked. So Wakebird does not hand it to a provider by itself: whoever made it could be someone else who knows its password.
 
+If someone else made your account or knows its password, reset the password first. Linking the provider does not remove their passkeys and agents. A reset before the link does.
+
 1. Set up the provider and restart. Leave passwords on.
-2. Each person signs in as before, opens Settings, Profile, and links the provider there. The address must be the same.
+2. Each person signs in as before, opens Settings, Profile, and links the provider there. The address must be the same. The link proves the address, so the next providers link by themselves.
 3. When everyone has done that, you can turn passwords off.
 
 Someone who does not know the password of their account chooses **Forgot your password?**. That proves the address: it removes older passkeys and connected agents, and from then on the provider links by itself.
@@ -415,6 +419,8 @@ When you change \`OIDC_ISSUER\`, links made with the old address stop working. E
 Set \`PASSWORD_SIGN_IN=off\` to hide and refuse password sign-in and password resets. Wakebird then needs at least one provider, or it does not start. Passkeys and API keys keep working, and agents can still connect.
 
 Link first, then turn passwords off. When someone who has not linked the provider then signs in with it, Wakebird gives them the account, but deletes its old password, passkeys, sessions and connected agents first, and tells them. Nobody had proven that those were theirs. Their place on the team, the monitors and the team's API keys stay.
+
+With \`UPTIME_EDITION=cloud\` nobody gets such an account this way, because its team belongs to whoever made it. Its person signs in with a passkey and links the provider. Without a passkey, turn passwords on until they have used **Forgot your password?**. Then the provider links by itself.
 
 ## When the provider is gone
 
@@ -505,6 +511,7 @@ Microsoft Entra does not send \`email_verified\`, so it needs \`OIDC_TRUST_EMAIL
 | The provider says the redirect address is wrong | \`BASE_URL\` and the redirect address at the provider |
 | "Ask an admin of this server to invite you" | There is no invitation for this address, or it has expired, and its domain is not allowed |
 | "Sign in as before, then link this provider" | Your team has accounts already, above. Or the provider has not verified the address |
+| "Your provider must have verified your email address" | Passwords are off, and the provider has not verified the address. With \`UPTIME_EDITION=cloud\` also: Turn passwords off, above |
 | "Your sign-in provider does not answer" | Whether the server can reach \`OIDC_ISSUER\`. The log names the address |
 | "That sign-in did not work" | The server's log. It names the reason, such as a wrong client secret |
 | The server does not start | The log names the setting that is missing |`,

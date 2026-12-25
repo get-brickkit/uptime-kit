@@ -491,6 +491,15 @@ export function ssoAuth(options: {
         data: { ...row, accessToken: null, refreshToken: null, idToken: null },
     });
 
+    /**
+     * A provider is only ever linked when it has verified the account's own address, so the link proves it.
+     * Better Auth notes that for a link made at sign-in, not for one made on the profile page.
+     */
+    const proven = async (row: { userId: string; providerId: string }) => {
+        if (row.providerId === "credential") return;
+        await db.update(user).set({ emailVerified: true }).where(eq(user.id, row.userId));
+    };
+
     /** Better Auth's store, with what must also hold when two requests run at the same time. */
     const guarded =
         (store: DBAdapterInstance): DBAdapterInstance =>
@@ -553,7 +562,7 @@ export function ssoAuth(options: {
         validateUserInfo,
         guarded,
         accountHooks: {
-            create: { before: withoutTokens },
+            create: { before: withoutTokens, after: proven },
             update: { before: withoutTokens },
         },
         account: {

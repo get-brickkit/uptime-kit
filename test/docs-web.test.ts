@@ -88,6 +88,14 @@ describe("docs", () => {
         );
     });
 
+    it("warn about what survives a new link, and a person who was removed", () => {
+        expect(docBySlug("sign-in")!.md).toContain(
+            "If someone else made your account or knows its password, reset the password first.",
+        );
+        for (const slug of ["sign-in", "teams"])
+            expect(docBySlug(slug)!.md).toContain("check the pending invitations");
+    });
+
     it("are linked from the bar and the footer", () => {
         const text = textOf(out(AppRoute.Guides())).text;
         expect(text.match(/Docs/g)!.length).toBeGreaterThanOrEqual(2);

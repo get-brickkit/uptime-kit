@@ -141,6 +141,17 @@ describe("what a failed sign-in says", () => {
         );
     });
 
+    it("sends nobody to a password that is turned off", () => {
+        withSearch("?error=account_not_linked", () => {
+            for (const edition of ["cloud", "self-hosted"] as const) {
+                const text = textOf(at(AppRoute.SignIn(), { edition, passwordSignIn: false }));
+                expect(text).not.toContain("sign in as before");
+                expect(text).toContain("sign in with your passkey");
+                expect(text).toContain("ask the person who runs this server");
+            }
+        });
+    });
+
     it("is our own words for the code, never the address bar's", () => {
         expect(ssoError("")).toBeNull();
         expect(ssoError("?error=invite_required")).toStartWith(

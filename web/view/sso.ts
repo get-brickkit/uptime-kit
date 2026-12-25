@@ -2,6 +2,9 @@ import type { Html } from "foldkit/html";
 import { Message, SESSION, type Model } from "../model";
 import { button, type H } from "./ui";
 
+const LINK_WITHOUT_PASSWORD =
+    "Your provider must have verified your email address. If it has, sign in with your passkey, then link this provider under Settings, Profile. Without a passkey, ask the person who runs this server to turn passwords on, then choose Forgot your password?";
+
 /** Only these codes are words of ours: the address bar's own `error_description` is never shown. */
 const ERRORS: Record<string, string> = {
     invite_required:
@@ -24,9 +27,10 @@ const ERRORS: Record<string, string> = {
         "That account is already linked to someone else here.",
 };
 
-export const ssoError = (search: string): string | null => {
+export const ssoError = (search: string, passwords = true): string | null => {
     const code = new URLSearchParams(search).get("error");
     if (code === null) return null;
+    if (code === "account_not_linked" && !passwords) return LINK_WITHOUT_PASSWORD;
     return Object.hasOwn(ERRORS, code)
         ? ERRORS[code]!
         : "That sign-in did not work. Try again, or ask the person who runs this server.";
@@ -36,7 +40,7 @@ export const ssoError = (search: string): string | null => {
 export const ssoProblem = (h: H, model: Model): Html => {
     const text =
         model.errors["form:provider"] ??
-        (typeof location === "undefined" ? null : ssoError(location.search));
+        (typeof location === "undefined" ? null : ssoError(location.search, passwordsOn(model)));
     return text ? h.p([h.Class("problem"), h.Role("alert")], [text]) : h.empty;
 };
 
