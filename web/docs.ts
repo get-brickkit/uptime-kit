@@ -1041,7 +1041,17 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat. Before you upgrade, read what changed in the [changelog](https://wakebird.dev/changelog).
+Read what changed in the [changelog](https://wakebird.dev/changelog), then run the install command again:
+
+\`\`\`bash
+curl -fsSL https://wakebird.dev/install.sh | sh
+\`\`\`
+
+It finds your install in \`~/wakebird\` (or \`~/uptime-kit\`, from before it was renamed), and brings the new \`compose.yml\` and the new image. Migrations run on every start and are safe to repeat.
+
+\`docker compose pull\` alone is not enough. It brings the new image but keeps the old \`compose.yml\`, and that file names every setting the app gets. A setting it does not name does nothing, even when it is in \`.env\`.
+
+If you keep your own compose file, see [Your own compose file](/guides/deploy-docker#your-own-compose-file). On a platform, follow the Upgrading part of its guide: [Coolify](/guides/deploy-coolify), [Dokploy](/guides/deploy-dokploy), [Openship](/guides/deploy-openship), [Railway](/guides/deploy-railway) or [Render](/guides/deploy-render).
 
 ## Behind a proxy
 
