@@ -53,7 +53,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 ## What you get
 
 - **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds. Prometheus Alertmanager can send its alerts in, and they become incidents.
-- **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 7 more. You get one alert per outage and one when it ends.
+- **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 8 more, one of which is [Apprise](https://github.com/caronc/apprise) with its own long list of services. You get one alert per outage and one when it ends.
 - **Status pages:** ten themes with your brand colour, your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
 - **Teams:** invitations, roles, passkeys and API keys.

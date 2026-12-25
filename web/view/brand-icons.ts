@@ -5,7 +5,8 @@ import type { H } from "./ui";
 
 /**
  * Paths are from Simple Icons (CC0, https://simpleicons.org): simple-icons@13.21.0 for all but Teams,
- * which later versions dropped, so that one is simple-icons@11.14.0.
+ * which later versions dropped, so that one is simple-icons@11.14.0. Simple Icons has no Apprise mark,
+ * so that one is drawn here: a message going out both ways.
  */
 type Mark =
     | { fill: string; d: string }
@@ -80,6 +81,10 @@ const MARKS: Partial<Record<ChannelKind, Mark>> = {
         fill: "#3CA3C8",
         d: "M12 2C6.5 2 2 5.9 2 10.7c0 2.5 1.2 4.7 3.2 6.3L4.5 21.5l4.6-2.2c.9.2 1.9.4 2.9.4 5.5 0 10-3.9 10-8.7S17.5 2 12 2Z",
     },
+    apprise: {
+        fill: "#2E9E6B",
+        d: "M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM7.05 7.05l1.42 1.42a5 5 0 0 0 0 7.06l-1.42 1.42a7 7 0 0 1 0-9.9Zm9.9 0a7 7 0 0 1 0 9.9l-1.42-1.42a5 5 0 0 0 0-7.06ZM4.22 4.22l1.42 1.42a9 9 0 0 0 0 12.72l-1.42 1.42a11 11 0 0 1 0-15.56Zm15.56 0a11 11 0 0 1 0 15.56l-1.42-1.42a9 9 0 0 0 0-12.72Z",
+    },
 };
 
 export const KINDS_BY_USE: readonly ChannelKind[] = [
@@ -98,6 +103,7 @@ export const KINDS_BY_USE: readonly ChannelKind[] = [
     "ntfy",
     "gotify",
     "webhook",
+    "apprise",
 ];
 
 export const KIND_NAME: Record<ChannelKind, string> = {
@@ -116,6 +122,7 @@ export const KIND_NAME: Record<ChannelKind, string> = {
     mattermost: "Mattermost",
     rocketchat: "Rocket.Chat",
     opsgenie: "Opsgenie / JSM",
+    apprise: "Apprise",
 };
 
 export const brandIcon = (h: H, kind: ChannelKind): Html => {
