@@ -9,10 +9,12 @@ DIR=${WAKEBIRD_DIR:-${UPTIME_KIT_DIR:-$DEFAULT_DIR}}
 mkdir -p "$DIR"
 cd "$DIR"
 ENV_FILE=.env
+# The folder, quoted for the commands this script prints.
+folder="'$(printf %s "$PWD" | sed "s/'/'\\\\''/g")'"
 # Variables for a second run go before sh: in front of curl the script never sees them.
 again="curl -fsSL $SOURCE/install.sh | "
 [ "$SOURCE" = https://wakebird.dev ] || again="${again}WAKEBIRD_URL='$SOURCE' "
-[ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR='$(printf %s "$PWD" | sed "s/'/'\\\\''/g")' "
+[ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR=$folder "
 
 for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
@@ -142,7 +144,7 @@ if $interactive; then
 fi
 case $start in
     y | Y | yes) docker compose pull && docker compose up -d ;;
-    *) echo "Start it later with: cd $DIR && docker compose up -d. The setup link is then in: docker compose logs app"; exit 0 ;;
+    *) echo "Start it later with: cd $folder && docker compose up -d. The setup link is then in: docker compose logs app"; exit 0 ;;
 esac
 
 echo
@@ -152,7 +154,7 @@ tries=0
 until curl --noproxy '*' -fsS "$app/_health" >/dev/null 2>&1; do
     tries=$((tries + 1))
     if [ "$tries" -ge 90 ]; then
-        echo "It did not answer on port $PORT. See what happened: cd $DIR && docker compose logs app" >&2
+        echo "It did not answer on port $PORT. See what happened: cd $folder && docker compose logs app" >&2
         exit 1
     fi
     sleep 1
@@ -163,7 +165,7 @@ instance=$(curl --noproxy '*' -fsS "$app/api/uptime/instance" || true)
 if [ "${instance#*'"setupNeeded":true'}" != "$instance" ]; then
     link=$(docker compose logs app 2>/dev/null | grep -o 'https\{0,1\}://[^ ]*/setup#[A-Za-z0-9_-]*' | tail -n 1)
     echo "Wakebird is running. Create your account at:"
-    echo "${link:-the link in: cd $DIR && docker compose logs app}"
+    echo "${link:-the link in: cd $folder && docker compose logs app}"
 else
     echo "Wakebird is running at $BASE_URL"
     if [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
