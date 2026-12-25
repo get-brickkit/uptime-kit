@@ -43,6 +43,7 @@ import { channels } from "./resources/channel/channels.table";
 import { notificationLog } from "./tables/notification-log.table";
 import { statusPages } from "./resources/status-page/status-pages.table";
 import { statusPosts } from "./resources/status-post/status-posts.table";
+import { statusSubscribers } from "./tables/status-subscribers.table";
 import { maintenance } from "./resources/maintenance/maintenance.table";
 import { instanceSettings } from "./tables/instance-settings.table";
 import { outbox } from "./tables/outbox.table";
@@ -85,6 +86,7 @@ export const database = Brick.Database("uptime", {
         notificationLog,
         statusPages,
         statusPosts,
+        statusSubscribers,
         maintenance,
         instanceSettings,
         outbox,

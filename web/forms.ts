@@ -273,6 +273,7 @@ export function pageSettingsPayload(
                 theme: get("theme", page.theme),
                 showCertExpiry: yes("cert", page.showCertExpiry),
                 noindex: yes("noindex", page.noindex),
+                emailUpdates: get("email", page.emailUpdates),
             },
         },
     };

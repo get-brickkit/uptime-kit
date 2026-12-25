@@ -110,7 +110,9 @@ export function createMailer({
         return cached;
     };
 
-    const deliver = async (smtp: Smtp, mail: Mail) => {
+    const deliver = async (smtp: Smtp, { once, ...mail }: Mail) => {
+        let left = false;
+        const quiet = () => {};
         const [address] = await resolveAllowed(net, smtp.host);
         const transport = createTransport({
             host: address,
@@ -132,10 +134,24 @@ export function createMailer({
                 ),
             connectionTimeout: CONNECT_MS,
             greetingTimeout: 10_000,
-            socketTimeout: 20_000,
+            // RFC 5321 gives a server ten minutes to answer a message; a slow one must not be resent to.
+            socketTimeout: once ? 120_000 : 20_000,
+            // This log entry is nodemailer's only word that the whole message has been handed over.
+            logger: {
+                info: (entry: { tnx?: string }) => void (left ||= entry?.tnx === "message"),
+                trace: quiet,
+                debug: quiet,
+                warn: quiet,
+                error: quiet,
+                fatal: quiet,
+            } as any,
         });
         try {
             await transport.sendMail({ from: smtp.from, ...mail });
+        } catch (cause) {
+            // No response code after the message left: the server may well have it. A refusal has one.
+            const maybeSent = once && left && !(cause as { responseCode?: number }).responseCode;
+            throw Object.assign(cause as Error, { maybeSent });
         } finally {
             transport.close();
         }
@@ -153,6 +169,7 @@ export function createMailer({
             catch: (cause) =>
                 new NotifyFailed({
                     reason: cause instanceof Error ? cause.message : "the mail could not be sent",
+                    maybeSent: (cause as { maybeSent?: boolean }).maybeSent,
                 }),
         });
     return {

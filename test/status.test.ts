@@ -145,6 +145,7 @@ suite("the public status page", () => {
             "theme",
             "locked",
             "certDaysLeft",
+            "subscribe",
         ]);
         expect([...keysOf(JSON.parse(text))].filter((k) => !allowed.has(k))).toEqual([]);
     });
