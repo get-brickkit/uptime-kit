@@ -41,6 +41,7 @@ beforeAll(() => {
         join(bin, "docker"),
         `#!/bin/sh
 case "$*" in
+    "compose pull") exit "\${PULL:-0}" ;;
     "compose logs app")
         echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}old-token"
         echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}new_Token-1"
@@ -80,7 +81,7 @@ async function install(env: Record<string, string> = {}, dir = tmp()) {
     return { out, dir, env: readFileSync(join(dir, ".env"), "utf8") };
 }
 
-// One test runs the script up to six times, and each run starts dozens of processes.
+// One test runs the script up to eleven times, and each run starts dozens of processes.
 setDefaultTimeout(30_000);
 
 describe("install.sh", () => {
@@ -226,6 +227,11 @@ describe("install.sh", () => {
         const { out } = await install();
         expect(out).toContain("Wakebird is running at");
         expect(out).not.toContain("This version has no setup page");
+    });
+
+    it("stops when the image cannot be fetched, and does not call the old app upgraded", async () => {
+        instance = { setupNeeded: false };
+        await expect(install({ PULL: "1" })).rejects.toThrow('"code": 1');
     });
 
     it("prints no password that the server would refuse", async () => {

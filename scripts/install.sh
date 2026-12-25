@@ -197,7 +197,10 @@ if $interactive; then
     [ -n "$start" ] || start=y
 fi
 case $start in
-    y | Y | yes) docker compose pull && docker compose up -d ;;
+    y | Y | yes)
+        # Not joined with &&: a pull that fails must stop the script.
+        docker compose pull
+        docker compose up -d ;;
     *)
         echo "Start it later with: cd $folder && docker compose up -d"
         if [ -n "$ADMIN_EMAIL" ]; then
