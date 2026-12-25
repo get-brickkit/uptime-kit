@@ -536,7 +536,7 @@ Claude Desktop reaches a remote server through \`mcp-remote\`. Settings, then AP
 
 ## Read and write
 
-A key or token with read access can use the first six tools. Every other tool changes something, and without write access it answers with a tool error that says so.
+A key or token with read access can use the first six tools. Every other tool needs write access, and without it answers with a tool error that says so. All of them change something but \`read_status_page\`, which sends requests to an address you name.
 
 Writes are not a second implementation. Each tool does what the page does, as your team, so the public-address rule and the ownership checks apply to an agent too. Write tools are rate limited per key or account.
 

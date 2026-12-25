@@ -168,17 +168,19 @@ const lookWhenTyped = (model: Model, key: string): Result => {
     const taken =
         form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
     const fields = taken ? withoutKey(model.fields, name) : model.fields;
+    // Each address starts from the saved choice, or from none: what was chosen on another page is not on this one.
+    const picks = {
+        ...model.picks,
+        [`${form}.components`]: saved?.components.map((c) => c.id) ?? [],
+    };
     // Until there is a dot, as in status.example.com, it is not an address yet.
     if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
-        return { model: { ...model, fields, look: null } };
+        return { model: { ...model, fields, picks, look: null } };
     return {
         model: {
             ...model,
             fields,
-            // Each address starts from the saved choice, so trying another one and going back loses nothing.
-            picks: saved
-                ? { ...model.picks, "set.components": saved.components.map((c) => c.id) }
-                : model.picks,
+            picks,
             look: { url, page: null, error: null },
         },
         commands: [WaitForTyping({ url })],

@@ -463,10 +463,10 @@ export function createPageReader(net: Net) {
                 : ask(key, address, now);
         // Each monitor waits as long as it is set to. The request itself goes on for the others.
         const late = Promise.withResolvers<Look>();
-        const timer = setTimeout(
-            () => late.resolve({ at: entry.at, error: `timed out after ${timeoutMs / 1000}s` }),
-            timeoutMs,
-        );
+        const timer = setTimeout(() => {
+            entry.failed = true;
+            late.resolve({ at: entry.at, error: `timed out after ${timeoutMs / 1000}s` });
+        }, timeoutMs);
         try {
             return await Promise.race([entry.look, late.promise]);
         } finally {
@@ -502,6 +502,8 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
     if (SEVERITY[status] < SEVERITY[degradedIsDown ? "degraded" : "partial"]) {
         if (gone.length > 0)
             return `${UNREADABLE}: it no longer lists ${listed(gone.map((c) => cutText(c.name, 60)))}`;
+        if (whole && followed.length === 0 && page.overall === "unknown")
+            return `${UNREADABLE}: it gives a state Wakebird does not know`;
         // Of a whole page, one odd part among many says little. All of them say that nothing is known.
         const unknown = followed.filter((p) => p.status === "unknown");
         const odd = whole && unknown.length < followed.length ? [] : unknown;

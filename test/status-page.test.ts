@@ -161,6 +161,12 @@ describe("reading a status page", () => {
         const started = Date.now();
         expect(errorOf(await look(never.url, { timeoutMs: 200 }))).toContain("timed out");
         expect(Date.now() - started).toBeLessThan(2000);
+
+        const reader = createPageReader(net);
+        const wait = { team: "a", url: never.url, timeoutMs: 200 };
+        await reader(wait);
+        never.answers[SUMMARY] = summary([]);
+        expect(await reader({ ...wait, again: true })).toMatchObject({ page: { name: "Pay" } });
     });
 
     it("never connects to a private address, also not after a redirect", async () => {
@@ -272,6 +278,7 @@ describe("what a page means for a monitor", () => {
         );
         expect(verdict(now, only("API"))).toContain("a state Wakebird does not know");
         expect(verdict(page([part("API", "unknown")]), whole)).toContain("does not know");
+        expect(verdict(page([], { overall: "unknown" }), whole)).toContain("does not know");
         expect(verdict(page([part("API", "unknown"), part("Web", "none")]), whole)).toBeNull();
         expect(verdict(now, only("Old", "Web"))).toBe("Major outage: Web");
     });
@@ -534,6 +541,37 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         at.answers[SUMMARY] = summary([component("API")]);
         await sweep(t + 4 * MINUTE);
         expect((await row(id)).state).toBe("up");
+    });
+
+    it("keeps an outage it was told of when the page goes silent before the retries are used up", async () => {
+        const { x, at, make, sweep } = await start({
+            [SUMMARY]: summary([component("API", "major_outage")]),
+        });
+        await made(await make({ retries: 2 }));
+        const t = Date.now();
+        await sweep(t);
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(t + 2 * MINUTE);
+        await sweep(t + 3 * MINUTE);
+        expect(x.notifier.sent.map((s) => s.notice.text)).toEqual([
+            "Pay is down: Major outage: API, as last reported. Cannot read the status page: it answered with status 503",
+        ]);
+    });
+
+    it("drops the answer for a page the monitor no longer follows", async () => {
+        const { x, a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
+        const { id } = await made(await make({ retries: 0 }));
+        const elsewhere = provider({ [SUMMARY]: summary([]) });
+        at.answers[SUMMARY] = async () => {
+            await Bun.sleep(300);
+            return Response.json(summary([component("API", "major_outage")]));
+        };
+        const slow = x.checkDue(Date.now() + 2 * MINUTE);
+        await Bun.sleep(50);
+        await expectStatus(await crudOf(a, "monitor").update(id, { url: elsewhere.url }), 200);
+        await slow;
+        expect(await row(id)).toMatchObject({ state: "pending", failures: 0, lastCheckedAt: null });
+        expect(await x.rows(checks)).toHaveLength(0);
     });
 
     it("says that the page can be read again when that is all that happened", async () => {

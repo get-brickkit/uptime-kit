@@ -257,6 +257,14 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
     }
 };
 
+const AS_REPORTED = ", as last reported. ";
+
+/** Whether the row still follows what the check looked at. An edit in between makes its answer one to another question. */
+const sameFollowed = (a: MonitorRow, b: MonitorRow): boolean =>
+    a.url === b.url &&
+    a.degradedIsDown === b.degradedIsDown &&
+    a.components.map((c) => c.id).join("\n") === b.components.map((c) => c.id).join("\n");
+
 /**
  * A status page is asked once a minute, and an answer from before the last check is already written down: counted
  * again, one failed request would use up the retries.
@@ -339,7 +347,7 @@ export function createChecks(deps: {
                     yield* q(() => statement);
 
             yield* Brick.runInTransaction(yield* brickDb, (tx) =>
-                decide(tx, m.id, outcome, quiet, now),
+                decide(tx, m, outcome, quiet, now),
             );
             return outcome;
         });
@@ -359,30 +367,47 @@ export function createChecks(deps: {
             ([open]) => open?.reason ?? null,
         );
 
+    /** Why the last check failed, while the retries are not used up and there is no incident. */
+    const lastError = (m: MonitorRow) =>
+        Effect.map(
+            q(
+                () =>
+                    db
+                        .select({ error: checks.error })
+                        .from(checks)
+                        .where(eq(checks.monitorId, m.id))
+                        .orderBy(desc(checks.checkedAt))
+                        .limit(1) as Promise<{ error: string | null }[]>,
+            ),
+            ([last]) => last?.error ?? null,
+        );
+
     /** A page that goes silent during an outage it reported does not take the outage back. */
     const asLastReported = (m: MonitorRow, outcome: Outcome) =>
         Effect.gen(function* () {
-            if (m.state !== "down" || outcome.askedAt === undefined || !isUnreadable(outcome.error))
+            if (m.failures === 0 || outcome.askedAt === undefined || !isUnreadable(outcome.error))
                 return outcome;
-            const reason = yield* openReason(db, m);
-            return reason === null || isUnreadable(reason)
+            const said = yield* m.state === "down" ? openReason(db, m) : lastError(m);
+            const [reported] = said?.split(AS_REPORTED) ?? [];
+            return !reported || isUnreadable(reported)
                 ? outcome
-                : { ...outcome, error: `${reason}, as last reported. ${outcome.error}` };
+                : { ...outcome, error: `${reported}${AS_REPORTED}${outcome.error}` };
         });
 
     /**
      * A check takes seconds, and "Check now" or a push can overlap the sweep. So the state is read again here,
      * under a lock, and a check that began before the last one recorded changes nothing.
      */
-    const decide = (tx: any, id: string, outcome: Outcome, quiet: boolean, now: number) =>
+    const decide = (tx: any, seen: MonitorRow, outcome: Outcome, quiet: boolean, now: number) =>
         Effect.gen(function* () {
             const [m] = yield* tx
                 .select()
                 .from(monitors)
-                .where(eq(monitors.id, id))
+                .where(eq(monitors.id, seen.id))
                 .for("update") as Effect.Effect<MonitorRow[], Error>;
             if (!m || (m.lastCheckedAt !== null && now < m.lastCheckedAt)) return;
             if (alreadyCounted(m, outcome)) return;
+            if (outcome.askedAt !== undefined && !sameFollowed(m, seen)) return;
             if (outcome.askedAt !== undefined)
                 for (const statement of logged(tx, m, outcome, quiet, now))
                     yield* statement as Effect.Effect<unknown, Error>;
@@ -533,7 +558,7 @@ export function createChecks(deps: {
             if (!call || !last || last.ok !== outcome.ok || last.quiet !== quiet) {
                 for (const statement of logged(tx, held, outcome, quiet, at))
                     yield* statement as Effect.Effect<unknown, Error>;
-                yield* decide(tx, m.id, outcome, quiet, at);
+                yield* decide(tx, held, outcome, quiet, at);
             } else if (!outcome.ok)
                 // Still down, maybe for other alerts: the newest check says which, and uptime gets
                 // no extra sample. The groups of one outage arrive a call at a time.
