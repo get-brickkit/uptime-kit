@@ -5,6 +5,76 @@ Write the next release as a new section at the top, headed with the version and 
 image, then publishes the release with that section as its notes. A version that is already released is skipped.
 wakebird.dev/changelog is made from this file.
 
+## 0.2.2 (2026-12-26)
+
+**Wakebird used to keep some bad news to itself. It has been spoken to.**
+
+This release repairs the import from other tools. **If you ever imported from Uptime Kuma or Checkmate, please read
+the next part first.** After that it gets more cheerful.
+
+### 🔒 Did you import? Look at your status pages first
+
+**The import made some status pages public.** A page that was not published in Uptime Kuma or Checkmate became an open
+page in Wakebird, and nothing said so. Anyone with the address can open it. Delete each page that was not public
+before, or give it a password.
+
+**It could also show maintenance windows.** A status page shows the windows of its monitors, with title and times,
+even if your old tool did not show them. Delete the windows that visitors must not see.
+
+**From Uptime Kuma, monitors may be missing.** At a DNS monitor for a CAA, SRV, PTR or SOA record, the import stopped.
+The monitors after it were not imported, and the plan did not say so.
+
+- **How to find out:** upload the old file again and read only the preview. It creates nothing. The first warning
+  names the monitors that are new: those are missing. Push monitors are always in that list. A missing monitor with
+  the same address as another one, such as a second DNS monitor for one host, is not: compare those by hand.
+- **How to repair it:** the [import docs](https://wakebird.dev/docs/import) have the steps, under "If you imported with
+  0.2.1 or older".
+- **Check these too, after any earlier import:** monitors that signed in with a client certificate, OAuth2, NTLM or a
+  bearer token, monitors behind a proxy, monitors in a paused group (they were not paused), and maintenance in the
+  time zone of the server (it was read as UTC).
+
+### 🧳 Moving in, now with a packing list
+
+Everything in your file is now imported, listed under "Left out", or named in a warning, before anything is created.
+The same goes for Gatus and Checkmate. One broken entry no longer matters to the rest.
+
+- **More comes along:** bearer tokens, the server's time zone, a pause or maintenance set on a group, and Checkmate's
+  request headers.
+- **Nothing becomes public by itself.** A maintenance window or a line of a status page that would show visitors
+  something they could not see before is left out, by name.
+- **Your monitors will alert during a maintenance window that was left out.** Add the window yourself if visitors may
+  see its title, or pause the monitors for that time.
+- **Stop Uptime Kuma before you copy `kuma.db`.** A copy made while it runs can miss the newest changes, and the
+  preview now says so.
+
+### 📭 The mail that never came now leaves a note
+
+When a location without a channel goes quiet, Wakebird mails the owners. If your mail server refused that mail, the
+only one who knew was the server's log, and nobody has lunch with the server's log.
+
+Now the location says when it happened and why, under Settings, Locations, and owners and admins see a line above
+their monitors. Fix it, choose "Send test mail" in the location's menu, and the note goes away. No mail server at all?
+It says that too.
+
+### 🔧 "The check broke at Frankfurt"
+
+Sometimes a check trips over its own feet, and that says nothing about your site. Since 0.2.1 it no longer counts as
+"down", but nothing told you about it either.
+
+Now the monitor says where it broke and when, and the log of that location has the reason. If it breaks at every
+location, nothing watches your site, so the location's channel or the owners get a message: one for all such monitors,
+and at most one an hour for each channel. In PagerDuty and Opsgenie you close that alert by hand.
+
+### 📅 Checked once a day, noticed the same day
+
+If no location answered for a monitor that is checked once a day, it went on saying "Up" for three days. Now three
+tries without an answer are enough, which takes about 10 minutes, and it says "Not checked".
+
+### Before you upgrade
+
+Nothing to prepare. Upgrade your locations too: one that still runs 0.2.1 keeps working, but it cannot tell you that a
+check broke. If you ever imported from another tool, look at your status pages today, also if you do not upgrade.
+
 ## 0.2.1 (2026-12-25)
 
 **Wakebird now tells you when it could not tell you.**
