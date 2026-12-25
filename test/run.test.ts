@@ -114,9 +114,12 @@ describe("bun run test", () => {
         async () => {
             const { code, output } = await run(["endless", "passes"], {
                 TEST_PARTS: "1",
-                TEST_FILE_LIMIT_SEC: "2",
+                // Time for the file to start, also on a busy machine.
+                TEST_FILE_LIMIT_SEC: "10",
             });
-            expect(output).toMatch(/FAIL endless\.ts .*\nIt did not end in 2 s, and was stopped\./);
+            expect(output).toMatch(
+                /FAIL endless\.ts .*\nIt did not end in 10 s, and was stopped\./,
+            );
             const server = Number(/started (\d+) and never done/.exec(output)![1]);
             // Signal 0 only asks whether the process is there.
             expect(() => process.kill(server, 0)).toThrow("ESRCH");

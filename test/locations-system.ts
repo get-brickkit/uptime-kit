@@ -64,12 +64,21 @@ export const untilItAnswers = async ({ process: child, log }: Child, base: strin
     }
 };
 
-/** Free on every address, as the server listens on them all. One that is free on 127.0.0.1 alone may be taken there. */
+/**
+ * A port for a server that starts seconds later. Below the ones that a system hands out for port 0 (32768 and up on
+ * Linux, 49152 on macOS), or another test may be given it in the meantime. Free on every address, as the server
+ * listens on them all.
+ */
 const freePort = () => {
-    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-    const port = probe.port!;
-    probe.stop(true);
-    return port;
+    for (;;) {
+        const port = 20_000 + Math.floor(Math.random() * 10_000);
+        try {
+            Bun.serve({ port, fetch: () => new Response() }).stop(true);
+            return port;
+        } catch {
+            // Taken: the next one.
+        }
+    }
 };
 
 /** The line between one worker and the server. It keeps its port while it is cut, so that no other run can take it. */
@@ -79,6 +88,8 @@ async function network(server: string) {
         port: 0,
         hostname: "127.0.0.1",
         idleTimeout: 60,
+        // A cut in the middle of a request leaves half of it, and nobody waits for the answer.
+        error: () => new Response(null, { status: 502 }),
         fetch: async (request) => {
             const body = await request.text();
             const results = JSON.parse(body).results as unknown[];

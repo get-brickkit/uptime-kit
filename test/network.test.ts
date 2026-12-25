@@ -443,8 +443,11 @@ describe("cert probe", () => {
     const made = spawnSync("openssl", [
         "req",
         "-x509",
+        // Not RSA: finding its primes can hold this process up for seconds.
         "-newkey",
-        "rsa:2048",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
         "-nodes",
         "-keyout",
         join(dir, "k.pem"),
@@ -770,7 +773,7 @@ describe("mail over smtps", () => {
     const [keyFile, certFile] = [join(dir, "k.pem"), join(dir, "c.pem")];
     const made = spawnSync(
         "openssl",
-        `req -x509 -newkey rsa:2048 -nodes -days 40 -subj /CN=mail.test -addext subjectAltName=DNS:mail.test -keyout ${keyFile} -out ${certFile}`.split(
+        `req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 40 -subj /CN=mail.test -addext subjectAltName=DNS:mail.test -keyout ${keyFile} -out ${certFile}`.split(
             " ",
         ),
     );

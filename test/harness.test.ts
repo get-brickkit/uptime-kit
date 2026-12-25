@@ -222,6 +222,21 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
     );
 
     it(
+        "keeps running when it was itself too busy to hear the server in time",
+        async () => {
+            const { output, code } = await run(
+                (client, forward) => forward(client),
+                1,
+                undefined,
+                "blocks",
+            );
+            expect(output).not.toContain("Cannot reach");
+            expect(code).toBe(0);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
         "keeps running when the server answers with an error",
         async () => {
             const error = postgresError("53300", "sorry, too many clients already");

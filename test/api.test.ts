@@ -753,7 +753,10 @@ describeDatabase("OAuth for MCP clients", () => {
         const strangers = await Promise.all(Array.from({ length: 200 }, () => ask(made)));
         // A server that is too busy to store its new key in time refuses with 500, and that is refused too.
         for (const { status } of strangers) expect([401, 500]).toContain(status);
-        expect((await ask(made)).status).toBe(401);
+        // Once the server is through with the crowd, it says 401 again.
+        let one = await ask(made);
+        for (let i = 0; i < 10 && one.status === 500; i++) one = await ask(made);
+        expect(one.status).toBe(401);
         await expectStatus(await changed.send("/api/auth/jwks", "GET"), 200);
         // Only now: the crowd may be sent away before the key is stored.
         expect((await x.rows(jwks)).length).toBe(before + 1);
