@@ -77,7 +77,9 @@ export const sentence = (page: PublicPage): string => {
         return all.length === 1 ? `${down[0]} is down.` : "Every service is down.";
     if (page.overall === "degraded")
         return `${down.length} of ${all.length} services ${down.length === 1 ? "is" : "are"} down: ${names(down)}.`;
-    return "No checks have run yet.";
+    return all.every((m) => m.state === "paused")
+        ? "Checks are paused."
+        : "No checks have run yet.";
 };
 
 const HERO: Record<string, string> = {

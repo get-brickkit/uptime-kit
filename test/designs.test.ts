@@ -17,7 +17,7 @@ import {
     firstPaint,
     lookOf,
 } from "../web/shared/designs";
-import { combinedDays } from "../web/view/status-blocks";
+import { combinedDays, sentence } from "../web/view/status-blocks";
 
 const MODES = ["light", "dark"] as const;
 
@@ -399,6 +399,20 @@ describe("saving a look", () => {
             ok: true,
             value: { data: { brandColor: "#0F766E", design: "midnight" } },
         });
+    });
+});
+
+describe("a page without a state yet", () => {
+    it("says whether its services are paused or new", () => {
+        const of = (...states: string[]) =>
+            sentence({
+                ...saved,
+                overall: "unknown",
+                groups: [{ name: "Core", monitors: states.map((s) => service("a", s)) }],
+            });
+        expect(of("paused", "paused")).toBe("Checks are paused.");
+        expect(of("paused", "pending")).toBe("No checks have run yet.");
+        expect(of()).toBe("No services are listed here yet.");
     });
 });
 
