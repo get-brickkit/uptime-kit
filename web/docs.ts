@@ -763,7 +763,7 @@ Set variables in the environment of the process. The install script writes them 
 | --- | --- | --- |
 | \`AUTH_SECRET\` | Made for you in development | Signs sessions and seals the saved mail password. 32 or more characters. Required when \`NODE_ENV=production\`. Keep it with your backups |
 | \`BASE_URL\` | \`http://localhost:5179\` (Docker: \`http://localhost:8080\`) | The address you open in the browser. Sign-in is refused from any other origin. Use the https address of your proxy |
-| \`DATABASE_URL\` | \`postgresql://localhost:5432/uptime_kit\` | Postgres. The compose file sets it |
+| \`DATABASE_URL\` | \`postgresql://localhost:5432/uptime_kit\` | Postgres. The compose file sets it. For a database on another machine, [encrypt the connection](/docs/configuration#encrypt-the-database-connection) |
 
 If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
 
@@ -783,6 +783,29 @@ docker compose exec db psql -U uptime -d uptime_kit -c 'DELETE FROM oauth_refres
 \`\`\`
 
 For step 3, after the change in \`.env\`: \`docker compose up -d\`.
+
+## Encrypt the database connection
+
+The database of the compose file is on the same machine and needs nothing. For one on another machine, add \`sslmode=verify-full\` to the address:
+
+\`\`\`bash
+DATABASE_URL='postgresql://user:password@db.example.com:5432/wakebird?sslmode=verify-full'
+\`\`\`
+
+If the server has a certificate of your own, or of your provider, add \`&sslrootcert=/certs/ca.pem\`. In Docker, mount that file into the container, readable for user 1000.
+
+**\`require\` encrypts but does not prove who the server is.** Somebody between Wakebird and the database can pretend to be it, and read everything. That is what \`ssl=require\` in the address and \`PGSSLMODE=require\` do, and Wakebird writes a warning to the log when it starts. Use \`sslmode=verify-full\`.
+
+| Setting | Encrypted | Checks the server |
+| --- | --- | --- |
+| \`sslmode=verify-full\` | Yes | Certificate and name |
+| \`sslmode=require\` in the address | Yes | Certificate and name |
+| \`sslrootcert=<file>\` without \`verify-full\` | Yes | Certificate, not the name |
+| \`ssl=require\` or \`PGSSLMODE=require\` | Yes | No |
+| \`PGSSLMODE=prefer\` | Only if the server offers it | No |
+| Nothing | No | No |
+
+Wakebird reads \`PGSSLMODE\` only when the address says nothing about encryption. The backups are encrypted in the same way. With \`sslmode=require\` they do not check the server, which is one more reason for \`verify-full\`.
 
 ## Edition and first account
 

@@ -24,6 +24,7 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | --- | --- | --- |
 | \`AUTH_SECRET\` | Yes | 32 or more random characters. It signs sessions and seals the saved mail password, so keep it with your backups. |
 | \`BASE_URL\` | Yes, unless \`http://localhost:8080\` | The address you open in the browser. Sign-in is refused from any other origin. Use the https:// address of your proxy. |
+| \`DATABASE_URL\` | No with the install script | Your Postgres. For one on another machine, add \`?sslmode=verify-full\`: see [encrypt the database connection](/docs/configuration#encrypt-the-database-connection). |
 | \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | First run | The first account, made when there is none. Ignored afterwards: change the password in the app. |
 | \`ADMIN_ORG_NAME\` | No | The first team's name. My team by default. |
 | \`SMTP_URL\`, \`MAIL_FROM\` | No | A mail server, such as \`smtps://user:pass@smtp.example.com:465\`. Or enter it in the app under Settings, Mail. |

@@ -89,13 +89,10 @@ export async function databaseTls(address: string, env: Env = process.env): Prom
     const optional = mode === "prefer" || mode === "allow";
     // The driver knows what `sslmode` in the address means, and always verified for it.
     if (written && !hasFile) return { pgDump: { PGSSLMODE: mode } };
-    if (
-        optional &&
-        !(await offersTls(
-            get("host") ?? url.hostname.replace(/^\[|\]$/g, ""),
-            Number(get("port") ?? url.port) || 5432,
-        ))
-    )
+    const host = get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "");
+    const port = Number(get("port") ?? url.port) || 5432;
+    // A path is a Unix socket, where Postgres never takes TLS.
+    if (optional && (host.startsWith("/") || !(await offersTls(host, port))))
         return { ssl: false, pgDump: { PGSSLMODE: mode, ...pgFiles } };
     return {
         ssl: { ...files, rejectUnauthorized: false },
@@ -131,47 +128,71 @@ export const openDatabase = (
     maxConnections: number,
     ssl?: DatabaseTls["ssl"],
 ) =>
-    Effect.map(PgPool.make({ url, maxConnections, ssl }), (pool) => {
+    // Without keep-alive, a firewall can drop an idle connection and nobody here hears of it.
+    Effect.map(PgPool.make({ url, maxConnections, ssl, keepAlive: "60 seconds" }), (pool) => {
         const db = queriesOn((use) => Effect.runPromise(pool.use(use).pipe(postgresError)));
-        /** On one connection from BEGIN to COMMIT, so a lock and `SET LOCAL` hold for every statement of `run`. */
-        const transaction = <A>(run: (tx: any) => Promise<A>): Promise<A> =>
-            Effect.runPromise(
+
+        /**
+         * On one connection from BEGIN to COMMIT, so a lock and `SET LOCAL` hold for every statement of `run`. It saves all
+         * of them or rejects, also when `run` catches the error of a statement: Postgres undoes everything after one.
+         */
+        const transaction = async <A>(run: (tx: any) => Promise<A>): Promise<A> => {
+            let ended = false;
+            let failed: { error: any } | undefined;
+            const inside = (connection: PgConnection) =>
+                Object.assign(
+                    queriesOn(async (use) => {
+                        // By now the connection may be in the transaction of somebody else.
+                        if (ended) throw new Error("The transaction has ended");
+                        try {
+                            return await Effect.runPromise(use(connection).pipe(postgresError));
+                        } catch (error) {
+                            failed ??= { error };
+                            throw error;
+                        }
+                    }),
+                    {
+                        transaction: () =>
+                            Promise.reject(
+                                new Error("A transaction inside a transaction is not supported"),
+                            ),
+                    },
+                );
+            const work = async (connection: PgConnection) => {
+                try {
+                    const result = await run(inside(connection));
+                    if (failed) throw failed.error;
+                    return result;
+                } finally {
+                    ended = true;
+                }
+            };
+            return Effect.runPromise(
                 pool
                     .use((connection) => {
-                        const tx = Object.assign(
-                            queriesOn((use) =>
-                                Effect.runPromise(use(connection).pipe(postgresError)),
-                            ),
-                            {
-                                transaction: () =>
-                                    Promise.reject(
-                                        new Error(
-                                            "A transaction inside a transaction is not supported",
-                                        ),
-                                    ),
-                            },
-                        );
                         const say = (statement: string) => connection.query(statement, []);
+                        // A connection that cannot end its transaction must not be given to the next caller.
+                        const drop = () => pool.invalidate(connection);
                         return Effect.gen(function* () {
                             yield* say("begin");
                             const result = yield* Effect.tryPromise({
-                                try: () => run(tx),
+                                try: () => work(connection),
                                 catch: (error) => error,
                             }).pipe(
-                                Effect.tapError(() =>
-                                    // A connection that cannot roll back must not be given to the next caller.
-                                    say("rollback").pipe(
-                                        Effect.catch(() => pool.invalidate(connection)),
-                                    ),
-                                ),
+                                Effect.tapError(() => say("rollback").pipe(Effect.catch(drop))),
                             );
-                            yield* say("commit").pipe(
-                                Effect.tapError(() => pool.invalidate(connection)),
-                            );
+                            const { command } = yield* say("commit").pipe(Effect.tapError(drop));
+                            // A statement that `run` did not wait for can fail after it returned.
+                            if (command !== "COMMIT")
+                                yield* Effect.fail(
+                                    failed?.error ??
+                                        new Error("Postgres rolled the transaction back"),
+                                );
                             return result;
                         });
                     })
                     .pipe(postgresError),
             );
+        };
         return Object.assign(db, { transaction });
     });

@@ -90,6 +90,12 @@ describe("how the database connection is encrypted", () => {
         server.close();
         expect(typeof ssl === "object" ? "unverified" : ssl).toBe(how);
     });
+    it.each(["postgresql://u:p@%2Ftmp/app", "postgresql://u:p@db/app?host=/tmp"])(
+        "does not ask for TLS on a Unix socket when it would only prefer it: %s",
+        async (address) => {
+            expect((await databaseTls(address, { PGSSLMODE: "prefer" })).ssl).toBe(false);
+        },
+    );
     it("does not repeat a broken address, which holds the password", async () => {
         const error = await databaseTls("postgresql://u:s3cret#x@db:port/app").catch((e) => e);
         expect(error.message).toContain("DATABASE_URL is not a valid address");
@@ -153,6 +159,65 @@ describe.skipIf(!hasDatabase)("the app's database", () => {
         expect(await has("lost")).toBe(false);
         // The connection is clean again, more often than there are connections.
         for (let i = 0; i < 5; i++) expect(await has("kept")).toBe(true);
+    });
+
+    it("rejects a transaction with the first error, also when that error was caught, and saves nothing", async () => {
+        const swallowed = db.transaction(async (tx: any) => {
+            await tx.insert(user).values(person("swallowed"));
+            await tx
+                .insert(user)
+                .values(person("swallowed"))
+                .catch(() => undefined);
+            // Postgres refuses this one only because of the first.
+            await tx.execute(sql`select 1`).catch(() => undefined);
+            return "saved";
+        });
+        await expect(swallowed).rejects.toMatchObject({ code: "23505" });
+        expect(await has("swallowed")).toBe(false);
+    });
+
+    it("rejects a transaction when a statement that nobody waited for fails", async () => {
+        const forgotten = db.transaction(async (tx: any) => {
+            await tx.insert(user).values(person("forgotten"));
+            tx.execute(sql`select 1 / 0 from pg_sleep(0.05)`).catch(() => undefined);
+            await Bun.sleep(5);
+        });
+        await expect(forgotten).rejects.toMatchObject({ code: "22012" });
+        expect(await has("forgotten")).toBe(false);
+    });
+
+    it("refuses a statement on a transaction that has ended, and keeps it out of the next one", async () => {
+        const alone = Scope.makeUnsafe();
+        // One connection, so the second transaction gets the one of the first.
+        const url = Redacted.make(TEST_DATABASE_URL!);
+        const one: any = await Effect.runPromise(openDatabase(url, 1).pipe(Scope.provide(alone)));
+        for (const [name, end] of [
+            ["committed", () => "done"],
+            ["rolled back", () => Promise.reject(new Error("changed my mind"))],
+        ] as const) {
+            let old: any;
+            await one
+                .transaction(async (tx: any) => {
+                    old = tx;
+                    await tx.execute(sql`select 1`);
+                    return end();
+                })
+                .catch(() => undefined);
+            const late = await one.transaction((tx: any) =>
+                tx.execute(sql`select 1`).then(() =>
+                    old
+                        .insert(user)
+                        .values(person(`late, ${name}`))
+                        .then(
+                            () => "saved",
+                            (error: any) => String(error.cause ?? error),
+                        ),
+                ),
+            );
+            expect(late).toContain("The transaction has ended");
+            expect(await has(`late, ${name}`)).toBe(false);
+        }
+        await Effect.runPromise(Scope.close(alone, Exit.void));
     });
 
     it("holds a lock to the end of the transaction, on its one connection", async () => {
