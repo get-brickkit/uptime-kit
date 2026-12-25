@@ -95,9 +95,12 @@ const APPRISE_ANSWERS: Record<number, string> = {
     424: "a service failed, or no tag matched",
 };
 
-/** The warnings that say Apprise left an entry of a saved configuration out. Others, such as a bad timezone, do not. */
-const APPRISE_SKIPPED =
-    /^(Invalid URL|Unsupported URL|Unsupported Apprise YAML entry|An invalid Apprise schema|Including .* is prohibited|Failed to load Apprise configuration|Unparseable tag assignment|No assignment for group)/;
+/**
+ * The warnings of Apprise 2.4.0 after which the notice still goes out. Any other warning or error counts as a failure:
+ * too many say that an entry was skipped to list those instead.
+ */
+const APPRISE_HARMLESS =
+    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state))|payload trimmed to stay within/;
 
 /**
  * Apprise answers 200 when it skips an entry it cannot read and only logs it, so the log is read too.
@@ -118,8 +121,8 @@ function appriseAnswer(status: number, body: string): string | null {
         Array.isArray(answer.details) &&
         answer.details.some(
             (line) =>
-                /^(ERROR|CRITICAL)$/.test(String(line?.[0])) ||
-                (line?.[0] === "WARNING" && APPRISE_SKIPPED.test(String(line[2]))),
+                /^(WARNING|ERROR|CRITICAL)$/.test(String(line?.[0])) &&
+                !(line[0] === "WARNING" && APPRISE_HARMLESS.test(String(line[2]))),
         );
     return answer.error || logged
         ? "answered HTTP 200, but Apprise reported an error or skipped an entry"

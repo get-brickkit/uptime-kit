@@ -402,9 +402,16 @@ describe("apprise", () => {
             status: 200,
             body: JSON.stringify({ error: null, details: [["WARNING", "t", line]] }),
         });
+        // Wordings from Apprise 2.4.0.
         for (const harmless of [
+            "Unknown timezone specified: Mars/Base",
             'Ignored invalid timezone "Mars/Base"',
+            'Ignored invalid body_format "nope"',
             'Invalid asset key "colour".',
+            "Template entry 'x' is defined but not referenced by a service entry.",
+            "Invalid retry value specified (x); using default",
+            "Matrix E2EE automatic device verification did not complete; continuing without confirming device trust.",
+            "Discord payload trimmed to stay within the configured payload_max_size of 10 characters.",
         ])
             expect((await answer(byKey, () => warning(harmless))).reason).toBeNull();
         for (const skipped of [
@@ -416,6 +423,10 @@ describe("apprise", () => {
             "Failed to load Apprise configuration from https://SECRETTOKEN/",
             "Unparseable tag assignment - no group(s) on line 3",
             "No assignment for group ops, entry #1",
+            "You can not specify a retry count as part of a service tag on line 2; use ?retry=N in the URL instead.",
+            "You can not specify a retry count as part of a service tag (YAML entry #2, item #1); use the 'retry:' key instead.",
+            "A json:// entry was skipped; it is waiting on a configuration value",
+            "Something a later Apprise might say",
         ]) {
             const { reason } = await answer(byKey, () => warning(skipped));
             expect(reason).toBe(
