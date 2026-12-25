@@ -42,7 +42,10 @@ const inviteDialog = (h: H, model: Model): Html =>
     dialog(h, {
         open: model.creating === "invite",
         title: "Invite someone",
-        description: "They sign in or create an account with this address, then accept.",
+        description:
+            model.instance?.edition === "self-hosted" && providersOf(model).length > 0
+                ? "They sign in or create an account with this address, then accept. A new person who continues with a provider joins at once."
+                : "They sign in or create an account with this address, then accept.",
         onClose: Message.ClickedCloseCreate(),
         onSubmit: Message.SubmittedInvite(),
         body:

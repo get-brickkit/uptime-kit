@@ -183,6 +183,21 @@ describe("an account that a provider sign-in took over", () => {
     });
 });
 
+describe("the invite dialog", () => {
+    it("says who joins at once, where that is so", () => {
+        const signedIn = {
+            session: SESSION.SignedIn,
+            user: { id: "u", email: "a@example.com", name: "A" },
+            creating: "invite" as const,
+        };
+        const says = (instance: Parameters<typeof at>[1]) =>
+            textOf(at(AppRoute.Settings({ tab: "team" }), instance, signedIn));
+        expect(says({})).toContain("continues with a provider joins at once");
+        for (const other of [{ providers: [] }, { edition: "cloud" as const }])
+            expect(says(other)).toMatch(/then accept\.(?! A new)/);
+    });
+});
+
 describe("sign-in methods", () => {
     const profile = (accounts: { id: string; providerId: string; accountId: string }[]) =>
         at(
@@ -227,6 +242,11 @@ describe("sign-in methods", () => {
         expect(update(asked, gone).commands?.at(-1)).toMatchObject({
             args: { href: "/settings/profile" },
         });
+        // A late answer does not pull the person off the page they went to.
+        for (const route of [AppRoute.Home(), AppRoute.Settings({ tab: "team" })])
+            expect(update({ ...asked, route }, gone).commands).not.toContainEqual(
+                expect.objectContaining({ args: { href: "/settings/profile" } }),
+            );
         expect(textOf(asked)).toContain("Signing in with it again can link it back.");
     });
 });

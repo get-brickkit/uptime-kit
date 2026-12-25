@@ -1053,7 +1053,11 @@ export const update = (model: Model, message: Message): Result =>
                         : reload(where ? { ...next, route: AppRoute.Home() } : next)),
                     ...(where ? [Navigate({ href: "/" })] : []),
                     // Also drops the reason of a refused link from the address: it may have been this method.
-                    ...(op === "unlinkAccount" ? [Replace({ href: "/settings/profile" })] : []),
+                    ...(op === "unlinkAccount" &&
+                    model.route._tag === "Settings" &&
+                    settingsTab(model.route) === "profile"
+                        ? [Replace({ href: "/settings/profile" })]
+                        : []),
                 ],
             };
         },
