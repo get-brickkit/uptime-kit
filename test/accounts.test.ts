@@ -9,9 +9,11 @@ suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {
         const x = await open();
         const a = await x.signUp("ada@example.com");
-        const session = await (
-            await x.send("/api/auth/get-session", "GET", undefined, { cookie: a.cookie })
-        ).json();
+        const answer = await x.send("/api/auth/get-session", "GET", undefined, {
+            cookie: a.cookie,
+        });
+        expect(answer.headers.get("set-auth-jwt")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+        const session = await answer.json();
         expect(session.user).toMatchObject({ email: "ada@example.com" });
         expect(session.user.password).toBeUndefined();
         await expectStatus(await a.raw("/api/uptime/overview"), 200);

@@ -385,15 +385,15 @@ suite("the read paths", () => {
                 showCertExpiry: true,
                 groups: [{ name: "g", monitorIds: ids }],
             });
-        const client = x.db.$client;
-        const unsafe = client.unsafe;
+        const session = x.db._.session;
+        const prepare = session.prepareQuery;
         const count = async (path: string) => {
             let sent = 0;
-            client.unsafe = (...args: unknown[]) => (sent++, unsafe.apply(client, args));
+            session.prepareQuery = (...args: unknown[]) => (sent++, prepare.apply(session, args));
             try {
                 await a.call(path);
             } finally {
-                client.unsafe = unsafe;
+                session.prepareQuery = prepare;
             }
             return sent;
         };
