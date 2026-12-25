@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rootCertificates } from "node:tls";
 import { databaseTls } from "./pg";
 
 type Env = Record<string, string | undefined>;
@@ -91,8 +92,15 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
     const key = env.BACKUP_ENCRYPTION_KEY ? parseBackupKey(env.BACKUP_ENCRYPTION_KEY) : null;
     const path = join(tmpdir(), `wakebird-${at.getTime()}.dump`);
     const name = backupName(at, key !== null);
+    const roots = `${path}.pem`;
     try {
         const { pgDump } = await databaseTls(databaseUrl, env);
+        if (pgDump.PGSSLROOTCERT === "system" && env.NODE_EXTRA_CA_CERTS) {
+            // The server trusts these beside the public ones, and pg_dump takes one file.
+            const extra = await Bun.file(env.NODE_EXTRA_CA_CERTS).text();
+            await Bun.write(roots, [...rootCertificates, extra].join("\n"));
+            pgDump.PGSSLROOTCERT = roots;
+        }
         const dump = Bun.spawn(
             ["pg_dump", "--format=custom", "--no-owner", "--no-password", "--file", path],
             {
@@ -120,9 +128,10 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
             }
         } else await client.file(name).write(Bun.file(path));
     } finally {
-        await Bun.file(path)
-            .delete()
-            .catch(() => undefined);
+        for (const file of [path, roots])
+            await Bun.file(file)
+                .delete()
+                .catch(() => undefined);
     }
     const names: string[] = [];
     let continuationToken: string | undefined;

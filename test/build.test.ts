@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
@@ -64,8 +65,8 @@ describe("how the database connection is encrypted", () => {
         ["?ssl=require", {}, "unverified", "require", true],
         ["", { PGSSLMODE: "require" }, "unverified", "require", true],
         ["", { PGSSL: "require" }, "unverified", "require", true],
-        // Nothing listens there, so nothing offers TLS.
-        ["?ssl=prefer", {}, false, "prefer", false],
+        // Nothing listens there. No answer is not a no.
+        ["?ssl=prefer", {}, "unverified", "prefer", true],
         // A certificate of their own.
         [`?sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
         [`?sslmode=require&sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
@@ -73,6 +74,21 @@ describe("how the database connection is encrypted", () => {
         [`?sslcert=${ca}&sslkey=${ca}`, {}, "unverified", "require", true],
     ])("%s with %p", async (query, env, how, mode, warns) => {
         expect(await of(query, env)).toEqual([how, mode, warns]);
+    });
+    it.each([
+        ["S", "unverified"],
+        ["N", false],
+    ])("asks a server when it would only prefer TLS: %s", async (answer, how) => {
+        const server = createServer(
+            (socket) => void socket.once("data", () => socket.write(answer)),
+        );
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const { port } = server.address() as AddressInfo;
+        const { ssl } = await databaseTls(`postgresql://u:p@127.0.0.1:${port}/app`, {
+            PGSSLMODE: "prefer",
+        });
+        server.close();
+        expect(typeof ssl === "object" ? "unverified" : ssl).toBe(how);
     });
     it("does not repeat a broken address, which holds the password", async () => {
         const error = await databaseTls("postgresql://u:s3cret#x@db:port/app").catch((e) => e);

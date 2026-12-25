@@ -20,7 +20,10 @@ export interface DatabaseTls {
 const UNVERIFIED =
     "[uptime] The database connection is encrypted, but nobody checks that the server is really yours. To check it, use sslmode=verify-full in DATABASE_URL, with sslrootcert=<file> for a certificate of your own.";
 
-/** Whether the server takes TLS: its answer to an SSLRequest, which is one letter. */
+/**
+ * Whether the server takes TLS: its answer to an SSLRequest, which is one letter. Only a plain no counts as one. After
+ * silence or an error the connection asks for TLS, so a slow start never leaves it open to read.
+ */
 const offersTls = (host: string, port: number) =>
     new Promise<boolean>((resolve) => {
         const socket = connect({ host, port, timeout: 5_000 });
@@ -29,11 +32,8 @@ const offersTls = (host: string, port: number) =>
             resolve(offers);
         };
         socket.once("connect", () => socket.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])));
-        socket.once("data", (answer) => end(answer[0] === 83));
-        // The connection itself then fails, and says why.
-        socket.once("error", () => end(false));
-        socket.once("timeout", () => end(false));
-        socket.once("close", () => resolve(false));
+        socket.once("data", (answer) => end(answer.toString("latin1", 0, 1) !== "N"));
+        for (const event of ["error", "timeout", "close"]) socket.once(event, () => end(true));
     });
 
 /**
@@ -75,11 +75,10 @@ export async function databaseTls(address: string, env: Env = process.env): Prom
         ...(file.cert && { PGSSLCERT: file.cert }),
         ...(file.key && { PGSSLKEY: file.key }),
     };
-    const root = file.ca ?? (env.NODE_EXTRA_CA_CERTS || "system");
     if (mode === "true" || mode === "verify-full" || (mode === "verify-ca" && !file.ca))
         return {
             ssl: hasFile ? files : true,
-            pgDump: { PGSSLMODE: "verify-full", PGSSLROOTCERT: root, ...pgFiles },
+            pgDump: { PGSSLMODE: "verify-full", PGSSLROOTCERT: file.ca ?? "system", ...pgFiles },
         };
     // A certificate authority of their own proves the server. Its name is only checked by verify-full.
     if (file.ca)

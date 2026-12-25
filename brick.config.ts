@@ -1,9 +1,9 @@
 import { defineConfig } from "@brickkit/cli/config";
 import { leaveOut } from "./scripts/leave-out";
 
-// Bun features no code here calls. Bun keeps them because reflect-metadata, OpenTelemetry and tslib hold on to the whole
-// global object. Calling one throws ERR_FEATURE_REMOVED, so take its name out of this list before you use it.
-// REDIS_URL needs "redis" and the monitors need "brotli", so those two stay.
+// Bun features no code here calls. The list keeps them out even when a dependency holds on to the whole global object.
+// Calling one throws ERR_FEATURE_REMOVED in the executable, and `bun test` does not see it. So take its name out of this
+// list before you use it. REDIS_URL needs "redis" and the monitors need "brotli", so those two stay.
 const UNUSED = [
     "archive",
     "bun-info",
