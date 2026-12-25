@@ -11,7 +11,7 @@ import type { BunPlugin } from "bun";
 const LEFT_OUT: Record<string, RegExp> = {
     // The database is always Postgres. Brick reads these for apps on SQLite.
     "drizzle-orm for SQLite":
-        /\/drizzle-orm\/(sqlite-core\/index|sqlite-core\/effect\/session)\.js$/,
+        /\/drizzle-orm\/(effect-sqlite-bun\/(session|codecs)|sqlite-core\/((async\/|effect\/)?index|effect\/session))\.js$/,
     // Drizzle names every column type in one object. Our tables have none of these.
     "drizzle-orm's column type":
         /\/drizzle-orm\/pg-core\/columns\/((postgis|vector)_extension\/\w+|line|point|cidr|inet|macaddr8?|interval)\.js$/,
@@ -91,7 +91,9 @@ const ALIAS: [filter: RegExp, file: string][] = [
  */
 const AT_START: Record<string, string[]> = {
     "@effect/sql-pg/PgClient": ["PgClient", "layer"],
-    "drizzle-orm/effect-postgres": ["makeWithDefaults"],
+    "drizzle-orm/effect-postgres/session": ["EffectPgSession"],
+    "drizzle-orm/effect-postgres/codecs": ["effectPgCodecs"],
+    "drizzle-orm/pg-core/effect": ["PgEffectDatabase"],
     "drizzle-orm/migrator": ["readMigrationFiles"],
     "drizzle-orm/pg-core/effect/session": ["migrate"],
 };
@@ -112,11 +114,16 @@ const importAtStart = (source: string) =>
 const absent = (what: string, source: string) => {
     const names = new Bun.Transpiler({ loader: "js" }).scan(source).exports;
     return [
-        `const message = ${JSON.stringify(`Wakebird is built without ${what}: see scripts/leave-out.ts`)};`,
+        // Marked as pure below, so the bundler drops the names that nobody imports.
+        `const absent = (name) => Object.assign(
+             function () {
+                 if (name !== "SQLiteDialect") throw new Error(${JSON.stringify(`Wakebird is built without ${what}: see scripts/leave-out.ts`)});
+             },
+             { [Symbol.for("drizzle:entityKind")]: "absent " + name },
+         );`,
         ...names.map(
             (name, i) =>
-                `function absent${i}() { ${name === "SQLiteDialect" ? "" : "throw new Error(message);"} }
-                 absent${i}[Symbol.for("drizzle:entityKind")] = ${JSON.stringify(`absent ${name}`)};
+                `const absent${i} = /* @__PURE__ */ absent(${JSON.stringify(name)});
                  export { absent${i} as ${name} };`,
         ),
     ].join("\n");

@@ -13,7 +13,7 @@ import { CHANNEL_KINDS } from "../../../../schema";
 import { channels } from "./channels.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
-import { dropUnset, error, oneOf, inOrg } from "../../shared";
+import { dropUnset, error, oneOf, inOrg, type Hook } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
 
@@ -63,7 +63,7 @@ export const channel = Brick.crud(uptime, {
         lastFailure: { read: true, schema: Schema.NullOr(LastFailure) },
     },
     hooks: {
-        beforeCreate: function* ({ data }) {
+        beforeCreate: function* ({ data }: Omit<Hook, "id">) {
             data.orgId = (yield* Actor).org.id;
             const { net } = yield* Network;
             const made = yield* Effect.promise(() =>
@@ -72,7 +72,7 @@ export const channel = Brick.crud(uptime, {
             if (made.problem !== null) error.BAD_REQUEST(made.problem);
             else data.config = made.config;
         },
-        beforeUpdate: function* ({ id, data, tx }) {
+        beforeUpdate: function* ({ id, data, tx }: Hook) {
             dropUnset(data);
             if (data.config === undefined) return;
             const org = (yield* Actor).org.id;

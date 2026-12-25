@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
+import { makePace } from "../src/services/uptime/listeners/notify.listener";
 import postgres from "postgres";
 import { CHANNEL_KINDS, CHANNEL_SPECS, PUBLIC_FIELDS } from "../web/shared/channel-kinds";
 import { maskConfig, normalizeConfig, parseHeaderLines, renderTemplate } from "../src/channels";
@@ -1190,4 +1191,28 @@ describeDatabase("migration 0007", () => {
             await sql.end();
         }
     });
+});
+
+it("begins at most 20 alerts in half a second, and holds back no single one", async () => {
+    const begun = await Effect.runPromise(
+        Effect.gen(function* () {
+            const pace = makePace();
+            let count = 0;
+            const begin = Effect.andThen(
+                pace,
+                Effect.sync(() => count++),
+            );
+            yield* begin;
+            yield* TestClock.adjust(400);
+            yield* Effect.forEach(Array.from({ length: 119 }), () => Effect.forkChild(begin));
+            const seen: number[] = [];
+            for (const wait of [0, 100, 399, 1, 500, 10_000]) {
+                yield* TestClock.adjust(wait);
+                seen.push(count);
+            }
+            yield* begin;
+            return [...seen, count];
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(begun).toEqual([20, 21, 21, 40, 60, 120, 121]);
 });

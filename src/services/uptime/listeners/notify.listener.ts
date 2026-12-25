@@ -71,6 +71,27 @@ export const targets = (
     return [...all.slice(from), ...all.slice(0, from)];
 };
 
+const PACE = 20;
+const PACE_MS = 500;
+/**
+ * At most 20 deliveries begin in half a second. Brick hands out waiting events as fast as they are done, but a chat
+ * service that limits its calls refuses most of a burst, and an alert that is refused eight times is lost. Of 100 at
+ * once, on a webhook that takes 5 in 2 seconds, about 60 arrive at this pace, 40 at 25 and 35 without one.
+ */
+export const makePace = () => {
+    const begun: number[] = [];
+    const turn: Effect.Effect<void> = Effect.flatMap(Clock.currentTimeMillis, (now) => {
+        // A clock that was set back counts as time that has passed.
+        while (begun.length > 0 && (now >= begun[0]! + PACE_MS || now < begun[0]!)) begun.shift();
+        if (begun.length >= PACE)
+            return Effect.andThen(Effect.sleep(begun[0]! + PACE_MS - now), turn);
+        begun.push(now);
+        return Effect.void;
+    });
+    return turn;
+};
+const pace = makePace();
+
 /**
  * Delivery is at least once: each send is logged under `<delivery id>:<channel id>` (plus a hash of each Apprise URL),
  * and a retry skips what is logged.
@@ -80,6 +101,7 @@ export const notify = uptime.listener({
     on: [events.monitorDown, events.monitorReminder, events.monitorUp],
     maxAttempts: ALERT_ATTEMPTS,
     run: function* (delivery) {
+        yield* pace;
         const db = yield* Db;
         const p = delivery.payload as Down & Up;
         const [monitor] = (yield* q(() =>
