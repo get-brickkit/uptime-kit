@@ -5,8 +5,12 @@ import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
-import { and, eq, gt, sql } from "drizzle-orm";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import {
+    APIError,
+    addOAuthServerContext,
+    createAuthMiddleware,
+    getSessionFromCtx,
+} from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
@@ -17,7 +21,8 @@ import {
     ownerAc,
 } from "better-auth/plugins/organization/access";
 import * as schema from "./auth-schema";
-import { invitation } from "./auth-schema";
+import { linkDigest, linkOpens, teamSlug } from "./bootstrap";
+import { join, NO_SSO, pendingInvitation, SETUP_HEADER, ssoAuth, type Sso } from "./sso";
 
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
@@ -40,16 +45,34 @@ export interface AuthOptions {
     secret: string;
     baseURL: string;
     selfHosted?: boolean;
+    sso?: Sso;
     sendMail: (mail: { to: string; subject: string; text: string }) => Promise<void>;
 }
 
-function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOptions) {
+function buildAuth(options: AuthOptions) {
+    const { db, secret, baseURL, sendMail, selfHosted = false, sso = NO_SSO } = options;
+    const providers = ssoAuth({
+        auth: (): Auth => auth,
+        db,
+        sso,
+        baseURL,
+        selfHosted,
+    });
     const auth = betterAuth({
         baseURL,
         secret,
         // Another better-auth app on a parent domain would otherwise send a cookie with our name, and the first one wins.
-        advanced: { cookiePrefix: "uptime-kit" },
+        advanced: {
+            cookiePrefix: "uptime-kit",
+            // Better Auth turns these off under NODE_ENV=test: on everywhere, so the tests see what a server does.
+            disableOriginCheck: false,
+            disableCSRFCheck: false,
+        },
         database: drizzleAdapter(db as never, { provider: "pg", schema }),
+        socialProviders: providers.socialProviders,
+        account: providers.account,
+        user: { validateUserInfo: providers.validateUserInfo },
+        ...(providers.errorURL ? { onAPIError: { errorURL: providers.errorURL } } : {}),
         emailAndPassword: {
             enabled: true,
             minPasswordLength: 8,
@@ -65,6 +88,8 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             },
         },
         plugins: [
+            // Cast: an array of unknown length would cost the other plugins their types.
+            ...(providers.plugins as []),
             passkey({ rpName: "Wakebird" }),
             organization({
                 ac,
@@ -74,7 +99,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                     await sendMail({
                         to: email,
                         subject: `${inviter.user.name} invited you to ${organization.name} on Wakebird`,
-                        text: `${inviter.user.name} invited you to join ${organization.name}. Sign in, or create an account with this email address, and open this link:\n\n${baseURL}/invite/${id}\n\nIf you do not know them, ignore this email.`,
+                        text: `${inviter.user.name} invited you to join ${organization.name}. ${sso.passwordSignIn ? "Sign in, or create an account with this email address" : "Sign in with this email address"}, and open this link:\n\n${baseURL}/invite/${id}\n\nIf you do not know them, ignore this email.`,
                     });
                 },
             }),
@@ -107,32 +132,49 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
         session: { expiresIn: 60 * 60 * 24 * 7 },
         hooks: {
             before: createAuthMiddleware(async (ctx) => {
+                const body = (ctx.body ?? {}) as Record<string, unknown>;
+                const forbid = (message: string) => new APIError("FORBIDDEN", { message });
+                if (providers.passwordRefused(ctx.path))
+                    throw forbid("Password sign-in is off on this server");
+                // A token posted straight here has passed no state, PKCE or nonce check.
+                if (body.idToken && (ctx.path === "/sign-in/social" || ctx.path === "/link-social"))
+                    throw forbid("Sign in on the provider's own page");
+                const setup = ctx.path === "/sign-in/social" && ctx.headers?.get(SETUP_HEADER);
+                if (setup) {
+                    if (!selfHosted || !(await linkOpens(db, setup)))
+                        throw forbid(
+                            "This setup link does not work. Use the newest one in your server's logs.",
+                        );
+                    await addOAuthServerContext({ setup: linkDigest(setup) });
+                }
+                if (ctx.path === "/unlink-account") {
+                    const session = await getSessionFromCtx(ctx);
+                    if (!session) return;
+                    const accounts = await ctx.context.internalAdapter.findAccounts(
+                        session.user.id,
+                    );
+                    if (!providers.keepsAWayIn(accounts, String(body.accountId)))
+                        throw forbid(
+                            "This is your only way to sign in. Link another one before you remove it.",
+                        );
+                }
                 if (!selfHosted || ctx.path !== "/sign-up/email") return;
-                const email = String((ctx.body as { email?: unknown } | undefined)?.email ?? "")
-                    .trim()
-                    .toLowerCase();
-                const [invited] = await (db as any)
-                    .select({ id: invitation.id })
-                    .from(invitation)
-                    .where(
-                        and(
-                            eq(sql`lower(${invitation.email})`, email),
-                            eq(invitation.status, "pending"),
-                            gt(invitation.expiresAt, new Date()),
-                        ),
-                    )
-                    .limit(1);
-                if (!invited)
-                    throw new APIError("FORBIDDEN", {
-                        message: "Sign-up is by invitation on this server",
-                    });
+                const email = String(body.email ?? "").trim();
+                if (!(await pendingInvitation(db, email)))
+                    throw forbid("Sign-up is by invitation on this server");
             }),
         },
         databaseHooks: {
             user: {
                 create: {
-                    after: async (user) => {
-                        if (selfHosted) return;
+                    after: async (user, context) => {
+                        if (selfHosted) {
+                            // A provider has verified the address: its invitation or domain is taken up at once.
+                            // Someone who signs up with a password accepts the invitation themselves.
+                            if (context?.path === "/callback/:id")
+                                await join(db, sso, user.id, user.email);
+                            return;
+                        }
                         await createTeam(
                             auth,
                             `${user.name || user.email.split("@")[0]}'s team`,
@@ -170,6 +212,8 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             customRules: {
                 "/sign-up/email": { window: 3600, max: 10 },
                 "/sign-in/email": { window: 300, max: 10 },
+                "/sign-in/social": { window: 60, max: 20 },
+                "/link-social": { window: 60, max: 20 },
                 "/request-password-reset": { window: 3600, max: 5 },
                 "/reset-password": { window: 300, max: 10 },
             },
@@ -187,14 +231,6 @@ export function createAuth(options: AuthOptions): Auth {
     return new Proxy({} as Auth, {
         get: (_, key) => Reflect.get((built ??= buildAuth(options)), key),
     });
-}
-
-export function teamSlug(name: string) {
-    const base = name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-    return `${base || "team"}-${randomBytes(4).toString("hex")}`;
 }
 
 export async function createTeam(auth: { api: any }, name: string, userId: string) {

@@ -1,0 +1,791 @@
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { eq } from "drizzle-orm";
+import { account, invitation, member, organization, user } from "../src/auth-schema";
+import { bootstrapAdmin, issueSetupLink } from "../src/bootstrap";
+import { setupLink, verification } from "../src/db-schema";
+import { ssoFromEnv } from "../src/sso";
+import { hasDatabase } from "./db";
+import { expectStatus, open } from "./helpers";
+import { CLIENT_ID, CLIENT_SECRET, oidcProvider } from "./oidc-provider";
+
+const ORIGIN = "http://localhost:5179";
+const PASSWORD = "correct horse battery";
+const SETUP = "x-wakebird-setup";
+
+// Each test starts an app, hashes a password and walks a few round trips to the provider.
+setDefaultTimeout(30_000);
+
+let idp: ReturnType<typeof oidcProvider>;
+beforeAll(() => {
+    idp = oidcProvider();
+});
+afterAll(async () => {
+    await idp.server.stop(true);
+});
+
+const env = (more: Record<string, string> = {}) => ({
+    OIDC_ISSUER: idp.url,
+    OIDC_CLIENT_ID: CLIENT_ID,
+    OIDC_CLIENT_SECRET: CLIENT_SECRET,
+    ...more,
+});
+
+type Server = Awaited<ReturnType<typeof open>>;
+
+let visitor = 0;
+const ip = () => ({ "x-forwarded-for": `10.7.${++visitor >> 8}.${visitor & 255}` });
+const cookiesOf = (response: Response) =>
+    response.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .filter((c) => !c!.endsWith("="))
+        .join("; ");
+
+function signedInAs(claims: Record<string, unknown>) {
+    idp.state.person = {
+        sub: String(claims.email),
+        email_verified: true,
+        name: "Person",
+        ...claims,
+    };
+    idp.state.forge = {};
+    idp.state.idToken = true;
+}
+
+/** Sends a person to the provider. Gives back the callback the provider answers with. */
+async function start(
+    x: Server,
+    body: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+    path = "/api/auth/sign-in/social",
+) {
+    const started = await x.send(
+        path,
+        "POST",
+        { provider: "oidc", callbackURL: "/", errorCallbackURL: "/signin", ...body },
+        { ...ip(), ...headers },
+    );
+    await expectStatus(started, 200);
+    const { url } = (await started.json()) as { url: string };
+    const answered = await fetch(url, { redirect: "manual" });
+    const callback = new URL(answered.headers.get("location")!);
+    return {
+        authorize: new URL(url),
+        callback,
+        cookie: [headers.cookie, cookiesOf(started)].filter(Boolean).join("; "),
+    };
+}
+
+async function finish(x: Server, callback: URL, cookie: string) {
+    const response = await x.send(callback.pathname + callback.search, "GET", undefined, {
+        ...ip(),
+        cookie,
+        // As a browser arrives from the provider.
+        "sec-fetch-mode": "navigate",
+    });
+    const location = new URL(response.headers.get("location") ?? "/no-redirect", ORIGIN);
+    const made = cookiesOf(response);
+    const session = (await (
+        await x.send("/api/auth/get-session", "GET", undefined, { cookie: made })
+    ).json()) as { user: { id: string; email: string } } | null;
+    return {
+        location,
+        error: location.searchParams.get("error"),
+        cookie: made,
+        user: session?.user ?? null,
+    };
+}
+
+/** The whole round trip for whoever `claims` says. */
+async function signIn(
+    x: Server,
+    claims: Record<string, unknown>,
+    body: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+) {
+    signedInAs(claims);
+    const { callback, cookie } = await start(x, body, headers);
+    return finish(x, callback, cookie);
+}
+
+/** A self-hosted server with its owner. */
+async function server(more: Record<string, string> = {}) {
+    const x = await open({ edition: "self-hosted", sso: ssoFromEnv(env(more)) });
+    const db = x.db as any;
+    await bootstrapAdmin(x.auth, db, {
+        ADMIN_EMAIL: "admin@example.com",
+        ADMIN_PASSWORD: PASSWORD,
+    });
+    const [team] = await db.select().from(organization);
+    const [owner] = await db.select().from(user);
+    let n = 0;
+    const invite = async (email: string, role = "member", expiresIn = 3600_000) => {
+        const id = `invite-${++n}`;
+        await db.insert(invitation).values({
+            id,
+            organizationId: team.id,
+            email,
+            role,
+            status: "pending",
+            expiresAt: new Date(Date.now() + expiresIn),
+            inviterId: owner.id,
+        });
+        return id;
+    };
+    const users = async () => (await x.rows(user)) as { id: string; email: string }[];
+    const accountsOf = async (userId: string) =>
+        (await db.select().from(account).where(eq(account.userId, userId))) as {
+            id: string;
+            providerId: string;
+            accountId: string;
+        }[];
+    const teamsOf = async (userId: string) =>
+        (await db.select().from(member).where(eq(member.userId, userId))) as {
+            organizationId: string;
+            role: string;
+        }[];
+    return { x, db, team, owner, invite, users, accountsOf, teamsOf };
+}
+
+describe("sign-in settings", () => {
+    it("stops the start on a provider with half its settings", () => {
+        for (const [set, missing] of [
+            [{ OIDC_ISSUER: "https://id.test" }, "OIDC_CLIENT_ID and OIDC_CLIENT_SECRET"],
+            [{ OIDC_NAME: "Acme" }, "OIDC_ISSUER"],
+            [{ OIDC_TRUST_EMAIL: "1" }, "OIDC_ISSUER"],
+            [{ GOOGLE_CLIENT_ID: "a" }, "GOOGLE_CLIENT_SECRET"],
+            [{ GITHUB_CLIENT_SECRET: "a" }, "GITHUB_CLIENT_ID"],
+        ] as const)
+            expect(() => ssoFromEnv(set)).toThrow(missing);
+    });
+
+    it("refuses settings that would lock everyone out or let too many in", () => {
+        expect(() => ssoFromEnv({ PASSWORD_SIGN_IN: "off" })).toThrow("nobody could sign in");
+        expect(() => ssoFromEnv({ PASSWORD_SIGN_IN: "false" })).toThrow("on or off");
+        expect(() => ssoFromEnv({ SSO_DEFAULT_ROLE: "owner" })).toThrow("member or admin");
+        for (const domain of ["*.example.com", "a@example.com", "com", "https://example.com"])
+            expect(() => ssoFromEnv({ SSO_ALLOWED_DOMAINS: domain })).toThrow("plain domains");
+        expect(() =>
+            ssoFromEnv({
+                OIDC_ISSUER: "id.test",
+                OIDC_CLIENT_ID: "a",
+                OIDC_CLIENT_SECRET: "b",
+            }),
+        ).toThrow("https://");
+    });
+
+    it("reads an empty value as unset, and tidies the rest", () => {
+        expect(ssoFromEnv({ OIDC_ISSUER: "", GOOGLE_CLIENT_ID: " " })).toEqual({
+            passwordSignIn: true,
+            allowedDomains: [],
+            defaultRole: "member",
+            google: undefined,
+            github: undefined,
+        });
+        const sso = ssoFromEnv({
+            OIDC_ISSUER: "https://id.test/realms/a/.well-known/openid-configuration",
+            OIDC_CLIENT_ID: "a",
+            OIDC_CLIENT_SECRET: "b",
+            OIDC_SCOPES: "email,groups",
+            SSO_ALLOWED_DOMAINS: " Example.com, @example.org ",
+        });
+        expect(sso.oidc).toMatchObject({
+            issuer: "https://id.test/realms/a",
+            name: "SSO",
+            scopes: ["openid", "email", "groups"],
+            trustEmail: false,
+        });
+        expect(sso.allowedDomains).toEqual(["example.com", "example.org"]);
+    });
+});
+
+describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
+    it("tells the page which providers there are, and no secrets", async () => {
+        const { x } = await server({
+            OIDC_NAME: "Acme ID",
+            GITHUB_CLIENT_ID: "gh",
+            GITHUB_CLIENT_SECRET: "gh-secret",
+        });
+        const text = await (await x.send("/api/uptime/instance", "GET")).text();
+        expect(JSON.parse(text)).toMatchObject({
+            passwordSignIn: true,
+            providers: [
+                { id: "oidc", name: "Acme ID" },
+                { id: "github", name: "GitHub" },
+            ],
+        });
+        expect(text).not.toContain("secret");
+    });
+
+    it("sends state, a nonce and a PKCE challenge, and comes back to this server", async () => {
+        const { x } = await server();
+        signedInAs({ email: "a@example.com" });
+        const { authorize } = await start(x);
+        const query = authorize.searchParams;
+        expect(query.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/oidc`);
+        expect(query.get("code_challenge_method")).toBe("S256");
+        expect(query.get("code_challenge")).toHaveLength(43);
+        expect(query.get("state")!.length).toBeGreaterThan(20);
+        expect(query.get("nonce")!.length).toBeGreaterThan(20);
+        expect(query.get("scope")!.split(" ")).toContain("openid");
+    });
+
+    it("lets an invited person in with the invited role, whatever the capitals", async () => {
+        const s = await server();
+        await s.invite("Bob@Example.com", "admin");
+        const bob = await signIn(s.x, { email: "BOB@EXAMPLE.COM" });
+        expect(bob.error).toBeNull();
+        expect(bob.location.pathname).toBe("/");
+        expect(bob.user?.email).toBe("bob@example.com");
+        expect(await s.teamsOf(bob.user!.id)).toMatchObject([
+            { organizationId: s.team.id, role: "admin" },
+        ]);
+        expect(await s.db.select().from(invitation)).toMatchObject([{ status: "accepted" }]);
+        await expectStatus(
+            await s.x.send("/api/uptime/overview", "GET", undefined, { cookie: bob.cookie }),
+            200,
+        );
+        const [linked] = await s.accountsOf(bob.user!.id);
+        expect(linked).toMatchObject({
+            providerId: "oidc",
+            accountId: `${idp.url} BOB@EXAMPLE.COM`,
+        });
+
+        const again = await signIn(s.x, { email: "bob@example.com", sub: "BOB@EXAMPLE.COM" });
+        expect(again.user?.id).toBe(bob.user!.id);
+        expect(await s.users()).toHaveLength(2);
+    });
+
+    it("turns away anyone who is not invited, and leaves nothing behind", async () => {
+        const s = await server();
+        await s.invite("late@example.com", "member", -1000);
+        for (const email of ["eve@example.com", "late@example.com"]) {
+            const answer = await signIn(s.x, { email });
+            expect(answer.error).toBe("invite_required");
+            expect(answer.location.pathname).toBe("/signin");
+            expect(answer.user).toBeNull();
+        }
+        expect(await s.users()).toHaveLength(1);
+        expect(await s.x.rows(account)).toHaveLength(1);
+    });
+
+    it("lets an allowed domain join the first team, and no look-alike", async () => {
+        const s = await server({
+            SSO_ALLOWED_DOMAINS: "example.org",
+            SSO_DEFAULT_ROLE: "admin",
+        });
+        for (const email of [
+            "eve@evil-example.org",
+            "eve@sub.example.org",
+            "eve@example.org.evil.test",
+            "eve@example.com",
+            "example.org@evil.test",
+        ]) {
+            expect((await signIn(s.x, { email })).error).toBe("invite_required");
+        }
+        expect(await s.users()).toHaveLength(1);
+
+        const dee = await signIn(s.x, { email: "Dee@Example.ORG" });
+        expect(dee.error).toBeNull();
+        expect(await s.teamsOf(dee.user!.id)).toMatchObject([
+            { organizationId: s.team.id, role: "admin" },
+        ]);
+    });
+
+    it("does not put a removed person back on the team", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        const dee = await signIn(s.x, { email: "dee@example.org" });
+        await s.db.delete(member).where(eq(member.userId, dee.user!.id));
+        const back = await signIn(s.x, { email: "dee@example.org" });
+        expect(back.user?.id).toBe(dee.user!.id);
+        expect(await s.teamsOf(dee.user!.id)).toHaveLength(0);
+        await expectStatus(
+            await s.x.send("/api/uptime/overview", "GET", undefined, { cookie: back.cookie }),
+            403,
+        );
+    });
+
+    it("makes no account on an address the provider has not verified", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        await s.invite("bob@example.com");
+        for (const claims of [
+            { email: "bob@example.com", email_verified: false },
+            { email: "bob@example.com", email_verified: undefined },
+            { email: "dee@example.org", email_verified: "false" },
+            { email: "dee@example.org", email_verified: null },
+        ]) {
+            const answer = await signIn(s.x, claims);
+            expect(answer.error).toBe("account_not_linked");
+            expect(answer.user).toBeNull();
+        }
+        expect(await s.users()).toHaveLength(1);
+    });
+
+    it("trusts a missing claim only when told to, and never a false one", async () => {
+        const s = await server({ OIDC_TRUST_EMAIL: "1", SSO_ALLOWED_DOMAINS: "example.org" });
+        expect(
+            (await signIn(s.x, { email: "no@example.org", email_verified: false })).user,
+        ).toBeNull();
+        const dee = await signIn(s.x, { email: "dee@example.org", email_verified: undefined });
+        expect(dee.error).toBeNull();
+        const admin = await signIn(s.x, { email: "admin@example.com", email_verified: undefined });
+        expect(admin.user?.id).toBe(s.owner.id);
+    });
+
+    it("links a verified address to the team member who has it, who keeps their password", async () => {
+        const s = await server();
+        const admin = await signIn(s.x, { email: "ADMIN@example.com", sub: "admin-sub" });
+        expect(admin.error).toBeNull();
+        expect(admin.user?.id).toBe(s.owner.id);
+        expect((await s.accountsOf(s.owner.id)).map((a) => a.providerId).sort()).toEqual([
+            "credential",
+            "oidc",
+        ]);
+        await s.x.signIn("admin@example.com", PASSWORD);
+    });
+
+    it("never links on an unverified address", async () => {
+        const s = await server();
+        for (const email_verified of [false, undefined]) {
+            const answer = await signIn(s.x, { email: "admin@example.com", email_verified });
+            expect(answer.error).toBe("account_not_linked");
+            expect(answer.user).toBeNull();
+        }
+        expect((await s.accountsOf(s.owner.id)).map((a) => a.providerId)).toEqual(["credential"]);
+    });
+
+    it("does not link to an account someone made with another person's address", async () => {
+        const s = await server();
+        await s.invite("victim@example.com");
+        // A stranger who only knows the address signs up first, with a password of their own.
+        const planted = await s.x.signUp("victim@example.com");
+        const victim = await signIn(s.x, { email: "victim@example.com" });
+        expect(victim.error).toBe("account_not_linked");
+        expect(victim.user).toBeNull();
+        expect((await s.accountsOf(planted.id)).map((a) => a.providerId)).toEqual(["credential"]);
+        expect(await s.teamsOf(planted.id)).toHaveLength(0);
+    });
+
+    it("refuses a token that is not the one this sign-in asked for", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        const claims = { email: "dee@example.org" };
+        const forged: [Record<string, unknown>, boolean][] = [
+            [{ nonce: "another" }, true],
+            [{ nonce: undefined }, true],
+            [{ aud: "another-client" }, true],
+            [{ iss: "https://evil.test" }, true],
+            [{ exp: 1 }, true],
+            // No ID token at all: userinfo alone is not enough.
+            [{}, false],
+        ];
+        for (const [forge, idToken] of forged) {
+            signedInAs(claims);
+            const { callback, cookie } = await start(s.x);
+            idp.state.forge = forge;
+            idp.state.idToken = idToken;
+            const answer = await finish(s.x, callback, cookie);
+            expect(answer.error).toBe("unable_to_get_user_info");
+            expect(answer.user).toBeNull();
+        }
+        expect(await s.users()).toHaveLength(1);
+    });
+
+    it("refuses a wrong state, a callback from another browser and a replay", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        signedInAs({ email: "dee@example.org" });
+        const first = await start(s.x);
+        const wrong = new URL(first.callback);
+        wrong.searchParams.set("state", "a".repeat(32));
+        expect((await finish(s.x, wrong, first.cookie)).error).toBe("state_mismatch");
+        const elsewhere = await finish(s.x, first.callback, "");
+        expect(elsewhere.error).toBe("state_mismatch");
+        expect(elsewhere.user).toBeNull();
+        expect(await s.users()).toHaveLength(1);
+
+        const second = await start(s.x);
+        expect((await finish(s.x, second.callback, second.cookie)).user).not.toBeNull();
+        expect((await finish(s.x, second.callback, second.cookie)).user).toBeNull();
+    });
+
+    it("takes no ID token posted straight to it", async () => {
+        const s = await server();
+        const posted = await s.x.send(
+            "/api/auth/sign-in/social",
+            "POST",
+            { provider: "oidc", idToken: { token: "a.b.c" } },
+            ip(),
+        );
+        await expectStatus(posted, 403);
+        const admin = await s.x.signIn("admin@example.com", PASSWORD);
+        await expectStatus(
+            await admin.raw("/api/auth/link-social", {
+                provider: "oidc",
+                idToken: { token: "a.b.c" },
+            }),
+            403,
+        );
+    });
+
+    it("redirects only to this server", async () => {
+        const s = await server();
+        for (const key of ["callbackURL", "errorCallbackURL", "newUserCallbackURL"])
+            for (const target of ["https://evil.test/", "//evil.test/", "/\\evil.test"]) {
+                const answer = await s.x.send(
+                    "/api/auth/sign-in/social",
+                    "POST",
+                    { provider: "oidc", callbackURL: "/", [key]: target },
+                    ip(),
+                );
+                expect({ key, target, status: answer.status }).toEqual({
+                    key,
+                    target,
+                    status: 403,
+                });
+            }
+    });
+
+    it("limits tries from one address", async () => {
+        const s = await server();
+        const from = ip();
+        const statuses: number[] = [];
+        for (let i = 0; i < 22; i++)
+            statuses.push(
+                (await s.x.send("/api/auth/sign-in/social", "POST", { provider: "oidc" }, from))
+                    .status,
+            );
+        expect(statuses.at(-1)).toBe(429);
+    });
+});
+
+describe.skipIf(!hasDatabase)("the first account with a provider", () => {
+    async function fresh(more: Record<string, string> = {}) {
+        const x = await open({ edition: "self-hosted", sso: ssoFromEnv(env(more)) });
+        const lines: string[] = [];
+        await issueSetupLink(x.db, ORIGIN, (line) => lines.push(line));
+        const token = lines[0]!.split("#")[1]!;
+        const nothingMade = async () => {
+            for (const table of [user, account, organization, member])
+                expect(await x.rows(table)).toHaveLength(0);
+        };
+        return { x, token, nothingMade };
+    }
+
+    it("makes the owner and the team, with no password, and spends the link", async () => {
+        const { x, token } = await fresh();
+        signedInAs({ email: "Ada@Example.com", name: "Ada" });
+        const flow = await start(x, { additionalData: { team: "Acme" } }, { [SETUP]: token });
+        // What is kept for the way back holds a digest of the link, not the link.
+        expect(JSON.stringify(await x.rows(verification))).not.toContain(token);
+        const ada = await finish(x, flow.callback, flow.cookie);
+        expect(ada.error).toBeNull();
+        expect(ada.user?.email).toBe("ada@example.com");
+        expect(await x.rows(organization)).toMatchObject([{ name: "Acme" }]);
+        expect(await x.rows(member)).toMatchObject([{ role: "owner" }]);
+        expect(await x.rows(user)).toMatchObject([{ name: "Ada", emailVerified: true }]);
+        expect(await x.rows(account)).toMatchObject([{ providerId: "oidc" }]);
+        expect(await x.rows(setupLink)).toHaveLength(0);
+        await expectStatus(
+            await x.send("/api/uptime/overview", "GET", undefined, { cookie: ada.cookie }),
+            200,
+        );
+    });
+
+    it("still needs the setup link", async () => {
+        const { x, token, nothingMade } = await fresh({ SSO_ALLOWED_DOMAINS: "example.com" });
+        for (const wrong of ["wrong", "a".repeat(43)])
+            await expectStatus(
+                await x.send(
+                    "/api/auth/sign-in/social",
+                    "POST",
+                    { provider: "oidc" },
+                    { ...ip(), [SETUP]: wrong },
+                ),
+                403,
+            );
+        const stranger = await signIn(x, { email: "eve@example.com" });
+        expect(stranger.error).toBe("invite_required");
+        // Values the browser sends along the flow are not the server's: a digest named there does nothing.
+        const sneaky = await signIn(
+            x,
+            { email: "eve@example.com" },
+            { additionalData: { serverContext: { setup: "0".repeat(64) } } },
+        );
+        expect(sneaky.user).toBeNull();
+        const unverified = await signIn(
+            x,
+            { email: "ada@example.com", email_verified: false },
+            {},
+            { [SETUP]: token },
+        );
+        expect(unverified.error).toBe("account_not_linked");
+        await nothingMade();
+        const ada = await signIn(x, { email: "ada@example.com" }, {}, { [SETUP]: token });
+        expect(ada.user).not.toBeNull();
+    });
+
+    it("lets exactly one of two people with the link become the owner", async () => {
+        const { x, token } = await fresh();
+        signedInAs({ email: "ada@example.com" });
+        const ada = await start(x, {}, { [SETUP]: token });
+        const eve = await start(x, {}, { [SETUP]: token });
+        expect((await finish(x, ada.callback, ada.cookie)).user).not.toBeNull();
+        signedInAs({ email: "eve@example.com" });
+        const late = await finish(x, eve.callback, eve.cookie);
+        expect(late.error).toBe("invite_required");
+        expect(await x.rows(user)).toHaveLength(1);
+        expect(await x.rows(member)).toHaveLength(1);
+    });
+
+    it("is not offered in the cloud edition", async () => {
+        const x = await open({ edition: "cloud", sso: ssoFromEnv(env()) });
+        await expectStatus(
+            await x.send(
+                "/api/auth/sign-in/social",
+                "POST",
+                { provider: "oidc" },
+                { ...ip(), [SETUP]: "a".repeat(43) },
+            ),
+            403,
+        );
+    });
+});
+
+describe.skipIf(!hasDatabase)("with password sign-in off", () => {
+    it("refuses passwords and resets, and keeps passkeys and API keys", async () => {
+        const s = await server({ PASSWORD_SIGN_IN: "off" });
+        const body = { email: "admin@example.com", password: PASSWORD, name: "a" };
+        for (const [path, sent] of [
+            ["/api/auth/sign-in/email", body],
+            ["/api/auth/sign-up/email", body],
+            ["/api/auth/request-password-reset", { email: body.email }],
+            ["/api/auth/reset-password", { token: "x", newPassword: PASSWORD }],
+        ] as const)
+            await expectStatus(await s.x.send(path, "POST", sent, ip()), 403);
+        await expectStatus(
+            await s.x.send("/api/auth/reset-password/some-token?callbackURL=/", "GET"),
+            403,
+        );
+        expect(await (await s.x.send("/api/uptime/instance", "GET")).json()).toMatchObject({
+            passwordSignIn: false,
+        });
+
+        const admin = await signIn(s.x, { email: "admin@example.com" });
+        expect(admin.user?.id).toBe(s.owner.id);
+        const cookie = { cookie: admin.cookie };
+        await expectStatus(
+            await s.x.send("/api/auth/passkey/generate-register-options", "GET", undefined, cookie),
+            200,
+        );
+        const made = await s.x.send(
+            "/api/uptime/create-api-key",
+            "POST",
+            { name: "k", access: "read" },
+            cookie,
+        );
+        await expectStatus(made, 200);
+        const { key } = (await made.json()) as { key: string };
+        await expectStatus(
+            await s.x.send("/api/v1/monitors", "GET", undefined, {
+                authorization: `Bearer ${key}`,
+            }),
+            200,
+        );
+    });
+
+    it("makes no first account with a password", async () => {
+        const x = await open({
+            edition: "self-hosted",
+            sso: ssoFromEnv(env({ PASSWORD_SIGN_IN: "off" })),
+        });
+        const lines: string[] = [];
+        await issueSetupLink(x.db, ORIGIN, (line) => lines.push(line));
+        await expectStatus(
+            await x.send(
+                "/api/uptime/setup",
+                "POST",
+                { token: lines[0]!.split("#")[1], email: "a@example.com", password: PASSWORD },
+                ip(),
+            ),
+            403,
+        );
+        expect(await x.rows(user)).toHaveLength(0);
+    });
+});
+
+describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
+    const list = async (x: Server, cookie: string) =>
+        (await (await x.send("/api/auth/list-accounts", "GET", undefined, { cookie })).json()) as {
+            id: string;
+            providerId: string;
+        }[];
+    const unlink = (x: Server, cookie: string, accountId: string) =>
+        x.send("/api/auth/unlink-account", "POST", { accountId }, { cookie });
+    const link = async (x: Server, cookie: string, claims: Record<string, unknown>) => {
+        signedInAs(claims);
+        const flow = await start(
+            x,
+            { callbackURL: "/settings/profile", errorCallbackURL: "/settings/profile" },
+            { cookie },
+            "/api/auth/link-social",
+        );
+        return finish(x, flow.callback, flow.cookie);
+    };
+
+    it("links one and removes one, never the last", async () => {
+        const s = await server();
+        const admin = await s.x.signIn("admin@example.com", PASSWORD);
+        expect((await link(s.x, admin.cookie, { email: "admin@example.com" })).error).toBeNull();
+        const both = await list(s.x, admin.cookie);
+        expect(both.map((a) => a.providerId).sort()).toEqual(["credential", "oidc"]);
+
+        const password = both.find((a) => a.providerId === "credential")!;
+        await expectStatus(await unlink(s.x, admin.cookie, password.id), 200);
+        const [only] = await list(s.x, admin.cookie);
+        await expectStatus(await unlink(s.x, admin.cookie, only!.id), 403);
+        expect(await list(s.x, admin.cookie)).toHaveLength(1);
+    });
+
+    it("does not count a password that cannot be used", async () => {
+        const s = await server({ PASSWORD_SIGN_IN: "off" });
+        const admin = await signIn(s.x, { email: "admin@example.com" });
+        const accounts = await list(s.x, admin.cookie);
+        const provider = accounts.find((a) => a.providerId === "oidc")!;
+        await expectStatus(await unlink(s.x, admin.cookie, provider.id), 403);
+    });
+
+    it("links only a verified address that is this account's", async () => {
+        const s = await server();
+        const admin = await s.x.signIn("admin@example.com", PASSWORD);
+        for (const claims of [
+            { email: "other@example.com" },
+            { email: "admin@example.com", email_verified: false },
+        ])
+            expect((await link(s.x, admin.cookie, claims)).error).not.toBeNull();
+        expect(await s.accountsOf(s.owner.id)).toHaveLength(1);
+    });
+});
+
+describe.skipIf(!hasDatabase)("the cloud edition with providers", () => {
+    it("keeps sign-up open, with a team of one's own, on verified addresses only", async () => {
+        const x = await open({ edition: "cloud", sso: ssoFromEnv(env()) });
+        const dee = await signIn(x, { email: "dee@anywhere.test" });
+        expect(dee.error).toBeNull();
+        expect(await x.rows(member)).toMatchObject([{ userId: dee.user!.id, role: "owner" }]);
+        const no = await signIn(x, { email: "no@anywhere.test", email_verified: false });
+        expect(no.error).toBe("account_not_linked");
+        expect(await x.rows(user)).toHaveLength(1);
+    });
+
+    it("does not link to an account whose address nobody proved", async () => {
+        const x = await open({ edition: "cloud", sso: ssoFromEnv(env()) });
+        // Anyone can make this account: sign-up is open and nothing is verified.
+        const planted = await x.signUp("victim@anywhere.test");
+        const victim = await signIn(x, { email: "victim@anywhere.test" });
+        expect(victim.error).toBe("account_not_linked");
+        expect(victim.user).toBeNull();
+        // A browser cannot pass itself off as a link the signed-in owner started.
+        const forged = await signIn(
+            x,
+            { email: "victim@anywhere.test" },
+            { additionalData: { link: { userId: planted.id, email: "victim@anywhere.test" } } },
+        );
+        expect(forged.error).toBe("account_not_linked");
+        expect(forged.user).toBeNull();
+        expect(await x.rows(account)).toMatchObject([{ userId: planted.id }]);
+    });
+});
+
+describe.skipIf(!hasDatabase)("an agent connecting after a provider sign-in", () => {
+    it("comes back to the consent page", async () => {
+        const s = await server();
+        const registered = await s.x.send(
+            "/api/auth/oauth2/register",
+            "POST",
+            {
+                client_name: "agent",
+                redirect_uris: ["http://localhost:9999/callback"],
+                token_endpoint_auth_method: "none",
+            },
+            ip(),
+        );
+        const { client_id } = (await registered.json()) as { client_id: string };
+        const asked = new URLSearchParams({
+            response_type: "code",
+            client_id,
+            redirect_uri: "http://localhost:9999/callback",
+            scope: "monitors:read",
+            state: "s",
+            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            code_challenge_method: "S256",
+            resource: `${ORIGIN}/mcp`,
+        });
+        const sent = await s.x.send(`/api/auth/oauth2/authorize?${asked}`, "GET", undefined, {
+            accept: "text/html",
+            ...ip(),
+        });
+        const signInPage = new URL(sent.headers.get("location")!, ORIGIN);
+        expect(signInPage.pathname).toBe("/signin");
+
+        const admin = await signIn(
+            s.x,
+            { email: "admin@example.com" },
+            { oauth_query: signInPage.search.slice(1) },
+        );
+        expect(admin.location.pathname).toBe("/oauth/consent");
+        expect(admin.location.searchParams.get("client_id")).toBe(client_id);
+        expect(admin.user?.id).toBe(s.owner.id);
+    });
+});
+
+describe.skipIf(!hasDatabase)("GitHub", () => {
+    it("takes the verified flag of the address from GitHub's list of them", async () => {
+        const x = await open({
+            edition: "self-hosted",
+            sso: ssoFromEnv({ GITHUB_CLIENT_ID: "gh", GITHUB_CLIENT_SECRET: "gh-secret" }),
+        });
+        const db = x.db as any;
+        await bootstrapAdmin(x.auth, db, {
+            ADMIN_EMAIL: "admin@example.com",
+            ADMIN_PASSWORD: PASSWORD,
+        });
+        let verified = false;
+        const real = globalThis.fetch;
+        globalThis.fetch = (async (input: any, init?: any) => {
+            const url = String(input instanceof Request ? input.url : input);
+            if (url === "https://github.com/login/oauth/access_token")
+                return Response.json({ access_token: "gh-token", token_type: "bearer" });
+            if (url === "https://api.github.com/user")
+                return Response.json({ id: 7, login: "admin", email: null });
+            if (url === "https://api.github.com/user/emails")
+                return Response.json([{ email: "admin@example.com", primary: true, verified }]);
+            return real(input, init);
+        }) as typeof fetch;
+        try {
+            const go = async () => {
+                const started = await x.send(
+                    "/api/auth/sign-in/social",
+                    "POST",
+                    { provider: "github", callbackURL: "/", errorCallbackURL: "/signin" },
+                    ip(),
+                );
+                const url = new URL(((await started.json()) as { url: string }).url);
+                expect(url.host).toBe("github.com");
+                expect(url.searchParams.get("redirect_uri")).toBe(
+                    `${ORIGIN}/api/auth/callback/github`,
+                );
+                expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+                const callback = new URL(`${ORIGIN}/api/auth/callback/github`);
+                callback.searchParams.set("code", "c");
+                callback.searchParams.set("state", url.searchParams.get("state")!);
+                return finish(x, callback, cookiesOf(started));
+            };
+            expect((await go()).error).toBe("account_not_linked");
+            verified = true;
+            const admin = await go();
+            expect(admin.error).toBeNull();
+            expect(admin.user?.email).toBe("admin@example.com");
+        } finally {
+            globalThis.fetch = real;
+        }
+    });
+});

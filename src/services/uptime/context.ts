@@ -5,6 +5,7 @@ import type { TxtLookup } from "../../domains";
 import type { Importer as ImportApi } from "../../import";
 import type { createQueries } from "../../queries";
 import type { createReadApi } from "../../api";
+import type { Sso } from "../../sso";
 import type { Net } from "../../ssrf";
 import type { createWriteApi } from "../../writes";
 
@@ -25,6 +26,7 @@ export class Settings extends Context.Service<
         readonly baseURL: string;
         readonly appHost: string;
         readonly secret: string;
+        readonly sso: Sso;
     }
 >()("uptime/Settings") {}
 

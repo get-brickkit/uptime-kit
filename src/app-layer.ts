@@ -10,6 +10,7 @@ import { createMailer } from "./mail";
 import { Mailer, Notifier, notifierLayer } from "./notify";
 import { Probe, probeLayer } from "./probe";
 import { createQueries } from "./queries";
+import { ssoFromEnv, type Sso } from "./sso";
 import { defaultNet, type Net } from "./ssrf";
 import { createWriteApi } from "./writes";
 import {
@@ -38,6 +39,7 @@ export interface MonitorAppOptions {
     notifier?: Layer.Layer<Notifier>;
     mailer?: Layer.Layer<Mailer>;
     edition?: Edition;
+    sso?: Sso;
 }
 
 export const editionFromEnv = (): Edition => {
@@ -63,6 +65,7 @@ export function appLayer(options: MonitorAppOptions = {}) {
                 baseURL,
                 appHost: new URL(baseURL).hostname.toLowerCase(),
                 secret: options.authSecret ?? developmentSecret(),
+                sso: options.sso ?? ssoFromEnv(process.env),
             };
         }),
     );
@@ -109,8 +112,9 @@ export function appLayer(options: MonitorAppOptions = {}) {
     const auth = Layer.effect(Auth)(
         Effect.gen(function* () {
             const mailer = yield* Mailer;
-            const { secret, baseURL, edition } = yield* Settings;
+            const { secret, baseURL, edition, sso } = yield* Settings;
             return createAuth({
+                sso,
                 db: yield* Db,
                 secret,
                 baseURL,

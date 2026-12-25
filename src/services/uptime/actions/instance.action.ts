@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { oneOf } from "../shared";
 import { hasUser } from "../../../bootstrap";
+import { providersOf } from "../../../sso";
 import { Db, EDITIONS, Settings } from "../context";
 import { pageForDomain } from "../helpers";
 import { uptime } from "../uptime.service";
@@ -10,7 +11,7 @@ export const instance = uptime.action({
     // oxlint-disable-next-line brick/public-rate-limit
     name: "instance",
     description:
-        "Which edition this server is, whether anyone may sign up and whether it still has no account. Nothing secret.",
+        "Which edition this server is, how people sign in, whether anyone may sign up and whether it still has no account. Nothing secret.",
     method: "GET",
     public: true,
     input: Schema.Struct({
@@ -22,9 +23,11 @@ export const instance = uptime.action({
         appUrl: Schema.String,
         domainSlug: Schema.NullOr(Schema.String),
         setupNeeded: Schema.Boolean,
+        passwordSignIn: Schema.Boolean,
+        providers: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
     }),
     execute: function* ({ input }) {
-        const { edition, baseURL, appHost } = yield* Settings;
+        const { edition, baseURL, appHost, sso } = yield* Settings;
         const host = input.host?.toLowerCase().replace(/:\d+$/, "") ?? "";
         const domainSlug = host === "" || host === appHost ? null : yield* pageForDomain(host);
         const db = yield* Db;
@@ -36,6 +39,8 @@ export const instance = uptime.action({
             appUrl: baseURL,
             domainSlug,
             setupNeeded,
+            passwordSignIn: sso.passwordSignIn,
+            providers: providersOf(sso),
         };
     },
 });
