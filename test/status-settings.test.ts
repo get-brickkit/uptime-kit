@@ -22,6 +22,16 @@ describe("custom CSS", () => {
             "url(/local.png)",
         );
     });
+
+    it("does not let two halves around a removed part form it again", () => {
+        const css = safeCss(
+            '@im@im@import;port;port "//evil.test/x"; <sty<stylele> a{b:url(<stylehttps://evil.test/y)}',
+        );
+        expect(css).not.toMatch(/@import|<\/?style|url\([^)]*evil\.test/i);
+        expect(safeCss("a{b:url( ' /\t/evil.test/x")).toBe("a{b:url()");
+        expect(safeCss("a{b:url(ht\ntps://evil.test/x)}")).toBe("a{b:url()}");
+        expect(safeCss("/* url( */ a{b:url(https://evil.test/x)}")).toBe("/* url( */ a{b:url()}");
+    });
 });
 
 describe("unlock tokens", () => {

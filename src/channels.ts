@@ -5,6 +5,7 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "../web/shared/channel-kinds";
+import { samePlace } from "../web/shared/address";
 import { redactUrl } from "./logic";
 
 export type { ChannelConfig, ChannelKind };
@@ -37,9 +38,19 @@ export const renderTemplate = (template: string, values: Record<string, string>)
         JSON.stringify(values[key] ?? "").slice(1, -1),
     );
 
+/** A server address without its `user:password@`, which is never sent and must not be shown. */
+function withoutLogin(value: string): string {
+    if (!URL.canParse(value)) return value;
+    const url = new URL(value);
+    if (url.username === "" && url.password === "") return value;
+    url.username = "";
+    url.password = "";
+    return url.toString().replace(/\/+$/, "");
+}
+
 export function maskValue(name: string, value: string): string {
     if (value === "") return "";
-    if (PUBLIC_FIELDS.has(name)) return value;
+    if (PUBLIC_FIELDS.has(name)) return withoutLogin(value);
     if (name === "url") return redactUrl(value, true) || "…";
     if (name === "email") return maskEmail(value) || "…";
     if (name === "headers")
@@ -50,6 +61,45 @@ export function maskValue(name: string, value: string): string {
 export const maskConfig = (config: ChannelConfig): ChannelConfig =>
     Object.fromEntries(Object.entries(config).map(([k, v]) => [k, maskValue(k, String(v))]));
 
+/** Whether the request sends this channel's secrets somewhere they were not saved for. */
+const moved = (kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) =>
+    CHANNEL_SPECS[kind].fields.some((f) => {
+        const saved = keep[f.name] ?? f.fallback;
+        if (f.input !== "url" || saved === undefined) return false;
+        const next = String(input[f.name] ?? "")
+            .trim()
+            .replace(/\/+$/, "");
+        return next !== "" && !samePlace(saved, next, f.secret);
+    });
+
+/** What to say to a request that moves a channel and leaves its saved secrets behind. */
+function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) {
+    const missing = CHANNEL_SPECS[kind].fields.filter(
+        (f) =>
+            f.secret &&
+            f.input !== "url" &&
+            keep[f.name] &&
+            !String(input[f.name] ?? "").trim() &&
+            (f.required || input[f.name] === undefined),
+    );
+    const said: string[] = [];
+    if (missing.length > 0) {
+        const names = missing.map((f) => {
+            const label = f.label.split(/[,(]/)[0]!.trim();
+            return `the ${label[0]!.toLowerCase()}${label.slice(1)}`;
+        });
+        const what = kind === "webhook" ? "address" : "server address";
+        said.push(`Enter ${names.join(" and ")} again: the ${what} changed.`);
+        const optional = missing.filter((f) => !f.required).map((f) => `"${f.name}": ""`);
+        if (optional.length > 0) said.push(`To save without, send ${optional.join(" and ")}.`);
+    }
+    if (kind === "webhook" && keep[SIGNING_FIELD] && input[SIGNING_FIELD] !== "")
+        said.push(
+            `The signing secret cannot move to another address: send "${SIGNING_FIELD}": "" and make a new one after saving.`,
+        );
+    return said.join(" ");
+}
+
 export function normalizeConfig(
     kind: ChannelKind,
     input: Record<string, unknown>,
@@ -58,13 +108,23 @@ export function normalizeConfig(
     const config: ChannelConfig = {};
     for (const f of CHANNEL_SPECS[kind].fields) {
         let value = String(input[f.name] ?? "").trim();
-        if (value === "") value = keep[f.name] ?? "";
+        if (value === "" && keep[f.name]) {
+            if (!(f.secret && f.input !== "url" && moved(kind, input, keep))) value = keep[f.name]!;
+            else if (f.required || input[f.name] === undefined)
+                return { config: null, problem: bringAgain(kind, input, keep) };
+        }
         if (value === "") value = f.fallback ?? "";
         if (value === "") {
             if (f.required) return { config: null, problem: `${f.label} is required` };
             continue;
         }
         if (value.length > 4000) return { config: null, problem: `${f.label} is too long` };
+        if (f.input === "url" && !f.secret && withoutLogin(value) !== value)
+            return {
+                config: null,
+                problem:
+                    "Give the server address without a login (user:password@): it is never sent",
+            };
         if (f.input === "email" && !EMAIL.test(value))
             return { config: null, problem: "An email channel needs an email address" };
         if (f.input === "select" && !f.choices?.some(([v]) => v === value))
@@ -98,7 +158,11 @@ export function normalizeConfig(
             }
         }
         const signing = keep[SIGNING_FIELD];
-        if (signing) config[SIGNING_FIELD] = signing;
+        if (signing) {
+            if (!moved(kind, input, keep)) config[SIGNING_FIELD] = signing;
+            else if (input[SIGNING_FIELD] !== "")
+                return { config: null, problem: bringAgain(kind, input, keep) };
+        }
     }
     return { config, problem: null };
 }

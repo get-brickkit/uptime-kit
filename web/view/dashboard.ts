@@ -12,6 +12,8 @@ import {
     summarize,
     type Bucket,
 } from "../domain";
+import { touchesHost } from "../forms";
+import { samePlace } from "../shared/address";
 import { hasLocations } from "../shared/locations";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
@@ -434,6 +436,7 @@ const monitorFields = (
     prefix: string,
     type: string,
     creating: boolean,
+    saved?: MonitorView,
 ): Html => {
     const f = (name: string) => `${prefix}.${name}`;
     const grid = (title: string, fields: readonly Html[]): Html =>
@@ -441,6 +444,18 @@ const monitorFields = (
             ? h.empty
             : section(h, { title, level: 3 }, [h.div([h.Class("fields")], [...fields])]);
     const http = type === "http";
+    const url = model.fields[f("url")]?.trim() ?? "";
+    const movesHeaders =
+        http &&
+        saved !== undefined &&
+        saved.headerNames.length > 0 &&
+        URL.canParse(url) &&
+        !samePlace(saved.target, url);
+    const movesHost =
+        http &&
+        saved !== undefined &&
+        model.fields[f("headers")] !== undefined &&
+        touchesHost(saved.headerNames, model.fields[f("headers")]!);
     const basics = [
         textField(h, model, {
             key: f("name"),
@@ -495,7 +510,11 @@ const monitorFields = (
                       required: creating,
                       wide: true,
                       mono: true,
-                      hint: creating ? undefined : "Leave empty to keep the current address",
+                      hint: creating
+                          ? undefined
+                          : movesHeaders
+                            ? "Another server: type the header values again under Advanced. The saved ones are not sent there."
+                            : "Leave empty to keep the current address",
                   }),
               ]
             : []),
@@ -580,7 +599,11 @@ const monitorFields = (
     const request = [
         ...(http
             ? [
-                  textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ..."),
+                  textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ...", {
+                      hint: movesHost
+                          ? "Another Host header asks for another site: type the other header values again, and the address if it holds a key."
+                          : undefined,
+                  }),
                   textArea(h, model, f("body"), "Request body", "optional"),
                   selectField(h, model, {
                       key: f("followRedirects"),
@@ -796,7 +819,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
             model.editing !== m.id
                 ? []
                 : [
-                      monitorFields(h, model, "set", m.type, false),
+                      monitorFields(h, model, "set", m.type, false, m),
                       badgesCard(h, model, m),
                       problem(h, model, "form:settings"),
                   ],
