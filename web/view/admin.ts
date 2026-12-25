@@ -116,7 +116,7 @@ const channelDialog = (h: H, model: Model, kind: ChannelKind): Html =>
         open: model.creating === "channel",
         title: "Add a channel",
         description:
-            "Pick a type; the fields follow it. Secrets are stored encrypted and never shown again.",
+            "Pick a type; the fields follow it. Secrets are never shown again after you save.",
         onClose: Message.ClickedCloseCreate(),
         onSubmit: Message.SubmittedChannel(),
         body:
@@ -315,6 +315,102 @@ const YES_NO = [
     ["yes", "Yes"],
 ] as const;
 
+const EMAIL_UPDATES = [
+    ["off", "No"],
+    ["posts", "Yes, updates you post"],
+    ["all", "Yes, updates and outages"],
+] as const;
+
+const emailRow = (h: H, model: Model, page: StatusPage): Html => {
+    const missing = model.workspace?.mail === false;
+    const selfHosted = model.instance?.edition === "self-hosted";
+    const help = missing
+        ? `This server cannot send mail yet. ${selfHosted ? "An owner or admin can set up a mail server under Settings, Mail server." : "Set SMTP_URL and MAIL_FROM on the server."}`
+        : "They confirm by email first. Every mail has an unsubscribe link.";
+    return settingsRow(
+        h,
+        "Let visitors subscribe by email",
+        help,
+        // A page that already has it on can always turn it off.
+        missing && page.emailUpdates === "off"
+            ? h.span([h.Class("muted")], ["Off"])
+            : rowSelect(
+                  h,
+                  model,
+                  `pageset.${page.id}.email`,
+                  page.emailUpdates,
+                  "Let visitors subscribe by email",
+                  EMAIL_UPDATES,
+              ),
+    );
+};
+
+const SHOWN_SUBSCRIBERS = 100;
+
+const subscribersSection = (h: H, model: Model, page: StatusPage): Html => {
+    const list = model.subscribers?.pageId === page.id ? model.subscribers.list : null;
+    if (list === null) return problem(h, model, "subscribers");
+    if (page.emailUpdates === "off" && list.confirmed + list.pending === 0) return h.empty;
+    const items = list.items ?? [];
+    const counts = `${list.confirmed} confirmed, ${list.pending} waiting to confirm.`;
+    return section(
+        h,
+        {
+            title: "Subscribers",
+            description:
+                items.length > SHOWN_SUBSCRIBERS
+                    ? `${counts} The first ${SHOWN_SUBSCRIBERS} are listed. The export has every confirmed one.`
+                    : counts,
+            level: 2,
+            actions:
+                list.items && list.confirmed > 0
+                    ? [
+                          button(
+                              h,
+                              "Export CSV",
+                              Message.ClickedExportSubscribers({ pageId: page.id }),
+                          ),
+                      ]
+                    : [],
+        },
+        list.items === null
+            ? [h.p([h.Class("muted")], ["Only owners and admins can see the addresses."])]
+            : [
+                  listCard(
+                      h,
+                      "Subscribers",
+                      items.slice(0, SHOWN_SUBSCRIBERS).map((s) =>
+                          listRow(h, s.id, {
+                              title: s.email,
+                              meta: [
+                                  meta(
+                                      h,
+                                      s.confirmedAt === null
+                                          ? "Waiting to confirm"
+                                          : `Since ${dateTime(s.confirmedAt)}`,
+                                  ),
+                              ],
+                              end: [
+                                  rowMenu(h, `Actions for ${s.email}`, [
+                                      {
+                                          label: "Remove",
+                                          danger: true,
+                                          message: Message.ClickedAskDelete({
+                                              kind: "subscriber",
+                                              id: s.id,
+                                              name: s.email,
+                                          }),
+                                      },
+                                  ]),
+                              ],
+                          }),
+                      ),
+                      emptyState(h, "No subscribers", "Visitors sign up on the public page."),
+                  ),
+              ],
+    );
+};
+
 const pageForm = (h: H, model: Model, page: StatusPage): Html => {
     const key = (name: string) => `pageset.${page.id}.${name}`;
     return h.form(
@@ -352,6 +448,9 @@ const pageForm = (h: H, model: Model, page: StatusPage): Html => {
                         }),
                     ],
                 ),
+            ]),
+            section(h, { title: "Email updates", level: 2 }, [
+                h.div([h.Class("settings-rows")], [emailRow(h, model, page)]),
             ]),
             section(h, { title: "Appearance", level: 2 }, [
                 h.div(
@@ -768,6 +867,7 @@ export const statusPageEditor = (h: H, model: Model, id: string): Html => {
                   accessSection(h, model, page),
                   domainSection(h, model, page),
                   updatesSection(h, model, page),
+                  subscribersSection(h, model, page),
                   groupDialog(h, model, page),
                   postDialog(h, model, page),
               ],

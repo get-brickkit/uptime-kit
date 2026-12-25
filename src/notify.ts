@@ -12,7 +12,14 @@ import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
-}> {}
+    /** A `once` mail that the server took in and never answered for. */
+    readonly maybeSent?: boolean;
+}> {
+    // What Brick stores in the outbox and writes to the log.
+    override get message() {
+        return this.reason;
+    }
+}
 
 export interface Notice {
     event: "monitor.down" | "monitor.up" | "test";
@@ -28,6 +35,9 @@ export interface Mail {
     to: string;
     subject: string;
     text: string;
+    headers?: Record<string, string>;
+    /** Better lost than twice: wait long for the server's last answer, and say when it may have the mail. */
+    once?: boolean;
 }
 
 export class Mailer extends Context.Service<
@@ -353,14 +363,21 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
                   : null;
             if (problem) throw new Error(problem);
         },
-        catch: (cause) =>
-            new NotifyFailed({
+        catch: (cause) => {
+            if (
+                cause instanceof TargetRefused ||
+                (cause instanceof Error && cause.message.startsWith("answered"))
+            )
+                return new NotifyFailed({ reason: cause.message });
+            // The error's own words can hold the address or a header. Its code cannot.
+            const code = (cause as { code?: unknown }).code;
+            return new NotifyFailed({
                 reason:
-                    cause instanceof TargetRefused ||
-                    (cause instanceof Error && cause.message.startsWith("answered"))
-                        ? cause.message
+                    typeof code === "string"
+                        ? `the request failed (${code})`
                         : "the request failed",
-            }),
+            });
+        },
     }).pipe(
         Effect.timeout(10_000),
         Effect.catchTag("TimeoutError", () =>
@@ -433,7 +450,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
         }),
     );
 
-const duration = (ms: number) => {
+export const describeDuration = (ms: number) => {
     const minutes = Math.round(ms / 60_000);
     if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
     if (minutes < 120) return `${minutes} min`;
@@ -461,7 +478,7 @@ export const upNotice = (
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${duration(durationMs)}.`,
+    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.`,
     monitor,
     at,
 });

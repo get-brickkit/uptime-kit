@@ -36,8 +36,12 @@ import {
     TestChannel,
     TestSmtp,
     UnlockPage,
+    Subscribe,
+    LoadSubscribers,
+    DownloadCsv,
     VerifyDomain,
 } from "./commands";
+import { csvOf } from "./shared/csv";
 import {
     apiKeyPayload,
     channelPayload,
@@ -56,6 +60,8 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { fillList, searchUpdate } from "./search";
+import { emptySearch } from "./search-model";
 
 type Result = Update.Return<Model, Message>;
 const same = <T>(a: readonly T[], x: T) => a.filter((y) => y !== x);
@@ -83,6 +89,7 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
     ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
+    ...(model.route._tag === "StatusPage" ? [LoadSubscribers({ pageId: model.route.id })] : []),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -93,6 +100,7 @@ const enter = (model: Model, route: AppRoute) => {
         return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
+    if (route._tag === "StatusPage") return [LoadSubscribers({ pageId: route.id })];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
@@ -134,7 +142,9 @@ const noOrg = {
     pages: [],
     posts: [],
     windows: [],
+    subscribers: null,
     adminLoaded: false,
+    search: emptySearch,
 };
 
 const signedOut = (model: Model): Model => ({
@@ -211,8 +221,11 @@ export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
         ChangedUrl: ({ url }) => {
             const route = urlToRoute(url);
+            const { opening } = model.search;
             const next: Model = {
                 ...model,
+                // The same clean slate as ClickedOpenCreate gives a form.
+                errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
                     route._tag === "Invite" && model.session !== SESSION.SignedIn
@@ -226,8 +239,9 @@ export const update = (model: Model, message: Message): Result =>
                         ? model.newKey
                         : null,
                 revoking: null,
-                creating: null,
+                creating: opening,
                 confirm: null,
+                search: { ...emptySearch, said: model.search.said },
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
@@ -308,7 +322,11 @@ export const update = (model: Model, message: Message): Result =>
             ],
         }),
         LoadedWorkspace: ({ workspace }) => ({
-            model: { ...model, workspace, errors: withError(model, "workspace", null) },
+            model: fillList({
+                ...model,
+                workspace,
+                errors: withError(model, "workspace", null),
+            }).model,
             commands: [
                 ...(settingsTab(model.route) === "team"
                     ? [LoadTeam({ orgId: workspace.org.id })]
@@ -332,7 +350,7 @@ export const update = (model: Model, message: Message): Result =>
                       },
                       commands: [LoadPublic({ slug: instance.domainSlug })],
                   }
-                : { model: { ...model, instance } },
+                : fillList({ ...model, instance }),
         SubmittedImportPreview: () => {
             const f = model.fields;
             const source = f["import.source"] || "uptime-kuma";
@@ -675,14 +693,13 @@ export const update = (model: Model, message: Message): Result =>
                 : { model: { ...model, errors: withError(model, "form:signup", built.error) } };
         },
 
-        LoadedMonitors: ({ monitors }) => ({
-            model: {
+        LoadedMonitors: ({ monitors }) =>
+            fillList({
                 ...model,
                 monitors,
                 monitorsLoaded: true,
                 errors: withError(model, "overview", null),
-            },
-        }),
+            }),
         LoadedDetail: ({ id, detail }) =>
             model.route._tag === "Monitor" && model.route.id === id
                 ? {
@@ -693,8 +710,8 @@ export const update = (model: Model, message: Message): Result =>
                       },
                   }
                 : { model },
-        LoadedAdmin: ({ channels, pages, posts, windows }) => ({
-            model: {
+        LoadedAdmin: ({ channels, pages, posts, windows }) =>
+            fillList({
                 ...model,
                 channels,
                 pages,
@@ -702,8 +719,7 @@ export const update = (model: Model, message: Message): Result =>
                 windows,
                 adminLoaded: true,
                 errors: withError(model, "admin", null),
-            },
-        }),
+            }),
         FailedRequest: ({ scope, error, unauthorized }) =>
             unauthorized
                 ? { model: signedOut(model) }
@@ -859,6 +875,63 @@ export const update = (model: Model, message: Message): Result =>
             },
             commands: [LoadPublic({ slug })],
         }),
+        SubmittedSubscribe: ({ slug }) => {
+            const email = (model.fields["subscribe.email"] ?? "").trim();
+            const { subscribe: _sent, ...done } = model.done;
+            return email === ""
+                ? {
+                      model: {
+                          ...model,
+                          done,
+                          errors: withError(model, "subscribe", "Enter your email address"),
+                      },
+                  }
+                : {
+                      model: {
+                          ...model,
+                          done,
+                          busy: [...model.busy, "subscribe"],
+                          errors: withError(model, "subscribe", null),
+                      },
+                      commands: [Subscribe({ slug, email })],
+                  };
+        },
+        Subscribed: () => ({
+            model: {
+                ...model,
+                busy: same(model.busy, "subscribe"),
+                fields: clearPrefix(model.fields, "subscribe."),
+                done: { ...model.done, subscribe: "Check your inbox to confirm." },
+            },
+        }),
+        LoadedSubscribers: ({ pageId, list }) => ({
+            model: {
+                ...model,
+                subscribers: { pageId, list },
+                errors: withError(model, "subscribers", null),
+            },
+        }),
+        ClickedExportSubscribers: ({ pageId }) => {
+            const page = model.pages.find((p) => p.id === pageId);
+            const items =
+                model.subscribers?.pageId === pageId ? model.subscribers.list.items : null;
+            if (!page || !items) return { model };
+            const rows = items.flatMap((s) =>
+                s.confirmedAt === null
+                    ? []
+                    : [[s.email, "confirmed", new Date(s.confirmedAt).toISOString()]],
+            );
+            return {
+                model,
+                commands: [
+                    DownloadCsv({
+                        name: `subscribers-${page.slug}.csv`,
+                        text: csvOf([["email", "status", "since"], ...rows]),
+                    }),
+                ],
+            };
+        },
+        ExportedSubscribers: () => ({ model }),
         ClickedOpenPage: ({ id }) => ({
             model,
             commands: [Navigate({ href: `/status-pages/${id}` })],
@@ -976,6 +1049,8 @@ export const update = (model: Model, message: Message): Result =>
                 ],
             };
         },
+
+        GotSearch: ({ message }) => searchUpdate(model, message, update),
 
         LoadedPublic: ({ page }) => ({
             model: { ...model, publicState: "ready", publicPage: page },

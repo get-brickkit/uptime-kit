@@ -1,4 +1,5 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { createServer, type AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { invitation, member, organization, user } from "../src/auth-schema";
@@ -137,7 +138,7 @@ describe.skipIf(!hasDatabase)("mail server settings", () => {
         expect(row.smtpPasswordEnc).not.toContain("hunter2");
         expect(decryptSecret("x".repeat(40), row.smtpPasswordEnc)).toBe("hunter2-secret");
 
-        await admin.call("/api/uptime/save-smtp-settings", { ...smtp, port: 587 }, "PUT");
+        await admin.call("/api/uptime/save-smtp-settings", { ...smtp, user: "other" }, "PUT");
         expect((await admin.call("/api/uptime/smtp-settings")).hasPassword).toBe(true);
         await admin.call("/api/uptime/save-smtp-settings", { ...smtp, password: "" }, "PUT");
         expect((await admin.call("/api/uptime/smtp-settings")).hasPassword).toBe(false);
@@ -253,5 +254,271 @@ describe("mailer", () => {
         expect(await send(fakeNet({ "mail.example.com": ["10.0.0.5"] }, () => false))).toContain(
             "private",
         );
+    });
+
+    // A real nodemailer against a server that answers as `answer` says, and "ok" where it says nothing.
+    const reasonWhen = async (
+        answer: (line: string, seen: string[]) => string | undefined,
+        { login = "PLAIN" } = {},
+    ) => {
+        const server = createServer((socket) => {
+            const seen: string[] = [];
+            let inMessage = false;
+            socket.on("error", () => {});
+            socket.write("220 mail.test\r\n");
+            socket.on("data", (data) => {
+                for (const line of data.toString().split("\r\n").filter(Boolean)) {
+                    seen.push(line);
+                    if (inMessage && line !== ".") continue;
+                    const verb = line.split(" ")[0]!.toUpperCase();
+                    const usual =
+                        verb === "EHLO"
+                            ? `250-mail.test\r\n250 AUTH ${login}`
+                            : line === "AUTH LOGIN" || seen.at(-2) === "AUTH LOGIN"
+                              ? "334 go on"
+                              : verb === "AUTH" || seen.at(-3) === "AUTH LOGIN"
+                                ? "235 ok"
+                                : verb === "DATA"
+                                  ? "354 go on"
+                                  : "250 ok";
+                    const said = answer(line, seen) ?? usual;
+                    inMessage = verb === "DATA" && said.startsWith("354");
+                    socket.write(`${said}\r\n`);
+                }
+            });
+        });
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const { port } = server.address() as AddressInfo;
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
+            selfHosted: false,
+            env: {
+                SMTP_URL: `smtp://user:hunter2@mail.test:${port}`,
+                MAIL_FROM: "a@b.co",
+            },
+        });
+        try {
+            return await Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                }).pipe(
+                    Effect.provide(mailer.layer),
+                    Effect.match({ onFailure: (e) => e.message, onSuccess: () => "sent" }),
+                ),
+            );
+        } finally {
+            server.close();
+        }
+    };
+    const auth = (seen: string[]) => seen.find((line) => line.startsWith("AUTH PLAIN"))!;
+    const at = (step: string, said: (line: string, seen: string[]) => string) =>
+        ((line, seen) => (line.startsWith(step) ? said(line, seen) : undefined)) as Parameters<
+            typeof reasonWhen
+        >[0];
+
+    it("names the step, the codes and what they mean, and none of the server's words", async () => {
+        const link = "https://up.test/reset?token=RESET-TOKEN";
+        const cases: [string, string, string][] = [
+            ["AUTH", "535 5.7.8 no: AUTH", "login (535 5.7.8, wrong user or password)"],
+            ["AUTH", "535 5.7.1 no", "login (535 5.7.1, wrong user or password)"],
+            ["AUTH", "534-5.7.9 no\r\n534 no", "login (534 5.7.9, it wants an app password)"],
+            ["RCPT", "550 5.1.1 <ops@y.co>", "recipient (550 5.1.1, no such mailbox)"],
+            ["RCPT", "550 no", "recipient (550, no such mailbox, or relay denied)"],
+            ["RCPT", "554 5.7.1 no", "recipient (554 5.7.1, relay or access denied)"],
+            ["RCPT", "450 4.1.2 no", "recipient (450 4.1.2, domain not found)"],
+            ["RCPT", "452 4.2.2 no", "recipient (452 4.2.2, the mailbox is full)"],
+            ["RCPT", "552 5.2.2 no", "recipient (552 5.2.2, the mailbox is full)"],
+            ["RCPT", "452 4.3.1 no", "recipient (452 4.3.1, the mail server's disk is full)"],
+            ["RCPT", "450 4.7.1 no", "recipient (450 4.7.1, try again later)"],
+            ["RCPT", "451 4.7.1 no", "recipient (451 4.7.1, try again later)"],
+            [
+                "RCPT",
+                "454 4.7.1 <x>: Relay access denied",
+                "recipient (454 4.7.1, relay or access denied)",
+            ],
+            [
+                "RCPT",
+                "550 5.7.606 no",
+                "recipient (550 5.7.606, refused by the server's policy, or relay denied)",
+            ],
+            [
+                "RCPT",
+                "550 5.7.25 no",
+                "recipient (550 5.7.25, refused by the server's policy, or relay denied)",
+            ],
+            ["RCPT", "550 5.7.1 no", "recipient (550 5.7.1, relay or access denied)"],
+            [
+                "MAIL",
+                "530 5.7.0 no",
+                "sender (530 5.7.0, it wants a login or a secure connection first)",
+            ],
+            [".", "550 5.7.606 no", "message (550 5.7.606, refused as spam or against its rules)"],
+            ["RCPT", "550 5.1.1x no", "recipient (550, no such mailbox, or relay denied)"],
+            ["RCPT", "550 no 5.1.1", "recipient (550, no such mailbox, or relay denied)"],
+            ["RCPT", "599 5.9.9 no", "recipient (599 5.9.9)"],
+            ["RCPT", "55512345 no", "recipient"],
+            ["RCPT", "550 no\0\x1b[31m", "recipient (550, no such mailbox, or relay denied)"],
+            ["RCPT", `550 5.1.1 ${"x".repeat(900_000)}`, "recipient (550 5.1.1, no such mailbox)"],
+            ["MAIL", "550 no", "sender (550, the address is not allowed)"],
+            ["MAIL", "421 no", "sender (421, busy or too many mails, try again later)"],
+            ["DATA", `554 ${link}`, "message (554, refused as spam or against its rules)"],
+            [
+                ".",
+                `550 5.7.1 spam: ${link}`,
+                "message (550 5.7.1, refused as spam or against its rules)",
+            ],
+        ];
+        const said = await Promise.all(
+            cases.map(([step, reply]) => reasonWhen(at(step, () => reply))),
+        );
+        expect(said).toEqual(cases.map(([, , is]) => `the mail server refused the ${is}`));
+    });
+
+    it("gives the same reason whether or not a reply repeats the password", async () => {
+        const refused = "the mail server refused the recipient (550 5.1.1, no such mailbox)";
+        // What a server can repeat of a login it saw.
+        const replies = await Promise.all([
+            reasonWhen(at("RCPT", (_, seen) => `550 5.1.1 session was <${auth(seen)}>`)),
+            reasonWhen(
+                at("RCPT", (_, seen) => `550 5.1.1 ${seen[seen.indexOf("AUTH LOGIN") + 2]}`),
+                { login: "LOGIN" },
+            ),
+            reasonWhen(at("AUTH", (line) => `235 ok\r\n550 5.1.1 <${line}>`)),
+        ]);
+        expect(replies).toEqual([
+            refused,
+            refused,
+            "the mail server refused the sender (550 5.1.1, no such mailbox)",
+        ]);
+
+        const pick = <T>(from: readonly T[]) => from[Math.floor(Math.random() * from.length)]!;
+        const word = (length: number) =>
+            Array.from({ length }, () => pick([..."abcXYZ0189.-!@ é"])).join("");
+        let reply = "";
+        let command = "";
+        const password = `${word(12)}hunter2`;
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["93.184.216.34"] }, () => true),
+            selfHosted: false,
+            env: {
+                SMTP_URL: `smtp://user:${encodeURIComponent(password)}@mail.test`,
+                MAIL_FROM: "a@b.co",
+            },
+            createTransport: (() => ({
+                sendMail: async () => {
+                    throw Object.assign(new Error(reply), { response: reply, command });
+                },
+                close() {},
+            })) as never,
+        });
+        const reason = (text: string, to: string) => {
+            reply = text;
+            return Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to, subject: "s", text: "t" });
+                }).pipe(Effect.provide(mailer.layer), Effect.flip),
+            ).then((e) => e.message);
+        };
+        const sent = [
+            password,
+            Buffer.from(password).toString("base64"),
+            Buffer.from(`\0user\0${password}`).toString("base64"),
+        ];
+        for (let n = 0; n < 1000; n++) {
+            command = pick(["AUTH PLAIN", "MAIL FROM", "RCPT TO", "DATA", "CONN"]);
+            const codes = `${pick([421, 450, 535, 550, 554])}${pick(["", " 5.1.1", " 5.7.1", " 4.2.2"])}`;
+            const secret = pick(sent);
+            const from = Math.floor(Math.random() * (secret.length - 1));
+            const part = secret.slice(from, from + 1 + Math.floor(Math.random() * secret.length));
+            const other = word(part.length);
+            const [hit, miss] = [
+                await reason(`${codes} <${part}@y.co> no`, `${part}@y.co`),
+                await reason(`${codes} <${other}@y.co> no`, `${other}@y.co`),
+            ];
+            expect(hit).toBe(miss);
+            expect(hit).toContain(`(${codes}`);
+        }
+    });
+
+    it("says what went wrong when the mail server gave no reply", async () => {
+        const fails = (error: object) =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                }).pipe(
+                    Effect.provide(
+                        createMailer({
+                            db: null,
+                            secret: "s".repeat(40),
+                            net: fakeNet({ "mail.test": ["93.184.216.34"] }, () => true),
+                            selfHosted: false,
+                            env: { SMTP_URL: "smtp://u:p@mail.test", MAIL_FROM: "a@b.co" },
+                            createTransport: (() => ({
+                                sendMail: async () => {
+                                    throw Object.assign(new Error("ops@y.co"), error);
+                                },
+                                close() {},
+                            })) as never,
+                        }).layer,
+                    ),
+                    Effect.flip,
+                ),
+            ).then((e) => e.message);
+        // The codes nodemailer gives, as seen against real servers.
+        expect(await fails({ code: "ESOCKET", originalCode: "ECONNREFUSED" })).toBe(
+            "the mail server could not be reached (ECONNREFUSED)",
+        );
+        expect(await fails({ code: "ESOCKET", originalCode: "DEPTH_ZERO_SELF_SIGNED_CERT" })).toBe(
+            "the secure connection to the mail server failed (DEPTH_ZERO_SELF_SIGNED_CERT)",
+        );
+        expect(await fails({ code: "ETIMEDOUT" })).toBe("the mail server did not answer in time");
+        expect(await fails({ code: "ECONNECTION" })).toBe("the mail server closed the connection");
+        expect(await fails({ code: "EAUTH" })).toBe(
+            "the mail settings have a user but no password",
+        );
+        expect(await fails({ code: "EENVELOPE" })).toBe(
+            "the sender or the recipient address is not valid",
+        );
+    });
+
+    it("says why when no address of the mail server works", async () => {
+        const reason = (addresses: string[], allowed = () => true) =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                }).pipe(
+                    Effect.provide(
+                        createMailer({
+                            db: null,
+                            secret: "s".repeat(40),
+                            net: fakeNet({ "mail.test": addresses }, allowed),
+                            selfHosted: false,
+                            env: { SMTP_URL: "smtp://mail.test:1", MAIL_FROM: "a@b.co" },
+                        }).layer,
+                    ),
+                    Effect.flip,
+                ),
+            ).then((e) => e.message);
+        expect(await reason(["127.0.0.1", "::1"])).toBe(
+            "the mail server could not be reached (ECONNREFUSED)",
+        );
+        expect(await reason(["10.0.0.5", "10.0.0.6"], () => false)).toBe(
+            "the mail server's address is private or reserved",
+        );
+        // Every address silent until the limit, without the wait.
+        const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() =>
+            AbortSignal.abort(new DOMException("The operation timed out.", "TimeoutError")),
+        );
+        try {
+            expect(await reason(["127.0.0.1", "::1"])).toBe(
+                "the mail server did not answer in time",
+            );
+        } finally {
+            timeout.mockRestore();
+        }
     });
 });

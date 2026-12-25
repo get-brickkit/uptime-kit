@@ -6,7 +6,7 @@ import { contract } from "../_brick/contract";
 import { Message } from "./model";
 import { ApiKey, Passkey } from "./schemas";
 
-const api = () => createBrickClient({ baseUrl: location.origin, contract });
+export const api = () => createBrickClient({ baseUrl: location.origin, contract });
 
 export function describe(cause: unknown): { error: string; unauthorized: boolean } {
     const e = ((cause as { cause?: unknown })?.cause ?? cause) as {
@@ -14,7 +14,16 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
         message?: string;
         status?: number;
         errors?: { path?: string; message?: string }[];
+        code?: string;
+        details?: { retryAfterSeconds?: number };
     };
+    if (e?.code === "RATE_LIMITED" && e.details?.retryAfterSeconds) {
+        const minutes = Math.ceil(e.details.retryAfterSeconds / 60);
+        return {
+            error: `Too many tries. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+            unauthorized: false,
+        };
+    }
     if (e?.name === "ActionExecutionError")
         return { error: e.message ?? "The request failed", unauthorized: e.status === 401 };
     if (e?.name === "ValidationError") {
@@ -469,6 +478,39 @@ export const LoadPublic = Command.define("LoadPublic", {
         ),
 });
 
+export const Subscribe = Command.define("Subscribe", {
+    args: { slug: Schema.String, email: Schema.String },
+    messages: [Message.Subscribed, Message.FailedRequest],
+    execute: ({ slug, email }) =>
+        call(() => api().uptime.subscribe({ slug, email, token: savedToken(slug) })).pipe(
+            Effect.map(() => Message.Subscribed()),
+            Effect.catch(failed("subscribe")),
+        ),
+});
+
+export const LoadSubscribers = Command.define("LoadSubscribers", {
+    args: { pageId: Schema.String },
+    messages: [Message.LoadedSubscribers, Message.FailedRequest],
+    execute: ({ pageId }) =>
+        call(() => api().uptime.subscribers({ pageId })).pipe(
+            Effect.map((list) => Message.LoadedSubscribers({ pageId, list })),
+            Effect.catch(failed("subscribers")),
+        ),
+});
+
+export const DownloadCsv = Command.define("DownloadCsv", {
+    args: { name: Schema.String, text: Schema.String },
+    messages: [Message.ExportedSubscribers],
+    execute: ({ name, text }) =>
+        Effect.sync(() => {
+            const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+            const link = Object.assign(document.createElement("a"), { href: url, download: name });
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            return Message.ExportedSubscribers();
+        }),
+});
+
 export const UnlockPage = Command.define("UnlockPage", {
     args: { slug: Schema.String, password: Schema.String },
     messages: [Message.UnlockedPage, Message.FailedRequest],
@@ -564,6 +606,7 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createPost: (p) => api().uptime.statusPost.create(p),
     updatePost: ({ id, data }) => api().uptime.statusPost.update({ id, data }),
     deletePost: ({ id }) => api().uptime.statusPost.delete({ id }),
+    deleteSubscriber: ({ id }) => api().uptime.removeSubscriber({ id }),
     createWindow: (p) => api().uptime.maintenance.create(p),
     updateWindow: ({ id, data }) => api().uptime.maintenance.update({ id, data }),
     deleteWindow: ({ id }) => api().uptime.maintenance.delete({ id }),

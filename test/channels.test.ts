@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createHmac } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +20,8 @@ import {
     type Notice,
     type Outgoing,
 } from "../src/notify";
-import { channels } from "../src/schema";
+import { createMailer } from "../src/mail";
+import { channels, outbox } from "../src/schema";
 import { hasDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { crudOf, fakeNet, open } from "./helpers";
 
@@ -832,10 +833,10 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
         const [row] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
         expect(row.config.secret).toBe(secret);
         await crudOf(a, "channel").update(hook.id, {
-            config: { url: "https://w.test/other", secret: "whsec_mine" },
+            config: { headers: "X-Env: prod", secret: "whsec_mine" },
         });
         const [after] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
-        expect(after.config).toEqual({ url: "https://w.test/other", secret });
+        expect(after.config).toEqual({ url: "https://w.test/h", headers: "X-Env: prod", secret });
         const slack = await a.call("/api/uptime/channel", {
             name: "s",
             kind: "slack",
@@ -915,6 +916,98 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
         expect(seen.map((o) => [o.url, o.headers["x-gotify-key"], body(o).title])).toEqual([
             ["https://g.test/message", "TOKEN1234", "[TEST] Wakebird"],
         ]);
+    });
+});
+
+describe.skipIf(!hasDatabase)("a delivery that fails", () => {
+    it("says why in the outbox and the log for every kind, and gives away no secret", async () => {
+        const configs: Record<string, Record<string, string>> = {};
+        for (const kind of CHANNEL_KINDS)
+            configs[kind] = Object.fromEntries(
+                CHANNEL_SPECS[kind].fields.map((f) => [
+                    f.name,
+                    f.choices
+                        ? f.fallback!
+                        : f.input === "url"
+                          ? `https://SECRET-${f.name}.test/SECRET?k=SECRET`
+                          : f.input === "email"
+                            ? "SECRET-ops@example.com"
+                            : f.name === "headers"
+                              ? "Authorization: Bearer SECRET"
+                              : f.name === "bodyTemplate"
+                                ? '{"token":"SECRET"}'
+                                : `SECRET-${f.name}`,
+                ]),
+            );
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["93.184.216.34"] }, () => true),
+            selfHosted: false,
+            env: { SMTP_URL: "smtp://u:XYZZY@mail.test", MAIL_FROM: "a@b.co" },
+            createTransport: (() => ({
+                sendMail: async (m: { to: string }) => {
+                    throw Object.assign(new Error(`550 5.1.1 no such\0user <${m.to}> XYZZY`), {
+                        response: `550 5.1.1 no such\0user <${m.to}> XYZZY`,
+                        command: "RCPT TO",
+                    });
+                },
+                close() {},
+            })) as never,
+        });
+        const x = await open({
+            // The worst a request error could say: everything that was sent.
+            notifier: notifierLayer(
+                fakeNet({}, () => true),
+                async (_net, url, options) => {
+                    throw Object.assign(new Error(`${url} ${JSON.stringify(options)}`), {
+                        code: "ECONNREFUSED",
+                    });
+                },
+            ).pipe(Layer.provide(mailer.layer)),
+        });
+        const a = await x.signUp();
+        const channelIds: string[] = [];
+        for (const kind of CHANNEL_KINDS) {
+            const made = await a.call("/api/uptime/channel", {
+                name: `to ${kind}`,
+                kind,
+                config: configs[kind],
+            });
+            channelIds.push(made.id);
+            if (kind === "webhook")
+                await a.call("/api/uptime/rotate-channel-secret", { id: made.id });
+        }
+        const [hook] = (await x.rows(channels)).filter((r: any) => r.kind === "webhook");
+        const logged: string[] = [];
+        const keep = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+        const spies = (["log", "warn", "error"] as const).map((level) =>
+            spyOn(console, level).mockImplementation(keep),
+        );
+        try {
+            const m = await x.addMonitor(a, { retries: 0, channelIds });
+            x.world.down.add("https://site.test/");
+            await a.call("/api/uptime/check", { id: m.id });
+            await x.settle();
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+        const errors = (await x.rows(outbox))
+            .filter((r: any) => r.listener === "notify")
+            .map((r: any) => r.lastError as string);
+        expect(errors).toHaveLength(1);
+        for (const kind of CHANNEL_KINDS)
+            expect(errors[0]).toContain(
+                kind === "email"
+                    ? "to email: the mail server refused the recipient (550 5.1.1, no such mailbox)"
+                    : `to ${kind}: the request failed (ECONNREFUSED)`,
+            );
+        expect(logged.join("\n")).toContain("to slack: the request failed (ECONNREFUSED)");
+        for (const written of [errors[0]!, logged.join("\n")]) {
+            expect(written).not.toContain("SECRET");
+            expect(written).not.toContain("XYZZY");
+            expect(written).not.toContain(hook.config.secret);
+        }
     });
 });
 

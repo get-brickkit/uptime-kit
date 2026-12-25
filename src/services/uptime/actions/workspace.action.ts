@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { member } from "../tables/member.table";
 import { organization } from "../tables/organization.table";
 import { Actor } from "../actor";
-import { Db } from "../context";
+import { Db, Smtp } from "../context";
 import { uptime } from "../uptime.service";
 
 export const workspace = uptime.action({
@@ -17,6 +17,8 @@ export const workspace = uptime.action({
         org: Schema.Struct({ id: Schema.String, name: Schema.String }),
         role: Schema.String,
         orgs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+        /** Whether this server can send mail. */
+        mail: Schema.Boolean,
     }),
     execute: function* () {
         const db = yield* Db;
@@ -29,6 +31,9 @@ export const workspace = uptime.action({
                 .where(eq(member.userId, me.id))
                 .orderBy(asc(member.createdAt)),
         );
-        return { userId: me.id, org: orgs.find((o) => o.id === org.id)!, role: org.role, orgs };
+        const smtp = yield* Smtp;
+        const mail = yield* Effect.promise(() => smtp.configured());
+        const current = orgs.find((o) => o.id === org.id)!;
+        return { userId: me.id, org: current, role: org.role, orgs, mail };
     },
 });

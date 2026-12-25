@@ -135,6 +135,7 @@ export async function open(
     options: Partial<MonitorAppOptions> & {
         dispatch?: Brick.DispatchOptions;
         staticDir?: string;
+        clientIp?: Brick.ClientIp;
         /** A database the test made, used as it is. */
         databaseUrl?: string;
     } = {},
@@ -144,10 +145,11 @@ export async function open(
     const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, databaseUrl: _, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
+        clientIp,
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,
@@ -235,7 +237,7 @@ export async function open(
             ...fields,
         });
     const settle = async () => {
-        for (let i = 0; i < 20; i++) {
+        for (let i = 0; i < 50; i++) {
             await made.app.events!.drain();
             const counts = await made.app.events!.counts();
             if (!counts.pending && !counts.claimed) return;

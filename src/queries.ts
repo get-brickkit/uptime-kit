@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
@@ -12,6 +12,7 @@ import {
     monitors,
     statusPages,
     statusPosts,
+    statusSubscribers,
 } from "./schema";
 
 const Num = Schema.NullOr(Schema.Number);
@@ -127,6 +128,7 @@ export const PublicPage = Schema.Struct({
     customCss: Schema.String,
     theme: Schema.String,
     locked: Schema.Boolean,
+    subscribe: Schema.Boolean,
     overall: Schema.String,
     groups: Schema.Array(
         Schema.Struct({ name: Schema.String, monitors: Schema.Array(PublicMonitor) }),
@@ -472,6 +474,7 @@ export function createQueries(db: any) {
                 customCss: safeCss(page.customCss),
                 theme: page.theme,
                 locked: false,
+                subscribe: page.emailUpdates !== "off",
                 overall,
                 groups,
                 incidents: open.flatMap((i) => {
@@ -687,5 +690,31 @@ export function createQueries(db: any) {
             return { page, items: items.slice(0, 50) };
         });
 
-    return { overview, detail, publicPage, one, incidentList, changes, pageList, badge, feed };
+    /** Confirmed email subscribers of one page. */
+    const subscriberCount = (pageId: string) =>
+        q(async () => {
+            const [row] = await db
+                .select({ n: count() })
+                .from(statusSubscribers)
+                .where(
+                    and(
+                        eq(statusSubscribers.pageId, pageId),
+                        isNotNull(statusSubscribers.confirmedAt),
+                    ),
+                );
+            return Number(row.n);
+        });
+
+    return {
+        overview,
+        detail,
+        publicPage,
+        one,
+        incidentList,
+        changes,
+        pageList,
+        badge,
+        feed,
+        subscriberCount,
+    };
 }

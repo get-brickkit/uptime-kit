@@ -11,6 +11,7 @@ export default defineConfig({
             "/.well-known": { target: "http://localhost:4000" },
             "/mcp": { target: "http://localhost:4000" },
             "/badge": { target: "http://localhost:4000" },
+            "/subscription": { target: "http://localhost:4000" },
             "^/status/[^/]+/rss$": { target: "http://localhost:4000" },
         },
     },
