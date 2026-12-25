@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rootCertificates } from "node:tls";
+import { databaseTls } from "./pg";
 
 type Env = Record<string, string | undefined>;
 
@@ -56,16 +58,15 @@ export function backupsToPrune(names: readonly string[], keep: { daily: number; 
 }
 
 /** The password goes in PGPASSWORD, not on the command line where `ps` shows it. */
-export function pgEnv(url: string): Record<string, string> {
+export function pgEnv(url: string, tls: Record<string, string> = {}): Record<string, string> {
     const u = new URL(url);
-    const sslmode = u.searchParams.get("sslmode");
     return {
         PGHOST: decodeURIComponent(u.hostname),
         PGPORT: u.port || "5432",
         PGUSER: decodeURIComponent(u.username),
         PGPASSWORD: decodeURIComponent(u.password),
         PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
-        ...(sslmode ? { PGSSLMODE: sslmode } : {}),
+        ...tls,
     };
 }
 
@@ -91,10 +92,21 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
     const key = env.BACKUP_ENCRYPTION_KEY ? parseBackupKey(env.BACKUP_ENCRYPTION_KEY) : null;
     const path = join(tmpdir(), `wakebird-${at.getTime()}.dump`);
     const name = backupName(at, key !== null);
+    const roots = `${path}.pem`;
     try {
+        const { pgDump } = await databaseTls(databaseUrl, env);
+        if (pgDump.PGSSLROOTCERT === "system" && env.NODE_EXTRA_CA_CERTS) {
+            // The server trusts these beside the public ones, and pg_dump takes one file.
+            const extra = await Bun.file(env.NODE_EXTRA_CA_CERTS).text();
+            await Bun.write(roots, [...rootCertificates, extra].join("\n"));
+            pgDump.PGSSLROOTCERT = roots;
+        }
         const dump = Bun.spawn(
             ["pg_dump", "--format=custom", "--no-owner", "--no-password", "--file", path],
-            { env: { PATH: process.env.PATH ?? "", ...pgEnv(databaseUrl) }, stderr: "pipe" },
+            {
+                env: { PATH: process.env.PATH ?? "", ...pgEnv(databaseUrl, pgDump) },
+                stderr: "pipe",
+            },
         );
         if ((await dump.exited) !== 0)
             throw new Error(
@@ -116,9 +128,10 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
             }
         } else await client.file(name).write(Bun.file(path));
     } finally {
-        await Bun.file(path)
-            .delete()
-            .catch(() => undefined);
+        for (const file of [path, roots])
+            await Bun.file(file)
+                .delete()
+                .catch(() => undefined);
     }
     const names: string[] = [];
     let continuationToken: string | undefined;

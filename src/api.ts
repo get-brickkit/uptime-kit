@@ -95,19 +95,17 @@ const since = (value: string | null | undefined): number | null => {
 export function createReadApi(queries: Queries, baseURL = "") {
     const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect);
 
-    const pageSummary = async (orgId: string, slug: string) => {
-        const pages = await run(queries.pageList(orgId));
-        const own = pages.find((p) => p.slug === slug);
-        const page = own ? await run(queries.publicPage(slug)) : null;
-        if (!page) throw new ApiError(404, "not_found", "No such status page");
+    type PageRow = Parameters<Queries["publicPage"]>[0];
+    const pageSummary = async (row: PageRow) => {
+        const page = await run(queries.publicPage(row));
         return {
-            slug,
+            slug: row.slug,
             title: page.title,
             description: page.description,
             theme: page.theme,
             ...page.look,
-            emailUpdates: own!.emailUpdates,
-            subscribers: await run(queries.subscriberCount(own!.id)),
+            emailUpdates: row.emailUpdates,
+            subscribers: await run(queries.subscriberCount(row.id)),
             overall: page.overall,
             groups: page.groups.map((g) => ({
                 name: g.name,
@@ -236,10 +234,14 @@ export function createReadApi(queries: Queries, baseURL = "") {
 
         listStatusPages: async (orgId: string) => {
             const pages = await run(queries.pageList(orgId));
-            return { statusPages: await Promise.all(pages.map((p) => pageSummary(orgId, p.slug))) };
+            return { statusPages: await Promise.all(pages.map(pageSummary)) };
         },
 
-        getStatusPage: (orgId: string, slug: string) => pageSummary(orgId, slug),
+        getStatusPage: async (orgId: string, slug: string) => {
+            const page = await run(queries.pageOf(slug));
+            if (page?.orgId !== orgId) throw new ApiError(404, "not_found", "No such status page");
+            return pageSummary(page);
+        },
 
         recentChanges: async (orgId: string, sinceValue: string | null | undefined) => {
             const from = since(sinceValue);

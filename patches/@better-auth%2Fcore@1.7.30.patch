@@ -1,0 +1,49 @@
+diff --git a/dist/context/global.mjs b/dist/context/global.mjs
+index 9fc0303d7e4a92bbc4dd0fb217076f9785e273ea..56bb7adf6f6361f10dba97822b27ac346883d055 100644
+--- a/dist/context/global.mjs
++++ b/dist/context/global.mjs
+@@ -1,5 +1,4 @@
+ // src/context/global.ts
+-const symbol = Symbol.for("better-auth:global");
+ let bind = null;
+ const __context = {};
+ const __betterAuthVersion = "1.7.30";
+@@ -14,20 +13,20 @@ const __betterAuthVersion = "1.7.30";
+ * @internal
+ */
+ function __getBetterAuthGlobal() {
+-	if (!globalThis[symbol]) {
+-		globalThis[symbol] = {
++	if (!globalThis[Symbol.for("better-auth:global")]) {
++		globalThis[Symbol.for("better-auth:global")] = {
+ 			version: __betterAuthVersion,
+ 			epoch: 1,
+ 			context: __context
+ 		};
+-		bind = globalThis[symbol];
++		bind = globalThis[Symbol.for("better-auth:global")];
+ 	}
+-	bind = globalThis[symbol];
++	bind = globalThis[Symbol.for("better-auth:global")];
+ 	if (bind.version !== __betterAuthVersion) {
+ 		bind.version = __betterAuthVersion;
+ 		bind.epoch++;
+ 	}
+-	return globalThis[symbol];
++	return globalThis[Symbol.for("better-auth:global")];
+ }
+ function __getCurrentEndpointContext() {
+ 	return __getBetterAuthGlobal().context.endpointContextAsyncStorage?.getStore();
+diff --git a/dist/env/env-impl.mjs b/dist/env/env-impl.mjs
+index 86d581dd6a4884acd617e304633f636aed5cec72..c04d23fa8baadcaf829693bf9013ce6ac86366f5 100644
+--- a/dist/env/env-impl.mjs
++++ b/dist/env/env-impl.mjs
+@@ -1,7 +1,7 @@
+ import { isBun, isDeno } from "./runtime.mjs";
+ // src/env/env-impl.ts
+ const _envShim = Object.create(null);
+-const _getEnv = (useShim) => globalThis.process?.env || globalThis.Deno?.env.toObject() || globalThis.__env__ || (useShim ? _envShim : globalThis);
++const _getEnv = (useShim) => globalThis.process?.env || globalThis.Deno?.env.toObject() || globalThis.__env__ || _envShim;
+ const env = new Proxy(_envShim, {
+ 	get(_, prop) {
+ 		return _getEnv()[prop] ?? _envShim[prop];

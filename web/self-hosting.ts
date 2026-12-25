@@ -26,6 +26,7 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | --- | --- | --- |
 | \`AUTH_SECRET\` | Yes | 32 or more random characters. It signs sessions and seals the saved mail password, so keep it with your backups. |
 | \`BASE_URL\` | Yes, unless \`http://localhost:8080\` | The address you open in the browser. Sign-in is refused from any other origin. Use the https:// address of your proxy. |
+| \`DATABASE_URL\` | On a platform | Your Postgres. The \`compose.yml\` of the install script sets it to its own database, and ignores a value in \`.env\`. For one on another machine, add \`?sslmode=verify-full\`: see [encrypt the database connection](/docs/configuration#encrypt-the-database-connection). |
 | \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | No | For scripted installs: makes the first account at startup, instead of the setup link. Ignored once an account exists. |
 | \`ADMIN_ORG_NAME\` | No | The team's name for that account. My team by default. |
 | \`SMTP_URL\`, \`MAIL_FROM\` | No | A mail server, such as \`smtps://user:pass@smtp.example.com:465\`. Or enter it in the app under Settings, Mail. |
@@ -61,6 +62,8 @@ To restore, download a backup, decrypt it, and load it into an empty database:
 BACKUP_ENCRYPTION_KEY=... bun scripts/decrypt-backup.ts backup.dump.enc backup.dump
 pg_restore --no-owner --clean --if-exists --dbname "$DATABASE_URL" backup.dump
 \`\`\`
+
+If the address has \`sslmode=verify-full\` and no \`sslrootcert\`, put \`PGSSLROOTCERT=system\` before \`pg_restore\` (version 16 or newer), so it trusts the public certificates.
 
 Without a bucket, take a dump yourself:
 

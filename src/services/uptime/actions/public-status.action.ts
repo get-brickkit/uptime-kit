@@ -5,7 +5,6 @@ import { PublicPage } from "../../../queries";
 import { lookSettings } from "../../../../web/shared/designs";
 import { SLUG } from "../shared";
 import { Queries, Settings, Smtp } from "../context";
-import { lockRow } from "../helpers";
 import { uptime } from "../uptime.service";
 
 export const publicStatus = uptime.action({
@@ -24,7 +23,7 @@ export const publicStatus = uptime.action({
     execute: function* ({ input }) {
         const { secret } = yield* Settings;
         const queries = yield* Queries;
-        const row = yield* lockRow(input.slug);
+        const row = yield* queries.pageOf(input.slug);
         if (!row) return yield* new Brick.NotFound({ message: "No such status page" });
         if (
             row.passwordHash &&
@@ -46,8 +45,7 @@ export const publicStatus = uptime.action({
                 maintenance: [],
                 posts: [],
             };
-        const page = yield* queries.publicPage(input.slug);
-        if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
+        const page = yield* queries.publicPage(row);
         const smtp = yield* Smtp;
         const mail = page.subscribe && (yield* Effect.promise(() => smtp.ready()));
         return { ...page, subscribe: mail };

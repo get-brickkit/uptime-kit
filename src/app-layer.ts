@@ -1,7 +1,5 @@
 import { background } from "@brickkit/core";
-import { drizzle } from "drizzle-orm/postgres-js";
 import { Effect, Layer, Redacted } from "effect";
-import postgres from "postgres";
 import { createReadApi } from "./api";
 import { authSecret as developmentSecret, createAuth } from "./auth";
 import { createChecks } from "./check";
@@ -9,6 +7,7 @@ import { defaultTxt, type TxtLookup } from "./domains";
 import { createImporter } from "./import";
 import { createMailer } from "./mail";
 import { Mailer, Notifier, notifierLayer } from "./notify";
+import { openDatabase } from "./pg";
 import { Probe, probeLayer } from "./probe";
 import { createQueries } from "./queries";
 import { ssoFromEnv, type Sso } from "./sso";
@@ -28,7 +27,7 @@ import {
     Writes,
     type Edition,
 } from "./services/uptime/context";
-import { cache, database, databaseUrl, uptime } from "./services/uptime/uptime.service";
+import { cache, database, databaseUrl, tls, uptime } from "./services/uptime/uptime.service";
 
 export interface MonitorAppOptions {
     maxConnections?: number;
@@ -72,14 +71,8 @@ export function appLayer(options: MonitorAppOptions = {}) {
     );
 
     const db = Layer.effect(Db)(
-        Effect.acquireRelease(
-            Effect.gen(function* () {
-                const client = postgres(Redacted.value(yield* databaseUrl), {
-                    max: options.maxConnections ?? 10,
-                });
-                return drizzle({ client }) as any;
-            }),
-            (db) => Effect.promise(() => db.$client.end()),
+        Effect.flatMap(databaseUrl, (url) =>
+            openDatabase(url, options.maxConnections ?? 10, tls.ssl),
         ),
     );
 

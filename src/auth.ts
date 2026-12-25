@@ -146,6 +146,20 @@ function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
     };
 }
 
+/**
+ * better-auth's `jwt` signs a token into the `set-auth-jwt` header of every session lookup. Only a caller over HTTP
+ * can read it, so our own lookup, which every signed-in request makes, goes without.
+ */
+const sessionTokens = (db: unknown) => {
+    const plugin = jwt({ adapter: signingKeys(db) });
+    const after = plugin.hooks.after.map((hook) => ({
+        ...hook,
+        matcher: (context: Parameters<typeof hook.matcher>[0]) =>
+            context.request !== undefined && hook.matcher(context),
+    }));
+    return { ...plugin, hooks: { ...plugin.hooks, after } };
+};
+
 function buildAuth(options: AuthOptions) {
     const { db, secret, baseURL, sendMail, selfHosted = false, sso = NO_SSO } = options;
     const providers = ssoAuth({
@@ -224,7 +238,7 @@ function buildAuth(options: AuthOptions) {
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt({ adapter: signingKeys(db) }),
+            sessionTokens(db),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",

@@ -4,6 +4,7 @@ import { Config, Effect, Redacted } from "effect";
 import { uptimeEvents } from "../../events";
 import { pickOrg } from "../../logic";
 import { Mailer, Notifier } from "../../notify";
+import { databaseTls } from "../../pg";
 import { Probe } from "../../probe";
 import { Actor, mcpCallers } from "./actor";
 import {
@@ -57,12 +58,18 @@ export const cache = Brick.Storage({
     driver: process.env.REDIS_URL ? Brick.redis() : Brick.memory(),
 });
 
+const LOCAL_DATABASE = "postgresql://localhost:5432/uptime_kit";
+
 export const databaseUrl = Config.Redacted("DATABASE_URL").pipe(
-    Config.withDefault(Redacted.make("postgresql://localhost:5432/uptime_kit")),
+    Config.withDefault(Redacted.make(LOCAL_DATABASE)),
 );
+
+/** For every connection to the database: the app's, Brick's and the migrations'. */
+export const tls = await databaseTls(process.env.DATABASE_URL || LOCAL_DATABASE);
 
 export const database = Brick.Database("uptime", {
     postgres: databaseUrl,
+    ssl: tls.ssl,
     max: 10,
     tables: {
         user,

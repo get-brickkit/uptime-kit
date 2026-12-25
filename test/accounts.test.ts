@@ -25,6 +25,7 @@ const roadToPostgres = async () => {
         const database = connect(Number(port) || 5432, hostname);
         let kept: Buffer[] | undefined;
         let slow = 0;
+        const reads = new Set<string>();
         app.on("data", (data: Buffer) => {
             if (!kept && road.stuck && data.includes(road.stuck)) {
                 const mine: Buffer[] = (kept = []);
@@ -33,7 +34,16 @@ const roadToPostgres = async () => {
                     database.write(Buffer.concat(mine));
                 });
             }
-            slow = data.includes('from "jwks"') ? road.onRead() : 0;
+            // The driver sends a query's text once, with a name, and later only the name.
+            const text = data.toString("latin1");
+            // A Parse message: its letter, four bytes of length, the name and the text.
+            for (const [, name] of text.matchAll(/P[^]{4}([^\0]+)\0select [^\0]* from "jwks"/g))
+                reads.add(name!);
+            slow =
+                text.includes('from "jwks"') ||
+                [...reads].some((name) => text.includes(`\0${name}\0`))
+                    ? road.onRead()
+                    : 0;
             if (kept) kept.push(data);
             else database.write(data);
         });
@@ -56,9 +66,11 @@ suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {
         const x = await open();
         const a = await x.signUp("ada@example.com");
-        const session = await (
-            await x.send("/api/auth/get-session", "GET", undefined, { cookie: a.cookie })
-        ).json();
+        const answer = await x.send("/api/auth/get-session", "GET", undefined, {
+            cookie: a.cookie,
+        });
+        expect(answer.headers.get("set-auth-jwt")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+        const session = await answer.json();
         expect(session.user).toMatchObject({ email: "ada@example.com" });
         expect(session.user.password).toBeUndefined();
         await expectStatus(await a.raw("/api/uptime/overview"), 200);

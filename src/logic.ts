@@ -251,7 +251,7 @@ export const errorMessage = (cause: unknown): string => {
     return message.slice(0, 200);
 };
 
-export { inMaintenance, type Window } from "../web/shared/maintenance";
+export { inMaintenance, isActive, type Window } from "../web/shared/maintenance";
 
 export const pickOrg = <M extends { orgId: string }>(
     memberships: readonly M[],

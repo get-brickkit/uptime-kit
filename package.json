@@ -40,7 +40,6 @@
         "foldkit": "0.171.1",
         "marked": "18.4.2",
         "nodemailer": "10.6.7",
-        "postgres": "^4.3.0",
         "reflect-metadata": "0.2.2",
         "zod": "^4.5.4"
     },
@@ -52,6 +51,7 @@
         "drizzle-kit": "1.0.0-rc.6",
         "oxfmt": "^0.83.0",
         "oxlint": "^1.98.0",
+        "postgres": "^4.3.0",
         "tailwindcss": "4.3.5",
         "typescript": "^7.1.2",
         "vite": "^8.4.4"
@@ -59,6 +59,15 @@
     "overrides": {
         "@better-auth/oauth-provider": "$@better-auth/oauth-provider",
         "postcss-selector-parser": "6.1.6"
+    },
+    "patchedDependencies": {
+        "@better-auth/core@1.7.30": "patches/@better-auth%2Fcore@1.7.30.patch",
+        "@brickkit/cli@0.18.2": "patches/@brickkit%2Fcli@0.18.2.patch",
+        "@brickkit/core@0.18.2": "patches/@brickkit%2Fcore@0.18.2.patch",
+        "drizzle-orm@1.0.0-rc.6": "patches/drizzle-orm@1.0.0-rc.6.patch",
+        "jose@6.2.18": "patches/jose@6.2.18.patch",
+        "reflect-metadata@0.2.2": "patches/reflect-metadata@0.2.2.patch",
+        "zod@4.6.7": "patches/zod@4.6.7.patch"
     },
     "trustedDependencies": []
 }

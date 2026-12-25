@@ -1,6 +1,7 @@
 import {
     and,
     asc,
+    between,
     count,
     desc,
     eq,
@@ -13,13 +14,22 @@ import {
     not,
     or,
     sql,
+    type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Effect, Schema } from "effect";
 import { isLocated } from "../web/shared/locations";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
-import { meanLatency, meanTiming, Timing, timingOf } from "../web/shared/timing";
-import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
+import { meanLatency, meanTiming, Timing, TIMING_PARTS, timingOf } from "../web/shared/timing";
+import {
+    DAY_MS,
+    inMaintenance,
+    isActive,
+    lastDays,
+    targetOf,
+    uptimePct,
+    type Window,
+} from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import { locationsOf, onlineIds, unchecked, type LocationView } from "./rounds";
 import { isUnreadable, UNREADABLE } from "../web/shared/status-page";
@@ -222,6 +232,62 @@ export const PublicPage = Schema.Struct({
 });
 
 type MonitorRow = typeof monitors.$inferSelect;
+type PageRow = typeof statusPages.$inferSelect;
+/** What tells whether anything still checks a monitor. */
+type CheckedRow = Pick<
+    MonitorRow,
+    "id" | "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "undecidedAt" | "createdAt"
+>;
+type ShownRow = CheckedRow &
+    Pick<MonitorRow, "name" | "type" | "state"> & {
+        certDaysLeft?: number | null;
+    };
+type Day = { up: number; total: number };
+
+/** Many rows as one JSON value. Postgres writes it and `JSON.parse` reads it, for much less CPU than decoding each row. */
+const json = (value: SQL) => sql`${value}::text`.mapWith((text) => JSON.parse(text as string));
+
+interface ViewRow {
+    m: MonitorRow;
+    beats: Beat[];
+    day: { total: string; up: string; latency: string | null };
+    month: { up: string | null; total: string | null } | null;
+}
+
+type Beat = [
+    ok: boolean,
+    latencyMs: number,
+    at: number,
+    maintenance: boolean,
+    status: number | null,
+    certDaysLeft: number | null,
+    error: string | null,
+    parts: Parts,
+];
+
+/** A check's timing without its names, in the order of `TIMING_PARTS`. */
+type Parts = (number | null)[];
+type CompactCheck = [
+    checkedAt: number,
+    ok: boolean,
+    maintenance: boolean,
+    latencyMs: number,
+    parts: Parts,
+];
+const timingParts = sql`json_build_array(${sql.join(
+    TIMING_PARTS.map(([part]) => checks[part]),
+    sql`, `,
+)})`;
+const namedParts = (parts: Parts) =>
+    Object.fromEntries(TIMING_PARTS.map(([part], i) => [part, parts[i] ?? null])) as Timing;
+
+/** The monitors under maintenance at `now`. Works out each window once, however many monitors ask. */
+const quietAt = (ws: Window[], now: number) => {
+    const ids = new Set(
+        ws.flatMap((w) => (w.monitorIds.length > 0 && isActive(w, now) ? w.monitorIds : [])),
+    );
+    return (id: string) => ids.has(id);
+};
 
 const BUCKET = 10 * 60_000;
 
@@ -280,164 +346,226 @@ export function createQueries(db: any) {
                 >,
         );
 
-    const recent = (id: string, from: number) =>
-        q(async () => {
-            // The same choice as `averaged`, in SQL.
-            const measured = sql`coalesce(${checks.dnsMs}, ${checks.connectMs}, ${checks.tlsMs}, ${checks.waitMs}, ${checks.downloadMs}) is not null`;
-            const [row] = await db
-                .select({
-                    total: sql<number>`count(*)`,
-                    up: sql<number>`coalesce(sum(case when ${checks.ok} then 1 else 0 end), 0)`,
-                    latency: sql<
-                        number | null
-                    >`coalesce(avg(case when ${checks.ok} and ${measured} then ${checks.latencyMs} end), avg(case when ${checks.ok} then ${checks.latencyMs} end))`,
-                })
-                .from(checks)
-                .where(
-                    and(
-                        eq(checks.monitorId, id),
-                        gte(checks.checkedAt, from),
-                        eq(checks.maintenance, false),
-                        or(isNull(checks.error), not(unreadable(checks.error))),
-                    ),
-                );
-            return row as { total: number; up: number; latency: number | null };
-        });
-
-    const daily = (id: string, now: number, n: number) =>
+    /** A day at a time for each monitor. Reads the table once, as it has no index by monitor. */
+    const daily = (ids: string[], now: number, n: number) =>
         q(async () => {
             const days = lastDays(now, n);
-            const rows = (await db
-                .select()
-                .from(dailyStats)
-                .where(
-                    and(eq(dailyStats.monitorId, id), gte(dailyStats.day, days[0]!)),
-                )) as (typeof dailyStats.$inferSelect)[];
-            const byDay = new Map(rows.map((r) => [r.day, r]));
-            return days.map((day) => {
-                const r = byDay.get(day);
-                return { day, up: r?.up ?? 0, total: r?.total ?? 0 };
-            });
+            const rows: { id: string; days: Record<string, [up: number, total: number]> }[] =
+                ids.length === 0
+                    ? []
+                    : await db
+                          .select({
+                              id: dailyStats.monitorId,
+                              days: json(
+                                  sql`json_object_agg(${dailyStats.day}, json_build_array(${dailyStats.up}, ${dailyStats.total}))`,
+                              ),
+                          })
+                          .from(dailyStats)
+                          .where(
+                              and(
+                                  inArray(dailyStats.monitorId, ids),
+                                  between(dailyStats.day, days[0]!, days.at(-1)!),
+                              ),
+                          )
+                          .groupBy(dailyStats.monitorId);
+            const byId = new Map(rows.map((r) => [r.id, r.days]));
+            return (id: string) => {
+                const found = byId.get(id);
+                return days.map((day) => {
+                    const [up, total] = found?.[day] ?? [0, 0];
+                    return { day, up, total };
+                });
+            };
         });
 
-    const sum = (days: { up: number; total: number }[]) =>
-        days.reduce((acc, d) => ({ up: acc.up + d.up, total: acc.total + d.total }), {
+    const sum = (days: Day[]) =>
+        days.reduce<Day>((acc, d) => ({ up: acc.up + d.up, total: acc.total + d.total }), {
             up: 0,
             total: 0,
         });
 
+    // The same choice as `averaged`, in SQL.
+    const measured = sql`coalesce(${checks.dnsMs}, ${checks.connectMs}, ${checks.tlsMs}, ${checks.waitMs}, ${checks.downloadMs}) is not null`;
+    const dayFigures = {
+        total: sql<string>`count(*)`.as("day_total"),
+        up: sql<string>`count(*) filter (where ${checks.ok})`.as("day_up"),
+        latency: sql<
+            string | null
+        >`coalesce(avg(${checks.latencyMs}) filter (where ${checks.ok} and ${measured}), avg(${checks.latencyMs}) filter (where ${checks.ok}))`.as(
+            "day_latency",
+        ),
+    };
+    const lastDay = (id: unknown, now: number) =>
+        and(
+            eq(checks.monitorId, id as string),
+            gte(checks.checkedAt, now - DAY_MS),
+            eq(checks.maintenance, false),
+            or(isNull(checks.error), not(unreadable(checks.error))),
+        );
+
     const locationsFor = (orgId: string, now: number) => q(() => locationsOf(db, orgId, now));
 
     /** Which of these monitors nothing checks. Asked only when one of them is checked from a location. */
-    const uncheckedOf = (orgId: string, rows: readonly MonitorRow[], now: number) =>
+    const uncheckedOf = (orgId: string, rows: readonly CheckedRow[], now: number) =>
         Effect.gen(function* () {
             if (!rows.some(isLocated)) return new Set<string>();
             const online = onlineIds(yield* locationsFor(orgId, now));
             return new Set(rows.filter((m) => unchecked(m, online, now)).map((m) => m.id));
         });
 
-    const view = (m: MonitorRow, now: number, ws: Window[], lost: ReadonlySet<string>) =>
+    /** Monitors with all that their view shows, in one statement however many there are. */
+    const views = (where: SQL | undefined, orgId: string, now: number) =>
         Effect.gen(function* () {
-            const beats = (yield* q(() =>
-                db
-                    .select()
-                    .from(checks)
-                    .where(eq(checks.monitorId, m.id))
-                    .orderBy(desc(checks.checkedAt))
-                    .limit(HEARTBEATS),
-            )) as (typeof checks.$inferSelect)[];
-            const day = yield* recent(m.id, now - DAY_MS);
-            const month = sum(yield* daily(m.id, now, 30));
-            const last = beats[0];
-            return {
-                id: m.id,
-                name: m.name,
-                type: m.type,
-                target: targetOf(m),
-                host: m.host,
-                port: m.port,
-                intervalSec: m.intervalSec,
-                timeoutMs: m.timeoutMs,
-                acceptedStatus: m.acceptedStatus,
-                method: m.method,
-                headerNames: m.headers.map((h) => h.name),
-                body: m.body,
-                ignoreTls: m.ignoreTls,
-                followRedirects: m.followRedirects,
-                invert: m.invert,
-                maxResponseMs: m.maxResponseMs,
-                jsonPath: m.jsonPath,
-                jsonOp: m.jsonOp,
-                jsonExpected: m.jsonExpected,
-                dnsType: m.dnsType,
-                dnsServer: m.dnsServer,
-                pushToken: m.pushToken ?? "",
-                matchers: m.matchers,
-                alertExpiryHours: m.alertExpiryHours,
-                components: m.components,
-                degradedIsDown: m.degradedIsDown,
-                alertLastCallAt: m.alertLastCallAt,
-                badgeToken: m.badgeToken ?? "",
-                retryIntervalSec: m.retryIntervalSec,
-                resendMinutes: m.resendMinutes,
-                description: m.description,
-                tags: m.tags,
-                group: m.group,
-                keyword: m.keyword,
-                keywordMode: m.keywordMode,
-                certWarnDays: m.certWarnDays,
-                channelIds: m.channelIds,
-                locationIds: m.locationIds,
-                locationRule: m.locationRule,
-                unchecked: lost.has(m.id),
-                undecided: isLocated(m) && !lost.has(m.id) && m.undecidedAt !== null,
-                paused: m.paused,
-                state: m.state,
-                failures: m.failures,
-                retries: m.retries,
-                maintenance: inMaintenance(ws, m.id, now),
-                downSince: m.state === "down" ? m.failingSince : null,
-                last: last
-                    ? {
-                          ok: last.ok,
-                          status: last.status,
-                          latencyMs: last.latencyMs,
-                          certDaysLeft: last.certDaysLeft,
-                          error: last.error,
-                          at: last.checkedAt,
-                          timing: timingOf((part) => last[part]),
-                      }
-                    : null,
-                heartbeats: beats
-                    .map((b) => ({
-                        ok: b.ok,
-                        latencyMs: b.latencyMs,
-                        at: b.checkedAt,
-                        maintenance: b.maintenance,
-                    }))
-                    .reverse(),
-                uptime24h: uptimePct(Number(day.up), Number(day.total)),
-                uptime30d: uptimePct(month.up, month.total),
-                avgLatencyMs: latencyOf(m, day.latency),
-            };
+            const days = lastDays(now, 30);
+            const latest = db
+                .select({
+                    ok: checks.ok,
+                    latencyMs: checks.latencyMs,
+                    checkedAt: checks.checkedAt,
+                    maintenance: checks.maintenance,
+                    status: checks.status,
+                    certDaysLeft: checks.certDaysLeft,
+                    error: checks.error,
+                    parts: timingParts.as("parts"),
+                })
+                .from(checks)
+                .where(eq(checks.monitorId, monitors.id))
+                .orderBy(desc(checks.checkedAt))
+                .limit(HEARTBEATS)
+                .as("latest");
+            const beats = db
+                .select({
+                    list: sql`coalesce(json_agg(json_build_array(${latest.ok}, ${latest.latencyMs}, ${latest.checkedAt}, ${latest.maintenance}, ${latest.status}, ${latest.certDaysLeft}, ${latest.error}, ${latest.parts}) order by ${latest.checkedAt} desc), '[]')`.as(
+                        "list",
+                    ),
+                })
+                .from(latest)
+                .as("beats");
+            const day = db
+                .select(dayFigures)
+                .from(checks)
+                .where(lastDay(monitors.id, now))
+                .as("day");
+            const month = db
+                .select({
+                    monitorId: dailyStats.monitorId,
+                    up: sql`sum(${dailyStats.up})`.as("month_up"),
+                    total: sql`sum(${dailyStats.total})`.as("month_total"),
+                })
+                .from(dailyStats)
+                .where(between(dailyStats.day, days[0]!, days.at(-1)!))
+                .groupBy(dailyStats.monitorId)
+                .as("month");
+            const [rows, ws] = yield* Effect.all(
+                [
+                    q(
+                        () =>
+                            db
+                                .select({
+                                    m: monitors,
+                                    beats: json(sql`${beats.list}`),
+                                    day: { total: day.total, up: day.up, latency: day.latency },
+                                    month: { up: month.up, total: month.total },
+                                })
+                                .from(monitors)
+                                .leftJoinLateral(beats, sql`true`)
+                                .leftJoinLateral(day, sql`true`)
+                                .leftJoin(month, eq(month.monitorId, monitors.id))
+                                .where(where)
+                                .orderBy(asc(monitors.createdAt)) as Promise<ViewRow[]>,
+                    ),
+                    windows(orgId),
+                ],
+                { concurrency: "unbounded" },
+            );
+            const quiet = quietAt(ws, now);
+            const lost = yield* uncheckedOf(
+                orgId,
+                rows.map((row) => row.m),
+                now,
+            );
+            return rows.map((row) => view(row, quiet, lost));
         });
 
+    const view = (
+        { m, beats, day, month }: ViewRow,
+        quiet: (id: string) => boolean,
+        lost: ReadonlySet<string>,
+    ) => {
+        const last = beats[0];
+        return {
+            id: m.id,
+            name: m.name,
+            type: m.type,
+            target: targetOf(m),
+            host: m.host,
+            port: m.port,
+            intervalSec: m.intervalSec,
+            timeoutMs: m.timeoutMs,
+            acceptedStatus: m.acceptedStatus,
+            method: m.method,
+            headerNames: m.headers.map((h) => h.name),
+            body: m.body,
+            ignoreTls: m.ignoreTls,
+            followRedirects: m.followRedirects,
+            invert: m.invert,
+            maxResponseMs: m.maxResponseMs,
+            jsonPath: m.jsonPath,
+            jsonOp: m.jsonOp,
+            jsonExpected: m.jsonExpected,
+            dnsType: m.dnsType,
+            dnsServer: m.dnsServer,
+            pushToken: m.pushToken ?? "",
+            matchers: m.matchers,
+            alertExpiryHours: m.alertExpiryHours,
+            components: m.components,
+            degradedIsDown: m.degradedIsDown,
+            alertLastCallAt: m.alertLastCallAt,
+            badgeToken: m.badgeToken ?? "",
+            retryIntervalSec: m.retryIntervalSec,
+            resendMinutes: m.resendMinutes,
+            description: m.description,
+            tags: m.tags,
+            group: m.group,
+            keyword: m.keyword,
+            keywordMode: m.keywordMode,
+            certWarnDays: m.certWarnDays,
+            channelIds: m.channelIds,
+            locationIds: m.locationIds,
+            locationRule: m.locationRule,
+            unchecked: lost.has(m.id),
+            undecided: isLocated(m) && !lost.has(m.id) && m.undecidedAt !== null,
+            paused: m.paused,
+            state: m.state,
+            failures: m.failures,
+            retries: m.retries,
+            maintenance: quiet(m.id),
+            downSince: m.state === "down" ? m.failingSince : null,
+            last: last
+                ? {
+                      ok: last[0],
+                      status: last[4],
+                      latencyMs: last[1],
+                      certDaysLeft: last[5],
+                      error: last[6],
+                      at: last[2],
+                      timing: timingOf((part) => namedParts(last[7])[part]),
+                  }
+                : null,
+            heartbeats: beats
+                .map(([ok, latencyMs, at, maintenance]) => ({ ok, latencyMs, at, maintenance }))
+                .reverse(),
+            uptime24h: uptimePct(Number(day.up), Number(day.total)),
+            uptime30d: uptimePct(Number(month?.up ?? 0), Number(month?.total ?? 0)),
+            avgLatencyMs: latencyOf(m, day.latency),
+        };
+    };
+
     const overview = (orgId: string, now = Date.now()) =>
-        Effect.gen(function* () {
-            const rows = (yield* q(() =>
-                db
-                    .select()
-                    .from(monitors)
-                    .where(eq(monitors.orgId, orgId))
-                    .orderBy(asc(monitors.createdAt)),
-            )) as MonitorRow[];
-            const ws = yield* windows(orgId);
-            const lost = yield* uncheckedOf(orgId, rows, now);
-            const list = yield* Effect.forEach(rows, (m) => view(m, now, ws, lost), {
-                concurrency: 4,
-            });
-            return { now, monitors: list };
-        });
+        Effect.map(views(eq(monitors.orgId, orgId), orgId, now), (list) => ({
+            now,
+            monitors: list,
+        }));
 
     const byLocation = (m: MonitorRow, since: number, now: number) =>
         Effect.gen(function* () {
@@ -503,27 +631,46 @@ export function createQueries(db: any) {
             )) as MonitorRow[];
             if (!own) return null;
             const since = now - DAY_MS;
-            const rows = (yield* q(() =>
-                db
-                    .select()
-                    .from(checks)
-                    .where(and(eq(checks.monitorId, id), gte(checks.checkedAt, since)))
-                    .orderBy(asc(checks.checkedAt)),
-            )) as (typeof checks.$inferSelect)[];
+            const compact = json(
+                sql`coalesce(json_agg(json_build_array(${checks.checkedAt}, ${checks.ok}, ${checks.maintenance}, ${checks.latencyMs}, ${timingParts}) order by ${checks.checkedAt}), '[]')`,
+            );
+            const [[found], dailyOf, list] = yield* Effect.all(
+                [
+                    q(
+                        () =>
+                            db
+                                .select({ list: compact })
+                                .from(checks)
+                                .where(
+                                    and(eq(checks.monitorId, id), gte(checks.checkedAt, since)),
+                                ) as Promise<{ list: CompactCheck[] }[]>,
+                    ),
+                    daily([id], now, 30),
+                    q(
+                        () =>
+                            db
+                                .select()
+                                .from(incidents)
+                                .where(eq(incidents.monitorId, id))
+                                .orderBy(desc(incidents.startedAt))
+                                .limit(10) as Promise<(typeof incidents.$inferSelect)[]>,
+                    ),
+                ],
+                { concurrency: "unbounded" },
+            );
+            const rows = found!.list.map(([checkedAt, ok, maintenance, latencyMs, parts]) => ({
+                checkedAt,
+                ok,
+                maintenance,
+                latencyMs,
+                ...namedParts(parts),
+            }));
             const series = seriesOf(rows, since);
             const perLocation = isLocated(own) ? yield* byLocation(own, since, now) : [];
-            const days = (yield* daily(id, now, 30)).map((d) => ({
+            const days = dailyOf(id).map((d) => ({
                 day: d.day,
                 uptime: uptimePct(d.up, d.total),
             }));
-            const list = (yield* q(() =>
-                db
-                    .select()
-                    .from(incidents)
-                    .where(eq(incidents.monitorId, id))
-                    .orderBy(desc(incidents.startedAt))
-                    .limit(10),
-            )) as (typeof incidents.$inferSelect)[];
             return {
                 series,
                 locations: perLocation,
@@ -538,6 +685,12 @@ export function createQueries(db: any) {
                     note: i.note,
                 })),
             };
+        });
+
+    const pageOf = (slug: string) =>
+        q(async () => {
+            const [page] = await db.select().from(statusPages).where(eq(statusPages.slug, slug));
+            return page as PageRow | undefined;
         });
 
     const openIncidents = (ids: readonly string[]) =>
@@ -565,77 +718,99 @@ export function createQueries(db: any) {
      * checks. One that was down stays down.
      */
     const publicState = (
-        m: MonitorRow,
-        ws: Window[],
+        m: ShownRow,
+        quiet: (id: string) => boolean,
         lost: ReadonlySet<string>,
         unknown: ReadonlySet<string>,
-        now: number,
     ) => {
-        if (inMaintenance(ws, m.id, now)) return "maintenance";
+        if (quiet(m.id)) return "maintenance";
         if (m.paused) return "paused";
         if (m.state === "down") return unknown.has(m.id) ? "unknown" : "down";
         return lost.has(m.id) ? "unchecked" : m.state;
     };
 
-    const publicPage = (slug: string, now = Date.now(), options: { certs?: boolean } = {}) =>
+    const publicPage = (page: PageRow, now = Date.now(), options: { certs?: boolean } = {}) =>
         Effect.gen(function* () {
-            const [page] = (yield* q(() =>
-                db.select().from(statusPages).where(eq(statusPages.slug, slug)),
-            )) as (typeof statusPages.$inferSelect)[];
-            if (!page) return null;
             const ids = [...new Set(page.groups.flatMap((g) => g.monitorIds))];
-            const rows = ids.length
-                ? ((yield* q(() =>
-                      db
-                          .select()
-                          .from(monitors)
-                          .where(and(inArray(monitors.id, ids), eq(monitors.orgId, page.orgId))),
-                  )) as MonitorRow[])
-                : [];
-            const byId = new Map(rows.map((m) => [m.id, m]));
-            const ws = yield* windows(page.orgId);
-            const lost = yield* uncheckedOf(page.orgId, rows, now);
-
-            const open = yield* openIncidents(ids);
-            const unknown = unknownOf(open);
-            const stateOf = (m: MonitorRow) => publicState(m, ws, lost, unknown, now);
-            const groups = yield* Effect.forEach(page.groups, (g) =>
-                Effect.gen(function* () {
-                    const list = yield* Effect.forEach(
-                        g.monitorIds.flatMap((id) => byId.get(id) ?? []),
-                        (m) =>
-                            Effect.gen(function* () {
-                                const days = yield* daily(m.id, now, 90);
-                                const total = sum(days);
-                                const month = sum(days.slice(-30));
-                                const [latest] =
-                                    (options.certs || page.showCertExpiry) && m.type === "cert"
-                                        ? ((yield* q(() =>
-                                              db
-                                                  .select({ days: checks.certDaysLeft })
-                                                  .from(checks)
-                                                  .where(eq(checks.monitorId, m.id))
-                                                  .orderBy(desc(checks.checkedAt))
-                                                  .limit(1),
-                                          )) as { days: number | null }[])
-                                        : [];
-                                return {
-                                    name: m.name,
-                                    state: stateOf(m),
-                                    uptime90d: uptimePct(total.up, total.total),
-                                    uptime30d: uptimePct(month.up, month.total),
-                                    certDaysLeft: latest?.days ?? null,
-                                    days: days.map((d) => ({
-                                        day: d.day,
-                                        uptime: uptimePct(d.up, d.total),
-                                    })),
-                                };
-                            }),
-                    );
-                    return { name: g.name, monitors: list };
-                }),
+            const latestCert = db
+                .select({ days: checks.certDaysLeft })
+                .from(checks)
+                .where(and(eq(checks.monitorId, monitors.id), eq(monitors.type, "cert")))
+                .orderBy(desc(checks.checkedAt))
+                .limit(1)
+                .as("latest_cert");
+            const shownMonitor = {
+                id: monitors.id,
+                name: monitors.name,
+                type: monitors.type,
+                paused: monitors.paused,
+                state: monitors.state,
+                locationIds: monitors.locationIds,
+                intervalSec: monitors.intervalSec,
+                lastCheckedAt: monitors.lastCheckedAt,
+                undecidedAt: monitors.undecidedAt,
+                createdAt: monitors.createdAt,
+            };
+            const ofPage = and(inArray(monitors.id, ids), eq(monitors.orgId, page.orgId));
+            const [rows, dailyOf, ws, open, posts] = yield* Effect.all(
+                [
+                    q(
+                        async () =>
+                            (ids.length === 0
+                                ? []
+                                : options.certs || page.showCertExpiry
+                                  ? await db
+                                        .select({ ...shownMonitor, certDaysLeft: latestCert.days })
+                                        .from(monitors)
+                                        .leftJoinLateral(latestCert, sql`true`)
+                                        .where(ofPage)
+                                  : await db
+                                        .select(shownMonitor)
+                                        .from(monitors)
+                                        .where(ofPage)) as ShownRow[],
+                    ),
+                    daily(ids, now, 90),
+                    windows(page.orgId),
+                    openIncidents(ids),
+                    q(
+                        () =>
+                            db
+                                .select()
+                                .from(statusPosts)
+                                .where(eq(statusPosts.pageId, page.id))
+                                .orderBy(desc(statusPosts.createdAt))
+                                .limit(50) as Promise<(typeof statusPosts.$inferSelect)[]>,
+                    ),
+                ],
+                { concurrency: "unbounded" },
             );
-
+            const byId = new Map(rows.map((m) => [m.id, m]));
+            const quiet = quietAt(ws, now);
+            const unknown = unknownOf(open);
+            const lost = yield* uncheckedOf(page.orgId, rows, now);
+            const groups = page.groups.map((g) => ({
+                name: g.name,
+                monitors: g.monitorIds.flatMap((id) => {
+                    const m = byId.get(id);
+                    if (!m) return [];
+                    const days = dailyOf(id);
+                    const total = sum(days);
+                    const month = sum(days.slice(-30));
+                    return [
+                        {
+                            name: m.name,
+                            state: publicState(m, quiet, lost, unknown),
+                            uptime90d: uptimePct(total.up, total.total),
+                            uptime30d: uptimePct(month.up, month.total),
+                            certDaysLeft: m.certDaysLeft ?? null,
+                            days: days.map((d) => ({
+                                day: d.day,
+                                uptime: uptimePct(d.up, d.total),
+                            })),
+                        },
+                    ];
+                }),
+            }));
             const states = groups.flatMap((g) => g.monitors.map((m) => m.state));
             const down = states.filter((s) => s === "down").length;
             const overall =
@@ -653,14 +828,6 @@ export function createQueries(db: any) {
                             ? "operational"
                             : "unknown";
 
-            const posts = (yield* q(() =>
-                db
-                    .select()
-                    .from(statusPosts)
-                    .where(eq(statusPosts.pageId, page.id))
-                    .orderBy(desc(statusPosts.createdAt))
-                    .limit(50),
-            )) as (typeof statusPosts.$inferSelect)[];
             const shown = posts
                 .filter((p) => !p.resolved || p.createdAt > now - 14 * DAY_MS)
                 .slice(0, 20);
@@ -679,7 +846,7 @@ export function createQueries(db: any) {
                 groups,
                 incidents: open.flatMap((i) => {
                     const m = byId.get(i.monitorId);
-                    return m && !unknown.has(m.id) && !inMaintenance(ws, m.id, now)
+                    return m && !unknown.has(m.id) && !quiet(m.id)
                         ? [{ monitor: m.name, since: i.startedAt }]
                         : [];
                 }),
@@ -703,17 +870,10 @@ export function createQueries(db: any) {
         });
 
     const one = (orgId: string, id: string, now = Date.now()) =>
-        Effect.gen(function* () {
-            const [row] = (yield* q(() =>
-                db
-                    .select()
-                    .from(monitors)
-                    .where(and(eq(monitors.id, id), eq(monitors.orgId, orgId))),
-            )) as MonitorRow[];
-            if (!row) return null;
-            const lost = yield* uncheckedOf(orgId, [row], now);
-            return yield* view(row, now, yield* windows(orgId), lost);
-        });
+        Effect.map(
+            views(and(eq(monitors.id, id), eq(monitors.orgId, orgId)), orgId, now),
+            ([found]) => found ?? null,
+        );
 
     const incidentList = (
         orgId: string,
@@ -821,32 +981,41 @@ export function createQueries(db: any) {
                 db.select().from(monitors).where(eq(monitors.badgeToken, token)),
             )) as MonitorRow[];
             if (!m) return null;
-            const ws = yield* windows(m.orgId);
-            const day = yield* recent(m.id, now - DAY_MS);
-            const days = yield* daily(m.id, now, 30);
+            const [ws, open, [day], dailyOf] = yield* Effect.all(
+                [
+                    windows(m.orgId),
+                    openIncidents([m.id]),
+                    q(
+                        () =>
+                            db.select(dayFigures).from(checks).where(lastDay(m.id, now)) as Promise<
+                                ViewRow["day"][]
+                            >,
+                    ),
+                    daily([m.id], now, 30),
+                ],
+                { concurrency: "unbounded" },
+            );
+            const days = dailyOf(m.id);
             const week = sum(days.slice(-7));
             const month = sum(days);
             return {
                 name: m.name,
                 state: publicState(
                     m,
-                    ws,
+                    quietAt(ws, now),
                     yield* uncheckedOf(m.orgId, [m], now),
-                    unknownOf(yield* openIncidents([m.id])),
-                    now,
+                    unknownOf(open),
                 ),
-                uptime24h: uptimePct(Number(day.up), Number(day.total)),
+                uptime24h: uptimePct(Number(day!.up), Number(day!.total)),
                 uptime7d: uptimePct(week.up, week.total),
                 uptime30d: uptimePct(month.up, month.total),
-                avgLatencyMs: latencyOf(m, day.latency),
+                avgLatencyMs: latencyOf(m, day!.latency),
             };
         });
 
     const feed = (slug: string, now = Date.now()) =>
         Effect.gen(function* () {
-            const [page] = (yield* q(() =>
-                db.select().from(statusPages).where(eq(statusPages.slug, slug)),
-            )) as (typeof statusPages.$inferSelect)[];
+            const page = yield* pageOf(slug);
             if (!page) return null;
             const ids = [...new Set(page.groups.flatMap((g) => g.monitorIds))];
             const since = now - 14 * DAY_MS;
@@ -941,6 +1110,7 @@ export function createQueries(db: any) {
         pageList,
         badge,
         feed,
+        pageOf,
         subscriberCount,
         locations: locationsFor,
     };

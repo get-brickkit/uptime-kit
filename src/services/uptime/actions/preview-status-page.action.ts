@@ -17,7 +17,7 @@ export const previewStatusPage = uptime.action({
         const queries = yield* Queries;
         const { org } = yield* Actor;
         const own = yield* ownPage(input.id, org.id);
-        const page = own ? yield* queries.publicPage(own.slug, Date.now(), { certs: true }) : null;
+        const page = own ? yield* queries.publicPage(own, Date.now(), { certs: true }) : null;
         if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
         const smtp = yield* Smtp;
         const mail = page.subscribe && (yield* Effect.promise(() => smtp.ready()));

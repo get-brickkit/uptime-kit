@@ -11,7 +11,7 @@ import { mountEndpoints, staticDirFromEnv } from "./endpoints";
 import { migrate } from "./migrate";
 import { runWorker } from "./worker";
 import { Auth, Db, Settings } from "./services/uptime/context";
-import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
+import { cache, databaseUrl, tls, uptime } from "./services/uptime/uptime.service";
 import { checkProvider } from "./sso";
 
 // A location runs from the same image and stops here: no database, no open port. It never returns.
@@ -22,7 +22,10 @@ if (process.env.WAKEBIRD_ROLE === "worker") await runWorker();
 const migrations =
     process.env.UPTIME_MIGRATIONS_DIR ??
     (process.argv[2] === "start" && existsSync("drizzle") ? "drizzle" : undefined);
-if (migrations) await migrate(Redacted.value(await Effect.runPromise(databaseUrl)), migrations);
+if (migrations) {
+    if (tls.warning) console.warn(tls.warning);
+    await migrate(Redacted.value(await Effect.runPromise(databaseUrl)), migrations, tls.ssl);
+}
 
 const live = appLayer();
 

@@ -132,7 +132,7 @@ const startsOn = (w: Window, c: Civil): boolean => {
     }
 };
 
-export function occurrences(w: Window, from: number, to: number): Occurrence[] {
+export function occurrences(w: Window, from: number, to: number, limit = Infinity): Occurrence[] {
     if (w.active === false) return [];
     const kind = w.kind ?? "once";
     if (kind === "once")
@@ -149,7 +149,7 @@ export function occurrences(w: Window, from: number, to: number): Occurrence[] {
     let day = addDays(civilDate(from, tz), -(Math.ceil((w.durationMin ?? 0) / 1440) + 1));
     const last = key(addDays(civilDate(to, tz), 1));
     const out: Occurrence[] = [];
-    for (; key(day) <= last; day = addDays(day, 1)) {
+    for (; key(day) <= last && out.length < limit; day = addDays(day, 1)) {
         if (!startsOn(w, day)) continue;
         const startsAt = zonedToUtc(day, hh, mm, tz);
         const endsAt = startsAt + length;
@@ -167,7 +167,7 @@ export function isActive(w: Window, t: number): boolean {
 export function currentOrNext(w: Window, now: number): Occurrence | null {
     if (w.active === false) return null;
     if (w.kind === "manual") return { startsAt: w.activatedAt ?? 0, endsAt: null };
-    return occurrences(w, now, now + HORIZON_MS).find((o) => o.endsAt! > now) ?? null;
+    return occurrences(w, now, now + HORIZON_MS, 1)[0] ?? null;
 }
 
 export function transitions(

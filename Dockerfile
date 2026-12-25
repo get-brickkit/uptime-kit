@@ -2,8 +2,11 @@
 FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS build
 WORKDIR /src
 COPY package.json bun.lock ./
+COPY patches ./patches
 RUN bun install --frozen-lockfile
 COPY . .
+# Set to 1 by scripts/record-start.ts only.
+ARG RECORD_START=
 # One executable, compiled ahead of time. It holds no JavaScript interpreter, so code made from a string does not run.
 RUN bun run build && node_modules/.bin/brick build --outdir .tmp-build
 

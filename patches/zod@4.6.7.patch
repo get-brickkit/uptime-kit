@@ -1,0 +1,24 @@
+diff --git a/v4/core/core.js b/v4/core/core.js
+index c8a0e5fc6d2680de8f07fa35b8c196f677c8a950..a1d0330091509cc18f8130ca7ec17e47ab3ff428 100644
+--- a/v4/core/core.js
++++ b/v4/core/core.js
+@@ -132,7 +132,7 @@ export class $ZodEncodeError extends Error {
+         this.name = "ZodEncodeError";
+     }
+ }
+-(_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
++globalThis.__zod_globalConfig ?? (globalThis.__zod_globalConfig = {});
+ export const globalConfig = globalThis.__zod_globalConfig;
+ export function config(newConfig) {
+     if (newConfig)
+diff --git a/v4/core/registries.js b/v4/core/registries.js
+index e30a0b00874e9d3c150ee1c81912144722b91c5b..453664e865a14b3a94de53952963e6fddbfc5a63 100644
+--- a/v4/core/registries.js
++++ b/v4/core/registries.js
+@@ -47,5 +47,5 @@ export class $ZodRegistry {
+ export function registry() {
+     return new $ZodRegistry();
+ }
+-(_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
++globalThis.__zod_globalRegistry ?? (globalThis.__zod_globalRegistry = registry());
+ export const globalRegistry = globalThis.__zod_globalRegistry;

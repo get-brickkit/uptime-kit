@@ -1,0 +1,13 @@
+diff --git a/Reflect.js b/Reflect.js
+index 0c0d77f57dd85302acfe1c49c3b761acb67ef351..5ecb88490e97014869713c1554b9dcb9fa488299 100644
+--- a/Reflect.js
++++ b/Reflect.js
+@@ -26,7 +26,7 @@ var Reflect;
+         if (typeof root.Reflect !== "undefined") {
+             exporter = makeExporter(root.Reflect, exporter);
+         }
+-        factory(exporter, root);
++        factory(exporter, { Reflect: root.Reflect });
+         if (typeof root.Reflect === "undefined") {
+             root.Reflect = Reflect;
+         }

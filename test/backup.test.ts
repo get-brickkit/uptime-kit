@@ -78,7 +78,9 @@ describe("backups", () => {
     });
 
     it("keep the password off the command line", () => {
-        expect(pgEnv("postgresql://up:p%40ss@db:6543/uptime_kit?sslmode=require")).toEqual({
+        expect(
+            pgEnv("postgresql://up:p%40ss@db:6543/uptime_kit", { PGSSLMODE: "require" }),
+        ).toEqual({
             PGHOST: "db",
             PGPORT: "6543",
             PGUSER: "up",
