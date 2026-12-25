@@ -1,5 +1,18 @@
 import * as Brick from "@brickkit/core";
-import { and, asc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    exists,
+    gt,
+    gte,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    sql,
+} from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import {
     isLocated,
@@ -10,10 +23,11 @@ import {
 import { timingOf } from "../web/shared/timing";
 import type { MonitorRow, Outcome, Target } from "./check";
 import type { uptimeEvents } from "./events";
-import { combine } from "./logic";
-import { PROTOCOL, SyncRequest, type Job, type Result, type SyncResponse } from "./protocol";
+import { combine, DAY_MS, isDue, retryWait } from "./logic";
+import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
 import { checks, locationChecks, locations, monitors } from "./schema";
 import { hashToken } from "./tokens";
+import { countVotes } from "./votes";
 
 /** After a check's own timeout, for a worker to take the job and send the result. */
 const GRACE_MS = 10_000;
@@ -85,16 +99,27 @@ export const onlineIds = (list: readonly LocationView[]) =>
  * for three intervals. Its state is then the last one seen, and must not pass for news.
  */
 export function unchecked(
-    m: Pick<MonitorRow, "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "createdAt">,
+    m: Pick<
+        MonitorRow,
+        "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "undecidedAt" | "createdAt"
+    >,
     online: ReadonlySet<string>,
     now: number,
 ): boolean {
     if (!isLocated(m) || m.paused) return false;
     return (
         !m.locationIds.some((id) => online.has(id)) ||
-        now - (m.lastCheckedAt ?? m.createdAt) > Math.max(3 * m.intervalSec * 1000, 180_000)
+        now - Math.max(m.lastCheckedAt ?? m.createdAt, m.undecidedAt ?? 0) >
+            Math.max(3 * m.intervalSec * 1000, 180_000)
     );
 }
+
+/** Due for a round. An undecided one is asked again like a failed check, and at least once a minute. */
+export const roundDue = (m: MonitorRow, now: number): boolean =>
+    m.roundAt === null &&
+    (m.undecidedAt === null
+        ? isDue(m, now)
+        : !m.paused && now - m.undecidedAt >= Math.min(retryWait(m), 60_000));
 
 const outcomeOf = (row: typeof locationChecks.$inferSelect): Outcome => ({
     ok: row.ok === true,
@@ -105,12 +130,15 @@ const outcomeOf = (row: typeof locationChecks.$inferSelect): Outcome => ({
     timing: timingOf((part) => row[part]),
 });
 
+/** A certificate may be valid until the year 9999, or have ended before computers. */
+const clamp = (days: number) => Math.max(-1_000_000, Math.min(1_000_000, days));
+
 /** What a location sent, as columns. A worker is not trusted with the database's limits. */
 const columnsOf = (r: Outcome | Result) => ({
     ok: r.ok,
     status: r.status,
     latencyMs: r.latencyMs,
-    certDaysLeft: r.certDaysLeft,
+    certDaysLeft: r.certDaysLeft === null ? null : clamp(r.certDaysLeft),
     error: r.error === null ? null : r.error.replaceAll("\0", "").slice(0, 200),
     ...timingOf((part) => {
         const ms = r.timing?.[part];
@@ -171,8 +199,8 @@ export function createRounds<J, E, R>(deps: {
     const list = (orgId: string, now: number) => q(() => locationsOf(db, orgId, now));
 
     /**
-     * Records the round once every location answered, or at once with `force`. The monitor row is locked, so one
-     * caller does it.
+     * Ends the round once every location that was asked answered, or at once with `force`, and records its verdict
+     * if there is one. The monitor row is locked, so one caller does it.
      */
     const close = (monitorId: string, roundAt: number, force = false) =>
         Effect.gen(function* () {
@@ -180,13 +208,13 @@ export function createRounds<J, E, R>(deps: {
                 eq(locationChecks.monitorId, monitorId),
                 eq(locationChecks.roundAt, roundAt),
             );
-            const claimed = yield* q(() =>
+            const verdict = yield* q(() =>
                 db.transaction(async (tx: any) => {
-                    const [m] = await tx
+                    const [m] = (await tx
                         .select()
                         .from(monitors)
                         .where(and(eq(monitors.id, monitorId), eq(monitors.roundAt, roundAt)))
-                        .for("update");
+                        .for("update")) as MonitorRow[];
                     if (!m) return null;
                     const rows = (await tx
                         .select()
@@ -197,37 +225,49 @@ export function createRounds<J, E, R>(deps: {
                     await tx
                         .delete(locationChecks)
                         .where(and(ofRound, isNull(locationChecks.reportedAt)));
-                    const answered = rows.some((r) => r.reportedAt !== null);
+                    const answers = new Map(
+                        rows.filter((r) => r.reportedAt !== null).map((r) => [r.locationId, r]),
+                    );
+                    const { votes, silent } = countVotes(
+                        m.locationIds,
+                        m.votes,
+                        new Set(answers.keys()),
+                        roundAt,
+                        bootedAt,
+                    );
+                    const names = new Map(
+                        (await locationsOf(tx, m.orgId, roundAt)).map((l) => [l.id, l.name]),
+                    );
+                    const nameOf = (id: string) => names.get(id) ?? id;
+                    const outcome = combine(
+                        m.locationRule,
+                        m.locationIds.flatMap((id) => {
+                            const row = answers.get(id);
+                            return row ? [{ name: nameOf(id), outcome: outcomeOf(row) }] : [];
+                        }),
+                        silent.map(nameOf),
+                    );
                     await tx
                         .update(monitors)
                         .set({
                             roundAt: null,
                             roundDeadline: null,
-                            // Not due again while the result is being saved, which sets the round's own time.
-                            ...(answered
+                            votes,
+                            ...(outcome
                                 ? {
+                                      undecidedAt: null,
+                                      // Not due again while the result is being saved, which sets the round's own time.
                                       lastCheckedAt: sql`greatest(${monitors.lastCheckedAt}, ${roundAt - 1}::bigint)`,
                                   }
-                                : {}),
+                                : answers.size > 0
+                                  ? { undecidedAt: roundAt }
+                                  : {}),
                         })
                         .where(eq(monitors.id, monitorId));
-                    return {
-                        m: m as MonitorRow,
-                        rows: rows.filter((r) => r.reportedAt !== null),
-                    };
+                    return outcome && { m, outcome };
                 }),
-            ) as Effect.Effect<{
-                m: MonitorRow;
-                rows: (typeof locationChecks.$inferSelect)[];
-            } | null>;
-            if (!claimed) return;
-            const { m, rows } = claimed;
-            const names = new Map((yield* list(m.orgId, roundAt)).map((l) => [l.id, l.name]));
-            const reports = m.locationIds.flatMap((id) => {
-                const row = rows.find((r) => r.locationId === id);
-                return row ? [{ name: names.get(id) ?? id, outcome: outcomeOf(row) }] : [];
-            });
-            if (reports.length > 0) yield* record(m, combine(m.locationRule, reports), roundAt);
+            ) as Effect.Effect<{ m: MonitorRow; outcome: Outcome } | null>;
+            if (verdict) yield* record(verdict.m, verdict.outcome, roundAt);
         });
 
     /** Fills a lease. A late, repeated or foreign result finds no row to fill and changes nothing. */
@@ -322,25 +362,33 @@ export function createRounds<J, E, R>(deps: {
                       })
                     : started;
             for (;;) {
-                // The check is saved just before the monitor's new state: the answer waits for both.
+                const [now] = yield* q(
+                    () =>
+                        db.select().from(monitors).where(eq(monitors.id, m.id)) as Promise<
+                            MonitorRow[]
+                        >,
+                );
+                if (!now) return "waiting" as const;
+                if (now.undecidedAt !== null && now.undecidedAt >= roundAt)
+                    return "undecided" as const;
+                // The check is saved just before the monitor's new state: the answer waits for both. Not `eq`: a
+                // round being saved has set the monitor just before its own time.
                 const [row] = yield* q(
                     () =>
                         db
                             .select()
                             .from(checks)
-                            .innerJoin(monitors, eq(monitors.id, checks.monitorId))
                             .where(
                                 and(
                                     eq(checks.monitorId, m.id),
-                                    // Not `eq`: a round being saved has set the monitor just before its own time.
                                     gte(checks.checkedAt, roundAt),
-                                    gte(monitors.lastCheckedAt, checks.checkedAt),
+                                    lte(checks.checkedAt, now.lastCheckedAt ?? 0),
                                 ),
                             )
                             .orderBy(asc(checks.checkedAt))
-                            .limit(1) as Promise<{ checks: typeof checks.$inferSelect }[]>,
+                            .limit(1) as Promise<(typeof checks.$inferSelect)[]>,
                 );
-                if (row) return row.checks;
+                if (row) return row;
                 if (Date.now() >= until) return "waiting" as const;
                 yield* Effect.sleep(200);
             }
@@ -517,7 +565,15 @@ export function createRounds<J, E, R>(deps: {
                         });
                     }),
                 );
-            for (const result of request.results) {
+            for (const sent of request.results) {
+                // Refused alone: the others of this call are good.
+                const result = yield* Schema.decodeUnknownEffect(Result)(sent).pipe(
+                    Effect.orElseSucceed(() => null),
+                );
+                if (!result) {
+                    console.warn(`[uptime] ${l.name} sent a result of the wrong shape`);
+                    continue;
+                }
                 const filled = yield* accept(l.id, result.lease, result, now);
                 if (filled) yield* close(filled.monitorId, filled.roundAt);
             }
@@ -525,5 +581,9 @@ export function createRounds<J, E, R>(deps: {
             return { status: 200, body: { jobs, waitMs: POLL_MS } } as SyncAnswer;
         });
 
-    return { start, checkNow, sweep, sync };
+    /** Only the last day of each location is shown. */
+    const prune = (now = Date.now()) =>
+        q(() => db.delete(locationChecks).where(lt(locationChecks.roundAt, now - DAY_MS)));
+
+    return { start, checkNow, sweep, sync, prune };
 }

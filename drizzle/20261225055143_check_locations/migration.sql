@@ -33,7 +33,10 @@ ALTER TABLE "monitors" ADD COLUMN "location_ids" jsonb DEFAULT '[]' NOT NULL;-->
 ALTER TABLE "monitors" ADD COLUMN "location_rule" text DEFAULT 'most' NOT NULL;--> statement-breakpoint
 ALTER TABLE "monitors" ADD COLUMN "round_at" bigint;--> statement-breakpoint
 ALTER TABLE "monitors" ADD COLUMN "round_deadline" bigint;--> statement-breakpoint
+ALTER TABLE "monitors" ADD COLUMN "votes" jsonb DEFAULT '{}' NOT NULL;--> statement-breakpoint
+ALTER TABLE "monitors" ADD COLUMN "undecided_at" bigint;--> statement-breakpoint
 CREATE INDEX "location_checks_by_monitor" ON "location_checks" ("monitor_id","round_at");--> statement-breakpoint
+CREATE INDEX "location_checks_by_age" ON "location_checks" USING brin ("round_at");--> statement-breakpoint
 CREATE INDEX "location_checks_waiting" ON "location_checks" ("location_id") WHERE leased_at is null;--> statement-breakpoint
 CREATE INDEX "locations_by_org" ON "locations" ("org_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "locations_by_token" ON "locations" ("token_hash");--> statement-breakpoint

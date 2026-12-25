@@ -28,6 +28,8 @@ export const locationChecks = pgTable(
     },
     (t) => [
         index("location_checks_by_monitor").on(t.monitorId, t.roundAt),
+        // Rows come in the order of time, so a few pages say where the old ones are.
+        index("location_checks_by_age").using("brin", t.roundAt),
         index("location_checks_waiting")
             .on(t.locationId)
             .where(sql`leased_at is null`),

@@ -20,8 +20,8 @@ export const Result = Schema.Struct({
     ok: Schema.Boolean,
     status: Schema.NullOr(Int(0, 999)),
     latencyMs: Int(0, 3_600_000),
-    certDaysLeft: Schema.NullOr(Int(-1_000_000, 1_000_000)),
-    error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1000))),
+    certDaysLeft: Schema.NullOr(Schema.Int),
+    error: Schema.NullOr(Schema.String),
     timing: Schema.NullOr(Timing),
 });
 export type Result = typeof Result.Type;
@@ -29,7 +29,8 @@ export type Result = typeof Result.Type;
 export const SyncRequest = Schema.Struct({
     protocol: Schema.Int,
     slots: Int(0, MAX_SLOTS),
-    results: Schema.Array(Result).check(Schema.isMaxLength(MAX_SLOTS)),
+    /** Each is read as a `Result` on its own. */
+    results: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_SLOTS)),
 });
 
 export interface Job {

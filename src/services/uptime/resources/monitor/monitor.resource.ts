@@ -363,19 +363,6 @@ export const monitor = Brick.crud(uptime, {
                 const chosen = yield* chosenLocations(tx, data.locationIds, seen.type, org);
                 if (chosen.problem) error.BAD_REQUEST(chosen.problem);
                 locationIds = data.locationIds = chosen.list;
-                // An open round was for the old choice.
-                if (chosen.list.join() !== seen.locationIds.join()) {
-                    data.roundAt = null;
-                    data.roundDeadline = null;
-                    yield* tx
-                        .delete(locationChecks)
-                        .where(
-                            and(
-                                eq(locationChecks.monitorId, seen.id),
-                                isNull(locationChecks.reportedAt),
-                            ),
-                        );
-                }
             }
             const { net } = yield* Network;
             const problem = yield* Effect.promise(() =>
@@ -410,6 +397,20 @@ export const monitor = Brick.crud(uptime, {
                     `Enter ${again.join(" and ")} again: ${changed}.${carried ? " Remove a header to save without it" : ""}`,
                 );
             if (headers) data.headers = headers;
+            // An open round was for the old choice, or of a monitor that is now to be quiet.
+            if (locationIds.join() !== row.locationIds.join() || data.paused === true) {
+                data.roundAt = null;
+                data.roundDeadline = null;
+                data.undecidedAt = null;
+                yield* tx
+                    .delete(locationChecks)
+                    .where(
+                        and(
+                            eq(locationChecks.monitorId, row.id),
+                            isNull(locationChecks.reportedAt),
+                        ),
+                    );
+            }
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (

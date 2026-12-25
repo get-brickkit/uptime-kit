@@ -5,7 +5,7 @@ export const listMonitorsTool = uptime.tool(
     read({
         name: "list_monitors",
         description:
-            "List every monitor with its current state (up, down or pending), whether it is paused or in maintenance, uptime over 24 hours and 30 days (percent, null before any check), average response time and the last check. checked false means no location checks it, so its state is old. Start here to find a monitor id.",
+            "List every monitor with its current state (up, down or pending), whether it is paused or in maintenance, uptime over 24 hours and 30 days (percent, null before any check), average response time and the last check. checked false means no location checks it, so its state is old. decided false means too few of its locations answered the last time to change its state. Start here to find a monitor id.",
         execute: ({ orgId, api }) => api.listMonitors(orgId),
     }),
 );

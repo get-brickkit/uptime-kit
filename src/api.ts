@@ -43,9 +43,15 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
     paused: m.paused,
     maintenance: m.maintenance,
     // Only for a monitor checked from more than the server. `checked` false: its state is old news.
+    // `decided` false: too few locations answered the last round, so the state is the one before.
     ...(!isLocated(m)
         ? {}
-        : { locationIds: m.locationIds, locationRule: m.locationRule, checked: !m.unchecked }),
+        : {
+              locationIds: m.locationIds,
+              locationRule: m.locationRule,
+              checked: !m.unchecked,
+              decided: !m.undecided,
+          }),
     uptime24h: m.uptime24h,
     uptime30d: m.uptime30d,
     avgResponseMs: m.avgLatencyMs,

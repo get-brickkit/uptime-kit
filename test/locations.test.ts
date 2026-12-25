@@ -2,11 +2,19 @@ import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { member, user } from "../src/auth-schema";
-import { combine } from "../src/logic";
-import { Mailer, outgoing, offlineNotice, onlineNotice, type Mail } from "../src/notify";
+import { combine, nextState } from "../src/logic";
+import {
+    downNotice,
+    Mailer,
+    outgoing,
+    offlineNotice,
+    onlineNotice,
+    type Mail,
+} from "../src/notify";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
+import { countVotes, type Votes } from "../src/votes";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
 
@@ -22,6 +30,14 @@ const outcome = (ok: boolean, extra: Record<string, unknown> = {}) => ({
     error: ok ? null : "connection refused",
     timing: null,
     ...extra,
+});
+
+const outcomeOf = (ok: boolean) => ({
+    ok,
+    status: null,
+    latencyMs: ok ? 40 : 0,
+    certDaysLeft: null,
+    error: null as string | null,
 });
 
 /** A location driven by the test over the real endpoint. */
@@ -80,6 +96,12 @@ async function start(options?: Parameters<typeof open>[0]) {
 /** Far enough ahead that every location has been silent too long, and past the grace after a start. */
 const later = () => Date.now() + 120_000;
 
+const verdict = (...args: Parameters<typeof combine>) => {
+    const made = combine(...args);
+    if (!made) throw new Error("undecided");
+    return made;
+};
+
 describe("one verdict from several locations", () => {
     const report = (name: string, ok: boolean, latencyMs = ok ? 40 : 0, error = "no reply") => ({
         name,
@@ -98,7 +120,7 @@ describe("one verdict from several locations", () => {
         ["all", [false, false, false], false],
     ] as const)("%s of %j is up: %p", (rule, oks, up) => {
         expect(
-            combine(
+            verdict(
                 rule,
                 oks.map((ok, i) => report(`l${i}`, ok)),
             ).ok,
@@ -116,28 +138,28 @@ describe("one verdict from several locations", () => {
                         : { dnsMs: null, connectMs: null, tlsMs: null, waitMs, downloadMs: null },
             },
         });
-        const { latencyMs, timing } = combine("most", [at(100, 90), at(300, 290), at(5, null)]);
+        const { latencyMs, timing } = verdict("most", [at(100, 90), at(300, 290), at(5, null)]);
         expect([latencyMs, timing?.waitMs]).toEqual([200, 190]);
     });
 
     it("says where it is down from and where it is not, and takes its figures from the failing side", () => {
-        expect(combine("most", three)).toMatchObject({
+        expect(verdict("most", three)).toMatchObject({
             ok: false,
             latencyMs: 0,
             error: "Down from A and B, up from This server: no reply",
         });
         expect(
-            combine("most", [report("A", false), report("B", false, 0, "timed out after 10s")])
+            verdict("most", [report("A", false), report("B", false, 0, "timed out after 10s")])
                 .error,
         ).toBe("Down from A and B: A: no reply; B: timed out after 10s");
         const silent = {
             ...report("C", false),
             outcome: { ...report("C", false).outcome, error: null },
         };
-        expect(combine("any", [report("A", false), silent]).error).toBe(
+        expect(verdict("any", [report("A", false), silent]).error).toBe(
             "Down from A and C: A: no reply; C: check failed",
         );
-        expect(combine("all", three)).toMatchObject({ ok: true, latencyMs: 10, error: null });
+        expect(verdict("all", three)).toMatchObject({ ok: true, latencyMs: 10, error: null });
     });
 
     it("warns of the certificate closest to its end", () => {
@@ -145,7 +167,133 @@ describe("one verdict from several locations", () => {
             name: "x",
             outcome: { ...report("x", true).outcome, certDaysLeft },
         });
-        expect(combine("most", [cert(30), cert(3)]).certDaysLeft).toBe(3);
+        expect(verdict("most", [cert(30), cert(3)]).certDaysLeft).toBe(3);
+    });
+});
+
+describe("a missing answer", () => {
+    const RULES = ["any", "most", "all"] as const;
+    const MIN = 60_000;
+    const KINDS = ["pass", "fail", "silent", "offline short", "offline long"] as const;
+    type Kind = (typeof KINDS)[number];
+    /** Every way to give 1 to 4 locations one of the kinds. */
+    const tables = [1, 2, 3, 4].flatMap((n) =>
+        Array.from({ length: KINDS.length ** n }, (_, i) =>
+            Array.from({ length: n }, (_, at) => KINDS[Math.floor(i / KINDS.length ** at) % 5]!),
+        ),
+    );
+    const isDown = (rule: (typeof RULES)[number], votes: readonly boolean[]) => {
+        const failed = votes.filter((ok) => !ok).length;
+        return rule === "any"
+            ? failed > 0
+            : rule === "all"
+              ? failed === votes.length
+              : failed > votes.length / 2;
+    };
+    /** The rule in other words: give the missing answers every value they could have. */
+    const expected = (rule: (typeof RULES)[number], kinds: readonly Kind[]) => {
+        let worlds: boolean[][] = [[]];
+        for (const kind of kinds) {
+            if (kind === "offline long") continue;
+            const could = kind === "pass" ? [true] : kind === "fail" ? [false] : [true, false];
+            worlds = worlds.flatMap((w) => could.map((ok) => [...w, ok]));
+        }
+        if (!kinds.some((k) => k === "pass" || k === "fail")) return null;
+        const downs = new Set(worlds.map((w) => isDown(rule, w)));
+        return downs.size > 1 ? null : downs.has(true) ? "down" : "up";
+    };
+
+    it("decides only when it could not change the result, for 1 to 4 locations", () => {
+        const boot = 0;
+        const roundAt = 1_000 * MIN;
+        let undecided = 0;
+        for (const rule of RULES)
+            for (const kinds of tables)
+                for (const state of ["up", "down"] as const) {
+                    const ids = kinds.map((_, i) => `l${i}`);
+                    const missing = (min: number) => ({
+                        since: roundAt - min * MIN,
+                        last: roundAt - MIN,
+                    });
+                    const votes = Object.fromEntries(
+                        kinds.map((k, i) => [
+                            ids[i]!,
+                            k === "offline short"
+                                ? missing(9)
+                                : k === "offline long"
+                                  ? missing(10)
+                                  : null,
+                        ]),
+                    );
+                    const answers = ids.filter((_, i) => ["pass", "fail"].includes(kinds[i]!));
+                    const { silent } = countVotes(ids, votes, new Set(answers), roundAt, boot);
+                    const outcome = combine(
+                        rule,
+                        answers.map((id) => {
+                            const ok = kinds[ids.indexOf(id)] === "pass";
+                            return {
+                                name: id,
+                                outcome: { ...outcomeOf(ok), error: ok ? null : "no reply" },
+                            };
+                        }),
+                        silent,
+                    );
+                    const got = outcome && (outcome.ok ? "up" : "down");
+                    const want = expected(rule, kinds);
+                    if (got !== want) throw new Error(`${rule} ${kinds}: ${got}, not ${want}`);
+                    if (outcome === null) undecided++;
+                    else
+                        expect(
+                            nextState({ state, failures: 0, retries: 0 }, outcome.ok, false).state,
+                        ).toBe(outcome.ok ? "up" : "down");
+                }
+        expect(tables).toHaveLength(780);
+        expect(undecided).toBeGreaterThan(0);
+    });
+
+    it("never lets the server alone say down while the others may only be out of reach", () => {
+        const own = [{ name: "This server", outcome: { ...outcomeOf(false), error: "no route" } }];
+        for (const rule of ["most", "all"] as const)
+            expect(combine(rule, own, ["Frankfurt"])).toBeNull();
+        expect(combine("any", own, ["Frankfurt"])).toMatchObject({
+            ok: false,
+            error: "Down from This server, no answer from Frankfurt: no route",
+        });
+    });
+
+    it("does not count the time the server was off, and keeps what it counted before", () => {
+        const boot = 1_000 * MIN;
+        const votes = { a: { since: boot - 60 * MIN, last: boot - 52 * MIN }, b: null };
+        const at = (min: number, before: Votes) =>
+            countVotes(["a", "b"], before, new Set(), boot + min * MIN, boot);
+        // 8 minutes of silence before it stopped, and 52 minutes off.
+        const first = at(1, votes);
+        expect(first.silent).toEqual(["a", "b"]);
+        expect(at(2, first.votes).silent).toEqual(["a", "b"]);
+        expect(at(3, first.votes).silent).toEqual(["b"]);
+        // A round that was open when it stopped: nobody could answer it.
+        const open = countVotes(["a", "b"], votes, new Set(), boot - 30 * MIN, boot);
+        expect(open).toEqual({ votes, silent: ["a", "b"] });
+    });
+
+    it("gives no vote before the first answer, and gives it back with the next one", () => {
+        const gone = { since: 0, last: 11 * MIN };
+        const seen = (answered: string[]) =>
+            countVotes(["new", "old"], { old: gone }, new Set(answered), 12 * MIN, -1);
+        expect(seen([]).silent).toEqual([]);
+        expect(seen(["old", "new"]).votes).toEqual({ old: null, new: null });
+    });
+
+    it("keeps the reason short enough for every channel", () => {
+        const many = Array.from({ length: 21 }, (_, i) => ({
+            name: `${i} ${"n".repeat(57)}`,
+            outcome: { ...outcomeOf(false), error: `${i} ${"e".repeat(190)}` },
+        }));
+        const { error } = verdict("most", many);
+        expect(error!.length).toBeLessThanOrEqual(1000);
+        expect(error).toContain("and 16 more");
+        const notice = downNotice({ id: "m", name: "m".repeat(100) }, error!, 0);
+        expect(`${notice.title}\n${notice.text}`.length).toBeLessThan(2000);
     });
 });
 
@@ -415,11 +563,16 @@ suite("a round", () => {
         await x.checkDue();
         const { jobs } = await fra.call();
         const lease = jobs[0]!.lease;
-        await expectStatus(await fra.sync([{ lease, ok: "yes" }]), 400);
-        await expectStatus(
-            await fra.sync([{ lease, ...outcome(false, { latencyMs: 1e12 }) }]),
-            400,
-        );
+        await expectStatus(await fra.sync("none" as never), 400);
+        for (const odd of [
+            { lease, ok: "yes" },
+            { lease, ...outcome(false, { latencyMs: 1e12 }) },
+            7,
+        ])
+            await fra.call([odd]);
+        const stored = async () =>
+            ((await x.rows(locationChecks)) as any[]).find((r) => r.id === lease).reportedAt;
+        expect(await stored()).toBeNull();
         await fra.call([
             {
                 lease,
@@ -438,6 +591,47 @@ suite("a round", () => {
         const row = ((await x.rows(locationChecks)) as any[]).find((r) => r.id === lease);
         expect(row.error).toHaveLength(200);
         expect(row).toMatchObject({ dnsMs: null, connectMs: 2, tlsMs: null });
+    });
+
+    it("takes a certificate valid until the year 9999, and loses no good result to a bad one", async () => {
+        const { x, a, fra } = await start();
+        for (const name of ["far", "bad", "good"])
+            await x.addMonitor(a, {
+                name,
+                type: "cert",
+                url: `https://${name}.test/`,
+                locationIds: [fra.id],
+            });
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        const lease = (name: string) =>
+            jobs.find((j) => j.monitor.url === `https://${name}.test/`)!.lease;
+        await fra.call([
+            { lease: lease("far"), ...outcome(true, { certDaysLeft: 2_912_084 }) },
+            { lease: lease("bad"), ...outcome(true, { status: "teapot" }) },
+            { lease: lease("good"), ...outcome(true, { certDaysLeft: 30 }) },
+        ]);
+        const { monitors: list } = await a.call("/api/uptime/overview");
+        expect(list.map((m: any) => [m.name, m.state, m.last?.certDaysLeft])).toEqual([
+            ["far", "up", 1_000_000],
+            ["bad", "pending", undefined],
+            ["good", "up", 30],
+        ]);
+    });
+
+    it("ends without an alert when its monitor is paused", async () => {
+        const { x, a, fra, bom, add } = await start();
+        const m = await add();
+        x.world.down.add("https://site.test/");
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        await crudOf(a, "monitor").update(m.id, { paused: true });
+        await fra.call([{ lease: jobs[0]!.lease, ...outcome(false) }]);
+        await bom.answer(false);
+        await x.sweep(Date.now() + 60_000);
+        await x.settle();
+        expect(await x.rows(checks)).toEqual([]);
+        expect(await x.rows(incidents)).toEqual([]);
     });
 
     it("answers Check now with the combined result", async () => {
@@ -476,11 +670,156 @@ suite("a round", () => {
         await x.checkDue();
         await fra.answer(true);
         await bom.answer(true);
-        await x.prune(Date.now() + 23 * 3_600_000);
+        await x.pruneLocations(Date.now() + 23 * 3_600_000);
         expect(await x.rows(locationChecks)).toHaveLength(3);
-        await x.prune(Date.now() + 25 * 3_600_000);
+        await x.pruneLocations(Date.now() + 25 * 3_600_000);
         expect(await x.rows(locationChecks)).toEqual([]);
         expect(await x.rows(checks)).toHaveLength(1);
+    });
+});
+
+suite("too few answers", () => {
+    const MIN = 60_000;
+    const row = async (x: Opened) => ((await x.rows(monitors)) as any[])[0];
+    /** All three have answered once, so all three have a vote. */
+    async function voting(fields: Record<string, unknown> = {}) {
+        const s = await start();
+        await s.add(fields);
+        await s.x.checkDue();
+        await s.fra.answer(true);
+        await s.bom.answer(true);
+        expect((await s.view()).state).toBe("up");
+        return s;
+    }
+
+    it.each(["most", "all"])(
+        "keep the state under %s when only the server can be heard, and for 10 minutes at most",
+        async (locationRule) => {
+            const { x, a, view } = await voting({ locationRule, intervalSec: 3600 });
+            x.world.down.add("https://site.test/");
+            const cut = Date.now() + 3600_000;
+            await x.checkDue(cut);
+            await x.settle();
+            expect(await view()).toMatchObject({
+                state: "up",
+                failures: 0,
+                undecided: true,
+                unchecked: false,
+            });
+            expect(await x.rows(checks)).toHaveLength(1);
+            expect(await x.rows(incidents)).toEqual([]);
+            const key = (
+                await a.call("/api/auth/api-key/create", { name: "ci", organizationId: a.orgId })
+            ).key;
+            const api = await x.send("/api/v1/monitors", "GET", undefined, {
+                authorization: `Bearer ${key}`,
+            });
+            expect(((await api.json()) as any).monitors[0]).toMatchObject({ decided: false });
+            // Asked again like a retry, not after an hour, and not at every sweep.
+            await x.checkDue(cut + 5_000);
+            expect((await row(x)).undecidedAt).toBe(cut);
+            for (let s = 30; s < 600; s += 30) await x.checkDue(cut + s * 1000);
+            await x.settle();
+            expect((await view()).state).toBe("up");
+            await x.checkDue(cut + 10 * MIN);
+            await x.settle();
+            expect(await view()).toMatchObject({ state: "down", undecided: false });
+            expect(await x.rows(incidents)).toMatchObject([
+                { reason: "Down from This server: connection refused" },
+            ]);
+        },
+    );
+
+    it("do not wait for ever for a location that calls and never answers", async () => {
+        const { x, fra, view } = await voting({ timeoutMs: 1000 });
+        x.world.down.add("https://site.test/");
+        await x.db.update(locations).set({ lastSeenAt: Date.now() + 60 * MIN });
+        const begin = Date.now() + 2 * MIN;
+        for (let min = 0; min < 10; min++) {
+            await x.checkDue(begin + min * MIN);
+            await x.sweep(begin + min * MIN + 30_000);
+            expect((await view()).state).toBe("up");
+        }
+        await x.checkDue(begin + 10 * MIN);
+        await x.sweep(begin + 10 * MIN + 30_000);
+        expect((await view()).state).toBe("down");
+        // Its next answer gives the vote back.
+        await x.db.update(monitors).set({ lastCheckedAt: null });
+        await x.checkDue(begin + 12 * MIN);
+        await fra.answer(true);
+        await x.sweep(begin + 13 * MIN);
+        expect((await row(x)).votes[fra.id]).toBeNull();
+    });
+
+    it("neither reset nor add to the failed tries", async () => {
+        const { x, fra, bom, view } = await voting({ retries: 2, intervalSec: 20 });
+        x.world.down.add("https://site.test/");
+        const at = Date.now();
+        await x.checkDue(at + 21_000);
+        await fra.answer(false);
+        await bom.answer(false);
+        expect((await view()).failures).toBe(1);
+        await x.checkDue(at + 3 * MIN);
+        expect(await view()).toMatchObject({ failures: 1, undecided: true });
+        await x.db.update(locations).set({ lastSeenAt: at + 5 * MIN });
+        await x.checkDue(at + 4 * MIN);
+        await fra.answer(false);
+        await bom.answer(false);
+        expect(await view()).toMatchObject({ failures: 2, state: "up", undecided: false });
+    });
+
+    it("count the first answer of a new location in the round it is given", async () => {
+        const { x, fra, add, view } = await start();
+        await add();
+        x.world.down.add("https://site.test/");
+        await x.checkDue();
+        expect(await x.rows(checks)).toEqual([]);
+        await fra.answer(true);
+        expect(await x.rows(checks)).toEqual([]);
+        await x.sweep(Date.now() + 30_000);
+        // Two votes, one failure: the server was first, and did not decide alone.
+        expect(await view()).toMatchObject({ state: "up" });
+    });
+
+    it("survive a restart: the silence before it counts, a round nobody could answer does not", async () => {
+        const { x, a, fra, bom, view } = await voting();
+        x.world.down.add("https://site.test/");
+        const boot = Date.now() - process.uptime() * 1000;
+        const [m] = (await x.rows(monitors)) as any[];
+        const roundAt = Math.floor(boot - 40 * MIN);
+        const silence = { since: roundAt - 8 * MIN, last: roundAt - MIN };
+        await x.db.update(monitors).set({
+            roundAt,
+            roundDeadline: roundAt + 20_000,
+            lastCheckedAt: null,
+            votes: { server: null, [fra.id]: silence, [bom.id]: null },
+        });
+        await x.db
+            .insert(locationChecks)
+            .values([{ monitorId: m.id, locationId: bom.id, roundAt, leasedAt: roundAt }]);
+        await x.sweep();
+        expect((await row(x)).votes).toMatchObject({ [fra.id]: silence, [bom.id]: null });
+        const begin = Date.now() + 2 * MIN;
+        await x.checkDue(begin);
+        expect(await view()).toMatchObject({ state: "up", undecided: true });
+        await x.checkDue(begin + 4 * MIN);
+        await x.settle();
+        // Frankfurt is past 10 minutes and Mumbai is not.
+        expect(await view()).toMatchObject({ state: "up", undecided: true });
+        expect((await a.call("/api/uptime/overview")).monitors).toHaveLength(1);
+        await x.checkDue(begin + 10 * MIN);
+        expect((await view()).state).toBe("down");
+    });
+
+    it("leave one open round per monitor, however slow a location is", async () => {
+        const { x, bom } = await voting();
+        const at = Date.now() + MIN;
+        await x.db.update(locations).set({ lastSeenAt: at });
+        for (let s = 0; s < 15; s += 5) await x.checkDue(at + s * 1000);
+        const waiting = ((await x.rows(locationChecks)) as any[]).filter((r) => !r.reportedAt);
+        expect(waiting).toHaveLength(2);
+        expect((await bom.call()).jobs).toHaveLength(1);
+        expect((await bom.call()).jobs).toHaveLength(0);
     });
 });
 
@@ -668,6 +1007,33 @@ suite("a worker of another version", () => {
         expect(((await x.rows(locationChecks)) as any[]).map((r) => r.locationId)).not.toContain(
             fra.id,
         );
+    });
+});
+
+suite("saved headers", () => {
+    it("reach the location that checks, and no answer to a person or an agent", async () => {
+        const { x, a, fra, add } = await start();
+        const m = await add({ headers: [{ name: "Authorization", value: "Bearer s3cret" }] });
+        await x.checkDue();
+        expect(JSON.stringify(await fra.call())).toContain("s3cret");
+        const { key } = await a.call("/api/auth/api-key/create", {
+            name: "ci",
+            organizationId: a.orgId,
+        });
+        const auth = { authorization: `Bearer ${key}` };
+        const changed = await crudOf(a, "monitor").update(m.id, { locationIds: [fra.id] });
+        const answers = [
+            await changed.text(),
+            await (await crudOf(a, "monitor").get(m.id)).text(),
+            JSON.stringify(await crudOf(a, "monitor").list()),
+            JSON.stringify(await a.call("/api/uptime/overview")),
+            JSON.stringify(await a.call(`/api/uptime/monitor-detail?id=${m.id}`)),
+            JSON.stringify(await a.call("/api/uptime/locations")),
+            await (await x.send("/api/v1/monitors", "GET", undefined, auth)).text(),
+            await (await x.send(`/api/v1/monitors/${m.id}`, "GET", undefined, auth)).text(),
+            await (await x.send("/api/v1/locations", "GET", undefined, auth)).text(),
+        ];
+        for (const text of answers) expect(text).not.toContain("s3cret");
     });
 });
 

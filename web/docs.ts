@@ -137,7 +137,9 @@ Your server is the first location, called "This server" until you rename it. Eac
 2. Name it after the place, such as Frankfurt.
 3. Copy the \`docker run\` command and run it on the other machine. The command holds the token of this location. It is shown once, and only a hash is stored.
 
-The location turns Online within seconds. \`WAKEBIRD_SERVER\` must be an address the other machine can reach: it is your \`BASE_URL\`.
+The location turns Online within seconds. \`WAKEBIRD_SERVER\` is your \`BASE_URL\`, and the other machine must be able to reach it. With the default, \`http://localhost:8080\`, it cannot: set \`BASE_URL\` to your server's https:// address first.
+
+To run two locations on one machine, give the second container another name, such as \`--name wakebird-mumbai\`. Each needs its own token.
 
 ## Choose where a monitor is checked from
 
@@ -151,15 +153,25 @@ With two or more locations, choose when the monitor is down:
 | Any | One location fails |
 | All | Every location fails |
 
+### When an answer is missing
+
+Wakebird decides only when the missing answers could not change the result. Until then the monitor keeps its state, nobody gets an alert, and the app shows "Too few answers". It asks again within a minute.
+
+Say your server's own internet line drops at night. Its check of your site fails, and no other location can reach it. Your site may be fine, so under "most" or "all" the server does not decide alone. When the line is back, the others answer and checks go on.
+
+A location that does not answer counts for 10 minutes. After that the others decide without it, so a location that is gone does not hide a real outage. It counts again with its next answer. One that answers only now and then can delay an alert for longer.
+
+If your server's line is down for more than 10 minutes, the server does decide alone. That alert cannot leave without a line, so it arrives together with the message that the site is up. Under "any", one failure is enough, also when it is your server's own line.
+
 The result of all locations together is what counts: for the state, incidents, alerts, uptime and response time. The response time is the average of the locations on the side of the result: those that passed when the monitor is up, those that failed when it is down. An alert says where: "Down from Frankfurt and Mumbai, up from This server". The monitor's page can show the chart and the recent checks of each location.
 
 ## When a location is silent
 
-A location that has not called for a minute is offline. Its checks do not count as failures, and it has no vote. The team's owners get one email, or a channel gets the message if you chose one for that location. PagerDuty and Opsgenie also get the "resolved" when it is back.
+A location that has not called for a minute is offline. Its checks do not count as failures, and after 10 minutes the others decide without it. The team's owners get one email, or a channel gets the message if you chose one for that location. PagerDuty and Opsgenie also get the "resolved" when it is back.
 
 If every location of a monitor is offline, the monitor keeps its last state and shows "Not checked". The status page and the badge say so too.
 
-A location that answers too late is left out of that check: it has the monitor's timeout and 10 seconds more.
+A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more.
 
 ## What a location can see
 
@@ -177,7 +189,7 @@ After you upgrade the server, pull the new image on each location and start it a
 
 ## How much traffic
 
-A location calls the server every 2 seconds, however many monitors there are. With 500 monitors checked every minute from the server and 2 more locations, that is 60 calls a minute in all. The database gets 720,000 combined results a day, as it would without locations, and 2.2 million results of single locations. Those are kept for a day.`,
+A location calls the server every 2 seconds, however many monitors there are. With 500 monitors checked every minute from the server and 2 more locations, that is 60 calls a minute in all. The database gets 720,000 combined results a day, as it would without locations, and 2.2 million results of single locations. Those are kept for a day, which takes about 0.5 GB.`,
     },
     {
         slug: "alerts",
@@ -482,7 +494,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 
 | Endpoint | Returns |
 | --- | --- |
-| \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\`: false means that nothing checks it and its state is old |
+| \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\` (false: nothing checks it and its state is old) and \`decided\` (false: too few locations answered the last time to change its state) |
 | \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
 | \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |

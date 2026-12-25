@@ -8,6 +8,7 @@ import {
     bucketOf,
     chartGeometry,
     formatPct,
+    isLocalUrl,
     stats,
     statusOf,
     summarize,
@@ -62,6 +63,7 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     locationIds: [],
     locationRule: "most",
     unchecked: false,
+    undecided: false,
     paused: false,
     state: "up",
     failures: 0,
@@ -1789,6 +1791,23 @@ describe("locations", () => {
         });
         expect(stats([lost, monitor("b")]).up).toBe(1);
         expect(bucketOf(lost)).toBe("unchecked");
+    });
+
+    it("knows an address that no other machine can call", () => {
+        for (const url of ["http://localhost:8080", "http://127.0.0.1", "http://[::1]:80"])
+            expect(isLocalUrl(url)).toBe(true);
+        for (const url of ["https://uptime.example.com", "http://192.168.1.5:8080", "", "x"])
+            expect(isLocalUrl(url)).toBe(false);
+    });
+
+    it("says when too few locations answered, and does not count the monitor as down", () => {
+        const open = monitor("a", { undecided: true });
+        expect(statusOf(open)).toEqual({ tone: "warn", label: "Too few answers" });
+        expect(statusOf({ ...open, state: "down" }).label).toBe("Down");
+        expect(summarize([open, monitor("b")]).text).toBe(
+            "Too few locations answered for 1 monitor",
+        );
+        expect(stats([open]).down).toBe(0);
     });
 
     it("shows the command of a new location once, and forgets it on the way out", () => {

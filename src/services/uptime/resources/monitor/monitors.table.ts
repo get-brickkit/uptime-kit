@@ -1,5 +1,6 @@
 import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import type { LocationRule } from "../../../../../web/shared/locations";
+import type { Votes } from "../../../../votes";
 import { id, ms, org, now } from "../../columns";
 import type {
     MonitorType,
@@ -73,6 +74,9 @@ export const monitors = pgTable(
         /** The round now waiting for its locations, and when it closes without them. */
         roundAt: ms("round_at"),
         roundDeadline: ms("round_deadline"),
+        votes: jsonb("votes").$type<Votes>().notNull().default({}),
+        /** The last round, when too few locations answered it to decide. */
+        undecidedAt: ms("undecided_at"),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),

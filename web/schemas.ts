@@ -125,6 +125,7 @@ export const MonitorView = Schema.Struct({
     locationIds: Schema.Array(Schema.String),
     locationRule: Schema.String,
     unchecked: Schema.Boolean,
+    undecided: Schema.Boolean,
     paused: Schema.Boolean,
     state: Schema.String,
     failures: Schema.Number,

@@ -3,6 +3,11 @@ import type { Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
 
+/** An address that only the machine itself can reach, so no other one can call it. */
+export const isLocalUrl = (url: string): boolean =>
+    URL.canParse(url) &&
+    /^(localhost|.+\.localhost|127\..+|0\.0\.0\.0|\[::1?\])$/.test(new URL(url).hostname);
+
 export interface Status {
     tone: Tone;
     label: string;
@@ -15,6 +20,7 @@ export function statusOf(m: MonitorView, checking = false): Status {
     if (m.state === "down") return { tone: "down", label: "Down" };
     // Nothing checks it: whatever it last was, it is not known to be up.
     if (m.unchecked) return { tone: "warn", label: "Not checked" };
+    if (m.undecided) return { tone: "warn", label: "Too few answers" };
     if (m.state === "pending" && m.last === null) return { tone: "idle", label: "Waiting" };
     if (m.failures > 0) return { tone: "warn", label: `Retrying ${m.failures}/${m.retries}` };
     if (m.state === "pending") return { tone: "warn", label: "Retrying" };
@@ -38,6 +44,12 @@ export function summarize(monitors: readonly MonitorView[]): { tone: Tone; text:
         return {
             tone: "warn",
             text: lost === 1 ? "1 monitor is not checked" : `${lost} monitors are not checked`,
+        };
+    const open = live.filter((m) => m.undecided).length;
+    if (open > 0)
+        return {
+            tone: "warn",
+            text: `Too few locations answered for ${open === 1 ? "1 monitor" : `${open} monitors`}`,
         };
     if (live.every((m) => m.last === null))
         return { tone: "idle", text: "Waiting for the first checks" };

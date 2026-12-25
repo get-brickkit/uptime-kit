@@ -1,5 +1,5 @@
 import type { Html } from "foldkit/html";
-import { ago, type Tone } from "../domain";
+import { ago, isLocalUrl, type Tone } from "../domain";
 import { Message, type Model } from "../model";
 import type { Location } from "../schemas";
 import { snippet } from "./api-keys";
@@ -28,6 +28,16 @@ export const LOCATION_STATUS: Record<string, { tone: Tone; label: string }> = {
     upgrade: { tone: "warn", label: "Needs an upgrade" },
 };
 
+const localWarning = (h: H, model: Model): Html =>
+    isLocalUrl(model.instance?.appUrl ?? "")
+        ? h.p(
+              [h.Class("banner warn")],
+              [
+                  `This server's address is ${model.instance!.appUrl}, which another machine cannot reach. Set BASE_URL to an address it can reach, restart, and add the location then.`,
+              ],
+          )
+        : h.empty;
+
 const newCard = (h: H, model: Model): Html =>
     model.newLocation === null
         ? h.empty
@@ -39,6 +49,7 @@ const newCard = (h: H, model: Model): Html =>
                       "Run this on the machine to check from. It holds the token, which is shown only now. To check private addresses on that machine's network, add -e UPTIME_ALLOW_PRIVATE_TARGETS=1. The location sees the request headers and body of the monitors it checks.",
               },
               [
+                  localWarning(h, model),
                   snippet(h, model, "new-location", "Command", model.newLocation.command),
                   button(h, "Done", Message.DismissedNewLocation()),
               ],
@@ -127,6 +138,7 @@ const addDialog = (h: H, model: Model): Html =>
             model.creating !== "location"
                 ? []
                 : [
+                      localWarning(h, model),
                       h.div(
                           [h.Class("fields")],
                           [

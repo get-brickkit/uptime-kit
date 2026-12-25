@@ -18,11 +18,10 @@ import {
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
-import { createRounds } from "./rounds";
+import { createRounds, roundDue } from "./rounds";
 import {
     checks,
     dailyStats,
-    locationChecks,
     maintenance,
     monitors,
     notificationLog,
@@ -354,7 +353,9 @@ export function createChecks(deps: {
             const due = all.filter((m) =>
                 m.type === "push"
                     ? pushOverdue(m, now)
-                    : isDue(m, now) && !(isLocated(m) && m.roundAt !== null),
+                    : isLocated(m)
+                      ? roundDue(m, now)
+                      : isDue(m, now),
             );
             yield* Effect.forEach(
                 due,
@@ -378,10 +379,6 @@ export function createChecks(deps: {
     const prune = (now = Date.now()) =>
         Effect.gen(function* () {
             yield* q(() => db.delete(checks).where(lt(checks.checkedAt, now - 7 * DAY_MS)));
-            // Only the last day of each location is shown.
-            yield* q(() =>
-                db.delete(locationChecks).where(lt(locationChecks.roundAt, now - DAY_MS)),
-            );
             yield* q(() =>
                 db.delete(dailyStats).where(lt(dailyStats.day, utcDay(now - 120 * DAY_MS))),
             );

@@ -19,15 +19,14 @@ export interface Schedulable {
     lastCheckedAt: number | null;
 }
 
+export const retryWait = (m: { intervalSec: number; retryIntervalSec?: number }): number =>
+    m.retryIntervalSec ? m.retryIntervalSec * 1000 : Math.min(RETRY_MS, m.intervalSec * 1000);
+
 export function isDue(m: Schedulable, now: number): boolean {
     if (m.paused) return false;
     if (m.lastCheckedAt === null) return true;
     const retrying = m.failures > 0 && m.state !== "down";
-    const wait = retrying
-        ? m.retryIntervalSec
-            ? m.retryIntervalSec * 1000
-            : Math.min(RETRY_MS, m.intervalSec * 1000)
-        : m.intervalSec * 1000;
+    const wait = retrying ? retryWait(m) : m.intervalSec * 1000;
     return now - m.lastCheckedAt >= wait;
 }
 
@@ -159,29 +158,47 @@ export function nextState(
     return { state: m.state, failures, transition: null };
 }
 
-const listNames = (names: readonly string[]) =>
-    names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const listNames = (all: readonly string[]) => {
+    const names = all.length > 6 ? [...all.slice(0, 5), `${all.length - 5} more`] : all;
+    return names.length < 2
+        ? names.join("")
+        : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
+/** Discord takes 2,000 characters, and a notice adds the monitor's name and more. */
+const MAX_REASON = 1000;
 
 /**
- * One verdict from what each location saw. Only the locations that answered vote, and "most" is more than half
- * of them. Figures come from the locations on the verdict's side.
+ * One verdict from what each location saw, or null while the `silent` ones, who have a vote and gave no answer,
+ * could still change it. "Most" is more than half. Figures come from the locations on the verdict's side.
  */
 export function combine(
     rule: LocationRule,
     reports: readonly { name: string; outcome: Outcome }[],
-): Outcome {
+    silent: readonly string[] = [],
+): Outcome | null {
+    if (reports.length === 0) return null;
     const failed = reports.filter((r) => !r.outcome.ok);
     const passed = reports.filter((r) => r.outcome.ok);
-    const down =
-        rule === "any"
-            ? failed.length > 0
-            : rule === "all"
-              ? failed.length === reports.length
-              : failed.length * 2 > reports.length;
+    const votes = reports.length + silent.length;
+    const isDown = (failures: number) =>
+        rule === "any" ? failures > 0 : rule === "all" ? failures === votes : failures * 2 > votes;
+    const down = isDown(failed.length);
+    if (down !== isDown(failed.length + silent.length)) return null;
     const side = (down ? failed : passed).map((r) => ({ ...r.outcome, ...r.outcome.timing }));
     const why = (o: Outcome) => o.error ?? "check failed";
     const days = reports.flatMap((r) => r.outcome.certDaysLeft ?? []);
     const errors = [...new Set(failed.map((r) => why(r.outcome)))];
+    const where = [
+        `Down from ${listNames(failed.map((r) => r.name))}`,
+        passed.length > 0 && `up from ${listNames(passed.map((r) => r.name))}`,
+        silent.length > 0 && `no answer from ${listNames(silent)}`,
+    ].filter(Boolean);
+    const reason = `${where.join(", ")}: ${
+        errors.length === 1
+            ? errors[0]
+            : failed.map((r) => `${r.name}: ${why(r.outcome)}`).join("; ")
+    }`;
     return {
         ok: !down,
         status: side[0]?.status ?? null,
@@ -190,13 +207,9 @@ export function combine(
         timing: meanTiming(side),
         error: !down
             ? null
-            : `Down from ${listNames(failed.map((r) => r.name))}${
-                  passed.length === 0 ? "" : `, up from ${listNames(passed.map((r) => r.name))}`
-              }: ${
-                  errors.length === 1
-                      ? errors[0]
-                      : failed.map((r) => `${r.name}: ${why(r.outcome)}`).join("; ")
-              }`,
+            : reason.length > MAX_REASON
+              ? `${reason.slice(0, MAX_REASON - 1)}…`
+              : reason,
     };
 }
 

@@ -60,6 +60,7 @@ export const removeLocation = uptime.action({
                         locationIds: sql`${monitors.locationIds} - ${input.id}::text`,
                         roundAt: null,
                         roundDeadline: null,
+                        undecidedAt: null,
                     })
                     .where(
                         and(

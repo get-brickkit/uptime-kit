@@ -44,6 +44,7 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     locationIds: [],
     locationRule: "most",
     unchecked: false,
+    undecided: false,
     paused: false,
     state: "up",
     failures: 0,

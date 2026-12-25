@@ -67,6 +67,8 @@ export const MonitorView = Schema.Struct({
     locationRule: Schema.String,
     /** Nothing checks it: its state is the last one seen. */
     unchecked: Schema.Boolean,
+    /** Too few locations answered the last round to decide, so its state is the one before. */
+    undecided: Schema.Boolean,
     paused: Schema.Boolean,
     state: Schema.String,
     failures: Schema.Number,
@@ -349,6 +351,7 @@ export function createQueries(db: any) {
                 locationIds: m.locationIds,
                 locationRule: m.locationRule,
                 unchecked: lost.has(m.id),
+                undecided: isLocated(m) && !lost.has(m.id) && m.undecidedAt !== null,
                 paused: m.paused,
                 state: m.state,
                 failures: m.failures,

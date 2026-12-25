@@ -175,7 +175,7 @@ export async function open(
         db,
         checkDue: (now?: number) => app.runPromise(checks.checkDue(now)),
         sweep: (now?: number) => app.runPromise(checks.rounds.sweep(now)),
-        prune: (now?: number) => app.runPromise(checks.prune(now)),
+        pruneLocations: (now?: number) => app.runPromise(checks.rounds.prune(now)),
     };
     const send = (path: string, method: string, body?: unknown, headers: HeadersInit = {}) =>
         made.app.handle(

@@ -40,6 +40,11 @@ export const check = uptime.action({
                 return yield* new Brick.BadRequest({
                     message: "Nothing can check it: every location of this monitor is offline",
                 });
+            if (verdict === "undecided")
+                return yield* new Brick.BadRequest({
+                    message:
+                        "Too few locations answered to decide. The monitor keeps its state and is asked again soon.",
+                });
             if (verdict === "waiting")
                 return yield* new Brick.BadRequest({
                     message:

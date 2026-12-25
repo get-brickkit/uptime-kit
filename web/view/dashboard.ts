@@ -966,6 +966,14 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   ],
               )
             : h.empty,
+        m.undecided && !m.maintenance
+            ? h.p(
+                  [h.Class("banner warn"), h.Role("status")],
+                  [
+                      "Too few locations answered the last time to decide. The state is the one before, and they are asked again soon.",
+                  ],
+              )
+            : h.empty,
         m.maintenance
             ? h.p(
                   [h.Class("banner info")],
