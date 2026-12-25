@@ -239,6 +239,7 @@ const LastFailure = Schema.Struct({
     reason: Schema.String,
     monitor: Schema.NullOr(Named),
     location: Schema.NullOr(Named),
+    partly: Schema.optionalKey(Schema.Boolean),
 });
 
 export const Location = Schema.Struct({

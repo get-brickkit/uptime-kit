@@ -11,7 +11,6 @@ import {
     isNull,
     lt,
     lte,
-    max,
     sql,
 } from "drizzle-orm";
 import { Effect, Schema } from "effect";
@@ -27,6 +26,7 @@ import type { uptimeEvents } from "./events";
 import type { LastFailure } from "./last-failure";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
+import { organization } from "./auth-schema";
 import { channels, checks, locationChecks, locations, monitors } from "./schema";
 import { hashToken } from "./tokens";
 import { countVotes, decide } from "./votes";
@@ -141,7 +141,7 @@ const heardAt = (m: MonitorRow) => Math.max(m.lastCheckedAt ?? 0, m.undecidedAt 
 /** Where its check crashed since then. */
 const brokenSince = (m: MonitorRow) => brokenAt(m).filter(({ at }) => at > heardAt(m));
 
-/** A team hears at most this often that checks crash, however many monitors have it. */
+/** A channel, or the owners, hear at most this often that checks crash, however many monitors have it. */
 const BROKEN_NOTICE_MS = 3_600_000;
 
 /** The longest wait after a round that nobody answered: a location may only have restarted. */
@@ -548,7 +548,8 @@ export function createRounds<J, E, R>(deps: {
 
     /**
      * Tells of the monitors that nothing checks because the check crashes: once for each until it is checked again.
-     * Those that follow within the hour wait, and are told together. One message goes to each channel of the locations.
+     * Each channel of the locations gets a message of its own, and the owners get one for the locations without. Those that
+     * follow within the hour wait, and are told together.
      */
     const detectBroken = (now: number) =>
         Effect.gen(function* () {
@@ -561,18 +562,12 @@ export function createRounds<J, E, R>(deps: {
                             and(eq(monitors.paused, false), gte(monitors.unanswered, LOST_AFTER)),
                         ) as Promise<MonitorRow[]>,
             );
-            const untold = lost.filter(
-                (m) =>
-                    brokenSince(m).length > 0 &&
-                    (m.brokenToldAt === null || m.brokenToldAt <= heardAt(m)),
-            );
-            for (const [orgId, found] of Map.groupBy(untold, (m) => m.orgId)) {
+            const broke = lost.filter((m) => brokenSince(m).length > 0);
+            for (const [orgId, found] of Map.groupBy(broke, (m) => m.orgId)) {
                 const all = yield* list(orgId, now);
                 const online = onlineIds(all);
                 const mine = found.filter((m) => unchecked(m, online, now));
-                const ids = new Set(mine.flatMap((m) => brokenSince(m).map(({ id }) => id)));
-                const places = all.filter((l) => ids.has(l.id));
-                if (places.length === 0) continue;
+                if (mine.length === 0) continue;
                 const known = yield* q(
                     () =>
                         db
@@ -581,36 +576,65 @@ export function createRounds<J, E, R>(deps: {
                             .where(eq(channels.orgId, orgId)) as Promise<{ id: string }[]>,
                 );
                 // The owners are told for a channel that was deleted, as for none.
-                const tells = (l: LocationView) =>
-                    known.find((c) => c.id === l.channelId)?.id ?? null;
+                const groups = Map.groupBy(
+                    all.filter((l) => !l.builtin),
+                    (l) => known.find((c) => c.id === l.channelId)?.id ?? null,
+                );
                 yield* Brick.runInTransaction(yield* brickDb, (tx: any) =>
                     Effect.gen(function* () {
-                        const [last] = yield* tx
-                            .select({ at: max(monitors.brokenToldAt) })
+                        // Locked, so that of two sweeps at once the second reads what the first has told.
+                        yield* tx
+                            .select({ id: organization.id })
+                            .from(organization)
+                            .where(eq(organization.id, orgId))
+                            .for("update") as Effect.Effect<unknown, Error>;
+                        const marks = yield* tx
+                            .select({ id: monitors.id, told: monitors.brokenTold })
                             .from(monitors)
                             .where(eq(monitors.orgId, orgId)) as Effect.Effect<
-                            { at: number | null }[],
+                            { id: string; told: MonitorRow["brokenTold"] }[],
                             Error
                         >;
-                        if (last?.at && now - Number(last.at) < BROKEN_NOTICE_MS) return;
-                        yield* tx
-                            .update(monitors)
-                            .set({ brokenToldAt: now })
-                            .where(
-                                inArray(
-                                    monitors.id,
-                                    mine.map((m) => m.id),
-                                ),
-                            ) as Effect.Effect<unknown, Error>;
-                        for (const [first] of Map.groupBy(places, tells).values())
+                        for (const group of groups.values()) {
+                            const lastTold = new Map(
+                                marks.map(({ id, told }) => [
+                                    id,
+                                    Math.max(0, ...group.map((l) => told[l.id] ?? 0)),
+                                ]),
+                            );
+                            if (now - Math.max(0, ...lastTold.values()) < BROKEN_NOTICE_MS)
+                                continue;
+                            const news = mine.filter(
+                                (m) =>
+                                    brokenSince(m).some((b) => group.some((l) => l.id === b.id)) &&
+                                    (lastTold.get(m.id) ?? 0) <= heardAt(m),
+                            );
+                            const places = new Set(
+                                news.flatMap((m) => brokenSince(m).map(({ id }) => id)),
+                            );
+                            const first = group.find((l) => places.has(l.id));
+                            if (!first) continue;
+                            const told = Object.fromEntries(group.map((l) => [l.id, now]));
+                            yield* tx
+                                .update(monitors)
+                                .set({
+                                    brokenTold: sql`${monitors.brokenTold} || ${JSON.stringify(told)}::text::jsonb`,
+                                })
+                                .where(
+                                    inArray(
+                                        monitors.id,
+                                        news.map((m) => m.id),
+                                    ),
+                                ) as Effect.Effect<unknown, Error>;
                             yield* Brick.emitEvent(events.checksBroken, {
                                 orgId,
-                                locationId: first!.id,
-                                name: first!.name,
-                                monitors: mine.map((m) => m.name),
-                                locations: places.map((l) => l.name),
+                                locationId: first.id,
+                                name: first.name,
+                                monitors: news.map((m) => m.name),
+                                locations: all.filter((l) => places.has(l.id)).map((l) => l.name),
                                 at: now,
                             });
+                        }
                     }),
                 );
             }

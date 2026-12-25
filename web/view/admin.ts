@@ -356,7 +356,7 @@ export const notifications = (h: H, model: Model): Html => {
                                     ? [
                                           notDelivered(
                                               h,
-                                              `Alert for ${(c.lastFailure.monitor ?? c.lastFailure.location)?.name}`,
+                                              `Alert for ${(c.lastFailure.monitor ?? c.lastFailure.location)?.name} not delivered`,
                                               c.lastFailure,
                                               "Send test",
                                           ),

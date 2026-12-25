@@ -604,6 +604,9 @@ export const monitor = Brick.crud(uptime, {
                 data.undecidedAt = null;
                 data.undecidedMs = 0;
                 data.unanswered = 0;
+                data.broken = Object.fromEntries(
+                    Object.entries(row.broken).filter(([id]) => locationIds.includes(id)),
+                );
                 yield* tx
                     .delete(locationChecks)
                     .where(

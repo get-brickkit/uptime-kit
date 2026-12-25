@@ -764,7 +764,15 @@ export const TestLocationMail = Command.define("TestLocationMail", {
     messages: [Message.SucceededTestChannel, Message.FailedRequest],
     execute: ({ id }) =>
         call(() => api().uptime.testLocationMail({ id })).pipe(
-            Effect.map((result) => Message.SucceededTestChannel({ id, ...result })),
+            Effect.map(({ ok, error, partly }) =>
+                Message.SucceededTestChannel({
+                    id,
+                    ok,
+                    error:
+                        error &&
+                        `${partly ? "Not every owner got the test" : "Test failed"}: ${error}`,
+                }),
+            ),
             Effect.catch(failed(`test:${id}`)),
         ),
 });

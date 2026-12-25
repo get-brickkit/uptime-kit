@@ -14,7 +14,11 @@ export const testLocationMail = uptime.action({
     description:
         "Send a test mail to the team's owners, who are told when a location without a channel goes offline",
     input: Schema.Struct({ id: Schema.String.check(Schema.isMaxLength(100)) }),
-    output: Schema.Struct({ ok: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
+    output: Schema.Struct({
+        ok: Schema.Boolean,
+        error: Schema.NullOr(Schema.String),
+        partly: Schema.Boolean,
+    }),
     rateLimit: { per: "actor", max: 5, windowMs: 60_000 },
     execute: function* ({ input }) {
         const org = yield* locationAdmin;
@@ -45,7 +49,7 @@ export const testLocationMail = uptime.action({
             });
         const smtp = yield* Smtp;
         if (!(yield* Effect.promise(() => smtp.configured())))
-            return { ok: false, error: "No mail server is configured" as string | null };
+            return { ok: false, error: "no mail server is set up" as string | null, partly: false };
         const { title, text } = testNotice(Date.now());
         const mailer = yield* Mailer;
         const owners = yield* Effect.promise(() => ownersOf(db, org));
@@ -60,8 +64,13 @@ export const testLocationMail = uptime.action({
             { concurrency: "unbounded" },
         );
         const reasons = [...new Set(failed.filter((reason) => reason !== null))];
-        if (reasons.length > 0) return { ok: false, error: reasons.join("; ") as string | null };
+        if (reasons.length > 0)
+            return {
+                ok: false,
+                error: reasons.join("; ") as string | null,
+                partly: failed.includes(null),
+            };
         yield* setOwnerMailFailure(db, location, null);
-        return { ok: true, error: null as string | null };
+        return { ok: true, error: null as string | null, partly: false };
     },
 });

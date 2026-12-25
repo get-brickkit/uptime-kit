@@ -163,17 +163,22 @@ export const notDelivered = (
     h.p(
         [h.Class("list-meta problem-text")],
         [
-            `${what} not delivered on ${dateTime(f.at)}: ${f.reason}.${test === null ? "" : ` Fix it, then choose ${test}.`}`,
+            `${what} on ${dateTime(f.at)}: ${f.reason}.${test === null ? "" : ` Fix it, then choose ${test}.`}`,
         ],
     );
 
-export const testResult = (h: H, result: string | undefined, sent: string): Html =>
+export const testResult = (
+    h: H,
+    result: string | undefined,
+    sent: string,
+    failed = "Test failed: ",
+): Html =>
     h.p(
         [
             h.Class(`list-meta ${result === "ok" ? "ok-text" : "problem-text"}`),
             h.AriaLive("polite"),
         ],
-        [result === undefined ? "" : result === "ok" ? sent : `Test failed: ${result}`],
+        [result === undefined ? "" : result === "ok" ? sent : failed + result],
     );
 
 export const listRow = (

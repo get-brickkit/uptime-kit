@@ -91,8 +91,8 @@ export const monitors = pgTable(
         broken: jsonb("broken").$type<Record<string, number>>().notNull().default({}),
         /** Rounds in a row that no location answered. */
         unanswered: integer("unanswered").notNull().default(0),
-        /** When the owners were last told that nothing checks it because the check crashes. */
-        brokenToldAt: ms("broken_told_at"),
+        /** When the channel of a location, or the owners, last heard that its check crashes. By location. */
+        brokenTold: jsonb("broken_told").$type<Record<string, number>>().notNull().default({}),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),

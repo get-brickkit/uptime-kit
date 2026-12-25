@@ -113,8 +113,8 @@ const subjectOf = (notice: Notice) =>
 const dedupKey = (notice: Notice) =>
     notice.event === "test"
         ? "uptime-kit:test"
-        : // Of its own: that the location calls again does not repair the check.
-          `uptime-kit:${subjectOf(notice)}${notice.event === "location.broken" ? ":broken" : ""}`;
+        : // Nothing closes a broken check's alert, so the next one must not fold into it.
+          `uptime-kit:${subjectOf(notice)}${notice.event === "location.broken" ? `:broken:${notice.at}` : ""}`;
 
 /** A standard-webhooks signature: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body` under the secret's key. */
 export function signWebhook(secret: string, id: string, timestamp: number, body: string) {
@@ -566,10 +566,12 @@ export const brokenNotice = (
     monitors: readonly string[],
     locations: readonly string[],
     at: number,
+    /** For a channel that holds an alert open: no notice says that the check works again. */
+    closeByHand = false,
 ): Notice => ({
     event: "location.broken",
     title: `[NOT CHECKED] ${monitors.length === 1 ? monitors[0] : `${monitors.length} monitors`}`,
-    text: `Nothing checks ${listNames(monitors)} now: the check itself broke at ${listNames(locations)}, and no other location answers. This is a fault in Wakebird and says nothing about what you monitor. The log of the location says why. If the location runs an older version than the server, upgrade it.`,
+    text: `Nothing checks ${listNames(monitors)} now: the check itself broke at ${listNames(locations)}, and no other location answers.${closeByHand ? " Close this alert by hand when it is repaired." : ""} This is a fault in Wakebird and says nothing about what you monitor. The log of the location says why. If the location runs an older version than the server, upgrade it.`,
     location,
     at,
 });

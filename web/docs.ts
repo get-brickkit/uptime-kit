@@ -244,7 +244,7 @@ A location that has not called for a minute is offline. Its checks do not count 
 
 If every location of a monitor is offline, the monitor keeps its last state and shows "Not checked". The status page and the badge say so too. The same happens when its locations are online and none of them has answered for it for three tries or three intervals, whichever is sooner, but not before 3 minutes. A monitor that is checked once a day says so after about 10 minutes.
 
-If nothing checks a monitor because the check crashes, Wakebird tells the channel of the location, or mails the owners when it has none. One message stands for all monitors that have the problem and names them, the first five when there are more than six, and a team gets at most one an hour for each channel. There is no message when the checks work again. PagerDuty and Opsgenie open an alert of its own for it, with the key \`uptime-kit:location:<location id>:broken\`, which you close by hand.
+If nothing checks a monitor because the check crashes, Wakebird tells the channel of the location, or mails the owners when it has none. One message stands for all monitors that have the problem and names them, the first five when there are more than six, and each channel gets at most one an hour, and so do the owners. There is no message when the checks work again. PagerDuty and Opsgenie open an alert of its own for each message, with the key \`uptime-kit:location:<location id>:broken:<time>\`, which you close by hand.
 
 A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more. If no location answers, Wakebird asks again after the interval, or after 5 minutes when the interval is longer.
 
@@ -286,7 +286,7 @@ Wakebird tries a failed alert up to 8 times, which takes about 2 minutes. If the
 
 It goes away when an alert or **Send test** gets through. Saving other settings does not remove it, so choose "Save and test".
 
-A [location](/docs/locations) without a channel mails the owners when it goes offline. If that mail does not arrive, the location keeps the failure in the same way, under Settings, Locations. **Send test mail** in its menu writes to all owners, and the failure goes away when every one of these mails is taken. Choosing a channel for the location removes it too.
+A [location](/docs/locations) without a channel mails the owners when it goes offline. If that mail does not arrive, the location keeps the failure in the same way, under Settings, Locations. **Send test mail** in its menu writes to all owners, and the failure goes away when every one of these mails is taken. When only some owners got it, the location says so. Without a mail server nobody gets a mail: the notice is only in the server's log, and the location says that too. Choosing a channel for the location removes it too.
 
 Wakebird does not send you a notice about it through another channel. Not shown there: mails to the subscribers of a status page, and an entry that Apprise skipped. Those are only in the server's log.
 

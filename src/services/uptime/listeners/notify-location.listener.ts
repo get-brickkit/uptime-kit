@@ -16,6 +16,7 @@ import {
     keepLastFailure,
     setLastFailure,
     setOwnerMailFailure,
+    setOwnerMailPartly,
     type Part,
 } from "../../../last-failure";
 import { Db, Smtp } from "../context";
@@ -29,6 +30,7 @@ import { targets } from "./notify.listener";
 
 const { events } = uptime;
 const REFUSED = ":refused";
+const NO_MAIL_SERVER = "no mail server is set up";
 
 /**
  * PagerDuty and Opsgenie hold an alert open, so they alone also hear that it is back. Delivery is at least once: what was
@@ -66,12 +68,13 @@ export const notifyLocation = uptime.listener({
                       .where(and(eq(channels.id, location.channelId), eq(channels.orgId, p.orgId)))
                 : Promise.resolve([]),
         )) as (typeof channels.$inferSelect)[];
-        if (back && channel?.kind !== "pagerduty" && channel?.kind !== "opsgenie") return;
+        const pager = channel?.kind === "pagerduty" || channel?.kind === "opsgenie";
+        if (back && !pager) return;
         const who = { id: location.id, name: p.name };
         const notice = back
             ? onlineNotice(who, p.at)
             : delivery.name === events.checksBroken.name
-              ? brokenNotice(who, p.monitors, p.locations, p.at)
+              ? brokenNotice(who, p.monitors, p.locations, p.at, pager)
               : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
         const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
@@ -144,14 +147,22 @@ export const notifyLocation = uptime.listener({
             const mailer = yield* Mailer;
             const smtp = yield* Smtp;
             const configured = yield* q(() => smtp.configured());
+            const got = (result: Part["result"]) => result === "sent" || result === "skipped";
+            let partly = false;
             const keyOf = (owner: { id: string }) => `${delivery.deliveryId}:${owner.id}`;
             const parts = yield* keepLastFailure(
                 db,
                 (failure) =>
-                    // Without a mail server the mail only goes to the log, which repairs nothing.
-                    failure || configured
-                        ? setOwnerMailFailure(db, location, failure)
-                        : Effect.void,
+                    Effect.flatMap(Clock.currentTimeMillis, (at) =>
+                        setOwnerMailFailure(
+                            db,
+                            location,
+                            // Without a mail server the mail only goes to the log.
+                            !configured
+                                ? { at, reason: NO_MAIL_SERVER, monitor: null, location: who }
+                                : failure && { ...failure, ...(partly ? { partly } : {}) },
+                        ),
+                    ),
                 delivery.attempt,
                 owners.map(keyOf),
                 { monitor: null, location: who },
@@ -165,10 +176,15 @@ export const notifyLocation = uptime.listener({
                                 text: notice.text,
                             }),
                         ),
-                        (result) => ({ url: 0, result }),
+                        (result) => {
+                            partly ||= got(result);
+                            return { url: 0, result };
+                        },
                     ),
                 ),
             );
+            if (partly && parts.some((part) => part.result === "refused"))
+                yield* setOwnerMailPartly(db, location);
             return parts.map((part) => part.result);
         });
         const reasons = (yield* told).flatMap((result) =>

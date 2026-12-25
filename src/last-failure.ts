@@ -14,6 +14,8 @@ export const LastFailure = Schema.Struct({
     /** What the alert was about: one of the two. */
     monitor: Schema.NullOr(Named),
     location: Schema.NullOr(Named),
+    /** Others of the owners got the mail. */
+    partly: Schema.optionalKey(Schema.Boolean),
 });
 export type LastFailure = typeof LastFailure.Type;
 
@@ -49,28 +51,30 @@ export const setLastFailure = (db: any, sentTo: Channel, failure: LastFailure | 
         ),
     );
 
+type SentFor = Pick<typeof locations.$inferSelect, "id" | "orgId" | "channelId">;
+const sameChannel = (location: SentFor) =>
+    and(
+        eq(locations.id, location.id),
+        eq(locations.orgId, location.orgId),
+        sql`${locations.channelId} is not distinct from ${location.channelId}::text`,
+    );
+const unsaved = (location: SentFor) =>
+    Effect.logWarning(`Could not save how the mail about location ${location.id} went`);
+
 /** The same for the mail that the owners get about a location, unless another channel was chosen meanwhile. */
-export const setOwnerMailFailure = (
-    db: any,
-    location: Pick<typeof locations.$inferSelect, "id" | "orgId" | "channelId">,
-    failure: LastFailure | null,
-) =>
+export const setOwnerMailFailure = (db: any, location: SentFor, failure: LastFailure | null) =>
+    q(() => db.update(locations).set({ lastFailure: failure }).where(sameChannel(location))).pipe(
+        Effect.catch(() => unsaved(location)),
+    );
+
+/** Adds to the refusal that is kept that another owner got the mail on a later try. */
+export const setOwnerMailPartly = (db: any, location: SentFor) =>
     q(() =>
         db
             .update(locations)
-            .set({ lastFailure: failure })
-            .where(
-                and(
-                    eq(locations.id, location.id),
-                    eq(locations.orgId, location.orgId),
-                    sql`${locations.channelId} is not distinct from ${location.channelId}::text`,
-                ),
-            ),
-    ).pipe(
-        Effect.catch(() =>
-            Effect.logWarning(`Could not save how the mail about location ${location.id} went`),
-        ),
-    );
+            .set({ lastFailure: sql`${locations.lastFailure} || '{"partly":true}'::jsonb` })
+            .where(sameChannel(location)),
+    ).pipe(Effect.catch(() => unsaved(location)));
 
 const reasonOf = (failed: readonly { url: number; result: NotifyFailed }[]) => {
     const reasons = [...failed]

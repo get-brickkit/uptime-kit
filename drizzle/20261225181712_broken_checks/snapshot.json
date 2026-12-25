@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "9fb91489-440e-4591-b893-6c7958020e26",
+  "id": "018fedf5-49e0-47cb-ac70-38641952f1af",
   "prevIds": [
     "4767828c-c980-4bfb-be92-338051c77670"
   ],
@@ -49,12 +49,12 @@
         "column",
         "public",
         "monitors",
-        "broken_told_at"
+        "broken_told"
       ],
       "writes": [
-        "s|col|public.monitors.broken_told_at",
-        "n|col|public.monitors.broken_told_at",
-        "e|col|public.monitors.broken_told_at"
+        "s|col|public.monitors.broken_told",
+        "n|col|public.monitors.broken_told",
+        "e|col|public.monitors.broken_told"
       ],
       "reads": [
         "n|tbl|public.monitors",
@@ -100,12 +100,12 @@
       "row": {
         "schema": "public",
         "table": "monitors",
-        "name": "broken_told_at",
-        "type": "bigint",
+        "name": "broken_told",
+        "type": "jsonb",
         "typeSchema": null,
-        "notNull": false,
+        "notNull": true,
         "dimensions": 0,
-        "default": null,
+        "default": "'{}'",
         "generated": null,
         "identity": null,
         "entityType": "columns"

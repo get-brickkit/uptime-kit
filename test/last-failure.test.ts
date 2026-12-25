@@ -344,9 +344,11 @@ describe("a failed alert in the app", () => {
         const one = all([], [place("a", null), place("b", old)]);
         expect(one).toContain("the owners about the location “Place b” was not delivered");
         expect(one).toContain("/settings/locations#location-b");
-        expect(all([], [place("a", old), place("b", old)])).toContain("about 2 locations");
+        expect(all([], [place("a", old), place("b", old)])).toContain(
+            "Not every owner got the mails about 2 locations",
+        );
         const both = all([channel("a", old)], [place("b", old)]);
-        expect(both).toContain("Alerts were not delivered for 1 channel and 1 location");
+        expect(both).toContain("Not every alert was delivered: 1 channel and 1 location");
         expect(both).toContain("/notifications#channel-a");
         expect(all([], [place("b", old)], "member")).not.toContain("not delivered");
         expect(all([], [place("a", null)])).not.toContain("not delivered");
@@ -358,6 +360,14 @@ describe("a failed alert in the app", () => {
         const list = JSON.stringify(settingsPage(Html.inertHtml as never, m));
         expect(list.match(/Mail to the owners about Place b not delivered on/g)).toHaveLength(1);
         expect(list).toContain(": old. Fix it, then choose Send test mail.");
+        const some = { ...m, locations: [place("b", { ...old, partly: true })] };
+        const partly = JSON.stringify(settingsPage(Html.inertHtml as never, some));
+        expect(partly).toContain("Not every owner got the mail about Place b on");
+        expect(partly).not.toContain("not delivered");
+        const unset = { ...m, workspace: { ...m.workspace!, mail: false } };
+        const silent = JSON.stringify(settingsPage(Html.inertHtml as never, unset));
+        expect(silent).toContain("no mail server is set up. Choose a channel");
+        expect(silent).not.toContain("the owners by mail");
         // Only owners and admins have the menu with the test.
         const seen = { ...page("member", [], at), locations: m.locations };
         const plain = JSON.stringify(settingsPage(Html.inertHtml as never, seen));
