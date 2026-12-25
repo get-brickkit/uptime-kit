@@ -508,15 +508,25 @@ export const APPRISE_AT_ONCE = 5;
 export const APPRISE_LIMIT_MS = 15_000;
 
 /** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
-export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
-    const late = Effect.fail(
-        new NotifyFailed({
-            reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
-        }),
+export const within = (
+    deadline: number,
+    send: (onSent: () => void) => Effect.Effect<void, NotifyFailed>,
+) => {
+    let sent = false;
+    const late = Effect.suspend(() =>
+        Effect.fail(
+            new NotifyFailed({
+                reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
+                told: sent ? "maybe" : undefined,
+            }),
+        ),
     );
     return Effect.flatMap(Clock.currentTimeMillis, (now) =>
         now < deadline
-            ? Effect.timeoutOrElse(send, { duration: deadline - now, orElse: () => late })
+            ? Effect.timeoutOrElse(
+                  send(() => (sent = true)),
+                  { duration: deadline - now, orElse: () => late },
+              )
             : late,
     );
 };
@@ -527,7 +537,12 @@ const postAll = (net: Net, request: Requester, outs: Outgoing[], onSent?: () => 
         Effect.forEach(
             outs,
             (out, i) =>
-                within(now + APPRISE_LIMIT_MS, post(net, request, out, onSent)).pipe(
+                within(now + APPRISE_LIMIT_MS, (mark) =>
+                    post(net, request, out, () => {
+                        mark();
+                        onSent?.();
+                    }),
+                ).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
                         Effect.succeed({

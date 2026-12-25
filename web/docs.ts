@@ -284,7 +284,7 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 
 The first five alerts go out at once, one for each monitor. When more than five others wait for the same channel, they go out as one message. It has the number of monitors, up to 20 names and a link to the dashboard. Monitors that are back up have a count and a list of their own, and so do outages that ended for another reason, such as an Alertmanager alert that was dropped without a repeat. If more monitors follow, the next message comes after about 10 seconds. A service that breaks on such a message (HTTP 5xx, twice) but takes a single alert gets them one by one.
 
-An alert that comes more than 5 minutes late says when it was: "went down at 14:05 UTC".
+An alert about one monitor that comes more than 5 minutes late says when it was: "went down at 14:05 UTC". A message about many monitors has no time in it.
 
 This is for the channels that people read: chat, email and push. PagerDuty, Opsgenie, webhooks and Apprise always get one alert for each monitor, so 1,000 of them can take half a minute.
 

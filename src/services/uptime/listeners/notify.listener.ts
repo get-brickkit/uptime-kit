@@ -272,25 +272,25 @@ const tellOne = (
         const send = (part: (typeof parts)[number]) =>
             Effect.gen(function* (): Told<Part["result"]> {
                 if (logged.has(part.key)) return "skipped";
-                let isOut = false;
-                const watch = Effect.sleep(SLOW_MS).pipe(
-                    Effect.andThen(
-                        Effect.suspend(() => {
-                            if (!isOut) return Effect.void;
-                            pace.hangs(channel.id);
-                            return passOn(db, pace, channel);
-                        }),
-                    ),
-                    Effect.andThen(Effect.never),
-                );
-                const request = Effect.raceFirst(
-                    notifier.send(part.channel, notice, () => (isOut = true)),
-                    watch,
-                );
+                const request = (mark: () => void = () => {}) => {
+                    let isOut = false;
+                    const watch = Effect.gen(function* () {
+                        do yield* Effect.sleep(SLOW_MS);
+                        while (!isOut);
+                        pace.hangs(channel.id);
+                        yield* passOn(db, pace, channel);
+                        return yield* Effect.never;
+                    });
+                    const sending = notifier.send(part.channel, notice, () => {
+                        isOut = true;
+                        mark();
+                    });
+                    return Effect.raceFirst(sending, watch);
+                };
                 const result = yield* (
                     channel.kind === "apprise"
                         ? within(start + APPRISE_LIMIT_MS, request)
-                        : inTime(request)
+                        : inTime(request())
                 ).pipe(
                     Effect.as("sent" as const),
                     Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e)),
@@ -421,11 +421,10 @@ const tellMany = (
             );
         turn.speak();
         const e = yield* inTime((yield* Notifier).send(channel, notice)).pipe(
-            Effect.onInterrupt(() =>
-                current.some((row) => row.attempts >= ALERT_ATTEMPTS)
-                    ? fail(self, UNFINISHED)
-                    : Effect.void,
-            ),
+            Effect.onInterrupt(() => {
+                const lost = current.find((row) => row.attempts >= ALERT_ATTEMPTS);
+                return lost ? fail(lost, UNFINISHED) : Effect.void;
+            }),
             Effect.as(null),
             Effect.catchTag("NotifyFailed", (failure) => Effect.succeed(failure)),
         );

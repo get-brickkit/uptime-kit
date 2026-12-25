@@ -138,11 +138,12 @@ export const notifyLocation = uptime.listener({
                     Effect.forEach(
                         to,
                         (part) => {
-                            const send = notifier.send(part.channel, notice);
+                            const send = (onSent?: () => void) =>
+                                notifier.send(part.channel, notice, onSent);
                             return Effect.map(
                                 once(
                                     part.key,
-                                    channel.kind === "apprise" ? within(deadline, send) : send,
+                                    channel.kind === "apprise" ? within(deadline, send) : send(),
                                 ),
                                 (result) => ({ url: part.url, result }),
                             );

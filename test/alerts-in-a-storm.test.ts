@@ -12,6 +12,7 @@ import {
     NotifyFailed,
     outgoing,
     upNotice,
+    within,
     type Mail,
     type MonitorState,
     type Notice,
@@ -454,6 +455,16 @@ describe("a service that does not answer in time", () => {
         };
         expect(await Promise.all([told(true), told(false)])).toEqual(["maybe", undefined]);
     }, 20_000);
+
+    it("has it maybe also when the time of its whole channel is over first", async () => {
+        const late = (sent: boolean) =>
+            within(Date.now() + 50, (mark) => {
+                if (sent) mark();
+                return Effect.never;
+            }).pipe(Effect.flip, Effect.runPromise);
+        expect((await late(true)).told).toBe("maybe");
+        expect((await late(false)).told).toBeUndefined();
+    });
 
     it("is told from one that nobody listens on", async () => {
         const calls: string[] = [];
@@ -1084,11 +1095,15 @@ describeDatabase("alerts in a storm", () => {
         const s = await storm({ chat: "slack" }, { dispatch });
         s.services.chat!.answer = () => Effect.never;
         await s.waiting(await s.add(8));
-        await s.x.db.update(outbox).set({ attempts: 7 });
+        await s.x.db
+            .update(outbox)
+            .set({ attempts: 7 })
+            .where(sql`${outbox.payload}->>'monitorId' = 'm3'`);
         await s.next();
         expect(s.services.chat!.calls).toBe(1);
         expect((await s.channel("chat")).lastFailure).toMatchObject({
             reason: "the last try did not finish",
+            monitor: { id: "m3" },
         });
     });
 
