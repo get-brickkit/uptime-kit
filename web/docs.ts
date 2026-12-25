@@ -87,6 +87,22 @@ The monitor goes down when no call arrives within its interval plus 10 seconds. 
 
 Response time is measured around the one attempt that answered. Retries are separate checks, so they never add to it.
 
+## Where the time goes
+
+An HTTP(S) check also records how long each part of the response time took:
+
+| Part | What it covers |
+| --- | --- |
+| DNS | Looking up the name. An address written as numbers needs no lookup |
+| Connect | Opening the TCP connection |
+| TLS | The TLS handshake. Plain HTTP has none |
+| Waiting | From sending the request to the first byte of the answer |
+| Download | Reading the body. Only when a keyword or JSON check reads it |
+
+A part that did not happen has no value. It is not 0. Each check opens a new connection. After redirects, each part is the sum over all hops. The parts are rounded down, so together they are at most the response time. A check that gets no answer records no parts, and checks made before Wakebird measured parts have none.
+
+The monitor page shows the average of each part over the last 24 hours, and the chart shows the parts of each point when you hover it. The 24 hour average is of the successful checks, leaving out maintenance. If none succeeded, it is of the failed ones, and the page says so. Both the parts and the average response time are taken over the checks that have parts, so the parts never add up to more. In such an average, a check that lacks a part counts as 0 for it. A point on the chart covers the same checks as its response time, maintenance included. The point of a failed check shows its parts.
+
 ## Organizing
 
 - Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push can do this.
@@ -97,7 +113,7 @@ Response time is measured around the one attempt that answered. Retries are sepa
 
 ## What you see
 
-The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, the recent incidents and, for a certificate monitor, the days left.
+The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, for HTTP(S) where the time goes, the recent incidents and, for a certificate monitor, the days left.
 
 ## What cannot be monitored
 
@@ -381,7 +397,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | Endpoint | Returns |
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\` |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with overall status, monitors by group, open incidents, maintenance and posts |`,
     },
@@ -436,7 +452,7 @@ All tools answer JSON text.
 | Tool | Arguments | What it gives |
 | --- | --- | --- |
 | \`list_monitors\` | none | State, uptime and last check of every monitor. A good first call |
-| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents |
+| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes |
 | \`list_incidents\` | \`state\` (\`open\` or \`all\`), \`since\` (ISO time) | Incidents, newest first |
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |

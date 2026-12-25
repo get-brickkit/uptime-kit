@@ -1,4 +1,5 @@
 import type { MonitorView } from "./schemas";
+import type { Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
 
@@ -89,6 +90,7 @@ export interface ChartPoint {
     t: number;
     latencyMs: number | null;
     down: boolean;
+    timing?: Timing | null;
 }
 
 /** Every position is a percentage of the plot, from its left and top edges, so one drawing fits any width. */
