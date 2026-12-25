@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
@@ -624,6 +624,51 @@ suite("updates by email", () => {
                 sink.close();
             }
         }, 30_000);
+
+    it("says why a mail failed or was not answered, without the address or the mail", async () => {
+        const sink = await slowSmtp();
+        const logged: string[] = [];
+        const spies = (["log", "warn", "error"] as const).map((level) =>
+            spyOn(console, level).mockImplementation(
+                (...args) => void logged.push(args.map(String).join(" ")),
+            ),
+        );
+        try {
+            const t = await setup({}, { mailer: sink.mailer.layer });
+            await t.x.db.insert(statusSubscribers).values({
+                orgId: t.owner.orgId,
+                pageId: t.page.id,
+                email: "ann@example.com",
+                confirmedAt: Date.now(),
+            });
+            const mailed = async () =>
+                ((await t.x.rows(outbox)) as (typeof outbox.$inferSelect)[])
+                    .filter((r) => r.listener === "mail-subscriber")
+                    .map((r) => [r.status, r.attempts, r.lastError]);
+            const refused =
+                "the mail server refused the message (554 5.7.1, refused as spam or against its rules)";
+
+            // The server repeats the address and the mail.
+            sink.answer.final = "554 5.7.1 <ann@example.com> said BODY-TEXT /subscription/";
+            await t.post({ body: "BODY-TEXT" });
+            expect(await mailed()).toEqual([["dead", 20, refused]]);
+            expect(sink.got).toHaveLength(20);
+            expect(sink.got[0]).toContain("BODY-TEXT");
+
+            sink.answer.delay = -1;
+            await t.post({ body: "BODY-TEXT" });
+            expect(sink.got).toHaveLength(21);
+            const log = logged.join("\n");
+            expect(log).toContain(refused);
+            expect(log).toContain("not resent: the mail server did not answer in time");
+            for (const text of [log, JSON.stringify(await mailed())])
+                for (const secret of ["ann@example.com", "BODY-TEXT", "/subscription/"])
+                    expect(text).not.toContain(secret);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+            sink.close();
+        }
+    }, 30_000);
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {
         const t = await setup();
