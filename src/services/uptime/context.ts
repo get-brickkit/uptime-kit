@@ -3,6 +3,7 @@ import type { Auth as BetterAuth } from "../../auth";
 import type { createChecks } from "../../check";
 import type { TxtLookup } from "../../domains";
 import type { Importer as ImportApi } from "../../import";
+import type { makePace } from "../../pace";
 import type { createQueries } from "../../queries";
 import type { createReadApi } from "../../api";
 import type { Sso } from "../../sso";
@@ -63,3 +64,5 @@ export class Reads extends Context.Service<Reads, ReturnType<typeof createReadAp
 export class Writes extends Context.Service<Writes, ReturnType<typeof createWriteApi>>()(
     "uptime/Writes",
 ) {}
+
+export class Pace extends Context.Service<Pace, ReturnType<typeof makePace>>()("uptime/Pace") {}

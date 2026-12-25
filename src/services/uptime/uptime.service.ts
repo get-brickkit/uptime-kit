@@ -13,6 +13,7 @@ import {
     Db,
     Importer,
     Network,
+    Pace,
     Queries,
     Reads,
     Settings,
@@ -151,5 +152,6 @@ export const uptime = Brick.Service("uptime", {
         Probe,
         Notifier,
         Mailer,
+        Pace,
     ],
 });
