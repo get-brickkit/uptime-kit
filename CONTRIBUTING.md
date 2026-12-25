@@ -29,6 +29,17 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 
 The tests make that database if it is missing, and **empty it before each test**. Without `TEST_DATABASE_URL` the database tests are skipped, so look at the skip count.
 
+## Add or update a package
+
+CI looks at each package version that a pull request adds. It fails when a version:
+
+- is younger than 3 days (`bunfig.toml`),
+- has a licence that is not on the list in `scripts/ci/review-dependencies.ts`,
+- does not come from the npm registry,
+- has a known hole of high or critical severity (`bun audit --audit-level=high`).
+
+No package runs an install script: `trustedDependencies` in `package.json` is empty. CI and the Dockerfile use the Bun version in `.bun-version`, so change both together.
+
 ## Where things are
 
 Wakebird is built on [Brick](https://brickkit.dev). There is one service, `uptime`, in `src/services/uptime/`:
@@ -65,27 +76,29 @@ The example adds `smtp`: the monitor is up when a mail server answers with its `
 Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `probeIt` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
 
 1. **`web/shared/monitor-types.ts`**: add `"smtp"` to `MONITOR_TYPES`, and an entry to `MONITOR_KINDS`: its label, what it is pointed at, where its checks come from and which extra settings it has. For `smtp` it is `smtp: { label: "Mail server (SMTP)", address: "hostPort", source: "probe", settings: ["maxResponse"] }`. The database type, the API's validation, the form's fields and the `create_monitors` tool come from these two.
-2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Resolve the host with `resolveAllowed` and connect to the address it returns**, so that a monitor cannot reach the server's private network.
+2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Connect through `firstAddress`**: it refuses a host in the server's private network, and tries every address of a name until one answers. Connect to the `address` it hands you, never to `host`, and stop when its signal says so: another address won, or the time is up.
 
     ```ts
     // With the other imports: import { connect, isIP } from "node:net";
     smtp: ({ host, port, timeoutMs }) =>
-        attempt(timeoutMs, async (signal) => {
-            const [address] = await resolveAllowed(net, host);
-            const started = performance.now();
-            return new Promise<TcpObservation>((resolve, reject) => {
-                const socket = connect({ host: address!, port, signal });
-                socket.once("error", reject);
-                socket.once("data", (data) => {
-                    socket.destroy();
-                    if (data.toString().startsWith("220"))
-                        resolve({ latencyMs: elapsed(started) });
-                    else reject(new Error("no SMTP greeting"));
+        attempt(timeoutMs, (signal) =>
+            firstAddress(net, host, timeoutMs, signal, (address, stopped) => {
+                const started = performance.now();
+                const socket = connect({ host: address, port });
+                stopped.addEventListener("abort", () => socket.destroy(stopped.reason));
+                return new Promise<TcpObservation>((resolve, reject) => {
+                    socket.once("data", (data) => {
+                        socket.destroy();
+                        if (data.toString().startsWith("220"))
+                            resolve({ latencyMs: elapsed(started) });
+                        else reject(new Error("no SMTP greeting"));
+                    });
+                    socket.on("error", reject);
+                    // A server that hangs up without a word. After an answer this does nothing.
+                    socket.once("close", () => reject(new Error("closed without a greeting")));
                 });
-                // A server that hangs up without a word. After an answer this does nothing.
-                socket.once("close", () => reject(new Error("closed without a greeting")));
-            });
-        }),
+            }),
+        ),
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.

@@ -3,6 +3,7 @@
  * late call changes what is already known. No database here.
  */
 import { Option, Schema } from "effect";
+import { storable } from "./logic";
 import { MAX_PATTERN, REGEX_TIMEOUT_MS, testRegexAll } from "./regex";
 
 export const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
@@ -42,9 +43,7 @@ export interface Alert {
     readonly endsAt: number | null;
 }
 
-// Postgres refuses a NUL byte, and half an emoji in jsonb. A refused write loses the outage it was reporting.
-const clean = (text: string) => text.replaceAll("\u0000", "").toWellFormed();
-export const cut = (text: string, length: number) => text.slice(0, length).toWellFormed();
+export const cut = (text: string, length: number) => storable(text.slice(0, length));
 const time = (text: string | undefined): number | null => {
     const ms = Date.parse(text ?? "");
     return ms > 0 ? ms : null;
@@ -65,14 +64,14 @@ export function parseWebhook(body: string): Alert[] | null {
         const startsAt = time(a.startsAt);
         if (startsAt === null) return null;
         const labels = Object.fromEntries(
-            Object.entries(a.labels).map(([k, v]) => [clean(k), clean(v)]),
+            Object.entries(a.labels).map(([k, v]) => [storable(k), storable(v)]),
         );
-        const fingerprint = clean(a.fingerprint);
+        const fingerprint = storable(a.fingerprint);
         alerts.set(fingerprint, {
             fingerprint,
             status: a.status,
             name: cut(labelOf(labels, "alertname") || "alert", 100),
-            summary: cut(clean(a.annotations?.summary ?? ""), 300),
+            summary: cut(storable(a.annotations?.summary ?? ""), 300),
             labels,
             startsAt,
             endsAt: a.status === "firing" ? null : time(a.endsAt),

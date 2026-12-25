@@ -183,6 +183,8 @@ export const probeLayer = (net: Net) =>
                             ).toString("base64"),
                         },
                         lookup: lookupVia(net) as never,
+                        // The "ignore TLS errors" option of a monitor.
+                        // codeql[js/disabling-certificate-validation]
                         ...(ignoreTls ? { rejectUnauthorized: false } : {}),
                         signal,
                     });
@@ -209,6 +211,8 @@ export const probeLayer = (net: Net) =>
                                 host: address,
                                 port,
                                 servername: isIP(bare(host)) ? undefined : host,
+                                // It reads the end date of any certificate, also an expired one, and sends nothing.
+                                // codeql[js/disabling-certificate-validation]
                                 rejectUnauthorized: false,
                             },
                             () => {

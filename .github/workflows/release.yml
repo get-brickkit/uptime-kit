@@ -2,16 +2,39 @@ name: release
 on:
   workflow_dispatch:
 permissions:
-  contents: write
-  packages: write
+  contents: read
+# Two releases at once would both write the latest tag.
+concurrency:
+  group: release
 jobs:
+  # Every later job needs this one, directly or through the job before it.
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun scripts/ci/release-gate.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   changelog:
+    needs: gate
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
       notes: ${{ steps.read.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,11 +64,16 @@ jobs:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     outputs:
       amd64: ${{ steps.digest.outputs.amd64 }}
       arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -57,15 +85,23 @@ jobs:
         with:
           context: .
           outputs: type=image,name=ghcr.io/get-brickkit/wakebird,push-by-digest=true,name-canonical=true,push=true
-          # docker/build-push-action attaches provenance by default.
+          # docker/build-push-action puts provenance in the image by default, which gives each platform an index of
+          # its own. The attest job signs provenance outside the image.
           provenance: false
           sbom: false
       - id: digest
-        run: echo "${{ matrix.arch }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$ARCH=$DIGEST" >> "$GITHUB_OUTPUT"
 
   image:
     needs: [changelog, build]
     runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -73,7 +109,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - env:
+      - id: publish
+        env:
           VERSION: ${{ needs.changelog.outputs.version }}
           IMAGE: ghcr.io/get-brickkit/wakebird
           IMAGE_BEFORE_RENAME: ghcr.io/get-brickkit/uptime-kit
@@ -83,15 +120,37 @@ jobs:
           for image in "$IMAGE" "$IMAGE_BEFORE_RENAME"; do
             docker buildx imagetools create "$AMD64" "$ARM64" -t "$image:$VERSION" -t "$image:latest"
           done
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  # Signed proof that this workflow built the image from this commit. It lives on GitHub, not in the registry, so the
+  # image and its digest stay as they are. Check it with
+  # gh attestation verify oci://ghcr.io/get-brickkit/wakebird:latest --repo get-brickkit/wakebird
+  # The image is public before this job starts. When only this job fails, run the failed job of the same run again: a
+  # new release run would find the version released and do nothing.
+  attest:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/get-brickkit/wakebird
+          subject-digest: ${{ needs.image.outputs.digest }}
 
   release:
     needs: [changelog, image]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.changelog.outputs.version }}
           NOTES: ${{ needs.changelog.outputs.notes }}
         run: |
+          # shellcheck disable=SC2016 # The backticks are Markdown.
           printf '%s\n\n## Install or upgrade\n\n```sh\ncurl -fsSL https://wakebird.dev/install.sh | sh\n```\n\nImage: `ghcr.io/get-brickkit/wakebird:%s`\n' "$NOTES" "$VERSION" > notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

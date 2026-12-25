@@ -182,6 +182,12 @@ export function redactUrl(value: string, hidePath = false): string {
     return url.toString();
 }
 
+/**
+ * Text from outside, as Postgres takes it. It refuses a NUL byte everywhere, and half an emoji, which `slice` can
+ * leave, in JSON.
+ */
+export const storable = (text: string): string => text.replaceAll("\0", "").toWellFormed();
+
 export const errorMessage = (cause: unknown): string => {
     const message = cause instanceof Error ? cause.message : String(cause);
     return message.slice(0, 200);

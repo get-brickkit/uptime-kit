@@ -14,7 +14,7 @@ import { Probe, probeLayer } from "../src/probe";
 import { incidents, monitors } from "../src/schema";
 import { defaultNet } from "../src/ssrf";
 import { hasDatabase } from "./db";
-import { crudOf, fakeProbe, open, world } from "./helpers";
+import { crudOf, expectStatus, fakeProbe, open, world } from "./helpers";
 
 type Target = Parameters<typeof judge>[0];
 const base: Target = {
@@ -393,6 +393,43 @@ suite("monitor options through the service", () => {
             ).status,
         ).toBe(400);
     });
+});
+
+suite("failures that quote text Postgres does not take", () => {
+    const long = "x".repeat(199);
+    for (const [what, msg, reason] of [
+        ["an emoji cut in half", `${long}\u{1f525}`, `${long}\ufffd`],
+        ["a NUL byte", "disk\0 full", "disk full"],
+        ["only a NUL byte", "\0", "reported down"],
+    ] as const)
+        it(`takes a push down with ${what} in its message`, async () => {
+            const x = await open();
+            const a = await x.signUp();
+            const m = await x.addMonitor(a, { type: "push", url: "", retries: 0 });
+            const [{ pushToken }] = await crudOf(a, "monitor").list();
+            const query = new URLSearchParams({ status: "down", msg });
+            await expectStatus(await x.send(`/api/push/${pushToken}?${query}`, "GET"), 200);
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect(await x.rows(incidents)).toMatchObject([{ monitorId: m.id, reason }]);
+        });
+
+    for (const [what, value, quoted] of [
+        ["an emoji cut in half", `${"x".repeat(59)}\u{1f525}`, `${"x".repeat(59)}\ufffd`],
+        ["a NUL byte", "a\0b", "ab"],
+    ] as const)
+        it(`takes a site down whose answer has ${what}`, async () => {
+            const x = await open();
+            const a = await x.signUp();
+            await x.addMonitor(a, { retries: 0, jsonPath: "status", jsonExpected: "ok" });
+            x.world.body = JSON.stringify({ status: value });
+            await x.checkDue();
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect(await x.rows(incidents)).toMatchObject([
+                { reason: `status is ${quoted}, expected == ok` },
+            ]);
+        });
 });
 
 suite("push monitors", () => {
