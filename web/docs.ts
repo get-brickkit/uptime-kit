@@ -625,7 +625,22 @@ Set variables in the environment of the process. The install script writes them 
 
 If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
 
-If the secret leaked, first stop every process that still runs with it: it accepts whatever is signed with the old secret. While all are stopped, run \`DELETE FROM oauth_refresh_token;\` in the database. It signs out every agent. The app has no button for that yet, and signing yourself out does not do it. Then set a new secret and start again. Change the mail password at your mail provider, revoke the API keys and make new ones: API keys and push addresses do not come from the secret, so they outlive the change.
+If the secret leaked, do this in \`~/wakebird\`, or in the folder you installed it in:
+
+1. Stop the app, but not the database. An app that still runs accepts whatever is signed with the old secret, so stop every copy of it.
+2. Sign out every agent. The app has no button for that yet, and signing yourself out does not do it. This also cancels sign-ins that an agent has just started, and open password reset links.
+3. Put a new \`AUTH_SECRET\` in \`.env\`, and start the app again.
+4. Change the mail password at your mail provider, and enter the new one under Settings, Mail.
+5. Revoke the API keys and make new ones. API keys and push addresses do not come from the secret, so they outlive the change.
+
+For steps 1 and 2:
+
+\`\`\`sh
+docker compose stop app
+docker compose exec db psql -U uptime -d uptime_kit -c 'DELETE FROM oauth_refresh_token; DELETE FROM verification;'
+\`\`\`
+
+For step 3, after the change in \`.env\`: \`docker compose up -d\`.
 
 ## Edition and first account
 

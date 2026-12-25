@@ -1,10 +1,43 @@
-import { expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { connect, createServer, type AddressInfo } from "node:net";
+import postgres from "postgres";
 import { jwks } from "../src/auth-schema";
 import { isRefusedAddress } from "../src/ssrf";
 import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, fakeNet, hideKeys, open } from "./helpers";
 
 const suite = describeDatabase;
+
+/** The way to the test Postgres, on which a new signing key can get stuck and arrive later. */
+const roadToPostgres = async () => {
+    const url = new URL(TEST_DATABASE_URL!);
+    const { hostname, port } = url;
+    const road = { stuck: false, arrive: [] as (() => void)[], url: "", close: () => {} };
+    const server = createServer((app) => {
+        const database = connect(Number(port) || 5432, hostname);
+        let kept: Buffer[] | undefined;
+        app.on("data", (data: Buffer) => {
+            if (!kept && road.stuck && data.includes('insert into "jwks"')) {
+                const mine: Buffer[] = (kept = []);
+                road.arrive.push(() => {
+                    kept = undefined;
+                    database.write(Buffer.concat(mine));
+                });
+            }
+            if (kept) kept.push(data);
+            else database.write(data);
+        });
+        database.on("data", (data) => void app.write(data));
+        app.on("close", () => database.destroy());
+        database.on("close", () => app.destroy());
+        for (const socket of [app, database]) socket.on("error", () => {});
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    url.host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    road.url = url.href;
+    road.close = () => void server.close();
+    return road;
+};
 
 suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {
@@ -93,6 +126,70 @@ suite("accounts", () => {
                 spy.mockRestore();
             }
         }, 30_000);
+
+    describe("while a new signing key cannot be stored", () => {
+        const start = async (options: Parameters<typeof open>[0]) => {
+            const x = await open();
+            await x.signUp("ann@example.com");
+            await x.send("/api/auth/get-session", "GET");
+            const before = ((await x.rows(jwks)) as unknown[]).length;
+            const changed = await open({ authSecret: "y".repeat(40), ...options });
+            const { cookie } = await changed.signIn("ann@example.com", "correct horse battery");
+            /** What a few people at once are told, or "nothing" when nobody hears back. */
+            const ask = async () => {
+                const answers = Promise.all(
+                    Array.from({ length: 5 }, () =>
+                        changed.send("/api/auth/get-session", "GET", undefined, { cookie }),
+                    ),
+                );
+                const told = await Promise.race([answers, Bun.sleep(8_000)]);
+                return told ? [...new Set(told.map((r) => r.status))] : "nothing";
+            };
+            const made = async () => ((await x.rows(jwks)) as unknown[]).length - before;
+            return { changed, ask, made };
+        };
+
+        it("answers, tries again, and makes one key even when the old tries arrive late", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 4 });
+                road.stuck = true;
+                expect(await ask()).toEqual([500]);
+                expect(await ask()).toEqual([500]);
+                expect(road.arrive).toHaveLength(2);
+                road.stuck = false;
+                expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+                for (const arrive of road.arrive) arrive();
+                await Bun.sleep(500);
+                expect(await made()).toBe(1);
+                expect(await ask()).toEqual([200]);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("keeps its database connections while the table is locked", async () => {
+            const other = postgres(TEST_DATABASE_URL!, { max: 1 });
+            const { changed, ask, made } = await start({
+                databaseUrl: TEST_DATABASE_URL!,
+                maxConnections: 2,
+            });
+            try {
+                await other.begin(async (sql) => {
+                    await sql`LOCK TABLE jwks IN SHARE MODE`;
+                    for (let i = 0; i < 3; i++) expect(await ask()).toEqual([500]);
+                    const page = changed.send("/api/uptime/public-status?slug=nope", "GET");
+                    const answer = await Promise.race([page, Bun.sleep(8_000)]);
+                    expect(answer?.status).toBe(404);
+                });
+                expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+            } finally {
+                await other.end();
+            }
+        }, 60_000);
+    });
 
     it("refuses a wrong password, a short password and a taken email", async () => {
         const x = await open();

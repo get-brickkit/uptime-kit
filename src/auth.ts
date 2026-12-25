@@ -47,12 +47,13 @@ export interface AuthOptions {
 
 // Read on every session, so not without a limit.
 const NEWEST_KEYS = 1000;
+const KEY_MS = 3_000;
 
 /**
  * The signing keys that this secret opens. Better Auth fails on any other, and then nobody can sign in after the secret
  * changed. With none left it makes a new one. The old ones stay in the table for the day their secret is put back.
  */
-function signingKeys(): NonNullable<JwtOptions["adapter"]> {
+function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
     let told = false;
     let making: Promise<Jwk> | undefined;
     const getJwks = async ({ context }: GenericEndpointContext) => {
@@ -83,17 +84,36 @@ function signingKeys(): NonNullable<JwtOptions["adapter"]> {
         }
         return usable;
     };
+    /** The key being stored. A new try stores the same one, so a try that arrives late adds no row. */
+    let mine: Jwk | undefined;
+    const makeKey = async (key: Omit<Jwk, "id">, ctx: GenericEndpointContext) => {
+        const [usable] = await getJwks(ctx);
+        const made = usable ?? (mine ??= { ...key, id: crypto.randomUUID() });
+        if (!usable)
+            await (db as any).transaction(async (tx: any) => {
+                // Else a try behind a locked table keeps its connection, and the next ones take the rest of them.
+                await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${KEY_MS}`));
+                await tx.insert(schema.jwks).values(made).onConflictDoNothing();
+            });
+        mine = undefined;
+        return made;
+    };
     return {
         getJwks,
         // Anyone can make us look for a key, with a made-up token. So a crowd that finds none makes one, not one each.
-        createJwk: (key, ctx) =>
-            (making ??= (async () => {
-                const [usable] = await getJwks(ctx);
-                return (
-                    usable ??
-                    ctx.context.adapter.create<typeof key, Jwk>({ model: "jwks", data: key })
-                );
-            })().finally(() => (making = undefined))),
+        // They all wait for it, so not for ever.
+        createJwk: (key, ctx) => {
+            if (making) return making;
+            const limit = Promise.withResolvers<never>();
+            const timer = setTimeout(
+                () => limit.reject(new Error("the new signing key could not be stored in time")),
+                KEY_MS,
+            );
+            return (making = Promise.race([makeKey(key, ctx), limit.promise]).finally(() => {
+                clearTimeout(timer);
+                making = undefined;
+            }));
+        },
     };
 }
 
@@ -144,7 +164,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt({ adapter: signingKeys() }),
+            jwt({ adapter: signingKeys(db) }),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",
