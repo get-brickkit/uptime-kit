@@ -1114,6 +1114,8 @@ function readKumaDb(db: Database, now: number): Plan {
                 }
             })();
             if (typeof window === "string") return skip(window);
+            // One of them may still be refused, and then the others that were not collected would be lost.
+            if (monitorRefs.size > MAX_IN_WINDOW) return skip("it has more than 100 monitors");
             if (monitorRefs.size === 0) return skip("none of its monitors can be imported");
             if (tz !== zone && strategy !== "manual")
                 losses.add(

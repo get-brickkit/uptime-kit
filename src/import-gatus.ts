@@ -27,7 +27,7 @@ const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", 
 const CONDITION = /^(.+?)\s+(==|!=|<=|>=|<|>)\s+(.+)$/;
 /** Far more than any real one. A pattern takes very long on a text made for it. */
 const MAX_CONDITION = 5000;
-const ENV = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/;
+const ENV = /\$\{[A-Za-z_][A-Za-z0-9_]{0,100}(?::-[^}]{0,200})?\}/;
 
 const template = (body: string) =>
     body
@@ -285,12 +285,13 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
     }
     if (isHttp) {
         // Without a condition on it, Gatus takes any status. After one that was dropped, the usual codes are safer.
+        const mentioned = list.filter((c) => /\[STATUS\]/i.test(str(c))).length;
         const accepted =
-            status.length > 0
-                ? acceptedStatus(losses, name, status)
-                : list.some((c) => /\[STATUS\]/i.test(str(c)))
+            mentioned === 0
+                ? "100-599"
+                : status.length < mentioned
                   ? undefined
-                  : "100-599";
+                  : acceptedStatus(losses, name, status);
         if (accepted) spec.acceptedStatus = accepted;
     }
     return { certDays };

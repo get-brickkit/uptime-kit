@@ -299,6 +299,7 @@ describe("a file made to hold up the server", () => {
         const text = JSON.stringify({
             alerting: { slack: { "webhook-url": "https://x.co/" } },
             endpoints: [
+                { name: "b", url: "https://b.example.com", body: "${a:-".repeat(200_000) },
                 ...endpoints,
                 {
                     name: "a",
@@ -344,9 +345,10 @@ describe("small things of a plan", () => {
         const text = `
 endpoints:
   - { name: a, url: "https://a.example.com", conditions: ["[STATUS] >= 200", "[STATUS] < \${MAX}"] }
+  - { name: b, url: "https://b.example.com", conditions: ["[STATUS] >= 200", "300 > [STATUS]"] }
 `;
         const plan = await parseImport({ source: "gatus", text }, net);
-        expect(plan.monitors[0]!.spec.acceptedStatus).toBeUndefined();
+        expect(plan.monitors.map((m) => m.spec.acceptedStatus)).toEqual([undefined, undefined]);
     });
 
     it("gives reasons in words for people, and rounds a time that is not whole", async () => {
@@ -360,6 +362,19 @@ endpoints:
         });
         expect(plan.monitors).toHaveLength(102);
         expect(left(plan)).toEqual(["page:A:one of its groups has more than 100 monitors"]);
+        // One of them is refused. The window still has more than it was read for.
+        const inGroup = many.map((m, i) => ({
+            ...m,
+            id: i + 2,
+            parent: 1,
+            ...(i ? {} : { url: "x" }),
+        }));
+        const large = await readDb({
+            monitor: [{ id: 1, name: "All", type: "group", active: 1 }, ...inGroup],
+            maintenance: [{ ...WINDOW, id: 1 }],
+            monitor_maintenance: [{ id: 1, maintenance_id: 1, monitor_id: 1 }],
+        });
+        expect(left(large)).toContain("window:Firewall change:it has more than 100 monitors");
         const text = `endpoints: [{ name: a, url: "tcp://a.example.com:99999" }]`;
         const [reason] = left(await parseImport({ source: "gatus", text }, net));
         expect(reason).toBe("monitor:a:its port is not one that Wakebird can use");

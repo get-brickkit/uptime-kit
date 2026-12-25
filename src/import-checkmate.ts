@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
@@ -225,9 +226,8 @@ export function parseCheckmate(data: CheckmateData): Plan {
                 spec.type = "dns";
                 spec.url = target;
                 spec.dnsType = record as (typeof DNS_TYPES)[number];
-                const server = str(m.dnsServer);
-                if (/^[\d.]+$|:/.test(server))
-                    spec.dnsServer = server.replace(/^([\d.]+):\d+$/, "$1");
+                const server = str(m.dnsServer).replace(/^([\d.]+):\d+$/, "$1");
+                if (isIP(server)) spec.dnsServer = server;
                 else if (server)
                     losses.add(
                         "The resolver has a name and not an IP address. Wakebird asks its own resolver",
