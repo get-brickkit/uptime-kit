@@ -20,6 +20,7 @@ export interface Mail {
     to: string;
     subject: string;
     text: string;
+    headers?: Record<string, string>;
 }
 
 export class Mailer extends Context.Service<
@@ -305,7 +306,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
         }),
     );
 
-const duration = (ms: number) => {
+export const describeDuration = (ms: number) => {
     const minutes = Math.round(ms / 60_000);
     if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
     if (minutes < 120) return `${minutes} min`;
@@ -331,7 +332,7 @@ export const upNotice = (
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${duration(durationMs)}.`,
+    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.`,
     monitor,
     at,
 });

@@ -1,5 +1,5 @@
 import * as Brick from "@brickkit/core";
-import { eq, lt, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { uptimeEvents } from "./events";
 import {
@@ -16,7 +16,15 @@ import {
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
-import { checks, dailyStats, maintenance, monitors, notificationLog } from "./schema";
+import {
+    checks,
+    dailyStats,
+    maintenance,
+    monitors,
+    notificationLog,
+    statusSubscribers,
+} from "./schema";
+import { CONFIRM_TTL_MS } from "./subscribers";
 
 export type MonitorRow = typeof monitors.$inferSelect;
 
@@ -360,6 +368,17 @@ export function createChecks(deps: {
             );
             yield* q(() =>
                 db.delete(notificationLog).where(lt(notificationLog.sentAt, now - 30 * DAY_MS)),
+            );
+            // An address nobody confirmed is not kept.
+            yield* q(() =>
+                db
+                    .delete(statusSubscribers)
+                    .where(
+                        and(
+                            isNull(statusSubscribers.confirmedAt),
+                            lt(statusSubscribers.mailedAt, now - CONFIRM_TTL_MS),
+                        ),
+                    ),
             );
         });
 

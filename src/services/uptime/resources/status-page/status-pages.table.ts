@@ -1,7 +1,7 @@
 import { isNotNull } from "drizzle-orm";
 import { boolean, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { id, ms, org, now } from "../../columns";
-import type { Group, PageTheme } from "../../../../schema";
+import type { EmailUpdates, Group, PageTheme } from "../../../../schema";
 
 export const statusPages = pgTable(
     "status_pages",
@@ -26,6 +26,7 @@ export const statusPages = pgTable(
         noindex: boolean("noindex").notNull().default(false),
         passwordHash: text("password_hash"),
         locked: boolean("locked").notNull().default(false),
+        emailUpdates: text("email_updates").$type<EmailUpdates>().notNull().default("off"),
         createdAt: now("created_at"),
     },
     (t) => [

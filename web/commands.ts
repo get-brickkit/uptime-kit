@@ -469,6 +469,39 @@ export const LoadPublic = Command.define("LoadPublic", {
         ),
 });
 
+export const Subscribe = Command.define("Subscribe", {
+    args: { slug: Schema.String, email: Schema.String },
+    messages: [Message.Subscribed, Message.FailedRequest],
+    execute: ({ slug, email }) =>
+        call(() => api().uptime.subscribe({ slug, email, token: savedToken(slug) })).pipe(
+            Effect.map(() => Message.Subscribed()),
+            Effect.catch(failed("subscribe")),
+        ),
+});
+
+export const LoadSubscribers = Command.define("LoadSubscribers", {
+    args: { pageId: Schema.String },
+    messages: [Message.LoadedSubscribers, Message.FailedRequest],
+    execute: ({ pageId }) =>
+        call(() => api().uptime.subscribers({ pageId })).pipe(
+            Effect.map((list) => Message.LoadedSubscribers({ pageId, list })),
+            Effect.catch(failed("subscribers")),
+        ),
+});
+
+export const DownloadCsv = Command.define("DownloadCsv", {
+    args: { name: Schema.String, text: Schema.String },
+    messages: [Message.ExportedSubscribers],
+    execute: ({ name, text }) =>
+        Effect.sync(() => {
+            const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+            const link = Object.assign(document.createElement("a"), { href: url, download: name });
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            return Message.ExportedSubscribers();
+        }),
+});
+
 export const UnlockPage = Command.define("UnlockPage", {
     args: { slug: Schema.String, password: Schema.String },
     messages: [Message.UnlockedPage, Message.FailedRequest],
@@ -564,6 +597,7 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createPost: (p) => api().uptime.statusPost.create(p),
     updatePost: ({ id, data }) => api().uptime.statusPost.update({ id, data }),
     deletePost: ({ id }) => api().uptime.statusPost.delete({ id }),
+    deleteSubscriber: ({ id }) => api().uptime.removeSubscriber({ id }),
     createWindow: (p) => api().uptime.maintenance.create(p),
     updateWindow: ({ id, data }) => api().uptime.maintenance.update({ id, data }),
     deleteWindow: ({ id }) => api().uptime.maintenance.delete({ id }),

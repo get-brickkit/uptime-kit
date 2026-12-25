@@ -78,6 +78,7 @@ const WORDS: Record<string, string> = {
     window: "maintenance window",
     monitor: "monitor",
     post: "update",
+    subscriber: "subscriber",
     group: "group",
     passkey: "passkey",
 };
@@ -91,7 +92,12 @@ const asked = (model: Model) => {
             verb: "Sign out",
             body: "You will need to sign in again to see your monitors.",
         };
-    const verb = c.kind === "member" ? "Remove" : c.kind === "key" ? "Revoke" : "Delete";
+    const verb =
+        c.kind === "member" || c.kind === "subscriber"
+            ? "Remove"
+            : c.kind === "key"
+              ? "Revoke"
+              : "Delete";
     const body =
         c.kind === "key"
             ? "Anything using this key stops working at once."
@@ -101,7 +107,9 @@ const asked = (model: Model) => {
                 ? "The invitation link stops working."
                 : c.kind === "monitor"
                   ? "Its history and incidents go with it."
-                  : "This cannot be undone.";
+                  : c.kind === "subscriber"
+                    ? "Their address is deleted and no more updates go to it."
+                    : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }
         : { title: `${verb} ${c.name || (WORDS[c.kind] ?? c.kind)}?`, verb, body };

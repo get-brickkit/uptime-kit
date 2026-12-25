@@ -128,6 +128,7 @@ export async function open(
     options: Partial<MonitorAppOptions> & {
         dispatch?: Brick.DispatchOptions;
         staticDir?: string;
+        clientIp?: Brick.ClientIp;
     } = {},
 ) {
     const test = (expect as any).getState().currentTestName as string;
@@ -135,10 +136,11 @@ export async function open(
     const databaseUrl = await prepareDatabase();
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
+        clientIp,
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,
