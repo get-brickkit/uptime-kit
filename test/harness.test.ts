@@ -1,5 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { hasDatabase } from "./db";
+import { connect, createServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { hasDatabase, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
 
 describe.skipIf(!hasDatabase)("the test harness", () => {
@@ -32,4 +34,109 @@ describe.skipIf(!hasDatabase)("the test harness", () => {
             expect(seen).toEqual([...Array(10).fill(404), 429]);
         }
     });
+});
+
+describe("a test database that does not answer", () => {
+    const run = async (port: number) => {
+        const child = Bun.spawn([process.execPath, "test", "test/dither.test.ts"], {
+            cwd: join(import.meta.dir, ".."),
+            env: {
+                ...process.env,
+                TEST_DATABASE_URL: `postgresql://uptime:s3cret@127.0.0.1:${port}/x_test`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+            timeout: 15_000,
+        });
+        const [out, err, code] = await Promise.all([
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+            child.exited,
+        ]);
+        return { code, output: out + err };
+    };
+
+    const stopsWithOneLine = async (port: number) => {
+        const { code, output } = await run(port);
+        expect(code).toBe(1);
+        expect(output).toContain(`Cannot reach the test Postgres at 127.0.0.1:${port}`);
+        expect(output).not.toContain("s3cret");
+        expect(output).not.toMatch(/\((pass|fail)\)|\d+ (pass|fail)/);
+    };
+
+    it("stops the run with one line when the connection is refused", async () => {
+        await stopsWithOneLine(1);
+    }, 20_000);
+
+    it("stops the run with one line when the server says nothing", async () => {
+        const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        try {
+            await stopsWithOneLine(silent.port);
+        } finally {
+            silent.stop(true);
+        }
+    }, 20_000);
+});
+
+describe.skipIf(!hasDatabase)("a test database that changes in the middle of a run", () => {
+    // Lets the first connection through to the real server, which is the check before the tests. `later` takes the rest.
+    const run = async (later: (client: Socket) => void, timeoutSec: number) => {
+        const real = new URL(TEST_DATABASE_URL!);
+        let first = true;
+        const proxy = createServer((client) => {
+            client.on("error", () => {});
+            if (!first) return later(client);
+            first = false;
+            const server = connect(Number(real.port || 5432), real.hostname);
+            server.on("error", () => client.destroy());
+            client.pipe(server).pipe(client);
+        });
+        await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+        const url = new URL(real);
+        url.host = `127.0.0.1:${(proxy.address() as { port: number }).port}`;
+        try {
+            const child = Bun.spawn([process.execPath, "test", "./test/fixtures/long-test.ts"], {
+                cwd: join(import.meta.dir, ".."),
+                env: {
+                    ...process.env,
+                    TEST_DATABASE_URL: url.toString(),
+                    PGCONNECT_TIMEOUT: String(timeoutSec),
+                },
+                stdout: "ignore",
+                stderr: "pipe",
+                timeout: 45_000,
+            });
+            const [output, code] = await Promise.all([
+                new Response(child.stderr).text(),
+                child.exited,
+            ]);
+            return { output, code, host: url.host };
+        } finally {
+            proxy.close();
+        }
+    };
+
+    it("stops the run with one line while a test is still waiting, when the server goes silent", async () => {
+        const { output, code, host } = await run(() => {}, 1);
+        expect(output).toContain(`Cannot reach the test Postgres at ${host}`);
+        expect(code).toBe(1);
+    }, 20_000);
+
+    it("keeps running when the server answers with an error", async () => {
+        // The error Postgres sends when every connection is taken.
+        const fields = "SFATAL\0VFATAL\0C53300\0Msorry, too many clients already\0\0";
+        const length = Buffer.alloc(4);
+        length.writeInt32BE(fields.length + 4);
+        const error = Buffer.concat([Buffer.from("E"), length, Buffer.from(fields)]);
+        let refused = 0;
+        const { output, code } = await run((client) => {
+            client.once("data", () => {
+                refused++;
+                client.end(error);
+            });
+        }, 3);
+        expect(refused).toBeGreaterThan(0);
+        expect(output).not.toContain("Cannot reach");
+        expect(code).toBe(0);
+    }, 20_000);
 });

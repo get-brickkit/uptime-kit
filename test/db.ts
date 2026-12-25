@@ -24,14 +24,49 @@ export async function migrate(url: string, dir: string): Promise<void> {
     }
 }
 
+// Under bun test's limit of 5 seconds, so that a silent server is reported as that and not as a slow test.
+const connect = (url: string) => postgres(url, { max: 1, connect_timeout: 3 });
+const adminOf = (url: string) => {
+    const admin = new URL(url);
+    admin.pathname = "/postgres";
+    return admin.toString();
+};
+
+/** Ends the run with one line when the test Postgres does not answer, so that no test reads as broken code. */
+export async function requireDatabase({ starting = false } = {}): Promise<void> {
+    if (!TEST_DATABASE_URL) return;
+    const sql = connect(adminOf(TEST_DATABASE_URL));
+    try {
+        await sql`SELECT 1`;
+    } catch (error) {
+        const { name, code, message } = error as Error & { code?: string };
+        // Once tests run, an error that the server sent, such as "too many clients", shows that it is there.
+        if (!starting && name === "PostgresError") return sql.end();
+        console.error(
+            `Cannot reach the test Postgres at ${new URL(TEST_DATABASE_URL).host} (${code ?? message}). No test ran past this point.`,
+        );
+        process.exit(1);
+    }
+    await sql.end();
+}
+
 let migrated = false;
 
 export async function prepareDatabase(): Promise<string> {
     const url = TEST_DATABASE_URL!;
+    try {
+        await emptyDatabase(url);
+    } catch (error) {
+        // The server may have stopped in the middle of the run.
+        await requireDatabase();
+        throw error;
+    }
+    return url;
+}
+
+async function emptyDatabase(url: string): Promise<void> {
     if (!migrated) {
-        const admin = new URL(url);
-        admin.pathname = "/postgres";
-        const root = postgres(admin.toString(), { max: 1 });
+        const root = connect(adminOf(url));
         try {
             const found = await root`SELECT 1 FROM pg_database WHERE datname = ${nameOf(url)}`;
             if (found.length === 0)
@@ -42,7 +77,7 @@ export async function prepareDatabase(): Promise<string> {
         await migrate(url, join(import.meta.dir, "../drizzle"));
         migrated = true;
     }
-    const sql = postgres(url, { max: 1 });
+    const sql = connect(url);
     try {
         const names = Object.values(tables)
             .filter((value) => is(value, PgTable))
@@ -52,5 +87,4 @@ export async function prepareDatabase(): Promise<string> {
     } finally {
         await sql.end();
     }
-    return url;
 }
