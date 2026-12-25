@@ -360,10 +360,10 @@ export function pageAddress(text: string): URL | null {
     return new URL(slug ? `/status/${slug}` : "/", url.origin);
 }
 
-export const refusalOf = (why?: string) =>
-    `Wakebird cannot read a status page there${why ? `: ${why}` : ""}. It reads pages made with ${READABLE_KINDS}`;
+const NOT_READABLE = "it is not of a kind Wakebird reads";
 
-const NOT_READABLE = "its answer is not from a kind of page Wakebird reads";
+export const refusalOf = (why: string) =>
+    `Wakebird cannot read a status page there${why === NOT_READABLE ? "" : `: ${why}`}. It reads pages made with ${READABLE_KINDS}`;
 
 async function read(net: Net, address: URL, known: PageKind | undefined, signal: AbortSignal) {
     let refused: string | null = null;

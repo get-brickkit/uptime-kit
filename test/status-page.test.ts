@@ -145,7 +145,7 @@ describe("reading a status page", () => {
             { [SUMMARY]: { status: "ok" }, "/summary.json": [] },
         ])
             expect(errorOf(await look(provider(answers).url))).toBe(
-                "its answer is not from a kind of page Wakebird reads",
+                "it is not of a kind Wakebird reads",
             );
         expect(errorOf(await look("ftp://status.test"))).toContain("not a web address");
         expect(errorOf(await look("https://me:secret@status.test"))).toContain("not a web address");

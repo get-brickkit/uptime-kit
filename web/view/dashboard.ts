@@ -499,7 +499,7 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
     const said = !look
         ? [h.span([h.Class("muted")], [`Works with ${READABLE_KINDS}.`])]
         : look.error !== null
-          ? [h.span([h.Class("problem")], [look.error])]
+          ? [look.error]
           : page === null
             ? [h.span([h.Class("muted")], ["Looking at the page…"])]
             : [
@@ -517,7 +517,7 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
     return h.div(
         [h.Class("stack page-look")],
         [
-            h.p([h.Class("small"), h.Role("status")], said),
+            h.p([h.Class(look?.error ? "small problem" : "small"), h.Role("status")], said),
             all.length === 0
                 ? h.empty
                 : h.fieldset(
@@ -1131,7 +1131,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
         problem(h, model, "form:list"),
         m.state === "down" && m.downSince !== null
             ? h.p(
-                  [h.Class("banner problem")],
+                  [h.Class(`banner ${isUnreadable(m.last?.error) ? "warn" : "problem"}`)],
                   [
                       isUnreadable(m.last?.error)
                           ? `${m.last!.error}. Tried for ${formatDuration(model.now - m.downSince)}. This does not mean that the service is down.`
