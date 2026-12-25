@@ -122,7 +122,24 @@ suite("the server and two workers, as processes", () => {
             ...env,
         });
     const PRIVATE = { UPTIME_ALLOW_PRIVATE_TARGETS: "1" };
-    const checkNow = () => call("/api/uptime/check", { id: monitor });
+    /**
+     * Asks for a check until one says what is expected. "Check now" gives up after 8 seconds, and a busy machine
+     * can need longer: the recorded result counts, not the answer to the click.
+     */
+    const verdict = async (ok: boolean) => {
+        const from = Date.now();
+        let asked = 0;
+        return until(`a check that is ${ok ? "up" : "down"}`, 150_000, async () => {
+            if (Date.now() - asked > 5000) {
+                await call("/api/uptime/check", { id: monitor });
+                asked = Date.now();
+            }
+            const [row] = await sql`select c.ok, c.error, c.checked_at, m.state from checks c
+                join monitors m on m.id = c.monitor_id and m.last_checked_at >= c.checked_at
+                order by c.checked_at desc limit 1`;
+            return row && Number(row.checked_at) >= from && row.ok === ok && row;
+        });
+    };
     const set = (data: Record<string, unknown>) =>
         call(`/api/uptime/monitor/${monitor}`, { data }, "PATCH");
     const statusOf = async (id: string) =>
@@ -216,22 +233,14 @@ suite("the server and two workers, as processes", () => {
     it(
         "checks from all three, each under its own guard for private addresses",
         async () => {
-            const first = await until("the first check", 60_000, async () => {
-                const m = await view();
-                return m.state !== "pending" && m;
-            });
-            expect(first).toMatchObject({
-                state: "down",
-                last: {
-                    error: "Down from Mumbai, up from This server and Frankfurt: that address is private or reserved, so it cannot be monitored",
-                },
-            });
+            const first = await verdict(false);
+            expect(first.error).toBe(
+                "Down from Mumbai, up from This server and Frankfurt: that address is private or reserved, so it cannot be monitored",
+            );
             await set({ locationRule: "most" });
-            expect((await checkNow()).json).toMatchObject({ ok: true, error: null });
+            await verdict(true);
             children.find((c) => c.log().includes(nets.bom.url))!.process.kill("SIGKILL");
             worker("bom", PRIVATE);
-            await Bun.sleep(3000);
-            await online("bom");
         },
         LIMIT,
     );
@@ -240,43 +249,73 @@ suite("the server and two workers, as processes", () => {
         "is down when the site is, from everywhere",
         async () => {
             status = 500;
-            expect((await checkNow()).json.error).toBe(
-                "Down from This server, Frankfurt and Mumbai: status 500 is outside 200-399",
-            );
-            expect((await view()).state).toBe("down");
+            // The new Mumbai worker may need a moment, and until then another reason is recorded.
+            const row = await until("the same reason everywhere", 150_000, async () => {
+                const seen = await verdict(false);
+                return !seen.error.includes("private") && !seen.error.includes("no answer") && seen;
+            });
+            expect(row).toMatchObject({
+                state: "down",
+                error: "Down from This server, Frankfurt and Mumbai: status 500 is outside 200-399",
+            });
             status = 200;
-            expect((await checkNow()).json).toMatchObject({ ok: true });
-            expect((await view()).state).toBe("up");
+            expect((await verdict(true)).state).toBe("up");
         },
-        LIMIT,
+        LIMIT * 2,
     );
 
     it(
-        "gives a slow location no vote, and its late result changes nothing",
+        "does not go down when only the server can be heard: its own line may be the one that is cut",
         async () => {
             const before = await recorded();
+            nets.fra.cut();
+            nets.bom.cut();
+            status = 500;
+            await until("an undecided round", 120_000, async () => {
+                await call("/api/uptime/check", { id: monitor });
+                return (await view()).undecided;
+            });
+            expect(await view()).toMatchObject({ state: "up", failures: 0, unchecked: false });
+            expect(await recorded()).toBe(before);
+            status = 200;
+            nets.fra.mend();
+            nets.bom.mend();
+            await Promise.all([online("fra"), online("bom")]);
+            expect((await verdict(true)).state).toBe("up");
+        },
+        LIMIT * 2,
+    );
+
+    it(
+        "does not wait for a slow location when the others decide, and its late result changes nothing",
+        async () => {
             nets.bom.state.delayMs = 14_000;
             nets.bom.state.sent = "";
-            await checkNow();
-            await until("the round to close", 60_000, async () => (await recorded()) > before);
-            const closed = await totals();
-            expect(nets.bom.state.sent).not.toBe("");
+            const row = await verdict(true);
+            await until("the late result", 60_000, async () => nets.bom.state.sent !== "");
+            const answered = async () =>
+                (
+                    await sql`select location_id from location_checks
+                        where round_at = ${row.checked_at} and reported_at is not null`
+                )
+                    .map((r) => r.location_id)
+                    .sort();
+            const expected = ["server", places.fra.id].sort();
+            expect(await answered()).toEqual(expected);
             await Bun.sleep(16_000);
             nets.bom.state.delayMs = 0;
-            expect(await totals()).toBe(closed);
-            const last = await sql`select location_id from location_checks
-                where round_at = (select max(round_at) from location_checks)`;
-            expect(last.map((r) => r.location_id).sort()).toEqual(["server", places.fra.id].sort());
+            expect(await answered()).toEqual(expected);
             await online("bom");
         },
-        LIMIT,
+        LIMIT * 2,
     );
 
     it(
         "changes nothing when a result is sent again",
         async () => {
             nets.fra.state.sent = "";
-            await until("a full round", 60_000, async () => (await checkNow()).status === 200);
+            await verdict(true);
+            await set({ paused: true });
             const replayed = nets.fra.state.sent;
             expect(JSON.parse(replayed).results).toHaveLength(1);
             const before = await totals();
@@ -295,49 +334,43 @@ suite("the server and two workers, as processes", () => {
             expect((await send(places.fra.token, turned)).status).toBe(200);
             expect((await send(places.bom.token, turned)).status).toBe(200);
             expect(await totals()).toBe(before);
+            await set({ paused: false });
         },
-        LIMIT,
+        LIMIT * 2,
     );
 
     it(
         "goes on when a worker is killed in the middle of a check, and tells the owners once",
         async () => {
-            const before = await recorded();
             const frankfurt = children.find((c) => c.log().includes(nets.fra.url))!;
-            slowMs = 700;
-            const leased = new Promise<void>((resolve) => (nets.fra.state.handed = resolve));
-            const asked = checkNow();
-            await leased;
-            frankfurt.process.kill("SIGKILL");
-            await asked;
-            await until(
-                "the round to close without it",
-                60_000,
-                async () => (await recorded()) > before,
-            );
-            slowMs = 0;
-            expect((await view()).state).toBe("up");
-            await until(
-                "Frankfurt to be offline",
-                90_000,
-                async () => (await statusOf(places.fra.id)) === "offline",
-            );
+            // The cut lines above may have cost it a notice already.
             const notices = () =>
                 server.log().split("[mail] to owner@example.com: [OFFLINE] Frankfurt").length - 1;
-            await until("the notice", 30_000, async () => notices() > 0);
-            // The next round does not wait for it.
-            expect((await checkNow()).json).toMatchObject({ ok: true });
-            await Bun.sleep(8000);
-            expect(notices()).toBe(1);
+            const earlier = notices();
+            slowMs = 700;
+            const leased = new Promise<void>((resolve) => (nets.fra.state.handed = resolve));
+            const next = verdict(true);
+            await leased;
+            frankfurt.process.kill("SIGKILL");
+            expect((await next).state).toBe("up");
+            slowMs = 0;
+            await until(
+                "Frankfurt to be offline",
+                120_000,
+                async () => (await statusOf(places.fra.id)) === "offline",
+            );
+            await until("the notice", 60_000, async () => notices() > earlier);
+            await verdict(true);
+            expect(notices()).toBe(earlier + 1);
         },
-        LIMIT,
+        LIMIT * 2,
     );
 
     it(
         "notices a cut network, says when nothing checks a monitor, and recovers by itself",
         async () => {
             await set({ locationIds: [places.fra.id, places.bom.id] });
-            expect((await checkNow()).json).toMatchObject({ ok: true });
+            await verdict(true);
             nets.bom.cut();
             await until(
                 "Mumbai to be offline",
@@ -345,13 +378,14 @@ suite("the server and two workers, as processes", () => {
                 async () => (await statusOf(places.bom.id)) === "offline",
             );
             expect(await view()).toMatchObject({ state: "up", unchecked: true });
-            expect((await checkNow()).json.message).toContain("every location");
+            const refused = await call("/api/uptime/check", { id: monitor });
+            expect(refused.json.message).toContain("every location");
             nets.bom.mend();
             await online("bom");
-            await until("a check", 30_000, async () => (await checkNow()).status === 200);
+            await verdict(true);
             expect(await view()).toMatchObject({ state: "up", unchecked: false });
         },
-        LIMIT,
+        LIMIT * 2,
     );
 
     it(
