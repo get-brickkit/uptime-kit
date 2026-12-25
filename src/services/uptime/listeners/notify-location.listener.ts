@@ -96,13 +96,15 @@ export const notifyLocation = uptime.listener({
             if (channel) {
                 const notifier = yield* Notifier;
                 const deadline = (yield* Clock.currentTimeMillis) + APPRISE_LIMIT_MS;
+                const to = targets(delivery.deliveryId, channel, delivery.attempt);
                 const parts = yield* keepLastFailure(
                     db,
                     channel,
                     delivery.attempt,
+                    to.map((part) => part.key),
                     { monitor: null, location: who },
                     Effect.forEach(
-                        targets(delivery.deliveryId, channel, delivery.attempt),
+                        to,
                         (part) => {
                             const send = notifier.send(part.channel, notice);
                             return Effect.map(

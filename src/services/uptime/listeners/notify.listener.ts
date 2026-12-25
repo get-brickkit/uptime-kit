@@ -183,7 +183,14 @@ export const notify = uptime.listener({
                     ),
                 );
                 // Around the wait for a slot too: a channel that never gets one has not been told either.
-                return keepLastFailure(db, channel, delivery.attempt, about, slots.withPermit(all));
+                return keepLastFailure(
+                    db,
+                    channel,
+                    delivery.attempt,
+                    parts.map((part) => part.key),
+                    about,
+                    slots.withPermit(all),
+                );
             },
             { concurrency: "unbounded" },
         );

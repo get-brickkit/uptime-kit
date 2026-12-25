@@ -242,19 +242,48 @@ describeDatabase("the last alert a channel did not deliver", () => {
         expect(await failureOf(x, bad)).toBeNull();
     });
 
-    it("is kept when the last try is cut off, also for a channel that was still waiting its turn", async () => {
+    it("does not turn a test that arrived into an error when it cannot be cleared", async () => {
+        const { x, a, box } = await setup();
+        const id = await hook(a, "ops");
+        await x.db.update(channels).set({ lastFailure: old }).where(eq(channels.id, id));
+        box.answer = async () => null;
+        await x.db.execute(
+            "ALTER TABLE channels ADD CONSTRAINT keep_failures CHECK (last_failure IS NOT NULL)",
+        );
+        try {
+            const answer = await a.call("/api/uptime/test-channel", { id });
+            expect(answer).toEqual({ ok: true, error: null });
+        } finally {
+            await x.db.execute("ALTER TABLE channels DROP CONSTRAINT keep_failures");
+        }
+    });
+
+    it("is kept when the last try is cut off, also for a channel that was still waiting its turn, but not for one told before", async () => {
         const { x, a, box } = await setup({
             dispatch: { timer: false, maxBackoffMs: 1, claimTimeoutMs: 1500 },
         });
         const ids = [];
-        for (let i = 0; i < 6; i++) ids.push(await hook(a, `c${i}`));
+        for (let i = 0; i < 9; i++) ids.push(await hook(a, `c${i}`));
         box.answer = () => new Promise(() => {});
         await (await monitorOn(x, a, ids)).turn("down");
-        await x.db.update(outbox).set({ attempts: 7 }).where(eq(outbox.listener, "notify"));
+        const [due] = await x.db
+            .update(outbox)
+            .set({ attempts: 7 })
+            .where(eq(outbox.listener, "notify"))
+            .returning({ id: outbox.id });
+        // Four hang on each side of it, so it waits for one of the four slots.
+        const [told] = ids.splice(4, 1);
+        await x.db.insert(notificationLog).values({
+            id: `${due.id}:${told}`,
+            channelId: told,
+            monitorId: "",
+            event: "",
+        });
         await x.app.events!.drain();
         expect(box.tries).toBe(4);
         for (const id of ids)
             expect((await failureOf(x, id))!.reason).toBe("the last try did not finish in time");
+        expect(await failureOf(x, told)).toBeNull();
     });
 });
 
