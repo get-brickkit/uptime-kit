@@ -1071,6 +1071,38 @@ describe("what the screens say", () => {
         expect(drawn(null)).not.toContain("chart-area");
     });
 
+    it("gives the keyboard one stop on the response chart, and says the sample it is on", () => {
+        const series = [
+            {
+                t: 0,
+                latencyMs: 80,
+                down: false,
+                timing: { dnsMs: 4, connectMs: 12, tlsMs: null, waitMs: 60, downloadMs: 3 },
+            },
+            { t: 600_000, latencyMs: null, down: true },
+            { t: 1_200_000, latencyMs: 95, down: true },
+        ];
+        const drawn = (picked?: number) =>
+            JSON.stringify(
+                responseChart(
+                    Html.inertHtml as never,
+                    series,
+                    1_200_000,
+                    picked === undefined ? {} : { chart: String(picked) },
+                ),
+            );
+        const spoken = (i: number) =>
+            drawn(series[i]!.t).match(/"aria-valuetext":"([^"]*)"/)?.[1] ?? "";
+        expect(drawn().match(/"range"/g)).toHaveLength(1);
+        // The latest sample until one is picked, and the nearest one after a refresh moved them.
+        expect(drawn()).toContain(", some checks failed, 95 ms");
+        expect(spoken(0)).toEndWith(
+            ", 80 ms, DNS 4 ms, Connect 12 ms, Waiting 60 ms, Download 3 ms",
+        );
+        expect(spoken(1)).toEndWith(", Down");
+        expect(drawn(590_000)).toContain(", Down");
+    });
+
     it("scales the response chart to the slowest answer, in round steps", () => {
         const top = (latencyMs: number) =>
             chartGeometry([{ t: 0, latencyMs, down: false }], 1).yTicks.at(-1)!.label;

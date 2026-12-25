@@ -9,9 +9,12 @@ const known = (timing: Timing) =>
         return ms === null ? [] : [{ name, ms, color: `var(--part-${i + 1})` }];
     });
 
+export const timingWords = (timing: Timing | null | undefined): string[] =>
+    timing ? known(timing).map((p) => `${p.name} ${formatMs(p.ms)}`) : [];
+
 /** The lines under a sample's total in the chart's hover. */
 export const tipTiming = (h: H, timing: Timing | null | undefined): Html[] =>
-    timing ? known(timing).map((p) => h.span([], [`${p.name} ${formatMs(p.ms)}`])) : [];
+    timingWords(timing).map((words) => h.span([], [words]));
 
 export const timingBar = (h: H, timing: Timing | null, ofFailed: boolean): Html => {
     if (!timing) return h.empty;

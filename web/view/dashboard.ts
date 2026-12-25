@@ -894,7 +894,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
         ]),
         section(h, { title: "Response time", variant: "card" }, [
             detail
-                ? responseChart(h, detail.series, model.now)
+                ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
                 : model.errors[`detail:${m.id}`]
                   ? h.p(
                         [h.Class("problem"), h.Role("alert")],
