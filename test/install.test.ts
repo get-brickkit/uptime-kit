@@ -121,6 +121,7 @@ describe("install.sh", () => {
         expect(env).toContain(`BASE_URL='http://localhost:${server.port}'`);
     });
 
+    const FOLDER = "ada's wakebird";
     // The line it prints is run as it is: a variable in front of curl would never reach the script.
     const printedCommand = async (output: string, dir: string) => {
         const command = /^ *(curl .* sh)$/m.exec(output)![1]!;
@@ -131,7 +132,7 @@ describe("install.sh", () => {
             stdout: "pipe",
         });
         expect(await child.exited).toBe(0);
-        return readFileSync(join(dir, "custom/.env"), "utf8");
+        return readFileSync(join(dir, FOLDER, ".env"), "utf8");
     };
     it("prints a whole command to an install pinned to the old name", async () => {
         const child = Bun.spawn(["sh", join(root, "scripts/install.sh")], {
@@ -156,7 +157,7 @@ describe("install.sh", () => {
     it("prints a command that works for an image with no setup page", async () => {
         instance = { edition: "self-hosted" };
         const home = tmp();
-        const first = await install({ WAKEBIRD_URL: site(), HOME: home }, join(home, "custom"));
+        const first = await install({ WAKEBIRD_URL: site(), HOME: home }, join(home, FOLDER));
         expect(first.env).toContain("ADMIN_EMAIL=''");
         expect(await printedCommand(first.out, home)).toContain("ADMIN_EMAIL='you@example.com'");
     });
