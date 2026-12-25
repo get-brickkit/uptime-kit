@@ -95,8 +95,12 @@ const APPRISE_ANSWERS: Record<number, string> = {
     424: "a service failed, or no tag matched",
 };
 
+/** The warnings that say Apprise left an entry of a saved configuration out. Others, such as a bad timezone, do not. */
+const APPRISE_SKIPPED =
+    /^(Invalid URL|Unsupported URL|Unsupported Apprise YAML entry|An invalid Apprise schema|Including .* is prohibited|Failed to load Apprise configuration|Unparseable tag assignment|No assignment for group)/;
+
 /**
- * Apprise answers 200 and logs an error when it skips a URL it cannot read, so the log is read too.
+ * Apprise answers 200 when it skips an entry it cannot read and only logs it, so the log is read too.
  * Its log lines hold URLs, so none of the answer goes into the reason.
  */
 function appriseAnswer(status: number, body: string): string | null {
@@ -112,8 +116,14 @@ function appriseAnswer(status: number, body: string): string | null {
         return "answered HTTP 200, but not as an Apprise API server does";
     const logged =
         Array.isArray(answer.details) &&
-        answer.details.some((line) => /^(ERROR|CRITICAL)$/.test(String(line?.[0])));
-    return answer.error || logged ? "answered HTTP 200, but Apprise reported an error" : null;
+        answer.details.some(
+            (line) =>
+                /^(ERROR|CRITICAL)$/.test(String(line?.[0])) ||
+                (line?.[0] === "WARNING" && APPRISE_SKIPPED.test(String(line[2]))),
+        );
+    return answer.error || logged
+        ? "answered HTTP 200, but Apprise reported an error or skipped an entry"
+        : null;
 }
 
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
@@ -298,7 +308,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             };
             const headers = {
                 accept: "application/json",
-                "x-apprise-log-level": "error",
+                "x-apprise-log-level": "warning",
                 ...(c.login
                     ? { authorization: `Basic ${Buffer.from(c.login).toString("base64")}` }
                     : {}),

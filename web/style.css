@@ -1214,15 +1214,21 @@ ui-dialog-content.dialog.lg {
     min-height: 0;
 }
 .dialog-body {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--s-4);
-    align-content: start;
     min-height: 0;
     padding: var(--s-4) var(--s-5);
     overflow-y: auto;
 }
 .dialog-body:empty {
     display: none;
+}
+/* The error is the last thing in the body, so on a short screen it would sit below the fold. */
+.dialog-body > .problem {
+    position: sticky;
+    bottom: 0;
+    background: linear-gradient(var(--down-bg), var(--down-bg)), var(--surface);
 }
 .dialog-foot {
     display: flex;

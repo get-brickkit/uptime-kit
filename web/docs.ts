@@ -167,7 +167,7 @@ If the server asks for a password, enter the login as \`user:password\`.
 
 A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
 
-A send fails when any service fails. Wakebird tries a failed alert up to 3 times, so a service that works can get the same alert again while another is broken.
+A send fails when any service fails, and Wakebird tries a failed alert up to 8 times. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
 
 Wakebird checks the address of the Apprise server, not the addresses inside your Apprise URLs: the Apprise server makes those connections.
 

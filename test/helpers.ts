@@ -97,7 +97,7 @@ export const fakeNotifier = () => {
     const failing = new Set<string>();
     const layer = Layer.succeed(Notifier, {
         send: (channel, notice) => {
-            const target = channel.config.url ?? channel.config.email ?? "";
+            const target = channel.config.url ?? channel.config.email ?? channel.config.urls ?? "";
             return failing.has(target)
                 ? Effect.fail(new NotifyFailed({ reason: "boom" }))
                 : Effect.sync(() => void sent.push({ ...channel, target, notice }));

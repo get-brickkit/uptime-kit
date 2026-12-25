@@ -41,6 +41,11 @@ export const HISTORY_DAYS = 90;
 const APPRISE_NEEDS_SERVER =
     "apprise notifications need an Apprise API server, which Uptime Kuma does not keep. Add an Apprise channel with your server's address and paste the URL from this notification";
 
+// The server address is shown to the whole team, so only a plain host and path may go into it.
+const PLAIN_HOST = /^([\w.-]+|\[[\da-f:.]+\])(:\d+)?$/i;
+const PLAIN_SEGMENT = /^[\w.~-]+$/;
+const PLAIN_TAGS = /^[\w ,+-]*$/;
+
 /** Only an `apprise://` or `apprises://` URL names an Apprise API server and a key on it. */
 function kumaApprise(address: string) {
     // Kuma hands the whole field to Apprise, which also reads a list; a channel holds one server and key.
@@ -49,8 +54,14 @@ function kumaApprise(address: string) {
     const url = new URL(address);
     const path = url.pathname.split("/").filter(Boolean);
     const key = url.searchParams.get("token") ?? url.searchParams.get("to") ?? path.pop() ?? "";
-    if (!url.host || !key) return APPRISE_NEEDS_SERVER;
     const tag = url.searchParams.get("tags");
+    if (
+        !key ||
+        !PLAIN_HOST.test(url.host) ||
+        !path.every((part) => PLAIN_SEGMENT.test(part)) ||
+        !PLAIN_TAGS.test(tag ?? "")
+    )
+        return APPRISE_NEEDS_SERVER;
     const login = url.username || url.password ? `${url.username}:${url.password}` : "";
     const scheme = url.protocol === "apprises:" ? "https" : "http";
     return {
@@ -203,6 +214,9 @@ function kumaToPlan(plan: Plan, data: KumaData) {
                 plan,
                 `${n.name}: the custom title was not copied. Wakebird titles its own alerts.`,
             );
+        // An apprise:// query key that starts with + is a header for the Apprise server.
+        if (made.kind === "apprise" && /[?&](\+|%2B)/i.test(str(n.config.appriseURL)))
+            warn(plan, `${n.name}: the custom headers in its URL were not copied.`);
         plan.channels.push({
             ref: `n:${n.id}`,
             name: n.name.slice(0, 100) || "Notification",

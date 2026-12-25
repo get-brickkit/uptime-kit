@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect } from "effect";
+import { appriseUrls } from "../../../channels";
 import { targetOf } from "../../../logic";
 import { downNotice, Notifier, NotifyFailed, upNotice, type Notice } from "../../../notify";
 import { channels } from "../resources/channel/channels.table";
@@ -30,9 +32,25 @@ type Up = {
 
 const { events } = uptime;
 
+/** What one delivery sends to, each with the key it is logged under. Apprise URLs count one by one, so a retry skips those that got it. */
+const targets = (deliveryId: string, channel: typeof channels.$inferSelect) => {
+    const key = `${deliveryId}:${channel.id}`;
+    const urls = channel.kind === "apprise" ? appriseUrls(channel.config.urls ?? "") : [];
+    if (urls.length < 2) return [{ key, channel }];
+    return urls.map((url, i) => ({
+        key: `${key}:${createHash("sha256").update(url).digest("hex").slice(0, 16)}`,
+        channel: {
+            ...channel,
+            name: `${channel.name} URL ${i + 1}`,
+            config: { ...channel.config, urls: url },
+        },
+    }));
+};
+
 /**
  * Tells the channels of a monitor about a down, a reminder while still down, or an up. Delivery is at least once:
- * a notification is logged under `<delivery id>:<channel id>` once it is sent, and a retry skips what is logged.
+ * a notification is logged under `<delivery id>:<channel id>` (plus a hash for each of several Apprise URLs)
+ * once it is sent, and a retry skips what is logged.
  */
 export const notify = uptime.listener({
     name: "notify",
@@ -68,10 +86,11 @@ export const notify = uptime.listener({
         const recovered = delivery.name === events.monitorUp.name;
 
         const problems = yield* Effect.forEach(
-            rows.filter((channel) => !recovered || channel.sendOnRecovery),
-            (channel) =>
+            rows
+                .filter((channel) => !recovered || channel.sendOnRecovery)
+                .flatMap((channel) => targets(delivery.deliveryId, channel)),
+            ({ key, channel }) =>
                 Effect.gen(function* () {
-                    const key = `${delivery.deliveryId}:${channel.id}`;
                     const sent = yield* q(() =>
                         db.select().from(notificationLog).where(eq(notificationLog.id, key)),
                     );

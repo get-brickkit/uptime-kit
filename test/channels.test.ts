@@ -273,7 +273,7 @@ describe("apprise", () => {
         expect(o.headers).toEqual({
             ...JSON_TYPE,
             accept: "application/json",
-            "x-apprise-log-level": "error",
+            "x-apprise-log-level": "warning",
         });
         expect(body(o)).toEqual({
             title: '[DOWN] api "prod"',
@@ -314,11 +314,17 @@ describe("apprise", () => {
             "not a url",
             "ntfy://a ntfy://b",
             "ntfy://a,ntfy://b",
+            "json://h.test/ok;nope://TOKEN/x",
+            "ntfy://a;,;ntfy://b",
+            "ntfy://a\u001cntfy://b",
+            "ntfy://a\u0085ntfy://b",
+            "my+ntfy://t",
+            "ntfy://a;İntfy://b",
             Array(21).fill("ntfy://t").join("\n"),
         ])
             expect(problem({ urls })).toMatch(/one Apprise URL per line/);
         expect(
-            problem({ urls: " ntfy://t \r\n\nmailto://u:p@x.test?to=a@x.test,b@x.test" }),
+            problem({ urls: " ntfy://t \r\n\nmailto://u:p@x.test?to=a@x.test,b@x.test;c@x.test" }),
         ).toBeNull();
         expect(problem({ key: "k", login: "nocolon" })).toMatch(/user:password/);
         for (const bad of ["https://me:pw@a.test", "https://a.test/?token=x"])
@@ -392,6 +398,30 @@ describe("apprise", () => {
         // Older servers ignore the log level and send every line.
         const chatty = '{"error":null,"details":[["INFO","t","Notifying 1 service(s)."]]}';
         expect((await answer(byKey, () => ({ status: 200, body: chatty }))).reason).toBeNull();
+        const warning = (line: string) => ({
+            status: 200,
+            body: JSON.stringify({ error: null, details: [["WARNING", "t", line]] }),
+        });
+        for (const harmless of [
+            'Ignored invalid timezone "Mars/Base"',
+            'Invalid asset key "colour".',
+        ])
+            expect((await answer(byKey, () => warning(harmless))).reason).toBeNull();
+        for (const skipped of [
+            "Invalid URL discord.com/SECRETTOKEN/x, entry #2",
+            "Unsupported URL, entry #2",
+            "Unsupported Apprise YAML entry #2",
+            "An invalid Apprise schema (nope) in YAML configuration entry #2, item #1",
+            "Including file:// based configuration is prohibited. Ignoring URL file://SECRETTOKEN",
+            "Failed to load Apprise configuration from https://SECRETTOKEN/",
+            "Unparseable tag assignment - no group(s) on line 3",
+            "No assignment for group ops, entry #1",
+        ]) {
+            const { reason } = await answer(byKey, () => warning(skipped));
+            expect(reason).toBe(
+                "answered HTTP 200, but Apprise reported an error or skipped an entry",
+            );
+        }
         const failures = [
             [204, ""],
             [400, '{"error":"bad"}'],

@@ -259,6 +259,29 @@ suite("notifications", () => {
         ]);
     });
 
+    it("retries only the Apprise URLs that did not get the alert", async () => {
+        const { x, a, m } = await start({ retries: 0 }, { dispatch: { timer: false } });
+        const both = await a.call("/api/uptime/channel", {
+            name: "both",
+            kind: "apprise",
+            config: { server: "https://apprise.test", urls: "ntfy://good\nntfy://bad" },
+        });
+        await crudOf(a, "monitor").update(m.id, { channelIds: [both.id] });
+        x.notifier.failing.add("ntfy://bad");
+        x.world.down.add("https://site.test/");
+        await a.call("/api/uptime/check", { id: m.id });
+        await x.app.events!.drain();
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["ntfy://good"]);
+        x.notifier.failing.clear();
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["ntfy://good", "ntfy://bad"]);
+    });
+
     it("sends a test notification, and reports a channel that refuses without its URL", async () => {
         const { x, a } = await start();
         const c = await channel(a, "slack", "slack", "https://hooks.test/services/T0/B0/SECRET");

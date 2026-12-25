@@ -14,8 +14,12 @@ const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
 const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection"]);
 
 const APPRISE_KEY = /^[\w-]{1,128}$/;
-/** One URL and no more: Apprise splits a line at spaces and commas, and skips what it cannot read. */
-export const APPRISE_URL = /^(?!.*,[a-z][a-z0-9+.-]*:\/\/)[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+/**
+ * One URL and no more, as Apprise 2.4.0 reads it (`parse_urls`): it starts another URL where spaces, `,` or `;` come
+ * before letters or digits and `://`, and skips the one it cannot read. Its spaces include some control characters,
+ * and its letters include İ and ı.
+ */
+export const APPRISE_URL = /^(?!.*[,;][a-z0-9İı]+:\/\/)[a-z0-9]+:\/\/[^\s\p{Cc}]+$/iu;
 export const appriseUrls = (text: string) =>
     text
         .split("\n")
