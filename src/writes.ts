@@ -43,6 +43,8 @@ export type MonitorSpec = {
     group?: string;
     certWarnDays?: number;
     channelIds?: string[];
+    locationIds?: string[];
+    locationRule?: "any" | "most" | "all";
 };
 
 /** Agents name components by a string each. The server turns it into the page's own id and name. */

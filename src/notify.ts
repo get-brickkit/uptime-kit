@@ -25,10 +25,11 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
 }
 
 export interface Notice {
-    event: "monitor.down" | "monitor.up" | "test";
+    event: "monitor.down" | "monitor.up" | "location.offline" | "location.online" | "test";
     title: string;
     text: string;
     monitor?: { id: string; name: string; url?: string };
+    location?: { id: string; name: string };
     at: number;
     /** A down that was already told, sent again while the monitor stays down. */
     reminder?: boolean;
@@ -92,11 +93,21 @@ const json = (url: string, body: unknown, headers: Record<string, string> = {}):
 });
 
 const statusOf = (notice: Notice) =>
-    notice.event === "monitor.down" ? "down" : notice.event === "monitor.up" ? "up" : "test";
+    ({
+        "monitor.down": "down",
+        "monitor.up": "up",
+        "location.offline": "offline",
+        "location.online": "online",
+        test: "test",
+    })[notice.event];
+
+/** What a notice is about: one monitor, or one location. */
+const subjectOf = (notice: Notice) =>
+    notice.location ? `location:${notice.location.id}` : (notice.monitor?.id ?? "test");
 
 /** The key a notice's incident goes by in PagerDuty and Opsgenie, so an up resolves what a down opened. */
 const dedupKey = (notice: Notice) =>
-    notice.event === "test" ? "uptime-kit:test" : `uptime-kit:${notice.monitor?.id}`;
+    notice.event === "test" ? "uptime-kit:test" : `uptime-kit:${subjectOf(notice)}`;
 
 /** A standard-webhooks signature: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body` under the secret's key. */
 export function signWebhook(secret: string, id: string, timestamp: number, body: string) {
@@ -157,13 +168,13 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
     const status = statusOf(notice);
-    const down = notice.event === "monitor.down";
+    const down = notice.event === "monitor.down" || notice.event === "location.offline";
     const test = notice.event === "test";
     switch (channel.kind) {
         case "webhook": {
             const body = c.bodyTemplate
                 ? renderTemplate(c.bodyTemplate, {
-                      "monitor.name": notice.monitor?.name ?? "",
+                      "monitor.name": notice.monitor?.name ?? notice.location?.name ?? "",
                       "monitor.url": notice.monitor?.url ?? "",
                       event: notice.event,
                       status,
@@ -175,7 +186,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             for (const [name, value] of parseHeaderLines(c.headers ?? "") ?? [])
                 headers[name.toLowerCase()] = value;
             if (c[SIGNING_FIELD]) {
-                const id = `${notice.event}-${notice.monitor?.id ?? "test"}-${notice.at}`;
+                const id = `${notice.event}-${subjectOf(notice)}-${notice.at}`;
                 const timestamp = Math.floor(notice.at / 1000);
                 headers["webhook-id"] = id;
                 headers["webhook-timestamp"] = String(timestamp);
@@ -233,7 +244,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 dedup_key: key,
                 payload: {
                     summary: notice.text.slice(0, 1000),
-                    source: notice.monitor?.name ?? "wakebird",
+                    source: notice.monitor?.name ?? notice.location?.name ?? "wakebird",
                     severity: test ? "info" : "critical",
                     timestamp: new Date(notice.at).toISOString(),
                 },
@@ -299,9 +310,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             ];
         case "matrix": {
             // The transaction id is the notice's own, so a retried delivery is one message, not two.
-            const txn = encodeURIComponent(
-                `uk-${notice.event}-${notice.monitor?.id ?? "test"}-${notice.at}`,
-            );
+            const txn = encodeURIComponent(`uk-${notice.event}-${subjectOf(notice)}-${notice.at}`);
             return [
                 {
                     url: `${c.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(c.roomId!)}/send/m.room.message/${txn}`,
@@ -527,5 +536,28 @@ export const testNotice = (at: number): Notice => ({
     event: "test",
     title: "[TEST] Wakebird",
     text: "This is a test notification. If you can read it, the channel works.",
+    at,
+});
+
+export const offlineNotice = (
+    location: { id: string; name: string },
+    since: number,
+    upgrade: boolean,
+    at: number,
+): Notice => ({
+    event: "location.offline",
+    title: `[OFFLINE] ${location.name}`,
+    text: `The location ${location.name} stopped calling ${describeDuration(at - since)} ago. The monitors it checks wait for its answer for up to 10 minutes, and then go by their other locations.${
+        upgrade ? " It runs another version than the server: upgrade it." : ""
+    }`,
+    location,
+    at,
+});
+
+export const onlineNotice = (location: { id: string; name: string }, at: number): Notice => ({
+    event: "location.online",
+    title: `[ONLINE] ${location.name}`,
+    text: `The location ${location.name} is calling again.`,
+    location,
     at,
 });

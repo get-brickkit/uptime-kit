@@ -17,6 +17,7 @@ import {
     PublicPage,
     InviteInfo,
     Instance,
+    Location,
     Smtp,
     StatusPage,
     Subscribers,
@@ -82,6 +83,9 @@ export const Model = Schema.Struct({
     posts: Schema.Array(Post),
     windows: Schema.Array(Window),
     subscribers: Schema.NullOr(Schema.Struct({ pageId: Schema.String, list: Subscribers })),
+    locations: Schema.NullOr(Schema.Array(Location)),
+    /** The command of the location just added. It holds the token, so it is not loaded again. */
+    newLocation: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
     adminLoaded: Schema.Boolean,
     tests: Schema.Record(Schema.String, Schema.String),
 
@@ -130,6 +134,12 @@ export const Message = defineMessageUnion({
         verified: Schema.Boolean,
         error: Schema.NullOr(Schema.String),
     },
+    LoadedLocations: { locations: Schema.Array(Location) },
+    SubmittedLocation: {},
+    CreatedLocation: { name: Schema.String, command: Schema.String },
+    DismissedNewLocation: {},
+    ClickedEditLocation: { id: Schema.String },
+    SubmittedLocationSettings: { id: Schema.String },
     LoadedPasskeys: { passkeys: Schema.Array(Passkey) },
     LoadedApiKeys: { apiKeys: Schema.Array(ApiKey) },
     SubmittedApiKey: {},
@@ -171,6 +181,7 @@ export const Message = defineMessageUnion({
         pages: Schema.Array(StatusPage),
         posts: Schema.Array(Post),
         windows: Schema.Array(Window),
+        locations: Schema.Array(Location),
     },
     FailedRequest: {
         scope: Schema.String,

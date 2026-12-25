@@ -9,8 +9,12 @@ import { bootstrapAdmin } from "./bootstrap";
 import { clientIp } from "./client-ip";
 import { mountEndpoints, staticDirFromEnv } from "./endpoints";
 import { migrate } from "./migrate";
+import { runWorker } from "./worker";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
+
+// A location runs from the same image and stops here: no database, no open port. It never returns.
+if (process.env.WAKEBIRD_ROLE === "worker") await runWorker();
 
 // The image sets the folder. `brick start` in a checkout uses ./drizzle. `brick dev` and the code generators
 // also import this file, and must not migrate.

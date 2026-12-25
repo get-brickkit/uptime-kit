@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { and, eq } from "drizzle-orm";
+import { isLocated } from "../../../../web/shared/locations";
 import { monitors } from "../resources/monitor/monitors.table";
 import { Actor } from "../actor";
 import { Checks, Db } from "../context";
@@ -38,7 +39,25 @@ export const check = uptime.action({
         if (!found) return yield* new Brick.NotFound({ message: "No such monitor" });
         const refusal = NOT_ON_DEMAND[MONITOR_KINDS[found.type].source];
         if (refusal) return yield* new Brick.BadRequest({ message: refusal });
-        const outcome = yield* checking.checkMonitor(found).pipe(Effect.orDie);
+        let outcome;
+        if (isLocated(found)) {
+            const verdict = yield* checking.rounds.checkNow(found).pipe(Effect.orDie);
+            if (verdict === "nobody")
+                return yield* new Brick.BadRequest({
+                    message: "Nothing can check it: every location of this monitor is offline",
+                });
+            if (verdict === "undecided")
+                return yield* new Brick.BadRequest({
+                    message:
+                        "Too few locations answered to decide. The monitor keeps its state and is asked again soon.",
+                });
+            if (verdict === "waiting")
+                return yield* new Brick.BadRequest({
+                    message:
+                        "The locations have not all answered yet. The result appears on the monitor when they do.",
+                });
+            outcome = verdict;
+        } else outcome = yield* checking.checkMonitor(found).pipe(Effect.orDie);
         return {
             ok: outcome.ok,
             status: outcome.status,

@@ -47,6 +47,10 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     degradedIsDown: false,
     alertLastCallAt: null,
     channelIds: [],
+    locationIds: [],
+    locationRule: "most",
+    unchecked: false,
+    undecided: false,
     paused: false,
     state: "up",
     failures: 0,
@@ -329,6 +333,7 @@ describe("the Ctrl+K menu", () => {
                     pages: [statusPage("Zeta status")],
                     posts: [],
                     windows: [],
+                    locations: [],
                 }),
             );
             expect(found(model)).toEqual(["zeta one", "zeta two", "zeta three", "Zeta status"]);

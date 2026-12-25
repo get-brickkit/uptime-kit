@@ -440,6 +440,40 @@ describe("what a page means for a monitor", () => {
         expect(verdict(page(fine, { overall: "unknown" }), whole)).toBeNull();
     });
 
+    it("takes a monitor of another Wakebird that is not checked for unknown, not for up", async () => {
+        const states = ["up", "down", "maintenance", "pending", "paused", "unknown", "unchecked"];
+        const other = provider({
+            "/api/uptime/instance": { domainSlug: "s" },
+            "/api/uptime/public-status": {
+                title: "W",
+                locked: false,
+                overall: "unchecked",
+                groups: [
+                    {
+                        name: "G",
+                        monitors: [...states, "a later word"].map((state) => ({
+                            name: state,
+                            state,
+                        })),
+                    },
+                ],
+            },
+        });
+        const page = pageOf(await look(other.url));
+        expect(page.parts.map((p) => p.status)).toEqual([
+            "operational",
+            "outage",
+            "maintenance",
+            "none",
+            "none",
+            "unknown",
+            "unknown",
+            "unknown",
+        ]);
+        expect(verdict(page, only("G/unchecked"))).toContain("a state Wakebird does not know");
+        expect(verdict(page, only("G/paused"))).toBeNull();
+    });
+
     it("keeps the state it does not know when two components share a name", async () => {
         for (const states of [
             ["up", "unknown"],
@@ -679,9 +713,28 @@ describeDatabase("a monitor that follows a status page", () => {
         expect(mails).toEqual([]);
         const { page, feed } = await seen();
         expect(page.groups[0].monitors[0].state).toBe("unknown");
-        expect(page).toMatchObject({ overall: "unknown", incidents: [] });
+        expect(page).toMatchObject({ overall: "nodata", incidents: [] });
         expect(feed).not.toContain("not responding");
-        expect(sentence(page)).toBe("There is no data right now.");
+        expect(sentence(page)).toBe("1 of 1 services has no data right now: Pay.");
+        // Beside a service that is up the page does not say that all is well, and an outage still comes first.
+        const site = await x.addMonitor(a, { name: "Site", type: "push", url: "", retries: 0 });
+        const fresh = await x.addMonitor(a, { name: "New", type: "push", url: "" });
+        const groups = [{ name: "G", monitorIds: [id, site.id, fresh.id] }];
+        await a.call("/api/uptime/status-page", {
+            slug: "all",
+            title: "All",
+            description: "",
+            groups,
+        });
+        const overall = async (state: string) => {
+            await x.db.update(monitors).set({ state }).where(eq(monitors.id, site.id));
+            const all = await x.send("/api/uptime/public-status?slug=all", "GET");
+            return ((await all.json()) as any).overall;
+        };
+        expect(await overall("up")).toBe("nodata");
+        expect(await overall("down")).toBe("degraded");
+        for (const monitor of [site, fresh])
+            await x.db.delete(monitors).where(eq(monitors.id, monitor.id));
         const image = await x.send(`/badge/${badge.token}/status.svg`, "GET");
         expect(await image.text()).not.toContain(">down<");
         const [day] = await x.db.select().from(dailyStats).where(eq(dailyStats.monitorId, id));
@@ -1132,6 +1185,25 @@ describeDatabase("a monitor that follows a status page", () => {
         expect(await read()).toBe("the page asks for a password");
     });
 
+    it("has no locations: this server reads the page", async () => {
+        const { x, a, make } = await start({ [SUMMARY]: summary([component("API")]) });
+        const { id: location } = await a.call("/api/uptime/add-location", { name: "Frankfurt" });
+        const refused = await make({ locationIds: ["server", location] });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("Monitors of type statuspage have no locations");
+        const { id } = await made(await make({ locationIds: ["server"] }));
+        const update = (monitor: string, data: unknown) =>
+            crudOf(a, "monitor").update(monitor, data as never);
+        expect((await update(id, { locationIds: [location] })).status).toBe(400);
+        const site = await x.addMonitor(a, { locationIds: [location] });
+        expect((await update(site.id, { type: "statuspage" })).status).toBe(400);
+        const rows = (await x.rows(monitors)) as any[];
+        expect(rows.map((m) => [m.type, m.locationIds]).sort()).toEqual([
+            ["http", [location]],
+            ["statuspage", []],
+        ]);
+    });
+
     it("is made by an agent only when it says so", () => {
         expect(monitorFields({ url: "https://www.githubstatus.com" }).type).toBe("http");
         expect(monitorFields({ url: "https://acme.statuspage.io/" }).type).toBe("http");
@@ -1178,12 +1250,14 @@ describeDatabase("a monitor that follows a status page", () => {
                 { url: at.url },
                 { url: at.url, type: "statuspage", components: ["docs"], degradedIsDown: true },
                 { url: at.url, type: "statuspage", components: ["Nope"] },
+                { url: at.url, type: "statuspage", locationIds: ["elsewhere"] },
             ],
         });
         expect(results).toMatchObject([
             { ok: true, type: "http" },
             { ok: true, type: "statuspage" },
             { ok: false, error: expect.stringContaining("does not list Nope") },
+            { ok: false, error: expect.stringContaining("have no locations") },
         ]);
         const { id } = results[1];
         expect(await tool("get_monitor", { id })).toMatchObject({

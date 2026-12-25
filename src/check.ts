@@ -2,6 +2,7 @@ import * as Brick from "@brickkit/core";
 import { and, desc, eq, isNull, lt, notLike, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { isFraming } from "../web/shared/address";
+import { isLocated } from "../web/shared/locations";
 import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
@@ -20,6 +21,7 @@ import {
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
+import { createRounds, roundDue } from "./rounds";
 import {
     checks,
     dailyStats,
@@ -76,7 +78,8 @@ const tlsTarget = (url: string) => {
     return { host: parsed.hostname, port: Number(parsed.port) || 443 };
 };
 
-type Target = Pick<
+/** Everything a check needs. A worker is sent all of it but what only the server uses. */
+export type Target = Pick<
     MonitorRow,
     | "type"
     | "url"
@@ -536,6 +539,7 @@ export function createChecks(deps: {
                 .where(eq(monitors.id, m.id)) as Effect.Effect<unknown, Error>;
         });
 
+    const rounds = createRounds({ db, brickDb, events, judge, record });
     /**
      * A call from Alertmanager, or (with none) the regular look at what it last said. A look is always written
      * down, so uptime is measured over time; a call only when it changes the monitor, however often it repeats.
@@ -640,13 +644,15 @@ export function createChecks(deps: {
             const all = (yield* q(() =>
                 db.select().from(monitors).where(eq(monitors.paused, false)),
             )) as MonitorRow[];
-            const due = all.filter((m) => isCheckDue(m, now));
+            const due = all.filter((m) => (isLocated(m) ? roundDue(m, now) : isCheckDue(m, now)));
             yield* Effect.forEach(
                 due,
                 (m) =>
                     (MONITOR_KINDS[m.type].source === "alerts"
-                        ? heed(m, null, now)
-                        : checkMonitor(m, now)
+                        ? Effect.asVoid(heed(m, null, now))
+                        : isLocated(m)
+                          ? Effect.asVoid(rounds.start(m, now))
+                          : Effect.asVoid(checkMonitor(m, now))
                     ).pipe(
                         Effect.catchCause((cause) =>
                             Effect.sync(() =>
@@ -685,5 +691,5 @@ export function createChecks(deps: {
             );
         });
 
-    return { checkMonitor, record, heed, checkDue, prune, windows };
+    return { checkMonitor, record, heed, checkDue, prune, windows, rounds };
 }
