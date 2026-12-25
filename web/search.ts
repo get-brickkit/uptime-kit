@@ -435,8 +435,10 @@ export function searchUpdate(
                 act === "check"
                     ? { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) }
                     : model;
-            // It may answer after a sign-out or a change of team: that reader must not see it.
-            if (who !== whoIs(model)) return { model: freed };
+            // It may answer after a sign-out or a change of team: that reader must not see it. Another request can
+            // have found the session gone first, and the sign-in page still has to say that this was not saved.
+            const ended = unauthorized && model.session === SESSION.SignedOut;
+            if (who !== whoIs(model) && !ended) return { model: freed };
             if (unauthorized)
                 return update(
                     model,

@@ -502,6 +502,26 @@ describe("the Ctrl+K menu", () => {
         expect(ended("check")).toEqual([]);
     });
 
+    it("says it too when another request found the session gone first", () => {
+        const out = update(
+            open({ monitors: [monitor("api")] }),
+            Message.FailedRequest({ scope: "overview", error: "No", unauthorized: true }),
+        ).model;
+        const late = run(
+            out,
+            SearchMessage.Finished({
+                act: "pause",
+                monitorId: "api",
+                who: "u1 o1",
+                text: "Could not pause api.",
+                failed: true,
+                unauthorized: true,
+            }),
+        );
+        expect(late.errors["form:signin"]).toContain("not saved");
+        expect(late.search.said).toBeNull();
+    });
+
     it("says on the sign-in page that a pause was not saved, and nothing of the kind for a check", () => {
         const ended = (act: "check" | "pause") =>
             run(
