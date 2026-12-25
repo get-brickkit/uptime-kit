@@ -212,6 +212,13 @@ describe("the text of another company's page", () => {
         expect(plain("lone \ud83d half")).toBe("lone half");
     });
 
+    it("takes no time to clean, whatever it is made of", () => {
+        const started = performance.now();
+        for (const sign of ["@", "<", " ", "\u200d", "@a"])
+            for (let i = 0; i < 200; i++) plain(sign.repeat(4096));
+        expect(performance.now() - started).toBeLessThan(1500);
+    });
+
     it("is cut without leaving half an emoji", () => {
         for (let length = 2; length < 14; length++) {
             const text = cutText("ab👩‍👩‍👧‍👦🔥cd👍🏽ef", length);

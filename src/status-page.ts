@@ -104,7 +104,8 @@ export const plain = (text: string, length = MAX_NAME): string =>
             .replaceAll(">", "›")
             .replace(/[\p{Surrogate}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
             .replace(/[\p{Cc}\s]+/gu, " ")
-            .replace(/@+(?=(?:everyone|here|channel|all)\b)/gi, "")
+            // Only from the first of a run: a name of nothing but @ would be tried from each of them.
+            .replace(/(?<!@)@+(?=(?:everyone|here|channel|all)\b)/gi, "")
             .trim(),
         length,
     );
