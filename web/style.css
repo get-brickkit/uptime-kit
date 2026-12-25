@@ -1068,7 +1068,7 @@ ui-select {
 }
 .select-trigger:disabled {
     cursor: default;
-    opacity: 0.6;
+    opacity: 0.4;
 }
 .select-trigger ui-select-value {
     overflow: hidden;
@@ -1710,58 +1710,116 @@ ui-dialog-content.dialog.lg {
 
 .chart {
     display: grid;
-    gap: var(--s-1-5);
+    gap: var(--s-3);
 }
-.chart-frame {
-    container-type: inline-size;
+.chart-plot {
+    position: relative;
+    height: 200px;
+    margin: var(--s-2) var(--s-3) var(--s-6) 56px;
 }
-.chart-svg {
+.chart-plot > svg {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    height: auto;
-    display: block;
+    height: 100%;
+    overflow: visible;
 }
-.chart-svg.narrow {
-    display: none;
-}
-@container (max-width: 479px) {
-    .chart-svg.wide {
-        display: none;
-    }
-    .chart-svg.narrow {
-        display: block;
-    }
-}
-@container (min-width: 700px) {
-    .chart-frame .chart-svg .axis {
-        font-size: 10px;
-    }
-}
-@container (min-width: 900px) {
-    .chart-frame .chart-svg .axis {
-        font-size: 8px;
-    }
-}
-.chart-svg .grid {
-    stroke: var(--line);
-    stroke-width: 1;
-}
-.chart-svg .axis {
-    fill: var(--muted);
-    font-size: var(--t-xs);
-    font-variant-numeric: tabular-nums;
-}
-.chart-svg .line {
+.chart-plot .line {
     fill: none;
     stroke: var(--accent);
     stroke-width: 2;
     stroke-linejoin: round;
     stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+.chart-area {
+    position: absolute;
+    inset: 0;
+    opacity: 0.4;
+}
+.chart-y {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1px solid var(--line);
+}
+.chart-y > span {
+    position: absolute;
+    right: calc(100% + var(--s-2));
+    transform: translateY(-50%);
+    white-space: nowrap;
+}
+.chart-x {
+    position: absolute;
+    top: calc(100% + var(--s-2));
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+.chart-y,
+.chart-x {
+    color: var(--muted);
+    font-size: var(--t-xs);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+.chart-down {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 3px;
+    background: color-mix(in srgb, var(--down) 16%, transparent);
+    border-bottom: 3px solid var(--down);
+}
+.chart-col {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+}
+.chart-col > * {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+}
+.chart-col:hover > * {
+    visibility: visible;
+}
+.chart-cross {
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--line-strong);
+}
+.chart-dot {
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--surface);
+}
+.chart-tip {
+    z-index: 1;
+    top: 0;
+    display: grid;
+    gap: 2px;
+    margin-left: var(--s-2);
+    padding: var(--s-1-5) var(--s-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    white-space: nowrap;
+}
+.chart-tip.flip {
+    margin-left: calc(-1 * var(--s-2));
+    transform: translateX(-100%);
+}
+.chart-tip strong {
+    color: var(--ink);
+    font-size: var(--t-sm);
 }
 .px {
     fill: var(--accent);
-}
-.px-down {
-    fill: var(--down);
 }
 
 .spark {

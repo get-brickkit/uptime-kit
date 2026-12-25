@@ -995,21 +995,41 @@ describe("what the screens say", () => {
         const t = (hoursAgo: number) => now - hoursAgo * 3_600_000;
         const g = chartGeometry(
             [
-                { t: t(20), latencyMs: 100, down: false },
-                { t: t(19), latencyMs: 200, down: false },
-                { t: t(10), latencyMs: null, down: true },
-                { t: t(5), latencyMs: 150, down: false },
-                { t: t(4), latencyMs: 120, down: false },
+                { t: t(24), latencyMs: 100, down: false },
+                { t: t(18), latencyMs: 310, down: false },
+                { t: t(12), latencyMs: null, down: true },
+                { t: t(12) + 600_000, latencyMs: null, down: true },
+                { t: t(6), latencyMs: 150, down: false },
             ],
             now,
         );
-        expect(g.max).toBe(200);
-        expect(g.line.match(/M/g)).toHaveLength(2);
-        expect(g.area.match(/Z/g)).toHaveLength(2);
-        expect(g.downs).toHaveLength(1);
-        expect(g.yTicks.map((x) => x.label)).toEqual(["0", "100", "200"]);
-        expect(g.xTicks.at(-1)).toMatchObject({ label: "now" });
+        expect(g.yTicks.map((x) => x.label)).toEqual([
+            "0 ms",
+            "100 ms",
+            "200 ms",
+            "300 ms",
+            "400 ms",
+        ]);
+        expect(g.line).toBe("M0 75 L25 22.5 M75 62.5 h0");
+        expect(g.area).toBe("0% 100%, 0% 75%, 25% 22.5%, 25% 100%, 75% 100%, 75% 62.5%, 75% 100%");
+        expect(g.downs).toEqual([{ left: 50, width: 1.39 }]);
+        expect(g.columns.map((c) => c.left)).toEqual([0, 12.5, 37.5, 50.35, 62.85]);
+        expect(g.xTicks.at(-1)).toEqual({ x: 100, label: "now" });
+        expect(g.xTicks.length).toBeGreaterThanOrEqual(4);
         expect(chartGeometry([], now).line).toBe("");
+    });
+
+    it("scales the response chart to the slowest answer, in round steps", () => {
+        const top = (latencyMs: number) =>
+            chartGeometry([{ t: 0, latencyMs, down: false }], 1).yTicks.at(-1)!.label;
+        expect([0, 9, 40, 200, 201, 4100].map(top)).toEqual([
+            "4 ms",
+            "10 ms",
+            "40 ms",
+            "200 ms",
+            "300 ms",
+            "6000 ms",
+        ]);
     });
 });
 

@@ -4,6 +4,15 @@ Write the next release as a new section at the top, then run the release workflo
 Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
 already released is skipped.
 
+## 0.1.5
+
+**A response time chart you can read.**
+
+- The chart has round numbers and clock times on its axes. Point at it to see the time and response of each sample.
+- Failed checks are a red band over the time they lasted.
+- Fast monitors, such as a database port, now fill the chart. Before, anything under 50 ms was a flat line at the bottom.
+- The collapsed sidebar shows only its icons. Before, parts of the labels showed next to them.
+
 ## 0.1.4
 
 **Uptime Kit is now called Wakebird. Same app, better name.**

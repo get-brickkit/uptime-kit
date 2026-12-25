@@ -12,7 +12,7 @@ export {
     toneMask,
 } from "./pattern";
 export type { Css } from "./pattern";
-export { ditherRamp, fillStyle, fillTile } from "./fill";
+export { ditherRamp, fillStyle } from "./fill";
 export type { FillEdge, FillStyleOptions, FillVariant } from "./fill";
 export { startShader } from "./shader";
 export type { ShaderOptions, ShaderUniformValue } from "./shader";

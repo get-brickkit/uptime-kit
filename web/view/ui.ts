@@ -1,8 +1,18 @@
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { chartGeometry, dayTone, formatMs, formatPct, type Status, type Tone } from "../domain";
+import {
+    chartGeometry,
+    clockTime,
+    dayTone,
+    formatMs,
+    formatPct,
+    type ChartGeometry,
+    type ChartPoint,
+    type Status,
+    type Tone,
+} from "../domain";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
-import { areaFill, dayCell, outageFill, tick, type Kind } from "./dither";
+import { dayCell, tick, type Kind } from "./dither";
 import { icon } from "./icons";
 import { sdk } from "./sdk";
 
@@ -543,84 +553,87 @@ export const dayBars = (h: H, days: readonly { day: string; uptime: number | nul
     );
 };
 
-export const responseChart = (
-    h: H,
-    series: readonly { t: number; latencyMs: number | null; down: boolean }[],
-    now: number,
-): Html => {
+export const responseChart = (h: H, series: readonly ChartPoint[], now: number): Html => {
     const seen = series.flatMap((p) => (p.latencyMs === null ? [] : [p.latencyMs]));
-    const px = (n: number) => String(n);
-    const plot = (width: number, uid: string, cls: string): Html => {
-        const g = chartGeometry(series, now, width);
-        const hasData = g.line !== "";
-        return h.svg(
-            [
-                h.ViewBox(`0 0 ${g.width} ${g.height}`),
-                h.Role("img"),
-                h.AriaLabel(
-                    hasData
-                        ? `Response time over the last 24 hours, up to ${g.max} milliseconds`
-                        : "No response time data for the last 24 hours",
-                ),
-                h.Class(`chart-svg ${cls}`),
-            ],
-            [
-                ...g.yTicks.flatMap((t) => [
-                    h.line(
-                        [
-                            h.X1("46"),
-                            h.X2(px(g.width - 10)),
-                            h.Y1(px(t.y)),
-                            h.Y2(px(t.y)),
-                            h.Class("grid"),
-                        ],
-                        [],
-                    ),
-                    h.text(
-                        [h.X("40"), h.Y(px(t.y + 3)), h.TextAnchor("end"), h.Class("axis")],
-                        [t.label],
-                    ),
-                ]),
-                ...g.xTicks.map((t) =>
-                    h.text(
-                        [
-                            h.X(px(t.x)),
-                            h.Y(px(g.height - 6)),
-                            h.TextAnchor("middle"),
-                            h.Class("axis"),
-                        ],
-                        [t.label],
-                    ),
-                ),
-                h.defs([], [outageFill(h, `${uid}-out`, 3)]),
-                ...g.downs.map((x) =>
-                    h.rect(
-                        [
-                            h.X(px(x - 3)),
-                            h.Y("10"),
-                            h.Width("6"),
-                            h.Height(px(g.height - 32)),
-                            h.Fill(`url(#${uid}-out)`),
-                        ],
-                        [],
-                    ),
-                ),
-                ...(hasData
-                    ? areaFill(h, uid, g.area, { width: g.width, height: g.height }, 3, [44, 14])
-                    : []),
-                hasData ? h.path([h.D(g.line), h.Class("line")], []) : h.empty,
-            ],
-        );
-    };
-    const downs = chartGeometry(series, now).downs.length;
+    if (series.length === 0)
+        return h.p([h.Class("muted small")], ["No checks in the last 24 hours."]);
+    const g = chartGeometry(series, now);
+    const summary = [
+        seen.length
+            ? `Fastest ${formatMs(Math.min(...seen))}, slowest ${formatMs(Math.max(...seen))}.`
+            : "",
+        g.downs.length ? "Red marks failed checks." : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
     return h.figure(
         [h.Class("chart")],
         [
-            h.div([h.Class("chart-frame")], [plot(640, "rt", "wide"), plot(360, "rt-n", "narrow")]),
-            h.figcaption(
-                [h.Class("muted small")],
+            h.div(
                 [
-                    `Milliseconds, last 24 hours.${seen.length ? ` Fastest ${Math.min(...seen)} ms, slowest ${Math.max(...seen)} ms.` : ""}${downs ? ` ${downs === 1 ? "One outage sample is" : `${downs} outage samples are`} marked by a hatched red bar.` : ""}`,
+                    h.Class("chart-plot"),
+                    h.Role("img"),
+                    h.AriaLabel(`Response time over the last 24 hours. ${summary}`),
+                ],
+                [
+                    ...g.yTicks.map((t) =>
+                        h.span(
+                            [h.Class("chart-y"), h.Style({ top: `${t.y}%` })],
+                            [h.span([], [t.label])],
+                        ),
+                    ),
+                    ...g.xTicks.map((t) =>
+                        h.span([h.Class("chart-x"), h.Style({ left: `${t.x}%` })], [t.label]),
+                    ),
+                    h.div(
+                        [h.Class("chart-area"), h.Style({ "clip-path": `polygon(${g.area})` })],
+                        [],
+                    ),
+                    ...g.downs.map((d) =>
+                        h.span(
+                            [
+                                h.Class("chart-down"),
+                                h.Style({ left: `${d.left}%`, width: `${d.width}%` }),
+                            ],
+                            [],
+                        ),
+                    ),
+                    h.svg(
+                        [h.ViewBox("0 0 100 100"), h.PreserveAspectRatio("none")],
+                        [h.path([h.D(g.line), h.Class("line")], [])],
+                    ),
+                    ...g.columns.map((c) => chartColumn(h, c)),
+                ],
+            ),
+            h.figcaption([h.Class("muted small")], [summary]),
+        ],
+    );
+};
+
+/** The strip under the pointer: a line at the sample, a dot on the curve and its numbers. */
+const chartColumn = (h: H, c: ChartGeometry["columns"][number]): Html => {
+    const { latencyMs, down, t } = c.point;
+    const at = `${((c.x - c.left) / (c.width || 1)) * 100}%`;
+    return h.div(
+        [h.Class("chart-col"), h.Style({ left: `${c.left}%`, width: `${c.width}%` })],
+        [
+            h.span([h.Class("chart-cross"), h.Style({ left: at })], []),
+            c.y === null
+                ? h.empty
+                : h.span([h.Class("chart-dot"), h.Style({ left: at, top: `${c.y}%` })], []),
+            h.span(
+                [h.Class(`chart-tip${c.x > 50 ? " flip" : ""}`), h.Style({ left: at })],
+                [
+                    h.strong(
+                        [],
+                        [latencyMs === null ? (down ? "Down" : "No answer") : formatMs(latencyMs)],
+                    ),
+                    h.span(
+                        [],
+                        [
+                            `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
+                        ],
+                    ),
                 ],
             ),
         ],
