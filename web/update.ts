@@ -212,8 +212,11 @@ export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
         ChangedUrl: ({ url }) => {
             const route = urlToRoute(url);
+            const { opening } = model.search;
             const next: Model = {
                 ...model,
+                // The same clean slate as ClickedOpenCreate gives a form.
+                errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
                     route._tag === "Invite" && model.session !== SESSION.SignedIn
@@ -227,7 +230,7 @@ export const update = (model: Model, message: Message): Result =>
                         ? model.newKey
                         : null,
                 revoking: null,
-                creating: model.search.opening,
+                creating: opening,
                 confirm: null,
                 search: { ...emptySearch, said: model.search.said },
                 publicState: route._tag === "Status" ? "loading" : model.publicState,

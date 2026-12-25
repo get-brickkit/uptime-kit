@@ -37,6 +37,8 @@ export const SearchMessage = defineMessageUnion({
     Backed: {},
     Finished: {
         monitorId: Schema.String,
+        /** Who asked, so that nobody else reads the answer. */
+        who: Schema.String,
         text: Schema.String,
         failed: Schema.Boolean,
         unauthorized: Schema.Boolean,

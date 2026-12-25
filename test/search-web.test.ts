@@ -182,6 +182,13 @@ describe("the Ctrl+K menu", () => {
         expect(later.model.creating).toBeNull();
     });
 
+    it("opens a form on another page without the error of an earlier try", () => {
+        const away = enter(typed("add a channel", { errors: { "form:channel": "Name it" } }));
+        const arrived = update(away.model, Message.ChangedUrl({ url: at("/notifications") }));
+        expect(arrived.model.creating).toBe("channel");
+        expect(arrived.model.errors["form:channel"]).toBeUndefined();
+    });
+
     it("asks before it signs out", () => {
         const out = enter(typed("sign out"));
         expect(out.model.confirm).toMatchObject({ kind: "signout" });
@@ -197,7 +204,7 @@ describe("the Ctrl+K menu", () => {
 
         const acting = enter(picking);
         expect(commands(acting)).toEqual([
-            ["ActOnMonitor", { act: "pause", id: "live", name: "live" }],
+            ["ActOnMonitor", { act: "pause", id: "live", name: "live", who: " " }],
         ]);
         expect(acting.model.search.said).toEqual({ text: "Pausing live…", failed: false });
 
@@ -205,6 +212,7 @@ describe("the Ctrl+K menu", () => {
             acting.model,
             SearchMessage.Finished({
                 monitorId: "live",
+                who: " ",
                 text: "Paused live.",
                 failed: false,
                 unauthorized: false,
@@ -230,6 +238,7 @@ describe("the Ctrl+K menu", () => {
                 running,
                 SearchMessage.Finished({
                     monitorId: "api",
+                    who: " ",
                     text: "Could not check api. Too many requests",
                     failed: true,
                     unauthorized,
@@ -246,22 +255,35 @@ describe("the Ctrl+K menu", () => {
         const second = enter({ ...picking, busy: ["check:api"] });
         expect(second.commands ?? []).toEqual([]);
         expect(second.model.busy).toEqual(["check:api"]);
-        expect(second.model.search.said).toEqual({ text: "Checking api…", failed: false });
+        // Nothing of the menu's will answer, so the line must not claim to be waiting.
+        expect(second.model.search.said).toEqual({
+            text: "api was already being checked.",
+            failed: false,
+        });
     });
 
-    it("drops the answer of an action that comes back after a sign-out", () => {
-        const out = signedIn({ session: SESSION.SignedOut });
-        const late = send(
-            out,
-            SearchMessage.Finished({
-                monitorId: "api",
-                text: "Paused api.",
-                failed: false,
-                unauthorized: false,
-            }),
-        );
-        expect(late.model).toEqual(out);
-        expect(late.commands ?? []).toEqual([]);
+    it("drops the answer of an action asked for by another sign-in or team", () => {
+        const as = (userId: string, orgId: string) => ({
+            user: { id: userId, email: "", name: "" },
+            workspace: { userId, org: { id: orgId, name: "O" }, role: "owner", orgs: [] },
+        });
+        const answer = SearchMessage.Finished({
+            monitorId: "api",
+            who: "u1 o1",
+            text: "Paused api.",
+            failed: false,
+            unauthorized: false,
+        });
+        for (const now of [
+            signedIn({ session: SESSION.SignedOut }),
+            signedIn(as("u2", "o1")),
+            signedIn(as("u1", "o2")),
+        ]) {
+            const late = send(now, answer);
+            expect(late.model).toEqual(now);
+            expect(late.commands ?? []).toEqual([]);
+        }
+        expect(send(signedIn(as("u1", "o1")), answer).model.search.said?.text).toBe("Paused api.");
     });
 
     it("is a combobox over a listbox that names the chosen row and counts the results", () => {

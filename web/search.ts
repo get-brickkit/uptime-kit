@@ -186,6 +186,8 @@ export const activeIndex = (rows: readonly Row[], active: string | null): number
         rows.findIndex((row) => row.id === active),
     );
 
+const whoIs = (model: Model): string => `${model.user?.id ?? ""} ${model.workspace?.org.id ?? ""}`;
+
 export const canSearch = (model: Model): boolean =>
     model.session === SESSION.SignedIn &&
     model.route._tag !== "Status" &&
@@ -211,12 +213,13 @@ export const Act = Command.define("ActOnMonitor", {
         act: Schema.Literals(["check", "pause", "resume"]),
         id: Schema.String,
         name: Schema.String,
+        who: Schema.String,
     },
     messages: [Message.GotSearch],
-    execute: ({ act, id, name }) => {
+    execute: ({ act, id, name, who }) => {
         const finished = (text: string, failed = false, unauthorized = false) =>
             Message.GotSearch({
-                message: SearchMessage.Finished({ monitorId: id, text, failed, unauthorized }),
+                message: SearchMessage.Finished({ monitorId: id, who, text, failed, unauthorized }),
             });
         return Effect.tryPromise(async () => {
             if (act === "check") {
@@ -311,33 +314,32 @@ export function searchUpdate(
                         Message.ClickedAskDelete({ kind: "signout", id: "", name: "" }),
                     );
                 case "act": {
-                    const next = to(
-                        { said: { text: `${WORKING[go.mode]} ${go.name}…`, failed: false } },
-                        close(),
-                    );
+                    const said = (text: string) => to({ said: { text, failed: false } }, close());
                     const key = go.mode === "check" ? `check:${go.id}` : null;
                     // The page's own button is off while a check runs: the menu starts no second one.
-                    if (key && model.busy.includes(key)) return { model: next };
+                    if (key && model.busy.includes(key))
+                        return { model: said(`${go.name} was already being checked.`) };
+                    const next = said(`${WORKING[go.mode]} ${go.name}…`);
                     return {
                         model: key ? { ...next, busy: [...model.busy, key] } : next,
-                        commands: [Act({ act: go.mode, id: go.id, name: go.name })],
+                        commands: [
+                            Act({ act: go.mode, id: go.id, name: go.name, who: whoIs(model) }),
+                        ],
                     };
                 }
             }
         },
-        Finished: ({ monitorId, text, failed, unauthorized }) => {
-            // It may answer after a sign-out, and the next person in this tab must not read it.
-            if (model.session !== SESSION.SignedIn) return { model };
+        Finished: ({ monitorId, who, text, failed, unauthorized }) => {
+            const freed = { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) };
+            // It may answer after a sign-out or a change of team: that reader must not see it.
+            if (who !== whoIs(model)) return { model: freed };
             if (unauthorized)
                 return update(
                     model,
                     Message.FailedRequest({ scope: "search", error: text, unauthorized }),
                 );
             return {
-                model: {
-                    ...to({ said: { text, failed } }),
-                    busy: model.busy.filter((k) => k !== `check:${monitorId}`),
-                },
+                model: to({ said: { text, failed } }, freed),
                 commands: [
                     LoadMonitors(),
                     ...(model.route._tag === "Monitor" ? [LoadDetail({ id: model.route.id })] : []),
