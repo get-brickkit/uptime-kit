@@ -87,8 +87,9 @@ function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
     /** The key being stored. A new try stores the same one, so a try that arrives late adds no row. */
     let mine: Jwk | undefined;
     const makeKey = async (key: Omit<Jwk, "id">, ctx: GenericEndpointContext) => {
+        // Chosen before the look: an old try that ends after it has stored this very key.
+        const made = (mine ??= { ...key, id: crypto.randomUUID() });
         const [usable] = await getJwks(ctx);
-        const made = usable ?? (mine ??= { ...key, id: crypto.randomUUID() });
         if (!usable)
             await (db as any).transaction(async (tx: any) => {
                 // Else a try behind a locked table keeps its connection, and the next ones take the rest of them.
@@ -96,7 +97,7 @@ function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
                 await tx.insert(schema.jwks).values(made).onConflictDoNothing();
             });
         mine = undefined;
-        return made;
+        return usable ?? made;
     };
     return {
         getJwks,
