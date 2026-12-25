@@ -21,21 +21,26 @@ While there is no account, the app writes a setup link to its log at each start.
 
 Anyone who has the link can create the first account, so do not share it. The newest link is the one that works, and it stops working once the account exists. For a scripted install, set \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\` instead.`;
 
-const NEW_SETTINGS = `The compose file names every setting the app gets, so a new setting does nothing until the new file is deployed. If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers first: once the file passes them to the app, the next backup deletes the older backups beyond them, and they cannot be brought back.`;
+const LOST_BACKUPS =
+    "the next backup deletes the older backups beyond them, and they cannot be brought back.";
 
-const upgradeCompose = (deploy: string) => `## Upgrading
+const LIMITS_START_TO_COUNT = `A compose file from before 0.2.0 does not pass them to the app. Once the new file does, ${LOST_BACKUPS}`;
+
+const upgradeCompose = (limits: string, deploy: string) => `## Upgrading
 
 1. Read what changed in the [changelog](https://wakebird.dev/changelog).
-2. Set \`WAKEBIRD_VERSION\` in the environment to the new version, such as \`0.2.0\`. Without it the server can keep using the \`latest\` image it already has.
-3. ${deploy}
-
-If you deploy from a fork or a copy of the repository, bring it up to date first. ${NEW_SETTINGS}`;
+2. If you deploy from a fork or a copy of the repository, bring it up to date.
+3. If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers before you deploy. ${limits}
+4. Set \`WAKEBIRD_VERSION\` in the environment to the new version, such as \`0.2.0\`. Without it the server can keep using the \`latest\` image it already has.
+5. ${deploy}`;
 
 const upgradeBuild = (deploy: string) => `## Upgrading
 
-Read what changed in the [changelog](https://wakebird.dev/changelog). ${deploy}
+1. Read what changed in the [changelog](https://wakebird.dev/changelog).
+2. If you deploy from a fork, bring it up to date.
+3. ${deploy}
 
-If you deploy from a fork, bring it up to date first. There is no compose file here: the app gets every variable you set.`;
+There is no compose file here: the app gets every variable you set.`;
 
 const SECRET = `\`AUTH_SECRET\`: 32 or more random characters, such as the output of \`openssl rand -hex 32\`.`;
 
@@ -66,7 +71,7 @@ The Blueprint uses the Starter plan. A free service sleeps when nobody visits it
 
 Add it under the service's Settings, Custom Domains, then set \`BASE_URL\` to \`https://\` and that domain.
 
-${upgradeBuild("Then open the service, and choose Manual Deploy, then Deploy latest commit. Render deploys by itself only from a repository that is connected to your account.")}
+${upgradeBuild("Open the service, and choose Manual Deploy, then Deploy latest commit. Render deploys by itself only from a repository that is connected to your account.")}
 
 ${BACKUPS}`,
     },
@@ -88,7 +93,7 @@ ${account("Open the app's deploy logs and search for `/setup`.")}
 
 The address Railway gives the app is used for sign-in on its own. With your own domain, set \`BASE_URL\` to it.
 
-${upgradeBuild("Then open the command palette (Ctrl+K, or Cmd+K on a Mac) and choose Deploy Latest Commit. Redeploy in the menu of an older deployment builds the same old version again.")}
+${upgradeBuild("Open the command palette (Ctrl+K, or Cmd+K on a Mac) and choose Deploy Latest Commit. Redeploy in the menu of an older deployment builds the same old version again.")}
 
 ${BACKUPS}`,
     },
@@ -109,7 +114,7 @@ ${BACKUPS}`,
 
 ${account("Open the logs of the `app` service and search for `/setup`.")}
 
-${upgradeCompose("Choose Redeploy. Coolify reads the compose file from the repository again.")}
+${upgradeCompose(`On Coolify they count as soon as they are set: ${LOST_BACKUPS}`, "Choose Redeploy. Coolify reads the compose file from the repository again.")}
 
 ${BACKUPS}`,
     },
@@ -130,7 +135,7 @@ ${BACKUPS}`,
 
 ${account("Open the Logs tab, pick the `app` container and search for `/setup`.")}
 
-${upgradeCompose("Choose Deploy. Dokploy fetches the repository again, with the new compose file.")}
+${upgradeCompose(LIMITS_START_TO_COUNT, "Choose Deploy. Dokploy fetches the repository again, with the new compose file. That file names every setting the app gets, so a new setting does nothing before this.")}
 
 ${BACKUPS}`,
     },
@@ -150,7 +155,7 @@ ${BACKUPS}`,
 
 ${account("Open the logs of the `app` service and search for `/setup`.")}
 
-${upgradeCompose("Deploy the project again from the newest commit, so that it uses the new compose file.")}
+${upgradeCompose(LIMITS_START_TO_COUNT, "Deploy the project again from the newest commit, so that it uses the new compose file.")}
 
 ${BACKUPS}`,
     },

@@ -1041,13 +1041,15 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
+The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+
 Read what changed in the [changelog](https://wakebird.dev/changelog), then run the install command again:
 
 \`\`\`bash
 curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It finds your install in \`~/wakebird\` (or \`~/uptime-kit\`, from before it was renamed), and brings the new \`compose.yml\` and the new image. If you installed in another folder, put the same \`WAKEBIRD_DIR\` before \`sh\`, such as \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_DIR=/srv/wakebird sh\`. Migrations run on every start and are safe to repeat.
+It finds your install in \`~/wakebird\` (or \`~/uptime-kit\`, from before it was renamed), and brings the new \`compose.yml\` and the new image. If \`WAKEBIRD_VERSION\` is set in \`.env\`, the image stays at that version: choose another with \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.2.0 sh\`. If you installed in another folder, put the same \`WAKEBIRD_DIR\` before \`sh\`, such as \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_DIR=/srv/wakebird sh\`. Migrations run on every start and are safe to repeat.
 
 \`docker compose pull\` alone is not enough. It brings the new image but keeps the old \`compose.yml\`, and that file names every setting the app gets. A setting it does not name does nothing, even when it is in \`.env\`.
 

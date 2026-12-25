@@ -137,6 +137,8 @@ Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so the 
 
 ## Upgrading
 
+The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+
 Run the install command again:
 
 \`\`\`bash
