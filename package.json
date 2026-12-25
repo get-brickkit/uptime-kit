@@ -56,7 +56,7 @@
         "vite": "^8.4.4"
     },
     "overrides": {
-        "@better-auth/oauth-provider": "1.7.27",
+        "@better-auth/oauth-provider": "$@better-auth/oauth-provider",
         "postcss-selector-parser": "6.1.6"
     },
     "trustedDependencies": []
