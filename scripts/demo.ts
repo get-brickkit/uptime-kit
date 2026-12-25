@@ -3,20 +3,21 @@
  * session for Playwright: `bun scripts/demo.ts [--reset]`.
  */
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { count, eq, getTableName, inArray, is, like, ne, not, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { authSecret, createAuth, createTeam } from "../src/auth";
 import { member, user } from "../src/auth-schema";
 import * as tables from "../src/db-schema";
-import { migrate } from "../src/migrate";
 import { channels, checks, dailyStats, incidents, monitors, statusPages } from "../src/schema";
 
 export const DEMO_EMAIL = "demo@acme.example";
+const MIGRATIONS = join(import.meta.dir, "../drizzle");
 /** Every row the script writes has an id that starts so. It deletes only those, and `--reset`. */
 const OWN = "demo-%";
 const DAY = 86_400_000;
@@ -32,9 +33,9 @@ export interface DemoOptions {
 }
 
 export function refusal(database: string, foreign: number, reset: boolean): string | null {
-    const disposable = /demo|dev|test/i.test(database);
+    const disposable = /(^|[_-])(demo|dev|test)([_-]|$)/i.test(database);
     if (reset && !disposable)
-        return `--reset empties the database, and "${database}" does not have demo, dev or test in its name.`;
+        return `--reset empties the database, and "${database}" does not have demo, dev or test as a word in its name, as in uptime_dev.`;
     if (foreign > 0 && !reset)
         return `"${database}" has monitors or users this script did not make. Use an empty database, or --reset (which deletes everything in it).`;
     return null;
@@ -47,12 +48,30 @@ export async function seed(databaseUrl: string, options: DemoOptions = {}) {
         password = randomBytes(12).toString("base64url"),
         now = Date.now(),
     } = options;
-    const client = postgres(databaseUrl, { max: 2, onnotice: () => {} });
+    // One connection: what is checked, migrated and emptied is one database, whatever the address says.
+    const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
     const db = drizzle({ client });
     try {
         // Looked at before anything is written, migrations included.
-        const [found] =
-            await client`SELECT to_regclass('public.user') AS users, to_regclass('public.monitors') AS monitors`;
+        const [found] = await client`
+            SELECT current_database() AS name, to_regclass('"user"') AS users,
+                to_regclass('monitors') AS monitors,
+                to_regclass('drizzle.__drizzle_migrations') AS journal,
+                EXISTS (SELECT FROM pg_tables
+                    WHERE schemaname NOT IN ('pg_catalog', 'information_schema')) AS used`;
+        const name: string = found!.name;
+        // Wakebird's database records Wakebird's first migration. Any other with tables is someone else's.
+        const [first] = readdirSync(MIGRATIONS).sort();
+        const ours =
+            found!.journal &&
+            (
+                await client`SELECT 1 FROM drizzle.__drizzle_migrations AS m
+                    WHERE to_jsonb(m)->>'name' = ${first!}`
+            ).length > 0;
+        if (found!.used && !ours)
+            throw new Error(
+                `"${name}" has tables and is not a Wakebird database. Use an empty database.`,
+            );
         let foreign = 0;
         if (found!.users) {
             const [row] = await db
@@ -68,11 +87,10 @@ export async function seed(databaseUrl: string, options: DemoOptions = {}) {
                 .where(not(like(monitors.id, OWN)));
             foreign += row!.n;
         }
-        const name = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
         const refused = refusal(name, foreign, reset);
         if (refused) throw new Error(refused);
 
-        await migrate(databaseUrl, join(import.meta.dir, "../drizzle"));
+        await migrate(db, { migrationsFolder: MIGRATIONS });
         if (reset) {
             const names = Object.values(tables)
                 .filter((value) => is(value, PgTable))

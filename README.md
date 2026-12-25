@@ -109,7 +109,7 @@ Sample data for screenshots and local work, with a signed-in session for Playwri
 bun scripts/demo.ts
 ```
 
-It prints a sign-in for `demo@acme.example`. Its monitors point at addresses that do not exist and are never checked. It refuses a database with monitors or users of your own. `--reset` empties the database first, and needs `demo`, `dev` or `test` in its name.
+It prints a sign-in for `demo@acme.example`. Its monitors point at addresses that do not exist and are never checked. It refuses a database with monitors or users of your own. `--reset` empties the database first, and needs `demo`, `dev` or `test` as a word in its name, as in `uptime_dev`.
 
 Tests use a database of their own, which they empty before each test:
 

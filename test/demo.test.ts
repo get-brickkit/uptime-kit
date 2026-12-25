@@ -1,8 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { eq, like } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import postgres from "postgres";
 import { DEMO_EMAIL, refusal, seed } from "../scripts/demo";
 import { monitors, user } from "../src/db-schema";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { hasDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
 
 describe("the demo script", () => {
@@ -12,24 +15,51 @@ describe("the demo script", () => {
         expect(refusal("uptime_kit", 1, true)).toContain("demo, dev or test");
         expect(refusal("uptime_kit", 0, true)).toContain("demo, dev or test");
         expect(refusal("wk_dev", 1, false)).toContain("did not make");
-        for (const name of ["demo", "uptime_dev", "uptime_kit_test"])
+        for (const name of ["latest", "devices_prod", "contest", "attestation", "demolition"])
+            expect(refusal(name, 0, true)).toContain("demo, dev or test");
+        for (const name of ["demo", "uptime_dev", "uptime_kit_test", "test-db", "wk_dev_2"])
             expect(refusal(name, 1, true)).toBeNull();
     });
 });
 
 describe.skipIf(!hasDatabase)("the demo data", () => {
-    it("signs in with the saved session, runs twice, and leaves others' data alone", async () => {
-        const app = await open();
-        const run = (reset = false) =>
-            seed(TEST_DATABASE_URL!, {
-                reset,
-                baseURL: "http://localhost:5179",
-                secret: "x".repeat(40),
-            });
-        const own = () => app.db.select().from(monitors).where(like(monitors.id, "demo-%"));
+    // Databases of its own: the suite's may have any name, and the name is what is tested.
+    const made: string[] = [];
+    const at = (name: string) =>
+        Object.assign(new URL(TEST_DATABASE_URL!), { pathname: `/${name}` }).href;
+    const query = async (database: string, text: string) => {
+        const sql = postgres(at(database), { max: 1, onnotice: () => {} });
+        try {
+            return await sql.unsafe(text);
+        } finally {
+            await sql.end();
+        }
+    };
+    const fresh = async (kind: "demo" | "prod") => {
+        const name = `wakebird_guard_${randomBytes(4).toString("hex")}_${kind}`;
+        await query("postgres", `CREATE DATABASE ${name}`);
+        made.push(name);
+        return name;
+    };
+    afterAll(async () => {
+        for (const name of made) await query("postgres", `DROP DATABASE ${name} WITH (FORCE)`);
+    }, 30_000);
+    const tablesIn = async (database: string) =>
+        (await query(database, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(
+            (row) => row.tablename,
+        );
+    const run = (url: string, reset = false) =>
+        seed(url, { reset, baseURL: "http://localhost:5179", secret: "x".repeat(40) });
 
-        await run();
-        const { state } = await run();
+    it("signs in with the saved session, runs twice, and leaves others' data alone", async () => {
+        const url = at(await fresh("demo"));
+        await run(url);
+        const { state } = await run(url);
+        // The app's own migrator finds nothing left to do.
+        await migrate(url, join(import.meta.dir, "../drizzle"));
+
+        const app = await open({ databaseUrl: url });
+        const own = () => app.db.select().from(monitors).where(like(monitors.id, "demo-%"));
         expect(await own()).toHaveLength(8);
 
         const cookie = state.cookies.map((c) => `${c.name}=${c.value}`).join("; ");
@@ -43,12 +73,31 @@ describe.skipIf(!hasDatabase)("the demo data", () => {
         const someone = await app.signUp("real@example.com");
         await app.addMonitor(someone);
         const before = await app.db.select().from(monitors);
-        await expect(run()).rejects.toThrow("did not make");
+        await expect(run(url)).rejects.toThrow("did not make");
         expect(await app.db.select().from(monitors)).toHaveLength(before.length);
 
-        await run(true);
+        await run(url, true);
         expect(await app.db.select().from(monitors)).toHaveLength(8);
         expect((await app.db.select().from(user).where(eq(user.email, DEMO_EMAIL))).length).toBe(1);
         expect(await app.db.select().from(user)).toHaveLength(1);
-    });
+    }, 30_000);
+
+    it("goes by the database it is connected to, not the one in the address's path", async () => {
+        const [demo, prod] = [await fresh("demo"), await fresh("prod")];
+        await run(at(prod));
+        await query(prod, `UPDATE "user" SET email = 'real@example.com'`);
+
+        await expect(run(`${at(demo)}?database=${prod}`, true)).rejects.toThrow(`"${prod}"`);
+        const users = await query(prod, `SELECT email FROM "user"`);
+        expect(users.map((row) => row.email)).toEqual(["real@example.com"]);
+        expect(await tablesIn(demo)).toEqual([]);
+    }, 30_000);
+
+    it("puts nothing into another app's database, with or without --reset", async () => {
+        const other = await fresh("demo");
+        await query(other, "CREATE TABLE invoices (id int)");
+        for (const reset of [false, true])
+            await expect(run(at(other), reset)).rejects.toThrow("not a Wakebird database");
+        expect(await tablesIn(other)).toEqual(["invoices"]);
+    }, 30_000);
 });
