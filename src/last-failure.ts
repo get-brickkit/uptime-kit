@@ -22,7 +22,7 @@ export type Part = { url: number; result: "sent" | "skipped" | NotifyFailed };
 
 export const ALERT_ATTEMPTS = 8;
 const MAX_REASON = 300;
-const UNFINISHED = "the last try did not finish in time";
+const UNFINISHED = "the last try did not finish";
 
 /**
  * Null clears it. An outcome of settings that were changed while the notice was on its way says nothing about the new

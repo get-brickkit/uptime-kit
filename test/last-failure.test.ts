@@ -282,7 +282,7 @@ describeDatabase("the last alert a channel could not deliver", () => {
         await x.app.events!.drain();
         expect(box.tries).toBe(4);
         for (const id of ids)
-            expect((await failureOf(x, id))!.reason).toBe("the last try did not finish in time");
+            expect((await failureOf(x, id))!.reason).toBe("the last try did not finish");
         expect(await failureOf(x, told)).toBeNull();
     });
 });
