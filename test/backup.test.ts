@@ -87,6 +87,23 @@ describe("backups", () => {
         });
     });
 
+    it("gives pg_dump a root certificate when the server has to verify the database's", () => {
+        const ssl = (mode: string, env = {}) => {
+            const { PGSSLMODE, PGSSLROOTCERT } = pgEnv(
+                `postgresql://u:p@db/app?sslmode=${mode}`,
+                env,
+            );
+            return [PGSSLMODE, PGSSLROOTCERT];
+        };
+        expect(ssl("verify-full")).toEqual(["verify-full", "system"]);
+        expect(ssl("verify-ca")).toEqual(["verify-full", "system"]);
+        const own = { NODE_EXTRA_CA_CERTS: "/certs/db.pem" };
+        expect(ssl("verify-full", own)).toEqual(["verify-full", "/certs/db.pem"]);
+        expect(pgEnv("postgresql://u:p@db/app?sslmode=require", own)).not.toHaveProperty(
+            "PGSSLROOTCERT",
+        );
+    });
+
     it("keep the newest of each of the last days and months", () => {
         const names = [
             "2026-10-05T00-41-00-000Z",
