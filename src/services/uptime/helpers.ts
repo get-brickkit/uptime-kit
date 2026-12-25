@@ -2,7 +2,6 @@ import * as Brick from "@brickkit/core";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { SETTINGS_ID } from "../../mail";
-import type { PAGE_THEMES } from "../../schema";
 import { Actor } from "./actor";
 import { Db, Settings } from "./context";
 import { statusPages } from "./resources/status-page/status-pages.table";
@@ -70,35 +69,5 @@ export const readSmtp = () =>
                 from: row?.mailFrom ?? "",
                 updatedAt: row?.updatedAt ?? null,
             };
-        });
-    });
-
-export const lockRow = (slug: string) =>
-    Effect.gen(function* () {
-        const db = yield* Db;
-        return yield* Effect.promise(async () => {
-            const [row] = await db
-                .select({
-                    id: statusPages.id,
-                    title: statusPages.title,
-                    logoUrl: statusPages.logoUrl,
-                    footer: statusPages.footer,
-                    customCss: statusPages.customCss,
-                    theme: statusPages.theme,
-                    passwordHash: statusPages.passwordHash,
-                })
-                .from(statusPages)
-                .where(eq(statusPages.slug, slug));
-            return row as
-                | {
-                      id: string;
-                      title: string;
-                      logoUrl: string;
-                      footer: string;
-                      customCss: string;
-                      theme: (typeof PAGE_THEMES)[number];
-                      passwordHash: string | null;
-                  }
-                | undefined;
         });
     });

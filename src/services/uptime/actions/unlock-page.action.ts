@@ -2,8 +2,7 @@ import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { unlockToken } from "../../../pages";
 import { SLUG } from "../shared";
-import { Settings } from "../context";
-import { lockRow } from "../helpers";
+import { Queries, Settings } from "../context";
 import { uptime } from "../uptime.service";
 
 export const unlockPage = uptime.action({
@@ -22,7 +21,7 @@ export const unlockPage = uptime.action({
     ],
     execute: function* ({ input }) {
         const { secret } = yield* Settings;
-        const page = yield* lockRow(input.slug);
+        const page = yield* (yield* Queries).pageOf(input.slug);
         if (!page?.passwordHash)
             return yield* new Brick.NotFound({ message: "No such status page" });
         const right = yield* Effect.promise(() =>
