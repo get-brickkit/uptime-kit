@@ -79,11 +79,19 @@ describe("provider buttons", () => {
         for (const route of [AppRoute.ForgotPassword(), AppRoute.ResetPassword()]) {
             expect(screenOf(at(route))).toBe(route._tag);
             expect(screenOf(at(route, { passwordSignIn: false }))).toBe("SignIn");
+            const signedIn = at(route, { passwordSignIn: false }, { session: SESSION.SignedIn });
+            expect(screenOf(signedIn)).toBe("Home");
         }
     });
 });
 
 describe("what a failed sign-in says", () => {
+    it("is gone once another way in worked", () => {
+        const failed = at(AppRoute.SignIn(), {}, { errors: { "form:provider": "No." } });
+        const user = { id: "u", email: "a@example.com", name: "A" };
+        expect(update(failed, Message.SucceededAuth({ user })).model.errors).toEqual({});
+    });
+
     it("is our own words for the code, never the address bar's", () => {
         expect(ssoError("")).toBeNull();
         expect(ssoError("?error=invite_required")).toStartWith(

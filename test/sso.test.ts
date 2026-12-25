@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { eq } from "drizzle-orm";
 import { account, invitation, member, organization, user } from "../src/auth-schema";
-import { bootstrapAdmin, issueSetupLink } from "../src/bootstrap";
+import { bootstrapAdmin, issueSetupLink, linkDigest } from "../src/bootstrap";
 import { setupLink, verification } from "../src/db-schema";
 import { ssoFromEnv } from "../src/sso";
 import { hasDatabase } from "./db";
@@ -186,7 +186,7 @@ describe("sign-in settings", () => {
             OIDC_ISSUER: "https://id.test/realms/a/.well-known/openid-configuration",
             OIDC_CLIENT_ID: "a",
             OIDC_CLIENT_SECRET: "b",
-            OIDC_SCOPES: "email,groups",
+            OIDC_SCOPES: "email,groups,",
             SSO_ALLOWED_DOMAINS: " Example.com, @example.org ",
         });
         expect(sso.oidc).toMatchObject({
@@ -508,7 +508,7 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
         const sneaky = await signIn(
             x,
             { email: "eve@example.com" },
-            { additionalData: { serverContext: { setup: "0".repeat(64) } } },
+            { additionalData: { serverContext: { setup: linkDigest(token) } } },
         );
         expect(sneaky.user).toBeNull();
         const unverified = await signIn(
@@ -551,12 +551,14 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
 
     it("is not offered in the cloud edition", async () => {
         const x = await open({ edition: "cloud", sso: ssoFromEnv(env()) });
+        const lines: string[] = [];
+        await issueSetupLink(x.db, ORIGIN, (line) => lines.push(line));
         await expectStatus(
             await x.send(
                 "/api/auth/sign-in/social",
                 "POST",
                 { provider: "oidc" },
-                { ...ip(), [SETUP]: "a".repeat(43) },
+                { ...ip(), [SETUP]: lines[0]!.split("#")[1]! },
             ),
             403,
         );

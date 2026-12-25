@@ -112,18 +112,31 @@ describe("install.sh", () => {
         expect((await install({}, first.dir)).env).toContain(kept);
     });
 
-    it("keeps sign-in settings that were added to .env by hand, in any quotes", async () => {
+    it("keeps settings that were added to .env by hand, in any quotes", async () => {
         instance = { setupNeeded: false };
         const { dir } = await install();
         appendFileSync(
             join(dir, ".env"),
-            `OIDC_ISSUER=https://id.example.com/realms/a\nOIDC_NAME="Acme ID"\nPASSWORD_SIGN_IN='off'\n`,
+            [
+                "OIDC_ISSUER=https://id.example.com/realms/a",
+                'OIDC_NAME="Acme ID"',
+                "PASSWORD_SIGN_IN='off'",
+                "SSO_ALLOWED_DOMAINS=example.com # staff",
+                "OIDC_CLIENT_SECRET=a#b",
+                `GITHUB_CLIENT_SECRET='"quoted"'`,
+                "BACKUP_S3_REGION=eu-west-1",
+                "",
+            ].join("\n"),
         );
         const again = await install({}, dir);
         for (const line of [
             "OIDC_ISSUER='https://id.example.com/realms/a'",
             "OIDC_NAME='Acme ID'",
             "PASSWORD_SIGN_IN='off'",
+            "SSO_ALLOWED_DOMAINS='example.com'",
+            "OIDC_CLIENT_SECRET='a#b'",
+            `GITHUB_CLIENT_SECRET='"quoted"'`,
+            "BACKUP_S3_REGION='eu-west-1'",
         ])
             expect(again.env.split("\n")).toContain(line);
     });

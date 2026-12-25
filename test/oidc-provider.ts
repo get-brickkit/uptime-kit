@@ -2,7 +2,7 @@
  * A small OpenID provider for tests and for trying sign-in by hand: discovery, authorize, a token endpoint with a
  * signed ID token, JWKS and userinfo. It signs in whoever `person` says, at once, and checks what a client sends.
  *
- * By hand: `bun test/oidc-provider.ts 4847`, then OIDC_ISSUER=http://localhost:4847, client id and secret below.
+ * By hand: `bun test/oidc-provider.ts 4847`, then OIDC_ISSUER=http://127.0.0.1:4847, client id and secret below.
  * `/as?email=…&email_verified=false&sub=…` changes who is signed in.
  */
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";

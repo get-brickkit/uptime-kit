@@ -60,7 +60,9 @@ export function ssoFromEnv(env: Record<string, string | undefined>): Sso {
         const issuer = oidc[0]!.replace(/\/\.well-known\/openid-configuration$/, "");
         if (!/^https?:\/\/./.test(issuer) || !URL.canParse(issuer))
             throw new Error("OIDC_ISSUER is the address of your provider, starting with https://");
-        const scopes = (get("OIDC_SCOPES") ?? "openid email profile").split(/[\s,]+/);
+        const scopes = (get("OIDC_SCOPES") ?? "openid email profile")
+            .split(/[\s,]+/)
+            .filter(Boolean);
         sso.oidc = {
             issuer: issuer.replace(/\/+$/, ""),
             clientId: oidc[1]!,

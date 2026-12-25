@@ -18,14 +18,15 @@ again="curl -fsSL $SOURCE/install.sh | "
 
 for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
-    BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_ENCRYPTION_KEY \
+    BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_ENCRYPTION_KEY \
     OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_NAME OIDC_SCOPES OIDC_TRUST_EMAIL \
     GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET \
     SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
     eval "env_value=\${$key:-}"
     if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
-        # A line added by hand may have double quotes, or none.
-        env_value=$(sed -n "s/^$key=//p" "$ENV_FILE" | tail -n 1 | sed -e "s/^'\(.*\)'\$/\1/" -e 's/^"\(.*\)"$/\1/')
+        # A line added by hand may have double quotes, or none and a comment, which Compose leaves out.
+        env_value=$(sed -n "s/^$key=//p" "$ENV_FILE" | tail -n 1 |
+            sed -e "s/^'\([^']*\)'.*/\1/" -e t -e 's/^"\([^"]*\)".*/\1/' -e t -e 's/[[:space:]]\{1,\}#.*//')
     fi
     case $env_value in *"'"*) echo "Leave out the ' character in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"
@@ -143,6 +144,7 @@ PASSWORD_SIGN_IN='$PASSWORD_SIGN_IN'
 # Backups. Without BACKUP_ENCRYPTION_KEY the backups cannot be decrypted: keep a copy of it elsewhere.
 BACKUP_S3_BUCKET='$BACKUP_S3_BUCKET'
 BACKUP_S3_ENDPOINT='$BACKUP_S3_ENDPOINT'
+BACKUP_S3_REGION='$BACKUP_S3_REGION'
 BACKUP_S3_ACCESS_KEY_ID='$BACKUP_S3_ACCESS_KEY_ID'
 BACKUP_S3_SECRET_ACCESS_KEY='$BACKUP_S3_SECRET_ACCESS_KEY'
 BACKUP_ENCRYPTION_KEY='$BACKUP_ENCRYPTION_KEY'

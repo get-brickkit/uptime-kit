@@ -312,7 +312,7 @@ export const update = (model: Model, message: Message): Result =>
                 notice: null,
                 instance: model.instance && { ...model.instance, setupNeeded: false },
                 busy: model.busy.filter((k) => !k.startsWith("form:s")),
-                errors: clearPrefix(model.errors, "form:s"),
+                errors: clearPrefix(model.errors, "form:s", "form:provider"),
                 fields: clearPrefix(model.fields, "signin.", "signup.", "setup."),
             },
             commands: [
@@ -1091,7 +1091,7 @@ export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] 
         model.instance?.passwordSignIn === false &&
         (screen === "ForgotPassword" || screen === "ResetPassword")
     )
-        screen = "SignIn";
+        screen = model.session === SESSION.SignedIn ? "Home" : "SignIn";
     // With no account there is nothing to sign in to: every way in shows how to make one.
     const wayIn = screen === "signIn" || screen === "SignIn" || screen === "SignUp";
     return wayIn && model.instance?.setupNeeded ? "Setup" : screen;
