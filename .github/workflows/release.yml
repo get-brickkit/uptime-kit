@@ -1,5 +1,3 @@
-# Run by hand (Actions → release → Run workflow). The top "## <version>" section of CHANGELOG.md is the release:
-# if v<version> is already released nothing runs; otherwise the image is built and pushed, then the release is made.
 name: release
 on:
   workflow_dispatch:
@@ -13,7 +11,7 @@ jobs:
       version: ${{ steps.read.outputs.version }}
       notes: ${{ steps.read.outputs.notes }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,35 +32,57 @@ jobs:
             echo "CHANGELOG_NOTES"
           } >> "$GITHUB_OUTPUT"
 
-  image:
+  build:
     needs: changelog
     if: needs.changelog.outputs.version != ''
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: build
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          # docker/build-push-action adds provenance and SBOM manifests by default, each a separate digest.
+          outputs: type=image,name=ghcr.io/get-brickkit/wakebird,push-by-digest=true,name-canonical=true,push=true
+          # docker/build-push-action attaches provenance by default.
           provenance: false
           sbom: false
-          # The first name too, so an install that still names it keeps getting updates.
-          tags: |
-            ghcr.io/get-brickkit/wakebird:latest
-            ghcr.io/get-brickkit/wakebird:${{ needs.changelog.outputs.version }}
-            ghcr.io/get-brickkit/uptime-kit:latest
-            ghcr.io/get-brickkit/uptime-kit:${{ needs.changelog.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - id: digest
+        run: echo "${{ matrix.arch }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: [changelog, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          VERSION: ${{ needs.changelog.outputs.version }}
+          IMAGE: ghcr.io/get-brickkit/wakebird
+          IMAGE_BEFORE_RENAME: ghcr.io/get-brickkit/uptime-kit
+          AMD64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.amd64 }}
+          ARM64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.arm64 }}
+        run: |
+          for image in "$IMAGE" "$IMAGE_BEFORE_RENAME"; do
+            docker buildx imagetools create "$AMD64" "$ARM64" -t "$image:$VERSION" -t "$image:latest"
+          done
 
   release:
     needs: [changelog, image]
