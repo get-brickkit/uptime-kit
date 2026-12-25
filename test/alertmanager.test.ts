@@ -813,6 +813,13 @@ suite("Alertmanager monitors", () => {
         expect(await state()).toBe("down");
     });
 
+    it("answers 400 to an update that only sets fields to null, as for any monitor", async () => {
+        const { a, m } = await start();
+        for (const data of [{ name: null }, { headers: null }, { matchers: null }, {}])
+            await expectStatus(await crudOf(a, "monitor").update(m.id, data), 400);
+        await expectStatus(await crudOf(a, "monitor").update(m.id, { retries: 3 }), 200);
+    });
+
     it("answers 200 and does nothing while paused", async () => {
         const { x, post } = await start({ paused: true });
         const response = await post(body(alert("A")));

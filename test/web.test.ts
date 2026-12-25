@@ -647,7 +647,7 @@ describe("a form opened right after a save", () => {
     });
 
     it("lists the new address of each type at once", () => {
-        const target = (type: string, at: object) =>
+        const target = (type: MonitorView["type"], at: object) =>
             update(
                 signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
                 Message.SucceededMutation({
@@ -659,6 +659,7 @@ describe("a form opened right after a save", () => {
         expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
         expect(target("ping", { host: "db.test" })).toBe("db.test");
         expect(target("push", {})).toBe("old");
+        expect(target("alertmanager", {})).toBe("old");
     });
 
     it("a second group on a status page is added to the first", () => {

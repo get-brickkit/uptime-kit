@@ -367,7 +367,8 @@ export const monitor = Brick.crud(uptime, {
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
-            if (MONITOR_KINDS[row.type].source === "alerts") {
+            // An empty update stays empty: Brick answers it with 400.
+            if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {
                 Object.assign(data, ALERT_MONITOR);
                 // Looked at again within seconds, so the change shows without waiting for a call.
                 if (
