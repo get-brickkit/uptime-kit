@@ -23,6 +23,8 @@ export const Instance = Schema.Struct({
     setupNeeded: Schema.Boolean,
     appUrl: Schema.String,
     domainSlug: Schema.NullOr(Schema.String),
+    passwordSignIn: Schema.Boolean,
+    providers: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
 });
 export type Instance = typeof Instance.Type;
 
@@ -325,3 +327,6 @@ export const ImportReport = Schema.Struct({
     ),
 });
 export type ImportReport = typeof ImportReport.Type;
+
+export const LinkedAccount = Schema.Struct({ id: Schema.String, providerId: Schema.String });
+export type LinkedAccount = typeof LinkedAccount.Type;

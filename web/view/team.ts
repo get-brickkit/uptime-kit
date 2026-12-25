@@ -20,6 +20,7 @@ import {
     textField,
     type H,
 } from "./ui";
+import { or, passwordsOn, providerButtons, providersOf, ssoProblem } from "./sso";
 
 const canManage = (model: Model) =>
     model.workspace?.role === "owner" || model.workspace?.role === "admin";
@@ -212,16 +213,23 @@ export const invite = (h: H, model: Model, id: string): Html => {
                                                   h.p(
                                                       [h.Class("muted")],
                                                       [
-                                                          "Sign in, or create an account with the email address that was invited, then come back to this invitation. It is kept for you.",
+                                                          passwordsOn(model)
+                                                              ? "Sign in, or create an account with the email address that was invited, then come back to this invitation. It is kept for you."
+                                                              : "Sign in with the email address that was invited.",
                                                       ],
                                                   ),
+                                                  providerButtons(h, model),
+                                                  ssoProblem(h, model),
+                                                  providersOf(model).length > 0 ? or(h) : h.empty,
                                                   link(h, "/signin", "Sign in", "btn primary"),
-                                                  link(
-                                                      h,
-                                                      "/signup",
-                                                      "Create an account",
-                                                      "btn secondary",
-                                                  ),
+                                                  passwordsOn(model)
+                                                      ? link(
+                                                            h,
+                                                            "/signup",
+                                                            "Create an account",
+                                                            "btn secondary",
+                                                        )
+                                                      : h.empty,
                                               ],
                                           )
                                         : info && info.id === id

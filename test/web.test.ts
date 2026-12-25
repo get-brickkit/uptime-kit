@@ -119,6 +119,8 @@ describe("routes and the first screen", () => {
                 setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         };
         expect(screenOf(out)).toBe("Home");
@@ -140,6 +142,8 @@ describe("routes and the first screen", () => {
                 setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         };
         expect(screenOf(selfHosted)).toBe("SignIn");
@@ -159,6 +163,8 @@ describe("custom domains", () => {
                     setupNeeded: false,
                     appUrl: "https://app.test",
                     domainSlug: "acme",
+                    passwordSignIn: true,
+                    providers: [],
                 },
             }),
         );
@@ -176,6 +182,8 @@ describe("custom domains", () => {
             setupNeeded: false,
             appUrl: "http://localhost",
             domainSlug: null,
+            passwordSignIn: true,
+            providers: [],
         });
         expect(screenOf(signedIn({ route, instance: instance("cloud") }))).toBe("Landing");
         expect(screenOf(signedIn({ route, instance: instance("self-hosted") }))).toBe("Home");
@@ -1213,8 +1221,12 @@ describe("settings pages and the app frame", () => {
     it("loads what each settings tab needs when it opens", () => {
         const open = at("/settings/security", at("/monitors/m1").model);
         expect(open.model.route).toMatchObject({ _tag: "Settings", tab: "security" });
-        expect(names(open)).toEqual(["LoadWorkspace", "LoadPasskeys"]);
-        expect(names(at("/settings/profile", open.model))).toEqual(["LoadWorkspace"]);
+        expect(names(open)).toEqual(["LoadWorkspace", "LoadPasskeys", "LoadAccounts"]);
+        expect(names(at("/settings/profile", open.model))).toEqual([
+            "LoadWorkspace",
+            "LoadAccounts",
+        ]);
+        expect(names(at("/settings/team", open.model))).toEqual(["LoadWorkspace"]);
     });
 
     it("sends /team to the Team tab and treats an unknown tab as the first", () => {
@@ -1577,6 +1589,8 @@ describe("first account setup", () => {
         setupNeeded,
         appUrl: "https://app.test",
         domainSlug: null,
+        passwordSignIn: true,
+        providers: [],
     });
     const signedOut = (route: ModelType["route"], setupNeeded: boolean): ModelType => ({
         ...emptyModel(route, 0),

@@ -15,6 +15,7 @@ import {
     PublicPage,
     InviteInfo,
     Instance,
+    LinkedAccount,
     Smtp,
     StatusPage,
     Team,
@@ -42,6 +43,8 @@ export const Model = Schema.Struct({
     setupLink: Schema.Literals(["none", "checking", "works"]),
     smtp: Schema.NullOr(Smtp),
     passkeys: Schema.NullOr(Schema.Array(Passkey)),
+    /** The ways this person signs in. */
+    accounts: Schema.NullOr(Schema.Array(LinkedAccount)),
     apiKeys: Schema.NullOr(Schema.Array(ApiKey)),
     newKey: Schema.NullOr(Schema.Struct({ name: Schema.String, secret: Schema.String })),
     revoking: Schema.NullOr(Schema.String),
@@ -143,6 +146,10 @@ export const Message = defineMessageUnion({
     /** Setup is over without a session: the account exists, made here or by someone else. */
     FinishedSetup: { notice: Schema.String },
     ClickedPasskeySignIn: {},
+    ClickedProvider: { id: Schema.String },
+    ClickedLinkProvider: { id: Schema.String },
+    ClickedUnlink: { id: Schema.String },
+    LoadedAccounts: { accounts: Schema.Array(LinkedAccount) },
     ClickedAddPasskey: {},
     CompletedAddPasskey: {},
     SubmittedForgotPassword: {},

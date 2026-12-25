@@ -38,6 +38,8 @@ const out = (route: AppRoute, extra: Partial<ModelType> = {}): ModelType => ({
         setupNeeded: false,
         appUrl: "https://app.test",
         domainSlug: null,
+        passwordSignIn: true,
+        providers: [],
     },
     ...extra,
 });
@@ -146,6 +148,8 @@ describe("guides", () => {
                 setupNeeded: false,
                 appUrl: "https://s",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         });
         expect(screenOf(self)).toBe("Guides");

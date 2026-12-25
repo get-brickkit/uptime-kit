@@ -56,7 +56,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 - **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 7 more. You get one alert per outage and one when it ends.
 - **Status pages:** your own domain, a password if you want one, incident updates, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
-- **Teams:** invitations, roles, passkeys and API keys.
+- **Teams:** invitations, roles, passkeys, API keys, and [single sign-on](https://wakebird.dev/docs/sign-in) with OpenID Connect, Google or GitHub.
 - **Backups:** every 6 hours to S3 or R2, encrypted when you set a key.
 
 <table>

@@ -2687,8 +2687,13 @@ ui-menu-item.danger {
     display: grid;
     gap: var(--s-4);
 }
-.passkey-btn {
+.passkey-btn,
+.provider-buttons .btn {
     width: 100%;
+}
+.provider-buttons {
+    display: grid;
+    gap: var(--s-2);
 }
 .passkey-btn .icon {
     width: 18px;

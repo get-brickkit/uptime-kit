@@ -91,7 +91,12 @@ const asked = (model: Model) => {
             verb: "Sign out",
             body: "You will need to sign in again to see your monitors.",
         };
-    const verb = c.kind === "member" ? "Remove" : c.kind === "key" ? "Revoke" : "Delete";
+    const verb =
+        c.kind === "member" || c.kind === "account"
+            ? "Remove"
+            : c.kind === "key"
+              ? "Revoke"
+              : "Delete";
     const body =
         c.kind === "key"
             ? "Anything using this key stops working at once."
@@ -101,7 +106,9 @@ const asked = (model: Model) => {
                 ? "The invitation link stops working."
                 : c.kind === "monitor"
                   ? "Its history and incidents go with it."
-                  : "This cannot be undone.";
+                  : c.kind === "account"
+                    ? "You will no longer be able to sign in with it."
+                    : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }
         : { title: `${verb} ${c.name || (WORDS[c.kind] ?? c.kind)}?`, verb, body };

@@ -7,6 +7,9 @@ import {
     ApplyImport,
     CheckMonitor,
     CheckSetupLink,
+    LinkProvider,
+    LoadAccounts,
+    SignInWithProvider,
     CopyText,
     CreateApiKey,
     CreateFirstAccount,
@@ -79,6 +82,16 @@ const clearPrefix = <T>(record: Readonly<Record<string, T>>, ...prefixes: string
         Object.entries(record).filter(([key]) => !prefixes.some((p) => key.startsWith(p))),
     );
 
+/** What a settings tab shows that belongs to the person, not the team. */
+const tabCommands = (route: AppRoute) => {
+    if (route._tag !== "Settings") return [];
+    const tab = settingsTab(route);
+    return [
+        ...(tab === "security" ? [LoadPasskeys()] : []),
+        ...(tab === "security" || tab === "profile" ? [LoadAccounts()] : []),
+    ];
+};
+
 const reload = (model: Model) => [
     LoadWorkspace(),
     LoadMonitors(),
@@ -86,7 +99,7 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Monitor" ? [LoadDetail({ id: model.route.id })] : []),
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
-    ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
+    ...tabCommands(model.route),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -97,8 +110,7 @@ const enter = (model: Model, route: AppRoute) => {
             : [CheckSetupLink()];
     if (model.session !== SESSION.SignedIn) return [];
     if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
-    if (route._tag === "Settings")
-        return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
+    if (route._tag === "Settings") return [LoadWorkspace(), ...tabCommands(route)];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
@@ -130,6 +142,7 @@ const noOrg = {
     creating: null,
     confirm: null,
     passkeys: null,
+    accounts: null,
     smtp: null,
     invite: null,
     monitors: [],
@@ -189,6 +202,8 @@ const confirmed = (c: { kind: string; id: string }): Message => {
             return Message.ClickedConfirmRevoke({ id: c.id });
         case "passkey":
             return Message.ClickedDeletePasskey({ id: c.id });
+        case "account":
+            return Message.ClickedUnlink({ id: c.id });
         case "member":
             return Message.ClickedRemoveMember({ memberId: c.id });
         case "invitation":
@@ -952,6 +967,25 @@ export const update = (model: Model, message: Message): Result =>
         SubmittedPassword: () =>
             submit(model, "form:password", "changePassword", passwordPayload(model.fields)),
         ClickedDeletePasskey: ({ id }) => mutate(model, "passkeys:list", "deletePasskey", { id }),
+        ClickedUnlink: ({ id }) => mutate(model, "methods:list", "unlinkAccount", { id }),
+        LoadedAccounts: ({ accounts }) => ({
+            model: { ...model, accounts, errors: withError(model, "methods:list", null) },
+        }),
+        ClickedLinkProvider: ({ id }) => ({
+            model: { ...model, errors: withError(model, "form:provider", null) },
+            commands: [LinkProvider({ provider: id })],
+        }),
+        ClickedProvider: ({ id }) => ({
+            model: { ...model, errors: withError(model, "form:provider", null) },
+            commands: [
+                SignInWithProvider({
+                    provider: id,
+                    returnTo: model.returnTo,
+                    selfHosted: model.instance?.edition === "self-hosted",
+                    team: model.fields["setup.team"] ?? "",
+                }),
+            ],
+        }),
         ClickedRevokeOthers: () => mutate(model, "form:sessions", "revokeOthers", {}),
         ChangedMemberRole: ({ memberId, role }) =>
             model.workspace
@@ -1051,7 +1085,13 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
 });
 
 export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] {
-    const screen = accountScreen(model);
+    let screen = accountScreen(model);
+    // With password sign-in off there is no password to reset.
+    if (
+        model.instance?.passwordSignIn === false &&
+        (screen === "ForgotPassword" || screen === "ResetPassword")
+    )
+        screen = "SignIn";
     // With no account there is nothing to sign in to: every way in shows how to make one.
     const wayIn = screen === "signIn" || screen === "SignIn" || screen === "SignUp";
     return wayIn && model.instance?.setupNeeded ? "Setup" : screen;

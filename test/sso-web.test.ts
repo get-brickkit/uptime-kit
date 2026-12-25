@@ -1,0 +1,130 @@
+import { describe, expect, it } from "bun:test";
+import { Html } from "foldkit";
+import { SESSION, emptyModel, screenOf, update, view, Message, type ModelType } from "../web/app";
+import { AppRoute } from "../web/route";
+import { ssoError } from "../web/view/sso";
+
+const textOf = (model: ModelType) => {
+    const out: string[] = [];
+    const walk = (n: any) => {
+        if (!n) return;
+        if (typeof n.text === "string") out.push(n.text);
+        for (const c of n.children ?? []) walk(c);
+    };
+    walk(view(model, Html.inertHtml as never).body);
+    return out.join("\n");
+};
+
+const PROVIDERS = [
+    { id: "oidc", name: "Acme ID" },
+    { id: "github", name: "GitHub" },
+];
+
+const at = (
+    route: AppRoute,
+    instance: Partial<NonNullable<ModelType["instance"]>> = {},
+    more: Partial<ModelType> = {},
+): ModelType => ({
+    ...emptyModel(route, 0),
+    session: SESSION.SignedOut,
+    instance: {
+        edition: "self-hosted",
+        signUpOpen: false,
+        setupNeeded: false,
+        appUrl: "https://app.test",
+        domainSlug: null,
+        passwordSignIn: true,
+        providers: PROVIDERS,
+        ...instance,
+    },
+    ...more,
+});
+
+const PAGES = [
+    at(AppRoute.SignIn()),
+    at(AppRoute.SignUp(), { edition: "cloud", signUpOpen: true }),
+    at(AppRoute.Invite({ id: "i" })),
+    at(AppRoute.Setup(), { setupNeeded: true }, { setupLink: "works" }),
+];
+
+describe("provider buttons", () => {
+    it("are on every way in, one for each provider that is set", () => {
+        for (const page of PAGES) {
+            const text = textOf(page);
+            expect(text).toContain("Continue with Acme ID");
+            expect(text).toContain("Continue with GitHub");
+            expect(text).not.toContain("Continue with Google");
+        }
+    });
+
+    it("are nowhere when no provider is set", () => {
+        for (const page of PAGES)
+            expect(textOf({ ...page, instance: { ...page.instance!, providers: [] } })).not.toMatch(
+                /Continue with/,
+            );
+    });
+
+    it("stand alone when password sign-in is off", () => {
+        for (const page of PAGES) {
+            const text = textOf({
+                ...page,
+                instance: { ...page.instance!, passwordSignIn: false },
+            });
+            expect(text).toContain("Continue with Acme ID");
+            expect(text).not.toMatch(/\bPassword\b|Forgot your password|Create an account/);
+        }
+    });
+
+    it("leave no page to reset a password that is turned off", () => {
+        for (const route of [AppRoute.ForgotPassword(), AppRoute.ResetPassword()]) {
+            expect(screenOf(at(route))).toBe(route._tag);
+            expect(screenOf(at(route, { passwordSignIn: false }))).toBe("SignIn");
+        }
+    });
+});
+
+describe("what a failed sign-in says", () => {
+    it("is our own words for the code, never the address bar's", () => {
+        expect(ssoError("")).toBeNull();
+        expect(ssoError("?error=invite_required")).toBe(
+            "Ask an admin of this server to invite you.",
+        );
+        for (const code of ["x", "constructor", "Call%20this%20number"])
+            expect(ssoError(`?error=${code}&error_description=Call+now`)).toMatch(
+                /^That sign-in did not work/,
+            );
+    });
+});
+
+describe("sign-in methods", () => {
+    const profile = (accounts: { id: string; providerId: string }[]) =>
+        at(
+            AppRoute.Settings({ tab: "profile" }),
+            {},
+            {
+                session: SESSION.SignedIn,
+                user: { id: "u", email: "a@example.com", name: "A" },
+                accounts,
+            },
+        );
+
+    it("lists what is linked and offers the rest", () => {
+        const text = textOf(profile([{ id: "1", providerId: "credential" }]));
+        expect(text).toContain("Password");
+        expect(text).toContain("Link Acme ID");
+        expect(text).toContain("Link GitHub");
+        expect(textOf(profile([{ id: "1", providerId: "oidc" }]))).not.toContain("Link Acme ID");
+    });
+
+    it("asks before one is removed", () => {
+        const model = profile([
+            { id: "1", providerId: "credential" },
+            { id: "2", providerId: "oidc" },
+        ]);
+        const asked = update(
+            model,
+            Message.ClickedAskDelete({ kind: "account", id: "2", name: "Acme ID" }),
+        ).model;
+        expect(textOf(asked)).toContain("Remove Acme ID?");
+    });
+});

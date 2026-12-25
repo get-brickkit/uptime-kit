@@ -34,10 +34,10 @@ const failed = (scope: string) => (cause: unknown) =>
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
-async function authRequest(path: string, body?: unknown) {
+async function authRequest(path: string, body?: unknown, headers: Record<string, string> = {}) {
     const response = await fetch(`/api/auth/${path}`, {
         method: body === undefined ? "GET" : "POST",
-        headers: body === undefined ? {} : { "content-type": "application/json" },
+        headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
         credentials: "same-origin",
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -127,7 +127,83 @@ export const SignUp = Command.define("SignUp", {
         ),
 });
 
+/** What a failed passkey or reset request says. A closed or timed-out browser prompt is a NotAllowedError. */
+const authError = (scope: string) => (cause: unknown) => {
+    const inner = ((cause as { cause?: unknown })?.cause ?? cause) as { name?: string };
+    return Effect.succeed(
+        Message.FailedRequest({
+            scope,
+            error:
+                inner?.name === "NotAllowedError"
+                    ? "The passkey prompt was closed or timed out."
+                    : describe(cause).error,
+            unauthorized: false,
+        }),
+    );
+};
+
 const setupToken = () => location.hash.slice(1);
+
+/** Leaves for the provider. It sends the browser back to the page it was pressed on, or `returnTo`. */
+export const SignInWithProvider = Command.define("SignInWithProvider", {
+    args: {
+        provider: Schema.String,
+        returnTo: Schema.NullOr(Schema.String),
+        selfHosted: Schema.Boolean,
+        team: Schema.String,
+    },
+    messages: [Message.CompletedOAuthStep, Message.FailedRequest],
+    execute: ({ provider, returnTo, selfHosted, team }) =>
+        call(() => {
+            const here = location.pathname;
+            const setup = here === "/setup";
+            const back = returnTo ?? (["/signin", "/signup", "/setup"].includes(here) ? "/" : here);
+            return authRequest(
+                "sign-in/social",
+                {
+                    provider,
+                    callbackURL: back,
+                    // A self-hosted server takes up a new person's invitation itself: nothing left to accept.
+                    newUserCallbackURL: selfHosted ? "/" : back,
+                    errorCallbackURL: setup || here.startsWith("/invite/") ? here : "/signin",
+                    oauth_query: oauthQuery(),
+                    ...(setup ? { additionalData: { team } } : {}),
+                },
+                setup ? { "x-wakebird-setup": setupToken() } : {},
+            );
+        }).pipe(
+            Effect.map((json) => Message.CompletedOAuthStep({ href: String(json.url) })),
+            Effect.catch(authError("form:provider")),
+        ),
+});
+
+export const LinkProvider = Command.define("LinkProvider", {
+    args: { provider: Schema.String },
+    messages: [Message.CompletedOAuthStep, Message.FailedRequest],
+    execute: ({ provider }) =>
+        call(() =>
+            authRequest("link-social", {
+                provider,
+                callbackURL: "/settings/profile",
+                errorCallbackURL: "/settings/profile",
+            }),
+        ).pipe(
+            Effect.map((json) => Message.CompletedOAuthStep({ href: String(json.url) })),
+            Effect.catch(authError("form:provider")),
+        ),
+});
+
+export const LoadAccounts = Command.define("LoadAccounts", {
+    messages: [Message.LoadedAccounts, Message.FailedRequest],
+    execute: call(() => authRequest("list-accounts")).pipe(
+        Effect.map((rows: any[]) =>
+            Message.LoadedAccounts({
+                accounts: rows.map((a) => ({ id: a.id, providerId: a.providerId })),
+            }),
+        ),
+        Effect.catch(failed("methods:list")),
+    ),
+});
 
 export const CheckSetupLink = Command.define("CheckSetupLink", {
     messages: [Message.CheckedSetupLink, Message.FailedRequest],
@@ -177,21 +253,6 @@ export const CreateFirstAccount = Command.define("CreateFirstAccount", {
             }),
         ),
 });
-
-/** What a failed passkey or reset request says. A closed or timed-out browser prompt is a NotAllowedError. */
-const authError = (scope: string) => (cause: unknown) => {
-    const inner = ((cause as { cause?: unknown })?.cause ?? cause) as { name?: string };
-    return Effect.succeed(
-        Message.FailedRequest({
-            scope,
-            error:
-                inner?.name === "NotAllowedError"
-                    ? "The passkey prompt was closed or timed out."
-                    : describe(cause).error,
-            unauthorized: false,
-        }),
-    );
-};
 
 export const SignInWithPasskey = Command.define("SignInWithPasskey", {
     messages: [Message.SucceededAuth, Message.CompletedOAuthStep, Message.FailedRequest],
@@ -627,6 +688,13 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     updateProfile: (p) => authRequest("update-user", p),
     changePassword: (p) => authRequest("change-password", p),
     deletePasskey: (p) => authRequest("passkey/delete-passkey", p),
+    unlinkAccount: ({ id }) =>
+        authRequest("unlink-account", { accountId: id }).catch((error: Error) => {
+            // Removing a way in asks for a sign-in from the last day.
+            if (error.message === "Session is not fresh")
+                throw new Error("Sign out, sign in again, then remove it.");
+            throw error;
+        }),
     revokeOthers: () => authRequest("revoke-other-sessions", {}),
     revokeKey: ({ id }) => authRequest("api-key/delete", { keyId: id }),
     saveSmtp: (p) => api().uptime.saveSmtpSettings(p),

@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    chmodSync,
+    copyFileSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -102,6 +110,35 @@ describe("install.sh", () => {
         expect(first.out).toContain("Sign in as ada@example.com");
         expect(first.out).not.toContain("correct horse");
         expect((await install({}, first.dir)).env).toContain(kept);
+    });
+
+    it("keeps sign-in settings that were added to .env by hand, in any quotes", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        appendFileSync(
+            join(dir, ".env"),
+            `OIDC_ISSUER=https://id.example.com/realms/a\nOIDC_NAME="Acme ID"\nPASSWORD_SIGN_IN='off'\n`,
+        );
+        const again = await install({}, dir);
+        for (const line of [
+            "OIDC_ISSUER='https://id.example.com/realms/a'",
+            "OIDC_NAME='Acme ID'",
+            "PASSWORD_SIGN_IN='off'",
+        ])
+            expect(again.env.split("\n")).toContain(line);
+    });
+
+    it("passes every sign-in setting through to the app", () => {
+        const read = (path: string) => readFileSync(join(root, path), "utf8");
+        const keys = new Set(read("src/sso.ts").match(/(?<=")(OIDC|SSO|PASSWORD)_[A-Z_]+(?=")/g)!);
+        for (const provider of ["GOOGLE", "GITHUB"])
+            for (const part of ["ID", "SECRET"]) keys.add(`${provider}_CLIENT_${part}`);
+        expect(keys.size).toBe(13);
+        for (const key of keys) {
+            expect(read("docker/compose.yml")).toContain(`${key}: \${${key}:-}`);
+            expect(read("scripts/install.sh")).toContain(`${key}='$${key}'`);
+            expect(read("web/docs.ts")).toContain(key);
+        }
     });
 
     it("makes a password for a script that sets only the email", async () => {

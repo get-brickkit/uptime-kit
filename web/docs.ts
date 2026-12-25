@@ -345,7 +345,136 @@ Settings has Profile, Team, Security, API keys and Mail. Mail is for owners and 
 
 ## Accounts
 
-You sign in with email and password. You can reset a forgotten password from the sign-in page, which sends a link by email. Sign-in and sign-up are rate limited per address: sign-up 10 an hour, sign-in 10 every 5 minutes.`,
+You sign in with email and password, a passkey, or a provider your server has set up: see [Single sign-on](/docs/sign-in). You can reset a forgotten password from the sign-in page, which sends a link by email. Sign-in and sign-up are rate limited per address: sign-up 10 an hour, sign-in 10 every 5 minutes.`,
+    },
+    {
+        slug: "sign-in",
+        title: "Single sign-on",
+        summary: "Sign in with OpenID Connect, Google or GitHub, and decide who gets in.",
+        md: `Your team can sign in to your server with the accounts it already has: any OpenID Connect provider (Authentik, Keycloak, Authelia, Zitadel, Okta and others), Google or GitHub. Set the variables below and restart. The sign-in page then shows a button for each provider.
+
+## The redirect address
+
+Every provider asks where to send people back. Use your \`BASE_URL\` with one of these paths:
+
+| Provider | Redirect address |
+| --- | --- |
+| OpenID Connect | \`https://uptime.example.com/api/auth/callback/oidc\` |
+| Google | \`https://uptime.example.com/api/auth/callback/google\` |
+| GitHub | \`https://uptime.example.com/api/auth/callback/github\` |
+
+It must match exactly, so set \`BASE_URL\` to the address you open in the browser.
+
+## Who gets in
+
+On a self-hosted server a provider does not open the door by itself. These people get in:
+
+- Someone who already has an account with the same email address, and is on a team.
+- Someone with a pending invitation for that address. They join the team at once, with the role of the invitation.
+- Someone whose address is in a domain you list in \`SSO_ALLOWED_DOMAINS\`. They join the first team as \`SSO_DEFAULT_ROLE\`. Only the exact domain counts: \`example.com\` does not cover \`sub.example.com\`.
+
+Everyone else reads "Ask an admin of this server to invite you". Removing someone from the team is final: an allowed domain does not put them back. To let them in again, invite them.
+
+The first account can be made with a provider too. It still needs the setup link from the server's log.
+
+## Verified addresses
+
+Wakebird uses the email address from a provider only when the provider says it is verified. Otherwise someone could enter your address there and sign in as you.
+
+Some providers do not say. Then nobody new can sign in, and you have two ways out: make the provider send \`email_verified\`, or set \`OIDC_TRUST_EMAIL=1\`. Set it only when people cannot choose or change their own address at the provider. It does not override a provider that says an address is not verified.
+
+If an account was made with your address but never joined a team, Wakebird does not link your provider to it, because it cannot know who made it. Sign in with its password, or reset the password, then link the provider under Settings, Profile.
+
+## Your sign-in methods
+
+Settings, Profile lists the ways you can sign in. You can link another provider, with the same email address, and remove one. The last one cannot be removed. Removing one asks for a sign-in from the last 24 hours.
+
+## Turn passwords off
+
+Set \`PASSWORD_SIGN_IN=off\` to hide and refuse password sign-in and password resets. Wakebird then needs at least one provider, or it does not start. Passkeys and API keys keep working, and agents can still connect.
+
+Sign in with the provider once before you turn passwords off, to see that it works. If it stops working later, remove the variable and restart.
+
+## Google
+
+These steps come from Google's documentation. We have not run them.
+
+1. In the Google Cloud console, open Google Auth Platform, then Clients. Google asks you to pick a project and to register your app first, if you have not.
+2. Choose **Create client** and the type **Web application**.
+3. Under **Authorized redirect URIs** add \`https://uptime.example.com/api/auth/callback/google\`. Google takes https addresses only, except for localhost.
+4. Choose **Create**. Copy the client secret now: Google shows it once.
+5. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`, and restart.
+
+## GitHub
+
+These steps come from GitHub's documentation. Our tests run this sign-in against stand-in answers, not against GitHub.
+
+1. On GitHub open Settings, Developer settings, OAuth apps, and choose **New OAuth App**. For an organization, start from the organization's settings.
+2. Enter a name, your address as the **Homepage URL**, and \`https://uptime.example.com/api/auth/callback/github\` as the **Authorization callback URL**.
+3. Choose **Register application**, then make a client secret.
+4. Set \`GITHUB_CLIENT_ID\` and \`GITHUB_CLIENT_SECRET\`, and restart.
+
+Wakebird uses the public email address of the GitHub profile, or else the primary one. It must be verified on GitHub. Anyone can have a GitHub account, so it is the invitation or the domain that decides who gets in.
+
+## Authentik
+
+These steps come from Authentik's documentation. We have not run them.
+
+1. In the Admin interface open Applications, Applications, and choose **New Application**. Pick **OAuth2/OIDC** as the provider type.
+2. Set the client type to confidential, and the redirect URI to \`https://uptime.example.com/api/auth/callback/oidc\`.
+3. Copy the client ID and the client secret.
+4. Since 2025.10 Authentik says that every address is not verified. If your organization does verify them, open Customization, Property Mappings, and add a **Scope Mapping** with the scope name \`email\` and this expression. Then put it in place of the default email mapping, under the provider's scopes.
+
+\`\`\`python
+return {
+    "email": request.user.email,
+    "email_verified": True,
+}
+\`\`\`
+
+Only do this when people cannot set their own address in Authentik. Its documentation also shows how to have Authentik verify them.
+
+\`\`\`bash
+OIDC_ISSUER=https://auth.example.com/application/o/wakebird/
+OIDC_CLIENT_ID=...
+OIDC_CLIENT_SECRET=...
+OIDC_NAME=Authentik
+\`\`\`
+
+\`wakebird\` is the slug of the application.
+
+## Keycloak
+
+These steps come from Keycloak's documentation. We have not run them.
+
+1. In your realm open Clients and choose **Create client**. Leave the type at **OpenID Connect** and enter a client ID.
+2. Turn **Client authentication** on.
+3. Add \`https://uptime.example.com/api/auth/callback/oidc\` to **Valid redirect URIs**, and save.
+4. Copy the client secret from the **Credentials** tab.
+5. Each person needs **Email verified** on their user in Keycloak. The realm can also verify addresses by email.
+
+\`\`\`bash
+OIDC_ISSUER=https://keycloak.example.com/realms/YOUR-REALM
+OIDC_CLIENT_ID=wakebird
+OIDC_CLIENT_SECRET=...
+OIDC_NAME=Keycloak
+\`\`\`
+
+## Other providers
+
+Any provider with OpenID Connect discovery works: Wakebird reads \`/.well-known/openid-configuration\` under \`OIDC_ISSUER\`, and the provider must sign ID tokens. We tested the whole flow with a small provider of our own.
+
+Microsoft Entra does not send \`email_verified\`, so it needs \`OIDC_TRUST_EMAIL=1\`. Use the issuer of your own tenant, never the one for all tenants: an administrator of another tenant could give a user your address.
+
+## When it does not work
+
+| You see | Look at |
+| --- | --- |
+| The provider says the redirect address is wrong | \`BASE_URL\` and the redirect address at the provider |
+| "Ask an admin of this server to invite you" | There is no invitation for this address, or it has expired, and its domain is not allowed |
+| "Your provider must have verified your email address" | Verified addresses, above |
+| "That sign-in did not work" | The server's log. It names the reason, such as a wrong client secret |
+| The server does not start | The log names the setting that is missing |`,
     },
     {
         slug: "api",
@@ -531,6 +660,22 @@ Set variables in the environment of the process. The install script writes them 
 | \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | unset | Self-hosted, optional: makes the first account at startup when no user exists. The password is 8 to 128 characters. Ignored afterwards: change the password in the app. Without them, the log prints a setup link that creates the account in the browser |
 | \`ADMIN_ORG_NAME\` | \`My team\` | The name of the team made with \`ADMIN_EMAIL\` |
 
+## Single sign-on
+
+The steps for each provider are in [Single sign-on](/docs/sign-in). A provider with only some of its settings stops the start with a message.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\` | unset | An OpenID Connect provider. The issuer is its address: discovery is read below it |
+| \`OIDC_NAME\` | \`SSO\` | The name on its button: "Continue with SSO" |
+| \`OIDC_SCOPES\` | \`openid email profile\` | What to ask the provider for |
+| \`OIDC_TRUST_EMAIL\` | unset | \`1\` takes addresses as verified when the provider does not say. Only for a provider where people cannot set their own address |
+| \`GOOGLE_CLIENT_ID\`, \`GOOGLE_CLIENT_SECRET\` | unset | Sign in with Google |
+| \`GITHUB_CLIENT_ID\`, \`GITHUB_CLIENT_SECRET\` | unset | Sign in with GitHub |
+| \`SSO_ALLOWED_DOMAINS\` | unset | Self-hosted: people with an address in these domains join the first team without an invitation. Separate them with commas. Sub-domains are not included |
+| \`SSO_DEFAULT_ROLE\` | \`member\` | Their role: \`member\` or \`admin\` |
+| \`PASSWORD_SIGN_IN\` | \`on\` | \`off\` hides and refuses passwords and password resets. Needs at least one provider |
+
 ## Mail
 
 | Variable | Default | Meaning |
@@ -589,6 +734,8 @@ Data belongs to a team, not a person. Every monitor, channel, status page, post,
 What a write names is checked too: a channel attached to a monitor, or a monitor on a status page or in a maintenance window, must belong to the same team. Alerts only go to the monitor's own team's channels, and a public page only shows its own team's monitors.
 
 All three roles (owner, admin and member) can read and change monitors, channels, status pages, posts and maintenance windows. Only owners and admins can invite people, change roles or remove members. An invitation can only be accepted by the account with the invited email address.
+
+A sign-in provider is linked to an account only on an email address the provider has verified. On a self-hosted server it makes a new account only for an invited address or an allowed domain. See [Single sign-on](/docs/sign-in).
 
 ## What a public page shows
 
