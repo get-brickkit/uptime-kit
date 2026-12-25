@@ -6,6 +6,7 @@ import { and, asc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import {
     cut,
+    keptLabels,
     matchLabels,
     nextAlert,
     parseMatchers,
@@ -90,6 +91,7 @@ export const applyCall = (
 ) =>
     Effect.gen(function* () {
         const idOf = (a: Alert) => `${m.id}:${a.fingerprint}`;
+        const first = ["alertname", "severity", ...matchersOf(m.matchers).map((x) => x.name)];
         for (let from = 0; from < alerts.length; from += 500) {
             const batch = alerts.slice(from, from + 500);
             const found = (yield* tx
@@ -110,7 +112,7 @@ export const applyCall = (
                               monitorId: m.id,
                               name: a.name,
                               summary: a.summary,
-                              labels: a.labels,
+                              labels: keptLabels(a.labels, first),
                               matches: before ? before.matches : matches[from + i]!,
                               matchedBy: before ? before.matchedBy : answeredBy(m, settled),
                               seenAt: now,

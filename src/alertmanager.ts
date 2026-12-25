@@ -81,6 +81,30 @@ export function parseWebhook(body: string): Alert[] | null {
     return [...alerts.values()];
 }
 
+const MAX_LABELS = 64;
+const MAX_LABEL = 1024;
+const MAX_LABEL_CHARS = 8192;
+
+/**
+ * The labels stored to match again after the matchers change: all of them, unless an alert carries more than any
+ * real one does. Then `first` go in before the rest, and the rest shortest first.
+ */
+export function keptLabels(
+    labels: Record<string, string>,
+    first: readonly string[],
+): Record<string, string> {
+    let size = 0;
+    const rank = ([name, value]: readonly [string, string]) =>
+        first.includes(name) ? -1 : name.length + value.length;
+    return Object.fromEntries(
+        Object.entries(labels)
+            .map(([name, value]) => [cut(name, MAX_LABEL), cut(value, MAX_LABEL)] as const)
+            .sort((a, b) => rank(a) - rank(b))
+            .slice(0, MAX_LABELS)
+            .filter(([name, value]) => (size += name.length + value.length) <= MAX_LABEL_CHARS),
+    );
+}
+
 const labelOf = (labels: Record<string, string>, name: string): string =>
     Object.hasOwn(labels, name) ? labels[name]! : "";
 

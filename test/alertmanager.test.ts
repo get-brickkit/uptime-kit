@@ -607,6 +607,22 @@ suite("Alertmanager monitors", () => {
         expect(titles()).toEqual(["[DOWN] prod"]);
     });
 
+    it("stores a bounded number and length of labels, and still matches on all that came", async () => {
+        const { x, a, m, send, state, sweep } = await start({ matchers: "severity=critical" });
+        const many = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`l${i}`, "v"]));
+        const big = { severity: "critical", blob: "b".repeat(100_000), ...many };
+        await send(alert("A", { labels: big }));
+        expect(await state()).toBe("down");
+        const [{ labels }] = (await x.rows(monitorAlerts)) as any[];
+        const kept = Object.entries(labels as Record<string, string>);
+        expect(kept.length).toBeLessThanOrEqual(64);
+        expect(kept.join().length).toBeLessThanOrEqual(10_000);
+        expect(labels).toMatchObject({ severity: "critical", alertname: "A" });
+        await crudOf(a, "monitor").update(m.id, { matchers: 'severity=~"crit.*"' });
+        await sweep();
+        expect(await state()).toBe("down");
+    });
+
     it("answers 200 and does nothing while paused", async () => {
         const { x, post } = await start({ paused: true });
         const response = await post(body(alert("A")));
