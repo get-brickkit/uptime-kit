@@ -4,10 +4,16 @@ import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
 import { clientIp } from "../src/client-ip";
-import { createMailer } from "../src/mail";
+import { createMailer, encryptSecret } from "../src/mail";
 import { Mailer, NotifyFailed, type Mail } from "../src/notify";
 import { unlockToken } from "../src/pages";
-import { notificationLog, outbox, statusPages, statusSubscribers } from "../src/schema";
+import {
+    instanceSettings,
+    notificationLog,
+    outbox,
+    statusPages,
+    statusSubscribers,
+} from "../src/schema";
 import {
     CONFIRM_TTL_MS,
     RESEND_MS,
@@ -815,6 +821,33 @@ suite("updates by email", () => {
                 sink.close();
             }
         });
+
+    it("keeps trying, and says why, while the stored mail password cannot be read", async () => {
+        const t = await setup();
+        await t.insert("ann@example.com");
+        await crudOf(t.owner, "status-post").create({ pageId: t.page.id, title: "Slow API" });
+        await t.x.db.insert(instanceSettings).values({
+            id: "instance",
+            smtpHost: "mail.test",
+            smtpUser: "u",
+            smtpPasswordEnc: encryptSecret("the secret before".repeat(3), "hunter2"),
+            mailFrom: "status@acme.test",
+            updatedAt: Date.now(),
+            updatedBy: "",
+        });
+        const restarted = await openApp({
+            edition: "self-hosted",
+            mailer: undefined,
+            databaseUrl: TEST_DATABASE_URL!,
+        });
+        await restarted.settle();
+        const [mail] = await t.mails();
+        expect(mail).toMatchObject({
+            status: "dead",
+            attempts: 20,
+            lastError: expect.stringContaining("The stored SMTP password cannot be read"),
+        });
+    }, 30_000);
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {
         const t = await setup();

@@ -520,6 +520,23 @@ describeDatabase("importing", () => {
         expect(again.status).toBe(400);
     });
 
+    it("imports a monitor with a tag cut in the middle of an emoji, and a NUL byte in its name", async () => {
+        const x = await open();
+        const ann = await x.signUp();
+        const backup = JSON.parse(fixture("kuma-1.23-backup.json"));
+        const site = backup.monitorList.find((m: any) => m.name === "Website");
+        site.name = "Web\0site";
+        site.tags = [{ name: `${"x".repeat(29)}\u{1f525}`, color: "#059669" }];
+        backup.monitorList = [site];
+        const text = JSON.stringify(backup);
+        const { token } = await previewOf(x, ann, { source: "uptime-kuma", text });
+        const report = await ann.call("/api/uptime/import-apply", { token });
+        expect(report.errors).toEqual([]);
+        expect(await x.rows(monitors)).toMatchObject([
+            { name: "Website", tags: [{ name: `${"x".repeat(29)}\ufffd` }] },
+        ]);
+    });
+
     it("skips what is already there, and says so, when the same file is imported twice", async () => {
         const x = await open();
         const ann = await x.signUp();
