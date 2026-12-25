@@ -16,6 +16,15 @@ const cleanUp = async () => {
     await $`docker network rm smoke`.quiet().nothrow();
 };
 
+const received: any[] = [];
+const receiver = Bun.serve({
+    port: 18081,
+    async fetch(request) {
+        received.push(await request.json());
+        return new Response("ok");
+    },
+});
+
 await cleanUp();
 try {
     await $`docker network create smoke`.quiet();
@@ -34,7 +43,7 @@ try {
         ADMIN_PASSWORD: login.password,
         UPTIME_ALLOW_PRIVATE_TARGETS: "1",
     }).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
-    await $`docker run -d --name smoke-app --network smoke -p 18080:8080 ${env} ${image}`.quiet();
+    await $`docker run -d --name smoke-app --network smoke --add-host=host.docker.internal:host-gateway -p 18080:8080 ${env} ${image}`.quiet();
     await until("The app", async () => (await fetch(`${origin}/_health`)).ok);
     assert.equal((await fetch(origin)).status, 200);
 
@@ -54,20 +63,59 @@ try {
         .map((c) => c.split(";")[0])
         .join("; ");
 
+    const call = async (path: string, body: unknown): Promise<any> =>
+        (await post(`/api/uptime/${path}`, body)).json();
     const check = async (monitor: Record<string, unknown>) => {
-        const made: any = await (
-            await post("/api/uptime/monitor", { name: "smoke", url: "", ...monitor })
-        ).json();
-        return (await post("/api/uptime/check", { id: made.id })).json() as Promise<any>;
+        const { id } = await call("monitor", { name: "smoke", url: "", ...monitor });
+        return { id, ...(await call("check", { id })) };
     };
     const health = { url: "http://127.0.0.1:8080/_health", jsonPath: "$.status", jsonOp: "regex" };
-    assert.equal((await check({ ...health, jsonExpected: "^ok$" })).ok, true);
+    const up = await check({ ...health, jsonExpected: "^ok$" });
+    assert.equal(up.ok, true);
     assert.match((await check({ ...health, jsonExpected: "^no$" })).error, /expected regex/);
     assert.equal((await check({ type: "ping", host: "127.0.0.1" })).ok, true);
+
+    const channel = await call("channel", {
+        name: "smoke",
+        kind: "webhook",
+        config: { url: "http://host.docker.internal:18081/" },
+    });
+    assert.deepEqual(await call("test-channel", { id: channel.id }), { ok: true, error: null });
+    assert.equal(received[0]?.event, "test");
+
+    await call("status-page", {
+        slug: "smoke",
+        title: "Smoke status",
+        groups: [{ name: "All", monitorIds: [up.id] }],
+    });
+    assert.equal((await fetch(`${origin}/status/smoke`)).status, 200);
+    const page: any = await (await fetch(`${origin}/api/uptime/public-status?slug=smoke`)).json();
+    assert.equal(page.title, "Smoke status");
+    assert.equal(page.groups[0].monitors[0].state, "up");
+
+    const { key } = await call("create-api-key", { name: "smoke", access: "read" });
+    const mcp = await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "x-api-key": key,
+        },
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_monitors", arguments: {} },
+        }),
+    });
+    assert.equal(mcp.status, 200);
+    const { result }: any = await mcp.json();
+    assert.equal(JSON.parse(result.content[0].text).monitors.length, 3);
     console.log("The image works.");
 } catch (error) {
     console.error(await $`docker logs smoke-app`.quiet().nothrow().text());
     throw error;
 } finally {
+    await receiver.stop(true);
     await cleanUp();
 }
