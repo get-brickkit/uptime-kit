@@ -60,8 +60,13 @@ command -v curl >/dev/null 2>&1 || { echo "curl is needed." >&2; exit 1; }
 
 echo "Installing Wakebird in $DIR. Press Enter to keep the value in brackets."
 ask PORT "Port on this machine" 8080
-# PORT may name the address too, such as 127.0.0.1:8080.
-ask BASE_URL "Address you will open it at" "http://localhost:${PORT##*:}"
+# PORT may name the address to listen on too, such as 192.168.1.5:8080.
+case $PORT in
+    127.0.0.1:* | 0.0.0.0:*) app=http://localhost:${PORT##*:} ;;
+    *:*) app=http://$PORT ;;
+    *) app=http://localhost:$PORT ;;
+esac
+ask BASE_URL "Address you will open it at" "$app"
 case $BASE_URL in
     http://* | https://*) ;;
     *) echo "The address starts with http:// or https://" >&2; exit 1 ;;
@@ -142,10 +147,6 @@ esac
 
 echo
 echo "Waiting for Wakebird to start..."
-case $PORT in
-    *:*) app=http://$PORT ;;
-    *) app=http://127.0.0.1:$PORT ;;
-esac
 tries=0
 # No proxy: the app is on this machine.
 until curl --noproxy '*' -fsS "$app/_health" >/dev/null 2>&1; do

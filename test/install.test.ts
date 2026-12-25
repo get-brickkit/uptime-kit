@@ -119,6 +119,9 @@ describe("install.sh", () => {
         });
         expect(out).toContain(`${LINK}new_Token-1`);
         expect(env).toContain(`BASE_URL='http://localhost:${server.port}'`);
+        // 127.1 is this machine too, and stands in for an address on the network.
+        const other = await install({ PORT: `127.1:${server.port}` });
+        expect(other.env).toContain(`BASE_URL='http://127.1:${server.port}'`);
     });
 
     const FOLDER = "ada's wakebird";
