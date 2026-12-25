@@ -1,8 +1,8 @@
 import type { Html } from "foldkit/html";
 import { Message, type Model } from "../model";
 import { SETTINGS_TABS, settingsTab, type AppRoute, type SettingsTab } from "../route";
-import { confirmDialog } from "./dialog";
 import { icon, type IconName } from "./icons";
+import { searchButton } from "./search";
 import { brand } from "./site";
 import { link, type H } from "./ui";
 
@@ -216,12 +216,12 @@ export const shell = (
                                               : h.span([h.AriaCurrent("page")], [c.label]),
                                       ]),
                                   ),
+                            searchButton(h),
                         ],
                     ),
                     h.main([h.Id("main"), h.Class(`page ${pageClass}`.trim())], content),
                 ],
             ),
-            confirmDialog(h, model),
         ],
     );
 };
