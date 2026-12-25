@@ -40,7 +40,6 @@
         "foldkit": "0.171.0",
         "marked": "18.2.1",
         "nodemailer": "10.6.3",
-        "postgres": "^4.1.1",
         "reflect-metadata": "0.2.2"
     },
     "devDependencies": {
@@ -51,6 +50,7 @@
         "drizzle-kit": "1.0.0-rc.6",
         "oxfmt": "^0.78.0",
         "oxlint": "^1.93.0",
+        "postgres": "^4.1.1",
         "tailwindcss": "4.3.5",
         "typescript": "^7.0.2",
         "vite": "^8.3.8"
