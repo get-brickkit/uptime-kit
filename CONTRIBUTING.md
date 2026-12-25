@@ -116,7 +116,7 @@ The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gat
 
 The example adds `smtp`: the monitor is up when a mail server answers with its `220` greeting. The `host` and `port` columns exist, so no database change is needed.
 
-Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `probeIt` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
+Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `ask` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
 
 1. **`web/shared/monitor-types.ts`**: add `"smtp"` to `MONITOR_TYPES`, and an entry to `MONITOR_KINDS`: its label, what it is pointed at, where its checks come from and which extra settings it has. For `smtp` it is `smtp: { label: "Mail server (SMTP)", address: "hostPort", source: "probe", settings: ["maxResponse"] }`. The database type, the API's validation, the form's fields and the `create_monitors` tool come from these two.
 2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Connect through `firstAddress`**: it refuses a host in the server's private network, and tries every address of a name until one answers. Connect to the `address` it hands you, never to `host`, and stop when its signal says so: another address won, or the time is up.
@@ -145,7 +145,7 @@ Start with step 1 and run `bun run typecheck`: it names the other places that ha
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.
-4. **`src/check.ts`**: add `case "smtp":` to `probeIt`, like the `"tcp"` case. The type check fails until it is there.
+4. **`src/check.ts`**: add `case "smtp":` to `ask`, like the `"tcp"` case. The type check fails until it is there.
 5. **`src/services/uptime/resources/monitor/monitor.resource.ts`**: add the type to `monitorProblem`, which decides what can be saved. An `smtp` monitor needs what a `tcp` one needs, so the two can share that branch. Its message starts with "A TCP monitor needs": make it fit both.
 6. **`src/writes.ts`**: read its address in `monitorFields`. MCP tools and importers make monitors through this. **Put it near the top, next to `ping`.** The general parsing further down takes any `host:port` for TCP, and refuses it for another type.
 

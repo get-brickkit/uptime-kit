@@ -922,6 +922,50 @@ describe("forms", () => {
             expect(drawn(failed)).toContain("It reads other pages");
         });
 
+        it("sends the components only when they were changed, so a form opened earlier undoes nothing", () => {
+            const at = (...ids: string[]) =>
+                monitor("m", {
+                    type: "statuspage",
+                    target: "https://status.pay.test/",
+                    components: ids.map((id) => ({ id, name: id })),
+                });
+            const opened = update(
+                signedIn({ monitors: [at("1")] }),
+                Message.ClickedEditMonitor({ id: "m" }),
+            ).model;
+            // Someone else chooses another one, and the list is loaded again.
+            const later = { ...opened, monitors: [at("2")] };
+            const sent = (model: typeof opened) =>
+                (
+                    update(model, Message.SubmittedSettings({ id: "m" })).commands![0]!
+                        .args as unknown as { payload: { data: Record<string, unknown> } }
+                ).payload.data;
+            expect(sent(later)).toMatchObject({ name: "m" });
+            expect(sent(later)).not.toHaveProperty("components");
+            const toggle = (model: typeof opened, value: string) =>
+                update(model, Message.ToggledPick({ key: "set.components", value })).model;
+            expect(sent(toggle(later, "1")).components).toEqual([]);
+            expect(sent(toggle(toggle(later, "1"), "1"))).not.toHaveProperty("components");
+            // The page answers after that, and no longer lists what the form was opened with.
+            const url = "https://status.pay.test/";
+            const page = { ...PAGE, url, components: [PAGE.components[1]!] };
+            const looked = update(later, Message.LookedAtPage({ url, page })).model;
+            expect(looked.look?.page).toBeTruthy();
+            expect(sent(looked)).not.toHaveProperty("components");
+        });
+
+        it("loads the monitors again when a save is refused, so the form opens with what is saved now", () => {
+            const failed = (scope: string) =>
+                names(
+                    update(
+                        signedIn({}),
+                        Message.FailedRequest({ scope, error: "Changed", unauthorized: false }),
+                    ),
+                );
+            expect(failed("form:settings")).toEqual(["LoadMonitors"]);
+            expect(failed("form:monitor")).toEqual([]);
+        });
+
         it("shows the saved components while the page is away", () => {
             const m = monitor("m", {
                 type: "statuspage",
@@ -1516,13 +1560,22 @@ describe("what the screens say", () => {
             },
             { t: 600_000, latencyMs: null, down: true },
             { t: 1_200_000, latencyMs: 95, down: true },
+            // In maintenance: every check was answered too slowly, and then one failed without parts.
+            {
+                t: 1_800_000,
+                latencyMs: null,
+                down: false,
+                timing: { dnsMs: 4, connectMs: 12, tlsMs: null, waitMs: 900, downloadMs: 3 },
+            },
+            { t: 2_400_000, latencyMs: null, down: false },
+            { t: 3_000_000, latencyMs: 95, down: true },
         ];
         const drawn = (picked?: number) =>
             JSON.stringify(
                 responseChart(
                     Html.inertHtml as never,
                     series,
-                    1_200_000,
+                    3_000_000,
                     picked === undefined ? {} : { chart: String(picked) },
                 ),
             );
@@ -1536,6 +1589,10 @@ describe("what the screens say", () => {
         );
         expect(spoken(1)).toEndWith(", Down");
         expect(drawn(590_000)).toContain(", Down");
+        expect(spoken(3)).toEndWith(
+            ", Failed, DNS 4 ms, Connect 12 ms, Waiting 900 ms, Download 3 ms",
+        );
+        expect(spoken(4)).toEndWith(", Failed");
     });
 
     it("scales the response chart to the slowest answer, in round steps", () => {

@@ -13,12 +13,13 @@ import {
     Notifier,
     NotifyFailed,
 } from "../src/notify";
+import { Probe } from "../src/probe";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
 import { countVotes, decide, type Votes } from "../src/votes";
 import { describeDatabase } from "./db";
-import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
+import { crudOf, expectStatus, fakeNet, fakeProbe, open, world, type Account } from "./helpers";
 
 const suite = describeDatabase;
 
@@ -497,6 +498,148 @@ suite("locations over MCP", () => {
             ["alertmanager", []],
             ["http", locationIds],
         ]);
+    });
+});
+
+suite("a check that breaks at one location", () => {
+    /** What a location of version 0.2.0 sends when the check itself crashed there. */
+    const crash = { status: null, latencyMs: 0, error: "the check broke: boom" };
+    /** With one round behind it, in which every location was up and so got its vote. */
+    const voted = async (
+        fields: Record<string, unknown>,
+        options?: Parameters<typeof start>[0],
+    ) => {
+        const made = await start(options);
+        const { x, fra, bom, add } = made;
+        await add(fields);
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        await x.db.update(monitors).set({ lastCheckedAt: 1 });
+        return made;
+    };
+    const closed = (x: Opened) => x.sweep(Date.now() + 30_000);
+
+    it("is no vote for down, also under the rule any", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "any" });
+        await x.checkDue();
+        await fra.answer(false, crash);
+        await bom.answer(true);
+        await closed(x);
+        await x.settle();
+        expect(await view()).toMatchObject({ state: "up", undecided: true });
+        expect(await x.rows(incidents)).toEqual([]);
+        expect(JSON.stringify(await x.rows(locationChecks))).not.toContain("broke");
+    });
+
+    it("leaves the decision to the others when they are enough", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "most" });
+        x.world.down.add("https://site.test/");
+        await x.checkDue();
+        await fra.answer(false, crash);
+        await bom.answer(false);
+        await closed(x);
+        expect((await view()).last.error).toBe(
+            "Down from This server and Mumbai, no answer from Frankfurt: connection refused",
+        );
+    });
+
+    it("still counts as a failure on the server itself", async () => {
+        let breaks = false;
+        const probe = Layer.effect(
+            Probe,
+            Effect.map(Probe, (real) => ({
+                ...real,
+                http: (target: Parameters<typeof real.http>[0]) =>
+                    breaks ? Effect.die(new Error("boom")) : real.http(target),
+            })),
+        ).pipe(Layer.provide(fakeProbe(world())));
+        const { x, fra, bom, view } = await voted({ locationRule: "any" }, { probe });
+        breaks = true;
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        expect((await view()).last.error).toBe(
+            "Down from This server, up from Frankfurt and Mumbai: the check broke: boom",
+        );
+    });
+
+    it("is a vote when a 0.2.0 worker broke on an answer of the site that is nested too deep", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "any" });
+        await x.checkDue();
+        const error = "the check broke: Maximum call stack size exceeded.";
+        await fra.answer(false, { ...crash, error });
+        await bom.answer(true);
+        expect((await view()).last.error).toBe(
+            `Down from Frankfurt, up from This server and Mumbai: ${error}`,
+        );
+    });
+
+    it("does not open a round at every sweep while nobody answers, and does not look checked", async () => {
+        const { x, fra, add, view } = await start();
+        await add({ locationIds: [fra.id], intervalSec: 300 });
+        const opened = async () => (await fra.call()).jobs.length;
+        await x.checkDue();
+        await fra.answer(true);
+        const back = (ms: number) => x.db.update(monitors).set({ lastCheckedAt: Date.now() - ms });
+        await back(1_000_000);
+        await x.checkDue();
+        expect(await opened()).toBe(1);
+        await closed(x);
+        for (let i = 0; i < 3; i++) {
+            await x.checkDue();
+            expect(await opened()).toBe(0);
+        }
+        expect(await view()).toMatchObject({ state: "up", unchecked: true, undecided: false });
+        await x.db.update(monitors).set({ roundDeadline: Date.now() - 301_000 });
+        await x.checkDue();
+        expect(await fra.answer(true)).toHaveLength(1);
+        expect(await view()).toMatchObject({ unchecked: false });
+        await x.checkDue();
+        expect(await opened()).toBe(0);
+    });
+
+    it.each([
+        ["checked once a day", { state: "up", failures: 0 }],
+        ["retried once a day", { state: "up", failures: 1 }],
+    ] as const)("asks again within 5 minutes for a monitor that is %s", async (_, state) => {
+        const { x, fra, add } = await start();
+        const day = 86_400;
+        await add({ locationIds: [fra.id], intervalSec: day, retryIntervalSec: day, retries: 3 });
+        const opened = async () => {
+            await x.checkDue();
+            return (await fra.call()).jobs.length;
+        };
+        const unanswered = (sec: number) =>
+            x.db.update(monitors).set({ roundDeadline: Date.now() - sec * 1000 });
+        await x.db.update(monitors).set({ ...state, lastCheckedAt: 1 });
+        expect(await opened()).toBe(1);
+        await closed(x);
+        await unanswered(290);
+        expect(await opened()).toBe(0);
+        await unanswered(301);
+        // Answered this time, so the day counts again.
+        await x.checkDue();
+        expect(await fra.answer(true)).toHaveLength(1);
+        await x.db.update(monitors).set({ ...state, lastCheckedAt: Date.now() - 301_000 });
+        expect(await opened()).toBe(0);
+    });
+
+    it("waits after an unanswered round for an undecided monitor too", async () => {
+        const { x, fra, add } = await start();
+        await add({ locationIds: [fra.id], intervalSec: 300, retryIntervalSec: 60 });
+        const opened = async () => {
+            await x.checkDue();
+            return (await fra.call()).jobs.length;
+        };
+        await x.db
+            .update(monitors)
+            .set({ lastCheckedAt: 1, undecidedAt: Date.now() - 120_000, undecidedMs: 1 });
+        expect(await opened()).toBe(1);
+        await closed(x);
+        expect(await opened()).toBe(0);
+        await x.db.update(monitors).set({ roundDeadline: Date.now() - 61_000 });
+        expect(await opened()).toBe(1);
     });
 });
 

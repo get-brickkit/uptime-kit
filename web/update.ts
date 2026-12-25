@@ -228,9 +228,11 @@ const lookWhenTyped = (model: Model, key: string): Result => {
         form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
     const fields = taken ? withoutKey(model.fields, name) : model.fields;
     // Each address starts from the saved choice, or from none: what was chosen on another page is not on this one.
+    const components = saved?.components.map((c) => c.id) ?? [];
     const picks = {
         ...model.picks,
-        [`${form}.components`]: saved?.components.map((c) => c.id) ?? [],
+        [`${form}.components`]: components,
+        [`${form}.componentsBefore`]: components,
     };
     // Until there is a dot, as in status.example.com, it is not an address yet.
     if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
@@ -878,7 +880,7 @@ export const update = (model: Model, message: Message): Result =>
             const saved = model.monitors.find((m) => m.id === model.editing);
             // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
             const kept =
-                saved && page.url === saved.target ? saved.components.map((c) => c.id) : [];
+                page.url === saved?.target ? (model.picks[`${form}.componentsBefore`] ?? []) : [];
             const name = `${form}.name`;
             return {
                 model: {
@@ -1062,6 +1064,8 @@ export const update = (model: Model, message: Message): Result =>
                           busy: same(model.busy, scope),
                           errors: withError(model, scope, error),
                       },
+                      // The form may be refused for a change someone else made: opened again, it shows that.
+                      commands: scope === "form:settings" ? [LoadMonitors()] : [],
                   },
 
         ClickedCheck: ({ id }) => ({

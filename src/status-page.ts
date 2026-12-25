@@ -71,6 +71,8 @@ export interface Page {
     readonly parts: readonly Part[];
     /** Open incidents. `parts` is empty when the page does not say what one affects. */
     readonly notices: readonly { readonly title: string; readonly parts: readonly string[] }[];
+    /** It lists open incidents and none can be read, so the whole page may be worse than its parts say. */
+    readonly hidesIncidents?: boolean;
 }
 
 /** One look at a page. `at` is when it was asked, which can be a while ago. */
@@ -328,10 +330,7 @@ const readInstatus: Read = async (address, ask) => {
             status: instatusStatus(c.status),
         })),
     );
-    const incidents = known(
-        activeIncidents ?? [],
-        valid(InstatusIncident, activeIncidents, MAX_NOTICES),
-    );
+    const incidents = valid(InstatusIncident, activeIncidents, MAX_NOTICES);
     return {
         name: plain(page.name),
         url: address.href,
@@ -350,6 +349,7 @@ const readInstatus: Read = async (address, ask) => {
                     ),
         parts,
         notices: incidents.map((i) => ({ title: plain(i.name), parts: [] })),
+        hidesIncidents: incidents.length === 0 && (activeIncidents ?? []).length > 0,
     };
 };
 
@@ -575,6 +575,8 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
     if (!isDown(status, degradedIsDown)) {
         if (gone.length > 0)
             return `${UNREADABLE}: it no longer lists ${listed(gone.map((c) => cutText(c.name, 60)))}`;
+        if (whole && page.hidesIncidents)
+            return `${UNREADABLE}: none of its incidents has a shape Wakebird knows`;
         if (whole && followed.length === 0 && page.overall === "unknown")
             return `${UNREADABLE}: it gives a state Wakebird does not know`;
         // Of a whole page, one odd part among many says little. All of them say that nothing is known.

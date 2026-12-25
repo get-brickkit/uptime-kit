@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, setSystemTime } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { judge } from "../src/check";
 import {
     isDue,
@@ -440,18 +440,55 @@ suite("failures that quote text Postgres does not take", () => {
         });
 });
 
-suite("a check that breaks", () => {
+suite("null in a new monitor", () => {
+    it("is refused as the type, and is as good as left out in any other field", async () => {
+        const x = await open();
+        const a = await x.signUp();
+        const create = (fields: Record<string, unknown>) =>
+            a.raw("/api/uptime/monitor", { name: "m", url: "https://site.test/", ...fields });
+        const refused = await create({ type: null });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("Choose what to check");
+        await expectStatus(await create({ type: "tcp", host: null, port: 80 }), 400);
+        await expectStatus(await create({ type: "dns", host: null }), 400);
+        expect(await x.rows(monitors)).toEqual([]);
+        await expectStatus(await create({ intervalSec: null, host: null }), 200);
+        expect(await x.rows(monitors)).toMatchObject([{ type: "http", intervalSec: 60 }]);
+    });
+});
+
+suite("an answer that is nested too deep to compare", () => {
     for (const invert of [false, true])
         it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
             const x = await open();
             const a = await x.signUp();
             await x.addMonitor(a, { retries: 0, jsonPath: "a", jsonExpected: "ok", invert });
-            const deep = 400_000;
+            const deep = 50_000;
             x.world.body = `{"a":${"[".repeat(deep)}${"]".repeat(deep)}}`;
             await x.checkDue();
             await x.settle();
             expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
-            expect((await x.rows(incidents))[0].reason).toStartWith("the check broke: ");
+            expect((await x.rows(incidents))[0].reason).toBe(
+                "the answer cannot be checked: a is nested too deep",
+            );
+        });
+});
+
+suite("a check that breaks", () => {
+    for (const invert of [false, true])
+        it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
+            const w = world();
+            const probe = Layer.effect(
+                Probe,
+                Effect.map(Probe, (real) => ({ ...real, http: () => Effect.die("boom") })),
+            ).pipe(Layer.provide(fakeProbe(w)));
+            const x = await open({ probe });
+            const a = await x.signUp();
+            await x.addMonitor(a, { retries: 0, invert });
+            await x.checkDue();
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect((await x.rows(incidents))[0].reason).toBe("the check broke: boom");
         });
 });
 

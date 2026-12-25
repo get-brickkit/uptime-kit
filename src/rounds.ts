@@ -21,7 +21,7 @@ import {
     type LocationStatus,
 } from "../web/shared/locations";
 import { timingOf } from "../web/shared/timing";
-import type { MonitorRow, Outcome, Target } from "./check";
+import { isNoVote, type MonitorRow, type Outcome, type Target } from "./check";
 import type { uptimeEvents } from "./events";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
@@ -112,12 +112,32 @@ export function unchecked(
     );
 }
 
-/** Due for a round. An undecided one is asked again like a failed check, and at least once a minute. */
-export const roundDue = (m: MonitorRow, now: number): boolean =>
-    m.roundAt === null &&
-    (m.undecidedAt === null
-        ? isDue(m, now)
-        : !m.paused && now - m.undecidedAt >= Math.min(retryWait(m), 60_000));
+/** The longest wait after a round that nobody answered: a location may only have restarted. */
+const ASK_AGAIN_SEC = 300;
+
+/**
+ * Due for a round. An undecided one is asked again like a failed check, and at least once a minute. Between rounds
+ * `roundDeadline` is the time of a last round that nobody answered. It was no check, so the next one comes after the
+ * interval or `ASK_AGAIN_SEC`, whichever is shorter.
+ */
+export const roundDue = (m: MonitorRow, now: number): boolean => {
+    if (m.roundAt !== null) return false;
+    if (m.undecidedAt !== null)
+        return (
+            !m.paused &&
+            now - Math.max(m.undecidedAt, m.roundDeadline ?? 0) >= Math.min(retryWait(m), 60_000)
+        );
+    if (m.roundDeadline === null) return isDue(m, now);
+    return isDue(
+        {
+            ...m,
+            lastCheckedAt: m.roundDeadline,
+            intervalSec: Math.min(m.intervalSec, ASK_AGAIN_SEC),
+            retryIntervalSec: Math.min(m.retryIntervalSec, ASK_AGAIN_SEC),
+        },
+        now,
+    );
+};
 
 const outcomeOf = (row: typeof locationChecks.$inferSelect): Outcome => ({
     ok: row.ok === true,
@@ -251,7 +271,7 @@ export function createRounds<J, E, R>(deps: {
                         .update(monitors)
                         .set({
                             roundAt: null,
-                            roundDeadline: null,
+                            roundDeadline: answers.size === 0 ? roundAt : null,
                             votes,
                             ...undecided,
                             // Not due again while the result is being saved, which sets the round's own time.
@@ -567,6 +587,13 @@ export function createRounds<J, E, R>(deps: {
                 );
                 if (!result) {
                     console.warn(`[uptime] ${l.name} sent a result of the wrong shape`);
+                    continue;
+                }
+                // A worker of 0.2.0 sends the crash of a check as a failure. It says nothing about the site.
+                if (isNoVote(result)) {
+                    console.warn(
+                        `[uptime] A check broke at ${l.name}: ${JSON.stringify(result.error!.slice(0, 200))}`,
+                    );
                     continue;
                 }
                 const filled = yield* accept(l.id, result.lease, result, now);

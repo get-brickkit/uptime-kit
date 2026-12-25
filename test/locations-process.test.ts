@@ -88,12 +88,13 @@ function network(server: string) {
 suite("the server and two workers, as processes", () => {
     let status = 200;
     let slowMs = 0;
+    let body = "hello";
     const site = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
         fetch: async () => {
             await Bun.sleep(slowMs);
-            return new Response("hello", { status });
+            return new Response(body, { status });
         },
     });
     const port = freePort();
@@ -335,6 +336,47 @@ suite("the server and two workers, as processes", () => {
             expect((await send(places.bom.token, turned)).status).toBe(200);
             expect(await totals()).toBe(before);
             await set({ paused: false });
+        },
+        LIMIT * 2,
+    );
+
+    it(
+        "is down from a location whose site answers with JSON that is nested too deep",
+        async () => {
+            const everywhere = ["server", places.fra.id, places.bom.id];
+            await set({ locationIds: [places.fra.id], jsonPath: "a", jsonExpected: "ok" });
+            body = `{"a":${"[".repeat(50_000)}${"]".repeat(50_000)}}`;
+            expect((await verdict(false)).error).toBe(
+                "Down from Frankfurt: the answer cannot be checked: a is nested too deep",
+            );
+            body = "hello";
+            await set({ locationIds: everywhere, jsonPath: "", jsonExpected: "" });
+            await verdict(true);
+        },
+        LIMIT * 2,
+    );
+
+    it(
+        "sends nothing when a check breaks inside the worker, and logs why",
+        async () => {
+            const [{ url }] = (await sql`select url from monitors`) as unknown as [{ url: string }];
+            await set({ locationIds: [places.fra.id] });
+            // No site can do this: the address itself makes the check throw.
+            await sql`update monitors set type = 'cert', url = 'not an address'`;
+            nets.fra.state.sent = "";
+            const before = await recorded();
+            const frankfurt = children.findLast((c) => c.log().includes(nets.fra.url))!;
+            await call("/api/uptime/check", { id: monitor });
+            await until("the worker to say so", 60_000, async () =>
+                frankfurt.log().includes("A check broke:"),
+            );
+            // Longer than the worker takes to send what it has.
+            await Bun.sleep(5000);
+            expect(nets.fra.state.sent).toBe("");
+            expect(await recorded()).toBe(before);
+            await sql`update monitors set type = 'http', url = ${url}`;
+            await set({ locationIds: ["server", places.fra.id, places.bom.id] });
+            await verdict(true);
         },
         LIMIT * 2,
     );

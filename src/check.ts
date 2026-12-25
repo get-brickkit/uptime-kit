@@ -61,7 +61,7 @@ export interface Outcome {
     timing?: Timing | null;
     /** When a status page gave the answer this goes by. Monitors share it, and each counts it once. */
     askedAt?: number;
-    /** There was no page to read at all, so nothing in it can have ended an outage it reported. */
+    /** Nothing that was read of the page can have ended an outage it reported. */
     silent?: boolean;
 }
 
@@ -140,32 +140,34 @@ const upsideDown = (o: Outcome): Outcome =>
         ? { ...o, ok: false, error: "up, but the monitor expects it to be down" }
         : { ...o, ok: true, error: null };
 
-const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Probe> =>
+/** Judges what a site answered. */
+type Reading = () => Outcome | Promise<Outcome>;
+
+/** Asks the site. What it answered is only looked at in the `Reading`, which `examine` runs under its guard. */
+const ask = (m: Target, now: number): Effect.Effect<Reading, ProbeFailed, Probe> =>
     Effect.gen(function* () {
         const probe = yield* Probe;
         switch (m.type) {
-            case "tcp":
-                return answered(
-                    m,
-                    yield* probe.tcp({ host: m.host, port: m.port, timeoutMs: m.timeoutMs }),
-                    null,
-                );
-            case "ping":
-                return answered(
-                    m,
-                    yield* probe.ping({ host: m.host, timeoutMs: m.timeoutMs }),
-                    null,
-                );
-            case "websocket":
-                return answered(
-                    m,
-                    yield* probe.websocket({
-                        url: m.url,
-                        timeoutMs: m.timeoutMs,
-                        ignoreTls: m.ignoreTls,
-                    }),
-                    null,
-                );
+            case "tcp": {
+                const seen = yield* probe.tcp({
+                    host: m.host,
+                    port: m.port,
+                    timeoutMs: m.timeoutMs,
+                });
+                return () => answered(m, seen, null);
+            }
+            case "ping": {
+                const seen = yield* probe.ping({ host: m.host, timeoutMs: m.timeoutMs });
+                return () => answered(m, seen, null);
+            }
+            case "websocket": {
+                const seen = yield* probe.websocket({
+                    url: m.url,
+                    timeoutMs: m.timeoutMs,
+                    ignoreTls: m.ignoreTls,
+                });
+                return () => answered(m, seen, null);
+            }
             case "dns": {
                 const seen = yield* probe.dns({
                     host: m.host,
@@ -173,25 +175,27 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
                     server: m.dnsServer,
                     timeoutMs: m.timeoutMs,
                 });
-                return answered(m, seen, keywordError(m, seen.records.join("\n")));
+                return () => answered(m, seen, keywordError(m, seen.records.join("\n")));
             }
             case "cert": {
                 const seen = yield* probe.cert({ ...tlsTarget(m.url), timeoutMs: m.timeoutMs });
-                const low = seen.daysLeft < m.certWarnDays;
-                return {
-                    ok: !low,
-                    status: null,
-                    latencyMs: seen.latencyMs,
-                    certDaysLeft: seen.daysLeft,
-                    error: !low
-                        ? null
-                        : seen.daysLeft < 0
-                          ? "certificate has expired"
-                          : `certificate expires in ${seen.daysLeft} days (warns under ${m.certWarnDays})`,
+                return () => {
+                    const low = seen.daysLeft < m.certWarnDays;
+                    return {
+                        ok: !low,
+                        status: null,
+                        latencyMs: seen.latencyMs,
+                        certDaysLeft: seen.daysLeft,
+                        error: !low
+                            ? null
+                            : seen.daysLeft < 0
+                              ? "certificate has expired"
+                              : `certificate expires in ${seen.daysLeft} days (warns under ${m.certWarnDays})`,
+                    };
                 };
             }
             case "push":
-                return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
+                return () => failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
             case "statuspage": {
                 const look = yield* probe.statusPage({
                     team: m.orgId,
@@ -199,20 +203,27 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
                     timeoutMs: m.timeoutMs,
                     now,
                 });
-                if ("error" in look)
-                    return {
-                        ...failed(`${UNREADABLE}: ${look.error}`),
-                        askedAt: look.at,
-                        silent: true,
-                    };
-                const error = verdict(look.page, m);
-                return {
-                    ...failed(""),
-                    ok: error === null,
-                    latencyMs: look.latencyMs,
-                    error,
-                    askedAt: look.at,
-                };
+                // Only the server reads pages, so a crash here is not silent, and it is no answer to quote later.
+                const error = "error" in look ? null : verdict(look.page, m);
+                return () =>
+                    "error" in look
+                        ? {
+                              ...failed(`${UNREADABLE}: ${look.error}`),
+                              askedAt: look.at,
+                              silent: true,
+                          }
+                        : {
+                              ...failed(""),
+                              ok: error === null,
+                              latencyMs: look.latencyMs,
+                              error,
+                              askedAt: look.at,
+                              // It has incidents and does not say which, so none of them has ended.
+                              silent:
+                                  isUnreadable(error) &&
+                                  m.components.length === 0 &&
+                                  look.page.hidesIncidents,
+                          };
             }
             case "alertmanager":
                 return yield* Effect.die(new Error("An Alertmanager monitor is not probed"));
@@ -230,31 +241,65 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
                     ignoreTls: m.ignoreTls,
                     followRedirects: m.followRedirects,
                 });
-                const fault = !statusAccepted(m.acceptedStatus, seen.status)
-                    ? `status ${seen.status} is outside ${m.acceptedStatus}`
-                    : (keywordError(m, seen.body) ??
-                      (m.jsonPath === ""
-                          ? null
-                          : yield* Effect.promise(() =>
-                                jsonQueryError(seen.body, m.jsonPath, m.jsonOp, m.jsonExpected),
-                            )));
-                return answered(m, seen, fault);
+                return async () => {
+                    const fault = !statusAccepted(m.acceptedStatus, seen.status)
+                        ? `status ${seen.status} is outside ${m.acceptedStatus}`
+                        : (keywordError(m, seen.body) ??
+                          (m.jsonPath === ""
+                              ? null
+                              : await jsonQueryError(
+                                    seen.body,
+                                    m.jsonPath,
+                                    m.jsonOp,
+                                    m.jsonExpected,
+                                )));
+                    return answered(m, seen, fault);
+                };
             }
             default:
                 return unhandled(m.type);
         }
     });
 
+const BROKE = "the check broke: ";
+/** How a worker of 0.2.0 reports an answer that is nested too deep. The site sent it, so it is a failure. */
+const TOO_DEEP = `${BROKE}Maximum call stack size exceeded`;
+/** Whether this is the word of a check that crashed, and not of what it looked at. */
+export const isBroken = (o: Pick<Outcome, "ok" | "error">): boolean =>
+    !o.ok && (o.error?.startsWith(BROKE) ?? false);
+
+/** Whether a location could not check, and so has no vote. */
+export const isNoVote = (o: Pick<Outcome, "ok" | "error">): boolean =>
+    isBroken(o) && !o.error!.startsWith(TOO_DEEP);
+
+/**
+ * What a check saw. It dies only of a fault of Wakebird's own, before a site has answered. An answer that cannot be
+ * judged is a failure, or a site could switch off its own alerts. That is so for an inverted monitor too: nobody knows
+ * whether such an answer is a good one.
+ */
+export const examine = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> => {
+    const turned = (o: Outcome) =>
+        m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o;
+    return ask(m, now).pipe(
+        Effect.flatMap((read) =>
+            Effect.promise(async () => {
+                try {
+                    return turned(await read());
+                } catch (cause) {
+                    return failed(`the answer cannot be checked: ${errorMessage(cause)}`);
+                }
+            }),
+        ),
+        Effect.catchTag("ProbeFailed", (e: ProbeFailed) =>
+            Effect.succeed(turned(failed(e.reason))),
+        ),
+    );
+};
+
+/** As `examine`, but a check that crashes is a failure, so that it does not stop in silence. */
 export const judge = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
-    probeIt(m, now).pipe(
-        Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
-        Effect.map((o) =>
-            m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o,
-        ),
-        // After `invert`: a check that broke says nothing about the monitor, and must not count as up.
-        Effect.catchDefect((defect) =>
-            Effect.succeed(failed(`the check broke: ${errorMessage(defect)}`)),
-        ),
+    examine(m, now).pipe(
+        Effect.catchDefect((defect) => Effect.succeed(failed(BROKE + errorMessage(defect)))),
     );
 
 const isCheckDue = (m: MonitorRow, now: number): boolean => {
@@ -402,7 +447,7 @@ export function createChecks(deps: {
             const [heard] = yield* q(
                 () =>
                     db
-                        .select({ error: checks.error, at: checks.checkedAt })
+                        .select({ ok: checks.ok, error: checks.error, at: checks.checkedAt })
                         .from(checks)
                         .where(
                             and(
@@ -411,9 +456,13 @@ export function createChecks(deps: {
                             ),
                         )
                         .orderBy(desc(checks.checkedAt))
-                        .limit(1) as Promise<{ error: string | null; at: number }[]>,
+                        .limit(1) as Promise<{ ok: boolean; error: string | null; at: number }[]>,
             );
-            return !heard?.error || isUnreadable(heard.error) || now - heard.at >= REPORT_TTL_MS
+            // A report from before a check that crashed is not used: the choice of components may be another since.
+            return !heard?.error ||
+                isBroken(heard) ||
+                isUnreadable(heard.error) ||
+                now - heard.at >= REPORT_TTL_MS
                 ? outcome
                 : { ...outcome, error: `${heard.error}${AS_REPORTED}${outcome.error}` };
         });
