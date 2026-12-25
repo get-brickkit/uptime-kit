@@ -1,3 +1,4 @@
+import { CHANNEL_KINDS } from "./shared/channel-kinds";
 import { DESIGNS, DESIGN_IDS } from "./shared/designs";
 
 export interface Doc {
@@ -43,7 +44,7 @@ There is no cap on monitors, channels or status pages. A check runs at most ever
 ## Where to go next
 
 - [Monitors](/docs/monitors): types, options and what each check does.
-- [Alerts and channels](/docs/alerts): the 15 channel kinds, reminders and tests.
+- [Alerts and channels](/docs/alerts): the ${CHANNEL_KINDS.length} channel kinds, reminders and tests.
 - [API keys and REST API](/docs/api) and [MCP for agents](/docs/mcp): set up and read monitoring from scripts and AI agents.
 - [Importing](/docs/importing): move over from Uptime Kuma, Gatus or Checkmate.`,
     },
@@ -193,7 +194,7 @@ Monitor addresses are checked when you save and again when the check runs. Loopb
     {
         slug: "alerts",
         title: "Alerts and channels",
-        summary: "Where alerts go: 15 kinds of channel, reminders, tests and webhooks.",
+        summary: `Where alerts go: ${CHANNEL_KINDS.length} kinds of channel, reminders, tests and webhooks.`,
         md: `## How alerts work
 
 When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
@@ -221,14 +222,34 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 | Rocket.Chat | A webhook URL |
 | Opsgenie or Jira Service Management | An API key and a region (US or EU), for the alert API |
 | Generic webhook | An endpoint URL, optional extra headers and an optional body template |
+| Apprise | Your Apprise API server, and a configuration key or Apprise URLs |
+
+## Apprise
+
+[Apprise](https://github.com/caronc/apprise) sends to more than 100 services. An Apprise channel hands each notice to an [Apprise API](https://github.com/caronc/apprise-api) server that you run.
+
+Enter the server's address, then one of these:
+
+- **A configuration key** saved on that server. Add a tag to notify only the URLs with that tag. Without a tag, only the URLs that have no tag are notified.
+- **Apprise URLs**, one per line, at most 20. They are sent with each notice and are not saved on the Apprise server.
+
+If the server asks for a password, enter the login as \`user:password\`.
+
+A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
+
+A send fails when any service fails, and Wakebird tries a failed alert up to 8 times. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+
+Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
+
+Wakebird checks the address of the Apprise server, not the addresses inside your Apprise URLs: the Apprise server makes those connections.
 
 ## Secrets
 
-Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
+Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL, the last four characters of a key, or the scheme of an Apprise URL. Edit a channel and leave a secret empty to keep the saved one.
 
-To take an optional secret away, tick "Remove the saved ..." under it.
+To take an optional secret away, tick "Remove the saved ..." under it. An Apprise channel always needs its key or its URLs: to swap one for the other, type the new one.
 
-A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), type the token or key again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), type the token, key or URLs again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
 
 A server address takes no login (\`user:password@\`), which was never sent. If an older channel was saved with one, the form shows the address without it, and saving removes it.
 
@@ -258,7 +279,7 @@ To verify requests on your side, choose "New signing secret". It is shown once. 
 
 ## Private servers
 
-Every outgoing call goes through the address check, including ntfy, Gotify and Matrix servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
+Every outgoing call goes through the address check, including ntfy, Gotify, Matrix and Apprise servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
     },
     {
         slug: "incidents",

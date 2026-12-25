@@ -5,6 +5,7 @@ import { channels, checks, dailyStats, incidents, maintenance, monitors } from "
 import { DAY_MS, utcDay } from "../src/logic";
 import { hasDatabase } from "./db";
 import { crudOf, open } from "./helpers";
+import { targets } from "../src/services/uptime/listeners/notify.listener";
 
 const suite = describe.skipIf(!hasDatabase);
 
@@ -257,6 +258,101 @@ suite("notifications", () => {
             "https://hooks.test/bad",
             "https://hooks.test/good",
         ]);
+    });
+
+    it("retries only the Apprise URLs that did not get the alert", async () => {
+        const { x, a, m } = await start({ retries: 0 }, { dispatch: { timer: false } });
+        const both = await a.call("/api/uptime/channel", {
+            name: "both",
+            kind: "apprise",
+            config: { server: "https://apprise.test", urls: "ntfy://good\nntfy://bad" },
+        });
+        await crudOf(a, "monitor").update(m.id, { channelIds: [both.id] });
+        x.notifier.failing.add("ntfy://bad");
+        x.world.down.add("https://site.test/");
+        await a.call("/api/uptime/check", { id: m.id });
+        await x.app.events!.drain();
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["ntfy://good"]);
+        x.notifier.failing.clear();
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["ntfy://good", "ntfy://bad"]);
+    });
+
+    it("sends a working channel its alert at once, and once, while other channels' Apprise URLs hang", async () => {
+        const { x, a, m } = await start({ retries: 0 }, { dispatch: { timer: false } });
+        const dead = ["a", "b"].map((n) => Array.from({ length: 13 }, (_, i) => `ntfy://${n}${i}`));
+        const ids: string[] = [];
+        for (const urls of dead) {
+            const made = await a.call("/api/uptime/channel", {
+                name: "dead",
+                kind: "apprise",
+                config: { server: "https://apprise.test", urls: urls.join("\n") },
+            });
+            ids.push(made.id);
+            for (const url of urls) x.notifier.hanging.add(url);
+        }
+        const hook = await channel(a, "hook", "webhook", "https://hooks.test/hook");
+        await crudOf(a, "monitor").update(m.id, { channelIds: [...ids, hook.id] });
+        x.world.down.add("https://site.test/");
+        await a.call("/api/uptime/check", { id: m.id });
+        const first = x.app.events!.drain();
+        // Well before the 15 s after which a dead channel gives up, so the webhook did not wait for one.
+        for (let i = 0; i < 100 && x.notifier.sent.length === 0; i++) await Bun.sleep(100);
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["https://hooks.test/hook"]);
+        // The delivery ends on its own: each dead channel gives up well before the delivery's 60 s.
+        await first;
+        x.notifier.hanging.clear();
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
+        expect(x.notifier.sent.map((s) => s.target).sort()).toEqual(
+            ["https://hooks.test/hook", ...dead.flat()].sort(),
+        );
+    }, 40_000);
+
+    it("sends an Apprise URL once when the list is edited between tries", async () => {
+        const { x, a, m } = await start({ retries: 0 }, { dispatch: { timer: false } });
+        const server = "https://apprise.test";
+        const made = await a.call("/api/uptime/channel", {
+            name: "edited",
+            kind: "apprise",
+            config: { server, urls: "ntfy://good\nntfy://bad" },
+        });
+        await crudOf(a, "monitor").update(m.id, { channelIds: [made.id] });
+        x.notifier.failing.add("ntfy://bad");
+        x.world.down.add("https://site.test/");
+        await a.call("/api/uptime/check", { id: m.id });
+        await x.app.events!.drain();
+        await crudOf(a, "channel").update(made.id, { config: { server, urls: "ntfy://good" } });
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["ntfy://good"]);
+    });
+
+    it("starts each try further down an Apprise URL list, so hanging URLs cannot starve the rest", () => {
+        const urls = Array.from({ length: 12 }, (_, i) => `ntfy://${i}`);
+        const row = { id: "c", kind: "apprise", name: "n", config: { urls: urls.join("\n") } };
+        const firstOf = (attempt: number) =>
+            targets("d", row as never, attempt)[0]!.channel.config.urls;
+        expect([1, 2, 3, 4].map(firstOf)).toEqual([
+            "ntfy://0",
+            "ntfy://5",
+            "ntfy://10",
+            "ntfy://3",
+        ]);
+        expect(targets("d", row as never, 2)).toHaveLength(12);
     });
 
     it("sends a test notification, and reports a channel that refuses without its URL", async () => {

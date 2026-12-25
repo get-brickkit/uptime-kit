@@ -36,7 +36,7 @@ export const CHANNEL_HELP = CHANNEL_KINDS.map(
     (kind) =>
         `${kind} (${CHANNEL_SPECS[kind].fields
             .map((f) => f.name + (f.required || f.fallback ? "" : "?"))
-            .join(", ")})`,
+            .join(", ")}${CHANNEL_SPECS[kind].note ? `; ${CHANNEL_SPECS[kind].note}` : ""})`,
 ).join("; ");
 
 export const MONITOR_FIELDS = {
