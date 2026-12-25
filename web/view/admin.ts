@@ -321,6 +321,14 @@ const addChannelMenu = (h: H): Html => {
     );
 };
 
+const notDelivered = (h: H, f: NonNullable<Channel["lastFailure"]>): Html =>
+    h.p(
+        [h.Class("list-meta problem-text")],
+        [
+            `Alert for ${(f.monitor ?? f.location)?.name} not delivered on ${dateTime(f.at)}: ${f.reason}. Fix it, then choose Send test.`,
+        ],
+    );
+
 export const notifications = (h: H, model: Model): Html => {
     const kind = (model.fields["channel.kind"] || "slack") as ChannelKind;
     return shell(
@@ -341,6 +349,7 @@ export const notifications = (h: H, model: Model): Html => {
                     model.channels.map((c) => {
                         const result = model.tests[c.id];
                         return listRow(h, c.id, {
+                            id: `channel-${c.id}`,
                             title: c.name,
                             start: CHANNEL_KINDS.some((x) => x === c.kind)
                                 ? brandIcon(h, c.kind as ChannelKind)
@@ -350,6 +359,7 @@ export const notifications = (h: H, model: Model): Html => {
                                 ...(c.sendOnRecovery
                                     ? []
                                     : [meta(h, "No notice when the monitor recovers")]),
+                                ...(c.lastFailure ? [notDelivered(h, c.lastFailure)] : []),
                                 h.p(
                                     [
                                         h.Class(

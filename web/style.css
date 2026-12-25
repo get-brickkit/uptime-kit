@@ -1980,6 +1980,12 @@ input.chart-keys {
 .list-meta.mono {
     font-size: var(--t-xs);
 }
+.list-meta.problem-text {
+    color: var(--down);
+}
+.list-meta.ok-text {
+    color: var(--up);
+}
 .list-end {
     display: flex;
     flex: none;

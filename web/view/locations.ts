@@ -1,10 +1,9 @@
 import type { Html } from "foldkit/html";
 import { ago, isLocalUrl, type Tone } from "../domain";
-import { Message, type Model } from "../model";
+import { isAdmin, Message, type Model } from "../model";
 import type { Location } from "../schemas";
 import { snippet } from "./api-keys";
 import { dialog } from "./dialog";
-import { isAdmin } from "./shell";
 import {
     button,
     isBusy,

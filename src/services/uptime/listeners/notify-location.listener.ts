@@ -10,6 +10,7 @@ import {
     onlineNotice,
     within,
 } from "../../../notify";
+import { ALERT_ATTEMPTS, keepLastFailure, type Part } from "../../../last-failure";
 import { Db } from "../context";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
@@ -29,6 +30,7 @@ const { events } = uptime;
 export const notifyLocation = uptime.listener({
     name: "notify-location",
     on: [events.locationOffline, events.locationOnline],
+    maxAttempts: ALERT_ATTEMPTS,
     run: function* (delivery) {
         const db = yield* Db;
         const p = delivery.payload as {
@@ -62,18 +64,20 @@ export const notifyLocation = uptime.listener({
             : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
         const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
-            Effect.gen(function* () {
+            Effect.gen(function* (): Effect.fn.Return<Part["result"], unknown> {
                 const sent = (yield* q(() =>
                     db.select().from(notificationLog).where(eq(notificationLog.id, key)),
                 )) as unknown[];
-                if (sent.length > 0) return null;
+                if (sent.length > 0) return "skipped";
                 // An address the mail server refuses for good counts as told, so that no retry asks again.
-                yield* send.pipe(
-                    Effect.catchIf(
-                        (e) => e.permanent === true,
-                        (e) => Effect.logWarning(`Offline notice not sent: ${e.reason}`),
-                    ),
+                const result = yield* send.pipe(
+                    Effect.as("sent" as const),
+                    Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e)),
                 );
+                if (result !== "sent") {
+                    if (!result.permanent) return result;
+                    yield* Effect.logWarning(`Offline notice not sent: ${result.reason}`);
+                }
                 yield* q(() =>
                     db
                         .insert(notificationLog)
@@ -85,24 +89,34 @@ export const notifyLocation = uptime.listener({
                         })
                         .onConflictDoNothing(),
                 );
-                return null;
-            }).pipe(Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e.reason)));
+                return result;
+            });
 
         const told = Effect.gen(function* () {
             if (channel) {
                 const notifier = yield* Notifier;
                 const deadline = (yield* Clock.currentTimeMillis) + APPRISE_LIMIT_MS;
-                return yield* Effect.forEach(
-                    targets(delivery.deliveryId, channel, delivery.attempt),
-                    (part) => {
-                        const send = notifier.send(part.channel, notice);
-                        return once(
-                            part.key,
-                            channel.kind === "apprise" ? within(deadline, send) : send,
-                        );
-                    },
-                    { concurrency: APPRISE_AT_ONCE },
+                const parts = yield* keepLastFailure(
+                    db,
+                    channel,
+                    delivery.attempt,
+                    { monitor: null, location: who },
+                    Effect.forEach(
+                        targets(delivery.deliveryId, channel, delivery.attempt),
+                        (part) => {
+                            const send = notifier.send(part.channel, notice);
+                            return Effect.map(
+                                once(
+                                    part.key,
+                                    channel.kind === "apprise" ? within(deadline, send) : send,
+                                ),
+                                (result) => ({ url: part.url, result }),
+                            );
+                        },
+                        { concurrency: APPRISE_AT_ONCE },
+                    ),
                 );
+                return parts.map((part) => part.result);
             }
             const owners = (yield* q(() =>
                 db
@@ -119,7 +133,9 @@ export const notifyLocation = uptime.listener({
                 ),
             );
         });
-        const reasons = (yield* told).filter((x) => x !== null);
+        const reasons = (yield* told).flatMap((result) =>
+            typeof result === "string" || result.permanent ? [] : [result.reason],
+        );
         if (reasons.length > 0)
             return yield* Effect.fail(new NotifyFailed({ reason: reasons.join("; ") }));
     },

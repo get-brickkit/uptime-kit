@@ -367,6 +367,16 @@ export const LoadMonitors = Command.define("LoadMonitors", {
     ),
 });
 
+export const LoadChannels = Command.define("LoadChannels", {
+    messages: [Message.LoadedChannels, Message.FailedRequest],
+    execute: call(() => api().uptime.channel.list({ limit: 100 })).pipe(
+        Effect.map(({ items }) =>
+            Message.LoadedChannels({ channels: items as readonly Channel[] }),
+        ),
+        Effect.catch(failed("channels")),
+    ),
+});
+
 export const LoadLocations = Command.define("LoadLocations", {
     messages: [Message.LoadedLocations, Message.FailedRequest],
     execute: call(() => api().uptime.locations()).pipe(
