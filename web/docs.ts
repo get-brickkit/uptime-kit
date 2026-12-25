@@ -145,6 +145,7 @@ Wakebird finds out by itself what the page is made with, and reads three kinds: 
 - **Components.** Choose the parts you depend on, and the rest of the page does not count. With none chosen, the monitor follows the whole page and is down when any part of it has an outage. The page of a large provider with hundreds of locations nearly always has one, so choose there. Instatus and Wakebird pages do not say which components an incident is about, so the reason of a chosen component has no incident title.
 - **Once a minute at most.** Wakebird asks a page once a minute, also when the last answer was an error, when several monitors of your team follow it or their interval is shorter. A retry waits for the next answer. Instatus needs two requests for one answer. With the default of 1 retry, you hear about an outage a minute after it is first seen. Set retries to 0 to hear at once.
 - **When the page cannot be read**, that is not an outage of the service. After the retries the monitor shows "No answer" and sends a notice titled \`[NO ANSWER]\`, with the reason "Cannot read the status page". It counts as down in your dashboard, but not in the uptime figures, and your own status page shows "No data" and mails nobody. The same happens when a component you chose is no longer listed, or has a state Wakebird does not know. If the page comes back with an outage, you get a "down" notice then. A page that goes silent during an outage it reported changes nothing: the monitor stays down, with the outage "as last reported". After 24 hours without a page that can be read, that turns into "No answer".
+- **A paused monitor on a Wakebird page counts as up**, and so does one that waits for its first check. If the provider pauses a monitor during an outage, yours reports a recovery.
 - **Limits.** An answer may be 2 MB. The address rules below apply, also after a redirect. The response time is that of the status page, not of the service.
 
 Your own status page never shows the provider's words, only the name you gave the monitor and its state.
@@ -175,7 +176,7 @@ An HTTP(S) check also records how long each part of the response time took:
 
 A part that did not happen has no value. It is not 0. Each check opens a new connection. After redirects, each part is the sum over all hops. The parts are rounded down, so together they are at most the response time. A check that gets no answer records no parts, and checks made before Wakebird measured parts have none.
 
-The monitor page shows the average of each part over the last 24 hours, and the chart shows the parts of each point when you hover it. The 24 hour average is of the successful checks, leaving out maintenance. If none succeeded, it is of the failed ones, and the page says so. Both the parts and the average response time are taken over the checks that have parts, so the parts never add up to more. In such an average, a check that lacks a part counts as 0 for it. A point on the chart covers the same checks as its response time, maintenance included. The point of a failed check shows its parts.
+The monitor page shows the average of each part over the last 24 hours, and the chart shows the parts of each point when you hover it. The 24 hour average is of the successful checks, leaving out maintenance. If no successful check has parts, it is of the failed ones, and the page says so. The average response time is always of the successful checks, so the parts of failed checks can add up to more. Otherwise both are taken over the successful checks that have parts, and the parts never add up to more. In such an average, a check that lacks a part counts as 0 for it. A point on the chart covers the same checks as its response time, maintenance included. The point of a failed check shows its parts.
 
 ## Organizing
 
@@ -243,7 +244,9 @@ A location that has not called for a minute is offline. Its checks do not count 
 
 If every location of a monitor is offline, the monitor keeps its last state and shows "Not checked". The status page and the badge say so too.
 
-A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more.
+A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more. If no location answers, Wakebird asks again after the interval, or after 5 minutes when the interval is longer.
+
+A check that crashes inside a location says nothing about your site, so that location counts as silent too, and its log says why. If the check crashes at every location, nobody gets an alert, and the monitor shows "Not checked" after three intervals, but not before 3 minutes. An answer from your site that Wakebird cannot check, such as JSON that is nested too deep, is a failure and not a crash. A check that crashes on the server itself counts as a failure.
 
 ## What a location can see
 
@@ -1049,7 +1052,7 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+The install command replaces \`compose.yml\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone. Your own lines in \`.env\` stay as they are.
 
 If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers first. A \`compose.yml\` from before 0.2.0 does not pass them to the app. Once the new one does, the next backup deletes the older backups beyond them, and they cannot be brought back.
 

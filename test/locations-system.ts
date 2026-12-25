@@ -145,13 +145,13 @@ export async function startLocations({
     rule: "any" | "most";
 }) {
     const children: Child[] = [];
-    const web = { status: 200, slowMs: 0 };
+    const web = { status: 200, slowMs: 0, body: "hello" };
     const site = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
         fetch: async () => {
             await Bun.sleep(web.slowMs);
-            return new Response("hello", { status: web.status });
+            return new Response(web.body, { status: web.status });
         },
     });
     const port = freePort();

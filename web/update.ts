@@ -76,7 +76,7 @@ import {
 } from "./forms";
 import { hasSetting, isMonitorType } from "./shared/monitor-types";
 import type { Channel, StatusPage } from "./schemas";
-import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { AppRoute, needsAccount, placeOf, settingsTab, urlToRoute } from "./route";
 import { ssoError } from "./view/sso";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
@@ -137,7 +137,6 @@ const enter = (model: Model, route: AppRoute) => {
             ? [Replace({ href: "/signin" })]
             : [CheckSetupLink()];
     if (model.session !== SESSION.SignedIn) return [];
-    if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
     if (route._tag === "Settings")
         return [
             LoadWorkspace(),
@@ -229,9 +228,11 @@ const lookWhenTyped = (model: Model, key: string): Result => {
         form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
     const fields = taken ? withoutKey(model.fields, name) : model.fields;
     // Each address starts from the saved choice, or from none: what was chosen on another page is not on this one.
+    const components = saved?.components.map((c) => c.id) ?? [];
     const picks = {
         ...model.picks,
-        [`${form}.components`]: saved?.components.map((c) => c.id) ?? [],
+        [`${form}.components`]: components,
+        [`${form}.componentsBefore`]: components,
     };
     // Until there is a dot, as in status.example.com, it is not an address yet.
     if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
@@ -251,6 +252,7 @@ const signedOut = (model: Model): Model => ({
     ...model,
     session: SESSION.SignedOut,
     user: null,
+    returnTo: placeOf(model.route) ?? model.returnTo,
     ...noOrg,
     tests: {},
     busy: [],
@@ -377,9 +379,9 @@ export const update = (model: Model, message: Message): Result =>
                 errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
-                    route._tag === "Invite" && model.session !== SESSION.SignedIn
-                        ? `/invite/${route.id}`
-                        : model.returnTo,
+                    model.session === SESSION.SignedIn
+                        ? model.returnTo
+                        : (placeOf(route) ?? model.returnTo),
                 navOpen: false,
                 setupLink: route._tag === "Setup" ? ("checking" as const) : ("none" as const),
                 editing: null,
@@ -478,7 +480,7 @@ export const update = (model: Model, message: Message): Result =>
             user === null
                 ? { model: signedOut(model) }
                 : {
-                      model: { ...model, session: SESSION.SignedIn, user },
+                      model: { ...model, session: SESSION.SignedIn, user, returnTo: null },
                       commands: [
                           ...reload({ ...model, session: SESSION.SignedIn, user }),
                           ...(isAuthRoute(model.route) ? [Navigate({ href: signedInHome() })] : []),
@@ -878,7 +880,7 @@ export const update = (model: Model, message: Message): Result =>
             const saved = model.monitors.find((m) => m.id === model.editing);
             // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
             const kept =
-                saved && page.url === saved.target ? saved.components.map((c) => c.id) : [];
+                page.url === saved?.target ? (model.picks[`${form}.componentsBefore`] ?? []) : [];
             const name = `${form}.name`;
             return {
                 model: {
@@ -1062,6 +1064,8 @@ export const update = (model: Model, message: Message): Result =>
                           busy: same(model.busy, scope),
                           errors: withError(model, scope, error),
                       },
+                      // The form may be refused for a change someone else made: opened again, it shows that.
+                      commands: scope === "form:settings" ? [LoadMonitors()] : [],
                   },
 
         ClickedCheck: ({ id }) => ({
@@ -1496,7 +1500,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     setupLink: route._tag === "Setup" ? "checking" : "none",
     oauthClient: null,
     instance: null,
-    returnTo: route._tag === "Invite" ? `/invite/${route.id}` : null,
+    returnTo: placeOf(route),
     claimed: false,
     fields: {},
     picks: {},

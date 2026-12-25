@@ -314,12 +314,10 @@ function seriesOf(rows: readonly Seen[], since: number) {
 
 function averageOf(rows: readonly Seen[]) {
     const counted = rows.filter((r) => !r.maintenance);
-    const good = counted.filter((r) => r.ok);
-    const timing = meanTiming(good.length ? good : counted);
-    return {
-        timing,
-        avgTimingOf: timing ? (good.length ? ("successful" as const) : ("failed" as const)) : null,
-    };
+    const successful = meanTiming(counted.filter((r) => r.ok));
+    if (successful) return { timing: successful, avgTimingOf: "successful" as const };
+    const failed = meanTiming(counted.filter((r) => !r.ok));
+    return { timing: failed, avgTimingOf: failed && ("failed" as const) };
 }
 
 const latencyOf = (m: { type: MonitorType }, latency: unknown): number | null =>

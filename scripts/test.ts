@@ -14,6 +14,7 @@ import { requireDatabase, STOPPED, TEST_DATABASE_URL } from "../test/db";
 /** Files that mostly wait. They start first, so that none of them is left to run alone at the end. */
 const SLOWEST = [
     "sso.test.ts",
+    "locations-broken.test.ts",
     "locations-cut.test.ts",
     "locations-killed.test.ts",
     "locations-late.test.ts",

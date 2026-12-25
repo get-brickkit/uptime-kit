@@ -160,7 +160,6 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     Guide: "Migration guide",
     Docs: "Docs",
     Doc: "Docs",
-    Team: "Settings",
     Settings: "Settings",
     Invite: "Invitation",
     OAuthConsent: "Allow access",
@@ -283,8 +282,6 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return docsIndex(h, model);
         case "Doc":
             return model.route._tag === "Doc" ? doc(h, model, model.route.slug) : home(h, model);
-        case "Team":
-            return home(h, model);
         case "Settings":
             return settingsPage(h, model);
         case "Invite":

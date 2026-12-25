@@ -9,6 +9,7 @@ import {
     slash,
     string,
 } from "foldkit/route";
+import type { Url } from "foldkit/url";
 
 export const AppRoute = defineRouteUnion({
     Home: {},
@@ -23,7 +24,6 @@ export const AppRoute = defineRouteUnion({
     StatusPages: {},
     StatusPage: { id: Schema.String },
     Maintenance: {},
-    Team: {},
     Settings: { tab: Schema.String },
     Invite: { id: Schema.String },
     OAuthConsent: {},
@@ -63,7 +63,6 @@ export const statusPageRouter = pipe(
     mapTo(AppRoute.StatusPage),
 );
 export const maintenanceRouter = pipe(literal("maintenance"), mapTo(AppRoute.Maintenance));
-export const teamRouter = pipe(literal("team"), mapTo(AppRoute.Team));
 export const settingsRouter = pipe(
     literal("settings"),
     slash(string("tab")),
@@ -85,7 +84,7 @@ export const guidesRouter = pipe(literal("guides"), mapTo(AppRoute.Guides));
 export const docRouter = pipe(literal("docs"), slash(string("slug")), mapTo(AppRoute.Doc));
 export const docsRouter = pipe(literal("docs"), mapTo(AppRoute.Docs));
 
-export const urlToRoute = parseUrlWithFallback(
+const parseRoute = parseUrlWithFallback(
     oneOf(
         homeRouter,
         landingRouter,
@@ -99,7 +98,6 @@ export const urlToRoute = parseUrlWithFallback(
         statusPageRouter,
         statusPagesRouter,
         maintenanceRouter,
-        teamRouter,
         settingsRouter,
         inviteRouter,
         oauthConsentRouter,
@@ -116,6 +114,42 @@ export const urlToRoute = parseUrlWithFallback(
     AppRoute.NotFound,
 );
 
+/** Short addresses that open a tab of the settings. */
+const SHORT: Readonly<Record<string, string>> = {
+    "/team": settingsRouter({ tab: "team" }),
+    "/settings": settingsRouter({ tab: "profile" }),
+};
+
+export const urlToRoute = (url: Url): AppRoute =>
+    parseRoute({
+        ...url,
+        pathname: SHORT[url.pathname.replace(/\/$/, "")] ?? url.pathname,
+    });
+
+/** Where to go back to after signing in, for a page that a signed-out person cannot use. */
+export const placeOf = (route: AppRoute): string | null => {
+    switch (route._tag) {
+        case "Monitor":
+            return monitorRouter({ id: route.id });
+        case "Notifications":
+            return notificationsRouter();
+        case "StatusPages":
+            return statusPagesRouter();
+        case "StatusPage":
+            return statusPageRouter({ id: route.id });
+        case "Maintenance":
+            return maintenanceRouter();
+        case "Import":
+            return importRouter();
+        case "Settings":
+            return settingsRouter({ tab: route.tab });
+        case "Invite":
+            return inviteRouter({ id: route.id });
+        default:
+            return null;
+    }
+};
+
 export const needsAccount = (route: AppRoute): boolean =>
     route._tag === "Monitor" ||
     route._tag === "Notifications" ||
@@ -123,7 +157,6 @@ export const needsAccount = (route: AppRoute): boolean =>
     route._tag === "StatusPage" ||
     route._tag === "Maintenance" ||
     route._tag === "Import" ||
-    route._tag === "Team" ||
     route._tag === "OAuthConsent" ||
     route._tag === "Settings";
 

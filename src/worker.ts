@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { judge } from "./check";
+import { examine } from "./check";
 import { errorMessage } from "./logic";
 import { probeLayer } from "./probe";
 import {
@@ -53,7 +53,7 @@ export async function runWorker(env: Record<string, string | undefined> = proces
         running++;
         try {
             const target = { ...monitor, orgId: "", components: [], degradedIsDown: false };
-            const outcome = await Effect.runPromise(judge(target).pipe(Effect.provide(probes)));
+            const outcome = await Effect.runPromise(examine(target).pipe(Effect.provide(probes)));
             finished.push({ lease, ...outcome, timing: outcome.timing ?? null });
         } catch (cause) {
             // Nothing is sent: the server closes the round without this location.

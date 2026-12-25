@@ -311,6 +311,29 @@ describeDatabase("REST API", () => {
         expect((await chart()).series.at(-1)).toMatchObject({ latencyMs: 20, timing: quick });
     });
 
+    it("shows the parts of failed checks after an upgrade, until a successful one has measured them", async () => {
+        const { x, a, keyA } = await twoOrgs();
+        const site = await x.addMonitor(a, { url: "https://slow.test/", maxResponseMs: 100 });
+        const check = async (latencyMs: number, timing: typeof x.world.timing) => {
+            Object.assign(x.world, { latencyMs, timing });
+            await a.call("/api/uptime/check", { id: site.id });
+            return (await get(x, `/api/v1/monitors/${site.id}`, keyA)).json();
+        };
+        const timing = { dnsMs: 1, connectMs: 2, tlsMs: 3, waitMs: 140, downloadMs: null };
+        // As a check from before the parts were recorded.
+        expect(await check(20, null)).toMatchObject({ avgTiming: null, avgTimingOf: null });
+        expect(await check(150, timing)).toMatchObject({
+            avgResponseMs: 20,
+            avgTiming: timing,
+            avgTimingOf: "failed",
+        });
+        const quick = { ...timing, waitMs: 5 };
+        expect(await check(20, quick)).toMatchObject({
+            avgTiming: quick,
+            avgTimingOf: "successful",
+        });
+    });
+
     it("gives one monitor with its checks, and 404 for another organization's", async () => {
         const { x, a, mine, theirs, keyA } = await twoOrgs();
         await a.call("/api/uptime/check", { id: mine.id });
