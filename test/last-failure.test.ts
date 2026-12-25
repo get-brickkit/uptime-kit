@@ -118,11 +118,15 @@ describeDatabase("the last alert a channel did not deliver", () => {
     it("is kept after the first try when the refusal is final", async () => {
         const { x, a, box } = await setup();
         const id = await hook(a, "ops");
-        box.answer = async () => boom(true);
+        const seen: unknown[] = [];
+        box.answer = async () => {
+            seen.push(await failureOf(x, id));
+            return boom(true);
+        };
         await (await monitorOn(x, a, [id])).turn("down");
-        await x.app.events!.drain();
-        expect(box.tries).toBe(1);
-        expect(await failureOf(x, id)).toMatchObject({ reason: "boom" });
+        await x.settle();
+        expect(seen[0]).toBeNull();
+        expect(seen[1]).toMatchObject({ reason: "boom" });
     });
 
     it("goes with a test that works, stays with one that fails, and nobody can write it", async () => {
@@ -171,11 +175,16 @@ describeDatabase("the last alert a channel did not deliver", () => {
     it("does not go when a retry for another channel skips this one", async () => {
         const { x, a, box } = await setup();
         const [told, bad] = [await hook(a, "told"), await hook(a, "bad")];
-        box.answer = async (_, target) => (target.endsWith("bad") ? boom() : null);
+        let tries = 0;
+        box.answer = async (_, target) => {
+            if (target.endsWith("told")) return null;
+            if (++tries === 2)
+                await x.db.update(channels).set({ lastFailure: old }).where(eq(channels.id, told));
+            return boom();
+        };
         await (await monitorOn(x, a, [told, bad])).turn("down");
-        await x.app.events!.drain();
-        await x.db.update(channels).set({ lastFailure: old }).where(eq(channels.id, told));
         await x.settle();
+        expect(tries).toBe(8);
         expect(await failureOf(x, told)).toEqual(old);
     });
 
@@ -192,11 +201,16 @@ describeDatabase("the last alert a channel did not deliver", () => {
         await m.turn("down");
         await x.settle();
         expect((await failureOf(x, id))!.reason).toBe("URL 2: boom; URL 7: boom");
+        // The recovery reaches all but the second URL, which gets it on the next try.
+        const seen: unknown[] = [];
+        box.answer = async (_, target) => {
+            if (!target.endsWith("2")) return null;
+            seen.push((await failureOf(x, id))?.reason);
+            return seen.length === 1 ? boom() : null;
+        };
         await m.turn("up");
-        await x.app.events!.drain();
-        expect((await failureOf(x, id))!.reason).toBe("URL 2: boom; URL 7: boom");
-        box.answer = async () => null;
         await x.settle();
+        expect(seen).toEqual(Array(2).fill("URL 2: boom; URL 7: boom"));
         expect(await failureOf(x, id)).toBeNull();
     });
 
