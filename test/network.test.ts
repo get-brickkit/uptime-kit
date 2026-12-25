@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { Effect, Layer } from "effect";
 import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
 import { Probe, probeLayer } from "../src/probe";
@@ -279,6 +280,83 @@ describe("http probe against a hosted install: nothing private is reached", () =
     });
 });
 
+const parts = async (
+    url: string,
+    { net = open, wantBody = false }: { net?: typeof open; wantBody?: boolean } = {},
+) => {
+    const result = await probe(net, (p) => p.http({ url, timeoutMs: 3000, wantBody }));
+    const { latencyMs, timing } = (result as any).success;
+    const sum = Object.values(timing).reduce<number>((a, b) => a + ((b as number) ?? 0), 0);
+    expect(sum).toBeLessThanOrEqual(latencyMs);
+    return timing;
+};
+
+describe("where an http check spends its time", () => {
+    it("has no DNS or TLS for a plain request to an address, and a download only when the body is read", async () => {
+        const server = serve(async () => {
+            await Bun.sleep(100);
+            return new Response(
+                new ReadableStream({
+                    async start(body) {
+                        body.enqueue("first ");
+                        await Bun.sleep(100);
+                        body.enqueue("last");
+                        body.close();
+                    },
+                }),
+            );
+        });
+        const url = `http://127.0.0.1:${server.port}/`;
+        const unread = await parts(url);
+        expect(unread).toMatchObject({ dnsMs: null, tlsMs: null, downloadMs: null });
+        expect(unread.connectMs).toBeGreaterThanOrEqual(0);
+        expect(unread.waitMs).toBeGreaterThanOrEqual(80);
+        const read = await parts(url, { wantBody: true });
+        expect(read.downloadMs).toBeGreaterThanOrEqual(80);
+    });
+
+    it("counts a slow resolver as DNS, not as connecting or waiting", async () => {
+        const server = serve(() => new Response("ok"));
+        const net = {
+            resolve: async () => (await Bun.sleep(100), ["127.0.0.1"]),
+            allowed: () => true,
+        };
+        const timing = await parts(`http://slow.test:${server.port}/`, { net });
+        expect(timing.dnsMs).toBeGreaterThanOrEqual(80);
+        expect(timing.connectMs).toBeLessThan(80);
+        expect(timing.waitMs).toBeLessThan(80);
+    });
+
+    it("adds up the parts of every redirect hop", async () => {
+        const server = serve(async (request) => {
+            await Bun.sleep(80);
+            return new URL(request.url).pathname === "/final"
+                ? new Response("arrived")
+                : new Response(null, { status: 302, headers: { location: "/final" } });
+        });
+        const timing = await parts(`http://127.0.0.1:${server.port}/start`);
+        expect(timing.waitMs).toBeGreaterThanOrEqual(140);
+    });
+
+    it("opens a new connection for each check, so DNS and connect are never skipped", async () => {
+        let connections = 0;
+        const server = Bun.listen({
+            port: 0,
+            hostname: "127.0.0.1",
+            socket: {
+                open: () => void connections++,
+                data: (socket) =>
+                    void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+            },
+        });
+        servers.push(server);
+        const url = `http://127.0.0.1:${server.port}/`;
+        for (let i = 0; i < 3; i++)
+            expect((await parts(url, { wantBody: true })).connectMs).not.toBeNull();
+        expect(connections).toBe(3);
+    });
+});
+
 describe("tcp probe", () => {
     it("connects to a real listening socket, and fails against a closed port", async () => {
         const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
@@ -345,6 +423,54 @@ describe("cert probe", () => {
             expect(days).toBeLessThanOrEqual(40);
         },
     );
+
+    it.skipIf(made.status !== 0)("times the TLS handshake apart from the connect", async () => {
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            tls: {
+                key: readFileSync(join(dir, "k.pem"), "utf8"),
+                cert: readFileSync(join(dir, "c.pem"), "utf8"),
+            },
+            fetch: () => new Response("secure"),
+        });
+        servers.push(server);
+        // Accepts at once, then sits on the client's hello.
+        const slow = createServer((client) => {
+            client.once("data", (hello) => {
+                client.pause();
+                setTimeout(() => {
+                    const upstream = connect(server.port!, "127.0.0.1", () => {
+                        upstream.write(hello);
+                        client.pipe(upstream).pipe(client);
+                    });
+                }, 120);
+            });
+            client.on("error", () => {});
+        });
+        await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
+        const result = await probe(open, (p) =>
+            p.http({
+                url: `https://127.0.0.1:${(slow.address() as AddressInfo).port}/`,
+                timeoutMs: 3000,
+                wantBody: false,
+                ignoreTls: true,
+            }),
+        );
+        slow.close();
+        const trusting = await probe(open, (p) =>
+            p.http({
+                url: `https://127.0.0.1:${server.port}/`,
+                timeoutMs: 3000,
+                wantBody: false,
+            }),
+        );
+        expect(trusting._tag).toBe("Failure");
+        const { timing } = (result as any).success;
+        expect(timing.tlsMs).toBeGreaterThanOrEqual(100);
+        expect(timing.connectMs).toBeLessThan(100);
+        expect(timing.waitMs).toBeLessThan(100);
+    });
 });
 
 describe("notifier", () => {
