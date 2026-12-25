@@ -8,6 +8,7 @@ import { member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { Probe, ProbeFailed } from "../src/probe";
+import type { Timing } from "../web/shared/timing";
 import { Auth, Checks, Db } from "../src/services/uptime/context";
 import { uptime } from "../src/services/uptime/uptime.service";
 import type { Net } from "../src/ssrf";
@@ -21,6 +22,7 @@ export interface World {
     body: string;
     certDays: number;
     latencyMs: number;
+    timing: Timing | null;
     records: string[];
     lastHttp?: unknown;
 }
@@ -30,6 +32,7 @@ export const world = (): World => ({
     body: "",
     certDays: 90,
     latencyMs: 12,
+    timing: null,
     records: ["93.184.216.34"],
 });
 
@@ -42,6 +45,7 @@ export const fakeProbe = (w: World) =>
                       status: w.status,
                       body: w.body,
                       latencyMs: w.latencyMs,
+                      timing: w.timing,
                   }),
         tcp: ({ host, port }) =>
             w.down.has(`${host}:${port}`)
