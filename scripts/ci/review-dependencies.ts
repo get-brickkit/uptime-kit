@@ -100,6 +100,7 @@ const known = idsOf(before);
 const knownNames = new Set([...known].map((id) => splitId(id).name));
 const added = [...idsOf(after)].filter((id) => !known.has(id)).sort();
 const rows: string[] = [];
+const newNames = new Set<string>();
 
 const hashes = new Map(
     Object.values(before.packages ?? {}).map((entry) => [entry[0], entry.at(-1)]),
@@ -153,12 +154,15 @@ await Promise.all(
         }
         if (!knownNames.has(name)) {
             notes.push("new package");
-            report("warning", "bun.lock", `${name} is a new package.`);
+            newNames.add(name);
         }
         rows.push(`| ${id} | ${clean(licence)} | ${days} | ${notes.join(", ")} |`);
     }),
 );
 
+// One warning for all: GitHub shows ten for each step.
+if (newNames.size)
+    report("warning", "bun.lock", `New packages: ${[...newNames].sort().join(", ")}.`);
 if (!manifest.trustedDependencies)
     report(
         "error",

@@ -205,7 +205,7 @@ describe.concurrent("the review of new dependencies", () => {
 
     it("names a new package and passes it when nothing is wrong with it", async () => {
         const { code, text } = await review(from("good-one"));
-        expect(text).toContain("::warning file=bun.lock::good-one is a new package.");
+        expect(text).toContain("::warning file=bun.lock::New packages: good-one.");
         expect(code).toBe(0);
     });
 
