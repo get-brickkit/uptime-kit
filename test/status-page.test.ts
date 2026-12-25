@@ -540,13 +540,13 @@ describe("asking a page once a minute", () => {
 });
 
 describeDatabase("a monitor that follows a status page", () => {
-    const start = async (answers: Record<string, Answer>) => {
+    const start = async (answers: Record<string, Answer>, options?: Parameters<typeof open>[0]) => {
         const at = provider(answers);
         const mails: Mail[] = [];
         const mailer = Layer.succeed(Mailer, {
             send: (mail) => Effect.sync(() => void mails.push(mail)),
         });
-        const x = await open({ net, probe: probeLayer(net), mailer });
+        const x = await open({ net, probe: probeLayer(net), mailer, ...options });
         const a = await x.signUp();
         const channel = await a.call("/api/uptime/channel", {
             name: "s",
@@ -909,7 +909,11 @@ describeDatabase("a monitor that follows a status page", () => {
     });
 
     it("tells the channels that the second notice replaces the first, and never sends the first late", async () => {
-        const { x, at, make, sweep } = await start({ [SUMMARY]: summary([]) });
+        // A real backoff: with the tests' 1 ms, one drain can use up every attempt.
+        const { x, at, make } = await start(
+            { [SUMMARY]: summary([]) },
+            { dispatch: { timer: false } },
+        );
         await made(await make({ retries: 0 }));
         const t = Date.now() + MINUTE;
         const hook = "https://hooks.slack.test/x";
@@ -919,7 +923,14 @@ describeDatabase("a monitor that follows a status page", () => {
         await x.app.events!.drain();
         x.notifier.failing.delete(hook);
         at.answers[SUMMARY] = summary([component("API", "major_outage")]);
-        await sweep(t + 2 * MINUTE);
+        await x.checkDue(t + 2 * MINUTE);
+        // The first notice's retry is due now, and is delivered in this same settle.
+        try {
+            setSystemTime(new Date(Date.now() + MINUTE));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
         expect(x.notifier.sent.map((s) => s.notice)).toMatchObject([
             { title: "[DOWN] Pay", replaces: true },
         ]);

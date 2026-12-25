@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setSystemTime } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { member, user } from "../src/auth-schema";
@@ -1058,7 +1058,8 @@ suite("a location that stops calling", () => {
     });
 
     it("tells each Apprise URL of its channel once, also when another one fails", async () => {
-        const { x, a, fra, bom } = await start();
+        // A real backoff: with the tests' 1 ms, one drain can use up every attempt.
+        const { x, a, fra, bom } = await start({ dispatch: { timer: false } });
         const channel = await a.call("/api/uptime/channel", {
             name: "ops",
             kind: "apprise",
@@ -1073,9 +1074,15 @@ suite("a location that stops calling", () => {
         x.notifier.failing.add("json://bad");
         await x.sweep(later());
         await x.app.events!.drain();
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["json://good"]);
         x.notifier.failing.clear();
-        await x.settle();
-        expect(x.notifier.sent.map((s) => s.target).sort()).toEqual(["json://bad", "json://good"]);
+        try {
+            setSystemTime(new Date(Date.now() + 60_000));
+            await x.settle();
+        } finally {
+            setSystemTime();
+        }
+        expect(x.notifier.sent.map((s) => s.target)).toEqual(["json://good", "json://bad"]);
     });
 
     it("says in the notice that monitors wait for it for up to 10 minutes", () => {
