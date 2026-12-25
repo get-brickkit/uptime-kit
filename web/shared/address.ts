@@ -14,3 +14,7 @@ export function samePlace(saved: string, next: string, whole = false): boolean {
 
 /** A `Host` header names the site that gets the request, over HTTPS too, so it is part of where a value is sent. */
 export const isHost = (name: string) => name.trim().toLowerCase() === "host";
+
+/** The headers that say where a request's body ends. Only the code that sends the body may write them. */
+export const isFraming = (name: string) =>
+    ["content-length", "transfer-encoding"].includes(name.trim().toLowerCase());
