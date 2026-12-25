@@ -39,6 +39,7 @@ describe("http", () => {
             latencyMs: 12,
             certDaysLeft: null,
             error: null,
+            timing: null,
         });
         const w = world();
         w.status = 399;

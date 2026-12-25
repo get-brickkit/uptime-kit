@@ -1,7 +1,7 @@
 import { createBrickClient } from "@brickkit/core/client";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { Effect, Schema } from "effect";
-import { Command, Navigation } from "foldkit";
+import { Effect, Option, Schema } from "effect";
+import { Command, Dom, Navigation } from "foldkit";
 import { contract } from "../_brick/contract";
 import { Message } from "./model";
 import { ApiKey, Passkey } from "./schemas";
@@ -632,6 +632,22 @@ export const Navigate = Command.define("Navigate", {
             Effect.as(Message.CompletedNavigate()),
         ),
 });
+
+export const ScrollTo = Command.define("ScrollTo", {
+    args: { id: Schema.String },
+    messages: [Message.CompletedNavigate],
+    // The app draws the page after the browser has looked for the anchor, so it has to be scrolled to here.
+    execute: ({ id }) =>
+        Effect.suspend(() => {
+            const selector = `#${CSS.escape(id)}`;
+            return Dom.scrollIntoViewAfterPaint(selector, { block: "start" }).pipe(
+                Effect.andThen(Dom.focus(selector, { preventScroll: true, makeFocusable: true })),
+            );
+        }).pipe(Effect.ignore, Effect.as(Message.CompletedNavigate())),
+});
+
+export const scrollToHash = (url: { hash: Option.Option<string> }) =>
+    Option.match(url.hash, { onNone: () => [], onSome: (id) => [ScrollTo({ id })] });
 
 export const Replace = Command.define("Replace", {
     args: { href: Schema.String },

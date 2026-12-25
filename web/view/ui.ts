@@ -15,6 +15,7 @@ import type { MonitorView } from "../schemas";
 import { dayCell, tick, type Kind } from "./dither";
 import { icon } from "./icons";
 import { sdk } from "./sdk";
+import { tipTiming } from "./timing";
 
 export type H = HtmlBuilder<Message>;
 
@@ -640,6 +641,7 @@ const chartColumn = (h: H, c: ChartGeometry["columns"][number]): Html => {
                             `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
                         ],
                     ),
+                    ...tipTiming(h, c.point.timing),
                 ],
             ),
         ],

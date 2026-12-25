@@ -1,6 +1,7 @@
 import * as Brick from "@brickkit/core";
 import { eq, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
     DAY_MS,
@@ -26,6 +27,7 @@ export interface Outcome {
     latencyMs: number;
     certDaysLeft: number | null;
     error: string | null;
+    timing?: Timing | null;
 }
 
 const failed = (error: string): Outcome => ({
@@ -77,7 +79,7 @@ const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) 
 
 const answered = (
     m: Target,
-    seen: { status?: number; latencyMs: number },
+    seen: { status?: number; latencyMs: number; timing?: Timing | null },
     fault: string | null,
 ): Outcome => {
     const error =
@@ -91,6 +93,7 @@ const answered = (
         latencyMs: seen.latencyMs,
         certDaysLeft: null,
         error,
+        timing: seen.timing,
     };
 };
 
@@ -213,6 +216,7 @@ export function createChecks(deps: {
                     ok: outcome.ok,
                     status: outcome.status,
                     latencyMs: outcome.latencyMs,
+                    ...outcome.timing,
                     certDaysLeft: outcome.certDaysLeft,
                     error: outcome.error,
                     maintenance: quiet,
