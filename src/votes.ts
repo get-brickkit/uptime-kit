@@ -45,7 +45,7 @@ export function countVotes(
 
 /**
  * The verdict of a round, if there is one. After 20 minutes with too few answers the ones that are there decide,
- * until every location with a vote answers again or enough of them say that the monitor is up.
+ * until every location with a vote answers again or the result is that the monitor is up.
  */
 export function decide(
     m: { locationRule: LocationRule; undecidedAt: number | null; undecidedMs: number },

@@ -256,7 +256,7 @@ export const AddLocation = Command.define("AddLocation", {
     execute: ({ name, channelId }) =>
         call(() => api().uptime.addLocation({ name, channelId })).pipe(
             Effect.map(({ command }) => Message.CreatedLocation({ name, command })),
-            Effect.catch(failed("form:location")),
+            Effect.catch(failedChange("form:location")),
         ),
 });
 

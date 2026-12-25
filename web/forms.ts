@@ -2,7 +2,7 @@ import { isHost, samePlace } from "./shared/address";
 import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
 import type { SavedMonitor } from "./commands";
 import type { Channel, MonitorView, StatusPage } from "./schemas";
-import { hasLocations, SERVER_LOCATION } from "./shared/locations";
+import { hasLocations, isLocated, SERVER_LOCATION } from "./shared/locations";
 import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { browserZone, fromLocalInput } from "./domain";
@@ -484,9 +484,13 @@ export function settingsFields(m: {
 /** A monitor of the list with what the server answered to an update of it. The next list brings the rest. */
 export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
     const { headers, url, pushToken, badgeToken, ...row } = answer;
+    const now = { ...m, ...row };
+    // Only a monitor with locations can wait for their answers.
+    const located = isLocated(now);
     return {
-        ...m,
-        ...row,
+        ...now,
+        unchecked: m.unchecked && located,
+        undecided: m.undecided && located,
         target: url || (row.type === "tcp" ? `${row.host}:${row.port}` : row.host) || m.target,
         headerNames: headers.map((h) => h.name),
         pushToken: pushToken ?? "",

@@ -1941,6 +1941,43 @@ describe("locations", () => {
         });
     });
 
+    it("goes by the saved locations at once, before the list has loaded again", () => {
+        const answered = (locationIds: string[]) => {
+            const old = { locationIds: ["fra"], unchecked: true, undecided: true };
+            const answer = { id: "a", type: "http", url: "https://a.test", headers: [] };
+            const { model } = update(
+                signedIn({ monitors: [monitor("a", old)], locations: places, editing: "a" }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, locationIds, locationRule: "any" },
+                }),
+            );
+            const again = update(model, Message.ClickedEditMonitor({ id: "a" })).model;
+            expect(again.fields["set.locationRule"]).toBe("any");
+            return { row: model.monitors[0], picks: again.picks["set.locations"] };
+        };
+        const kept = answered(["server", "fra"]);
+        expect(kept.picks).toEqual(["server", "fra"]);
+        expect(kept.row).toMatchObject({ unchecked: true, undecided: true });
+        // The server alone waits for no location.
+        const alone = answered([]);
+        expect(alone.picks).toEqual(["server"]);
+        expect(alone.row).toMatchObject({ unchecked: false, undecided: false });
+    });
+
+    it("closes the form of a location when it is saved", () => {
+        const open = update(
+            signedIn({ locations: places }),
+            Message.ClickedEditLocation({ id: "fra" }),
+        ).model;
+        expect(open.editing).toBe("location:fra");
+        const saved = Message.SucceededMutation({ op: "saveLocation", scope: "form:locationEdit" });
+        const { model } = update(open, saved);
+        expect(model.editing).toBeNull();
+        expect(model.fields["location.edit.name"]).toBeUndefined();
+    });
+
     it("never calls a monitor that nothing checks up", () => {
         const lost = monitor("a", { unchecked: true });
         expect(statusOf(lost)).toEqual({ tone: "warn", label: "Not checked" });
