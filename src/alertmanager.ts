@@ -228,7 +228,7 @@ export interface Known {
     readonly endsAt: number | null;
     /** When the resolved notice arrived. Null with an `endsAt`: a firing notice followed it, and is held. */
     readonly resolvedAt: number | null;
-    /** The end the last resolved notice gave, as it was sent: that is how the same notice is known again. */
+    /** The latest end a resolved notice gave, as it was sent: that is how the same notice is known again. */
     readonly sentEndsAt: number | null;
 }
 
@@ -270,7 +270,8 @@ export function nextAlert(known: Known | undefined, alert: Alert, now: number): 
         startsAt: Math.max(known.startsAt, began),
         endsAt: Math.max(known.endsAt ?? 0, endsAt),
         resolvedAt: known.resolvedAt ?? now,
-        sentEndsAt: alert.endsAt,
+        // The latest, not the last to arrive: an older notice can be retried after a newer one.
+        sentEndsAt: Math.max(sentEndsAt ?? 0, alert.endsAt ?? 0) || null,
     };
 }
 

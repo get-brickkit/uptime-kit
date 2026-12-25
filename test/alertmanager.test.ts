@@ -228,6 +228,11 @@ describe("order of calls", () => {
         expect(nextAlert(ahead, at("firing", 7_000), 8_000)?.endsAt).toBeNull();
     });
 
+    it("remembers the latest end it was sent, though an older notice comes after it", () => {
+        const late = nextAlert(done, at("resolved", 100, 150), 3_000);
+        expect(late?.sentEndsAt).toBe(200);
+    });
+
     it("lets a newer resolved cancel a held one, not a repeat of the old", () => {
         expect(nextAlert(held, at("resolved", 100, 200), 3_000)).toBeNull();
         expect(nextAlert(held, at("resolved", 100, 250), 3_000)).toEqual({
