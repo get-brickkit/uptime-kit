@@ -1806,7 +1806,7 @@ input.chart-keys {
 }
 .chart-keys:focus + .chart-plot {
     outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
-    outline-offset: var(--s-2);
+    outline-offset: var(--s-1);
     border-radius: var(--radius-sm);
 }
 .chart-cross {
