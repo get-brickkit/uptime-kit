@@ -126,6 +126,8 @@ jobs:
   # Signed proof that this workflow built the image from this commit. It lives on GitHub, not in the registry, so the
   # image and its digest stay as they are. Check it with
   # gh attestation verify oci://ghcr.io/get-brickkit/wakebird:latest --repo get-brickkit/wakebird
+  # The image is public before this job starts. When only this job fails, run the failed job of the same run again: a
+  # new release run would find the version released and do nothing.
   attest:
     needs: image
     runs-on: ubuntu-latest
