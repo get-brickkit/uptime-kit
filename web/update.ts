@@ -862,7 +862,7 @@ export const update = (model: Model, message: Message): Result =>
             const saved = model.monitors.find((m) => m.id === model.editing);
             // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
             const kept =
-                saved && page.url === saved.target ? saved.components.map((c) => c.id) : [];
+                page.url === saved?.target ? (model.picks[`${form}.componentsBefore`] ?? []) : [];
             const name = `${form}.name`;
             return {
                 model: {

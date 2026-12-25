@@ -61,7 +61,7 @@ export interface Outcome {
     timing?: Timing | null;
     /** When a status page gave the answer this goes by. Monitors share it, and each counts it once. */
     askedAt?: number;
-    /** There was no page to read at all, so nothing in it can have ended an outage it reported. */
+    /** Nothing that was read of the page can have ended an outage it reported. */
     silent?: boolean;
 }
 
@@ -218,6 +218,11 @@ const ask = (m: Target, now: number): Effect.Effect<Reading, ProbeFailed, Probe>
                               latencyMs: look.latencyMs,
                               error,
                               askedAt: look.at,
+                              // It has incidents and does not say which, so none of them has ended.
+                              silent:
+                                  isUnreadable(error) &&
+                                  m.components.length === 0 &&
+                                  look.page.hidesIncidents,
                           };
             }
             case "alertmanager":

@@ -946,6 +946,12 @@ describe("forms", () => {
                 update(model, Message.ToggledPick({ key: "set.components", value })).model;
             expect(sent(toggle(later, "1")).components).toEqual([]);
             expect(sent(toggle(toggle(later, "1"), "1"))).not.toHaveProperty("components");
+            // The page answers after that, and no longer lists what the form was opened with.
+            const url = "https://status.pay.test/";
+            const page = { ...PAGE, url, components: [PAGE.components[1]!] };
+            const looked = update(later, Message.LookedAtPage({ url, page })).model;
+            expect(looked.look?.page).toBeTruthy();
+            expect(sent(looked)).not.toHaveProperty("components");
         });
 
         it("shows the saved components while the page is away", () => {

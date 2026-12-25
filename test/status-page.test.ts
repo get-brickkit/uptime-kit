@@ -802,6 +802,28 @@ describeDatabase("a monitor that follows a status page", () => {
         expect((await row(id)).state).toBe("up");
     });
 
+    it("keeps an outage it was told of when the incidents of the page can no longer be read", async () => {
+        const { x, at, make, sweep } = await start({
+            "/summary.json": {
+                page: { name: "I", status: "HASISSUES" },
+                activeIncidents: [{ name: "Down", impact: "MAJOROUTAGE" }],
+            },
+            "/v2/components.json": { components: [] },
+        });
+        await made(await make({ retries: 0 }));
+        const t = Date.now();
+        await sweep(t);
+        at.answers["/summary.json"] = {
+            page: { name: "I", status: "HASISSUES" },
+            activeIncidents: [{ title: "Down" }],
+        };
+        await sweep(t + 2 * MINUTE);
+        expect(x.notifier.sent.map((s) => s.notice.title)).toEqual(["[DOWN] Pay"]);
+        expect(await x.rows(incidents)).toMatchObject([
+            { reason: "Major outage (Down)", resolvedAt: null },
+        ]);
+    });
+
     it("keeps an outage it was told of when the page goes silent before the retries are used up", async () => {
         const { x, at, make, sweep } = await start({
             [SUMMARY]: summary([component("API", "major_outage")]),

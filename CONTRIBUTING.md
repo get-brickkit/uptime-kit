@@ -122,7 +122,7 @@ Start with step 1 and run `bun run typecheck`: it names the other places that ha
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.
-4. **`src/check.ts`**: add `case "smtp":` to `probeIt`, like the `"tcp"` case. The type check fails until it is there.
+4. **`src/check.ts`**: add `case "smtp":` to `ask`, like the `"tcp"` case. The type check fails until it is there.
 5. **`src/services/uptime/resources/monitor/monitor.resource.ts`**: add the type to `monitorProblem`, which decides what can be saved. An `smtp` monitor needs what a `tcp` one needs, so the two can share that branch. Its message starts with "A TCP monitor needs": make it fit both.
 6. **`src/writes.ts`**: read its address in `monitorFields`. MCP tools and importers make monitors through this. **Put it near the top, next to `ping`.** The general parsing further down takes any `host:port` for TCP, and refuses it for another type.
 
