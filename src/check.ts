@@ -78,7 +78,6 @@ const tlsTarget = (url: string) => {
     return { host: parsed.hostname, port: Number(parsed.port) || 443 };
 };
 
-/** Everything a check needs. A worker is sent all of it but what only the server uses. */
 export type Target = Pick<
     MonitorRow,
     | "type"
@@ -321,7 +320,6 @@ export function createChecks(deps: {
             return yield* record(m, yield* asLastReported(m, outcome, at), at);
         });
 
-    /** The statements that keep one check: its row, and its day's totals when it says something about them. */
     const logged = (x: any, m: MonitorRow, outcome: Outcome, quiet: boolean, now: number) => {
         const day = utcDay(now);
         const up = outcome.ok ? 1 : 0;
@@ -380,7 +378,6 @@ export function createChecks(deps: {
             return outcome;
         });
 
-    /** Why the open incident of a monitor that is down began, or null when there is none. */
     const openReason = (x: any, m: MonitorRow) =>
         Effect.map(
             q(
@@ -678,7 +675,6 @@ export function createChecks(deps: {
             yield* q(() =>
                 db.delete(monitorAlerts).where(lt(monitorAlerts.resolvedAt, now - DAY_MS)),
             );
-            // An address nobody confirmed is not kept.
             yield* q(() =>
                 db
                     .delete(statusSubscribers)

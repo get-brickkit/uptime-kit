@@ -39,10 +39,7 @@ const postUpdate = (change: Change): Update | null => {
 
 const { events } = uptime;
 
-/**
- * Turns a status post, or a monitor going down or coming back, into one mail event per confirmed subscriber.
- * The events and a mark for this delivery are written together, so a retry mails nobody twice.
- */
+/** The mail events and a mark for this delivery are written together, so a retry mails nobody twice. */
 export const announceSubscribers = uptime.listener({
     name: "announce-subscribers",
     on: ["statusPost.create", "statusPost.update", events.monitorDown, events.monitorUp],

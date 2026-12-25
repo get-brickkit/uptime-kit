@@ -3,10 +3,7 @@ import { Db } from "../context";
 import { q } from "../shared";
 import { uptime } from "../uptime.service";
 
-/**
- * Opens the incident of a monitor that went down. Delivery is at least once, so it is safe to run twice
- * for the same event: the incident row is an upsert on an id the check derived, whichever event arrives first.
- */
+/** Delivery is at least once and in any order, so the row is an upsert on an id the check derived. */
 export const openIncident = uptime.listener({
     name: "open-incident",
     on: uptime.events.monitorDown,

@@ -36,10 +36,6 @@ import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
 import { MAX_FOLLOWED } from "../../../../../web/shared/status-page";
 import { uptime } from "../../uptime.service";
 
-/**
- * The chosen locations as saved: without repeats, and empty when that means the server alone. An error message
- * when one is not the team's, or the monitor's type is not checked from anywhere.
- */
 const chosenLocations = (tx: any, ids: unknown, type: MonitorType, orgId: string) =>
     Effect.gen(function* () {
         const list = [...new Set((ids ?? []) as string[])];
@@ -116,7 +112,6 @@ const LOOK_MS = 10_000;
 /** The transaction uses the answer from just before it, even if that turned a minute old since. */
 const IN_WRITE_MS = 45_000;
 
-/** What is kept of a status page that is about to be followed: its address, and its own names for the components. */
 const pageToFollow = (team: string, url: string, components: readonly Component[], graceMs = 0) =>
     Effect.gen(function* () {
         const probe = yield* Probe;
@@ -130,7 +125,6 @@ const pageToFollow = (team: string, url: string, components: readonly Component[
 type Followed = Pick<typeof monitors.$inferSelect, "type" | "url" | "components">;
 type Following = { url?: unknown; components?: unknown };
 
-/** What an update makes a status page monitor follow, and whether the page has to say if that exists. */
 const following = (seen: Followed, data: Following) => {
     const saved = ({ id }: Component) => seen.components.find((c) => c.id === id);
     const wanted = (data.components ?? seen.components) as readonly Component[];

@@ -322,7 +322,6 @@ describe("the Ctrl+K menu", () => {
             expect(names(arrived)).toEqual(["ShowActiveResult"]);
             expect(found(refreshed(arrived.model, [three]))).toHaveLength(3);
 
-            // A row that was already chosen stays chosen.
             const opened = open({ monitorsLoaded: false });
             const after = refreshed(opened, [monitor("api", { state: "down" })]);
             expect(found(after)[0]).toBe("api");

@@ -309,7 +309,6 @@ describe("install.sh", () => {
         );
     });
 
-    /** What the site serves: the script next to compose.yml. */
     const site = () => {
         const dir = tmp();
         copyFileSync(join(root, "scripts/install.sh"), join(dir, "install.sh"));

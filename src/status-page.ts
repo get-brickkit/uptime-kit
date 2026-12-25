@@ -19,8 +19,7 @@ const MAX_NOTICES = 50;
 const MAX_NAME = 100;
 const MAX_REASON = 200;
 const ASK_EVERY_MS = ASK_EVERY_SEC * 1000;
-/** How long the kind of a page is remembered after the last look at it. */
-const FORGET_MS = 60 * ASK_EVERY_MS;
+const KEEP_KIND_MS = 60 * ASK_EVERY_MS;
 
 /** "outage" is Wakebird's only word for down. "none": the page says nothing, as for a paused monitor. */
 export type Status =
@@ -58,7 +57,6 @@ export const STATUS_LABEL: Record<Status, string> = {
 export interface Part {
     readonly id: string;
     readonly name: string;
-    /** The name of the group it is in, or "". */
     readonly group: string;
     /** Set on a group: its members are listed too, so the whole page does not name both. */
     readonly isGroup: boolean;
@@ -244,7 +242,6 @@ const wakebirdOverall = words(
 const worst = (statuses: readonly Status[], from: Status): Status =>
     statuses.reduce((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a), from);
 
-/** One of each id: of two with the same, the one in more trouble. */
 function partsOf(parts: readonly Part[]): Part[] {
     const byId = new Map<string, Part>();
     // Thousands of components can share one group.
@@ -274,10 +271,8 @@ function partsOf(parts: readonly Part[]): Part[] {
 /** Thrown when an answer is not of the kind it was read as. Anything else thrown means there was no answer. */
 class NotThisKind extends Error {}
 
-/** Thrown when asking again later would not help. */
 class Lasting extends Error {}
 
-/** Asks the page at `path` for JSON of a shape. */
 type Ask = <S extends Schema.Codec<any, any>>(path: string, shape: S) => Promise<S["Type"]>;
 
 type Read = (address: URL, ask: Ask) => Promise<Omit<Page, "kind">>;
@@ -503,7 +498,7 @@ export function createPageReader(net: Net) {
     const ask = (key: string, address: URL, now: number): Asked => {
         // An answer can be large, so it is held no longer than it can be given again.
         for (const [old, { at }] of asked) if (now - at >= 2 * ASK_EVERY_MS) asked.delete(old);
-        for (const [old, { at }] of kinds) if (now - at > FORGET_MS) kinds.delete(old);
+        for (const [old, { at }] of kinds) if (now - at > KEEP_KIND_MS) kinds.delete(old);
         const started = performance.now();
         const entry: Asked = {
             at: now,
@@ -563,11 +558,9 @@ export interface Followed {
     readonly degradedIsDown: boolean;
 }
 
-/** Whether a component in this state alone makes a monitor that follows it go down. */
 export const isDown = (status: Status, degradedIsDown: boolean): boolean =>
     SEVERITY[status] >= SEVERITY[degradedIsDown ? "degraded" : "partial"];
 
-/** Why the monitor is down, in the page's words, such as "Partial outage: API (Payments are delayed)", or null. */
 export function verdict(page: Page, { components, degradedIsDown }: Followed): string | null {
     const whole = components.length === 0;
     const byId = new Map(page.parts.map((p) => [p.id, p]));
@@ -607,9 +600,6 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
         : said;
 }
 
-/**
- * The components a person or an agent asked for, by id or by name, as the page has them. A string is what is wrong.
- */
 export function chosenParts(
     page: Page,
     wanted: readonly { readonly id: string }[],

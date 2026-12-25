@@ -56,7 +56,6 @@ export const locationAdmin = Effect.gen(function* () {
     return org.id;
 });
 
-/** A channel id that may be saved on this team's location: one of its own, or none. */
 export const ownChannel = (id: string | null | undefined, org: string) =>
     Effect.gen(function* () {
         if (!id) return null;

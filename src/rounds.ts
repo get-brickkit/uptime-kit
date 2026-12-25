@@ -34,12 +34,10 @@ const GRACE_MS = 10_000;
 /** How long "Check now" waits for the other locations. Bun drops a silent request after 10 seconds. */
 const CHECK_NOW_WAIT_MS = 8_000;
 const POLL_MS = 2_000;
-/** A location silent this long is offline. */
 export const OFFLINE_AFTER_MS = (Number(process.env.WAKEBIRD_OFFLINE_AFTER_SEC) || 60) * 1000;
 // A server that was away heard nobody: silence counts from when it started.
 const bootedAt = Date.now();
 
-/** The id of the row that renames a team's built-in location. */
 export const serverRowId = (orgId: string) => `server:${orgId}`;
 
 export function statusOfLocation(
@@ -184,8 +182,8 @@ const refused = (status: 400 | 401 | 426, error: string, message: string): SyncA
 });
 
 /**
- * Checks from several locations. A due monitor opens a round: one row per location that is there. The server
- * fills its own, workers take theirs and fill them, and the closed round is recorded as one check.
+ * A due monitor opens a round: one row per location that is there. The server fills its own, workers take theirs and
+ * fill them, and the closed round is recorded as one check.
  */
 export function createRounds<J, E, R>(deps: {
     db: any;
@@ -303,7 +301,6 @@ export function createRounds<J, E, R>(deps: {
             return row as { monitorId: string; roundAt: number } | undefined;
         });
 
-    /** Opens a round and probes the server's own part of it. Its time, or why there is none. */
     const start = (m: MonitorRow, asked = Date.now()) =>
         Effect.gen(function* () {
             // A sweep keeps the time it began at, and slow probes can hold this monitor up for minutes.
@@ -345,7 +342,6 @@ export function createRounds<J, E, R>(deps: {
             return now;
         });
 
-    /** "Check now" for a monitor checked from elsewhere: opens or joins a round and waits for its verdict. */
     const checkNow = (m: MonitorRow) =>
         Effect.gen(function* () {
             const until = Date.now() + CHECK_NOW_WAIT_MS;
@@ -494,7 +490,6 @@ export function createRounds<J, E, R>(deps: {
             return open.filter((o) => taken.has(o.lease)).map((o) => jobOf(o.lease, o.monitor));
         });
 
-    /** One call from a worker: it is heard, its results are filled in, and it gets the work waiting for it. */
     const sync = (token: string | null, body: unknown, now = Date.now()) =>
         Effect.gen(function* () {
             const [l] = yield* q(

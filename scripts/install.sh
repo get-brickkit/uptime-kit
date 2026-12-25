@@ -224,7 +224,7 @@ until curl --noproxy '*' -fsS "$app/_health" >/dev/null 2>&1; do
     sleep 1
 done
 
-# A container that was not restarted still has the link of its first start in the log: ask the app whether it counts.
+# A container that was not restarted still logs its first setup link: ask the app whether it counts.
 instance=$(curl --noproxy '*' -fsS --retry 3 "$app/api/uptime/instance" 2>/dev/null || true)
 if [ "${instance#*'"setupNeeded":true'}" != "$instance" ]; then
     link=$(docker compose logs app 2>/dev/null | grep -o 'https\{0,1\}://[^ ]*/setup#[A-Za-z0-9_-]*' | tail -n 1)

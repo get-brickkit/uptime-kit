@@ -109,8 +109,11 @@ const moved = (kind: ChannelKind, input: Record<string, unknown>, keep: ChannelC
         return next !== "" && !samePlace(saved, next, f.secret);
     });
 
-/** What to say to a request that moves a channel and leaves its saved secrets behind. */
-function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) {
+function secretsNeededAgain(
+    kind: ChannelKind,
+    input: Record<string, unknown>,
+    keep: ChannelConfig,
+) {
     const missing = CHANNEL_SPECS[kind].fields.filter(
         (f) =>
             f.secret &&
@@ -137,7 +140,6 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     return said.join(" ");
 }
 
-/** `null` takes a saved setting away, or puts its default back. */
 function withoutRemoved(
     kind: ChannelKind,
     given: Record<string, unknown>,
@@ -172,7 +174,7 @@ export function normalizeConfig(
         if (value === "" && keep[f.name]) {
             if (!(f.secret && f.input !== "url" && moved(kind, input, keep))) value = keep[f.name]!;
             else if (f.required || input[f.name] === undefined)
-                return { config: null, problem: bringAgain(kind, input, keep) };
+                return { config: null, problem: secretsNeededAgain(kind, input, keep) };
         }
         if (value === "") value = f.fallback ?? "";
         if (value === "") {
@@ -226,7 +228,7 @@ export function normalizeConfig(
         if (signing) {
             if (!moved(kind, input, keep)) config[SIGNING_FIELD] = signing;
             else if (input[SIGNING_FIELD] !== "")
-                return { config: null, problem: bringAgain(kind, input, keep) };
+                return { config: null, problem: secretsNeededAgain(kind, input, keep) };
         }
     }
     return { config, problem: null };

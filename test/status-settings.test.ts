@@ -187,7 +187,6 @@ suite("status page settings", () => {
         };
         await expectStatus(await pages.update(plain.id, look), 200);
         expect(((await (await status(x, "look")).json()) as any).look).toEqual(look);
-        // The lock screen wears it too.
         await a.call("/api/uptime/set-page-password", { id: plain.id, password: "hunter22" });
         const locked = (await (await status(x, "look")).json()) as any;
         expect(locked).toMatchObject({ locked: true, look });
@@ -583,7 +582,6 @@ suite("MCP page settings and badges", () => {
                 .isError,
         ).toBe(true);
 
-        // "Make our status page dark and orange."
         expect(
             (
                 await rpc(x, key, "update_status_page", {

@@ -70,8 +70,7 @@ export const targets = (
 };
 
 /**
- * Tells the channels of a monitor about a down, a reminder while still down, or an up. Delivery is at least once:
- * a notification is logged under `<delivery id>:<channel id>` (plus a hash of each Apprise URL) once it is sent,
+ * Delivery is at least once: each send is logged under `<delivery id>:<channel id>` (plus a hash of each Apprise URL),
  * and a retry skips what is logged.
  */
 export const notify = uptime.listener({

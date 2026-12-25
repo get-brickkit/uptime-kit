@@ -116,7 +116,6 @@ suite("accounts", () => {
                 (...args) => void warned.push(args.join(" ")),
             );
             try {
-                // Two processes start at once.
                 const changed = await Promise.all([start("y".repeat(40)), start("y".repeat(40))]);
                 const again = await Promise.all(
                     changed.map((at) => at.signIn("ann@example.com", "correct horse battery")),

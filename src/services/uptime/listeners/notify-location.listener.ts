@@ -23,8 +23,7 @@ import { targets } from "./notify.listener";
 const { events } = uptime;
 
 /**
- * One notice when a location stops calling: to its channel, else by mail to the team's owners. PagerDuty and
- * Opsgenie hold an alert open, so they alone also hear that it is back. Delivery is at least once: what was
+ * PagerDuty and Opsgenie hold an alert open, so they alone also hear that it is back. Delivery is at least once: what was
  * sent is logged and skipped on a retry.
  */
 export const notifyLocation = uptime.listener({
@@ -62,7 +61,6 @@ export const notifyLocation = uptime.listener({
             ? onlineNotice(who, p.at)
             : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
-        /** Sends once per delivery and receiver. Why it failed, or null. */
         const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
             Effect.gen(function* () {
                 const sent = (yield* q(() =>

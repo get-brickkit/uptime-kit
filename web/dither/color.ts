@@ -9,7 +9,6 @@
 /** A colour as red, green, blue and alpha, each in [0, 1]. */
 export type Rgba = readonly [number, number, number, number];
 
-/** A CSS colour for a value: `"--dither-ink"` becomes `"var(--dither-ink)"`, anything else passes through. */
 export const cssColor = (value: string): string =>
     value.startsWith("--") ? `var(${value})` : value;
 
@@ -50,7 +49,6 @@ export const resolveColor = (value: string, el?: Element | null): Rgba => {
     return [r / 255, g / 255, b / 255, a / 255];
 };
 
-/** The dither cell size in CSS pixels, read from `--dither-cell` on `el`. */
 export const readDitherCell = (el?: Element | null): number => {
     const host = el ?? document.documentElement;
     const value = Number.parseFloat(getComputedStyle(host).getPropertyValue("--dither-cell"));

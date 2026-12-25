@@ -12,7 +12,6 @@ const known = (timing: Timing) =>
 export const timingWords = (timing: Timing | null | undefined): string[] =>
     timing ? known(timing).map((p) => `${p.name} ${formatMs(p.ms)}`) : [];
 
-/** The lines under a sample's total in the chart's hover. */
 export const tipTiming = (h: H, timing: Timing | null | undefined): Html[] =>
     timingWords(timing).map((words) => h.span([], [words]));
 

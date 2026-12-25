@@ -29,7 +29,6 @@ jobs:
           bun-version-file: .bun-version
       - run: bun audit --audit-level=high
 
-  # What the pull request adds: licences, release dates, install scripts, new packages and patches.
   dependencies:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

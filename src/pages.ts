@@ -38,7 +38,6 @@ export const sameText = (a: string, b: string) => {
     return x.length === y.length && timingSafeEqual(x, y);
 };
 
-/** The public address of a status page: its own domain once that is verified. */
 export const pageLink = (
     baseURL: string,
     page: { slug: string; domain: string | null; domainVerifiedAt: number | null },
@@ -58,7 +57,6 @@ export interface FeedItem {
     title: string;
     body: string;
     at: number;
-    /** The item's own address, when it has one; the page's otherwise. */
     link?: string;
 }
 

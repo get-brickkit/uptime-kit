@@ -56,7 +56,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24 # brick lint runs its rules in Node 22.18 or later
-      # This fails when bun.lock does not match package.json.
       - run: bun install --frozen-lockfile
       # Each check runs even when one before it failed, so one run lists every problem.
       - run: bun run format:check

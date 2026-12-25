@@ -48,7 +48,6 @@ const freePort = () => {
     return port;
 };
 
-/** What stands between a worker and the server. It can be slow, or gone. */
 function network(server: string) {
     const state = { delayMs: 0, sent: "", handed: () => {} };
     const listen = (port: number) =>

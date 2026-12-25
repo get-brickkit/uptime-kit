@@ -11,7 +11,6 @@
 
 import { getThresholdMap, isInked, type DitherMatrix } from "./matrices";
 
-/** CSS properties as a plain record, kebab-case names as in a stylesheet. */
 export type Css = Record<string, string>;
 
 /** One SVG path covering the cells `inked` says yes to, in cell units. Runs in a row merge. */
@@ -38,7 +37,6 @@ export const cellsPath = (
 
 const pathCache = new Map<string, string>();
 
-/** One SVG path covering the inked cells of one matrix tile, in cell units. */
 export const ditherPath = (level: number, matrix: DitherMatrix = "bayer4"): string => {
     const key = `${matrix}:${level}`;
     const cached = pathCache.get(key);
@@ -49,14 +47,12 @@ export const ditherPath = (level: number, matrix: DitherMatrix = "bayer4"): stri
     return path;
 };
 
-/** A CSS `url("data:image/svg+xml,...")` of one path on a grid of `width` x `height` cells. */
 export const svgUrl = (width: number, height: number, path: string, fill?: string): string => {
     const paint = fill === undefined ? "" : ` fill="${fill}"`;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges"><path${paint} d="${path}"/></svg>`;
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 };
 
-/** A CSS `mask-image` value: one matrix tile with the cells below `level` filled. */
 export const ditherMask = (level: number, matrix: DitherMatrix = "bayer4"): string => {
     const { size } = getThresholdMap(matrix);
     return svgUrl(size, size, ditherPath(level, matrix));

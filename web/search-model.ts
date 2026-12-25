@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
 import { Instance, MonitorView, StatusPage, Workspace } from "./schemas";
 
-/** What the Ctrl+K menu holds. web/model.ts imports it, so it imports nothing from there. */
+/** web/model.ts imports this, so it imports nothing from there. */
 export const Search = Schema.Struct({
     open: Schema.Boolean,
     query: Schema.String,
@@ -16,13 +16,10 @@ export const Search = Schema.Struct({
         workspace: Schema.NullOr(Workspace),
         instance: Schema.NullOr(Instance),
     }),
-    /** The id of the chosen row. */
     active: Schema.NullOr(Schema.String),
-    /** Choosing which monitor to check, pause or resume. */
     mode: Schema.NullOr(Schema.Literals(["check", "pause", "resume"])),
     /** That list has only just appeared: the rest of a double press must not choose from it. */
     settling: Schema.Boolean,
-    /** What the last action did. */
     said: Schema.NullOr(Schema.Struct({ text: Schema.String, failed: Schema.Boolean })),
     /** The form to open on the page being navigated to. */
     opening: Schema.NullOr(Schema.String),

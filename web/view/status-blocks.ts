@@ -1,7 +1,3 @@
-/**
- * The parts a status page is made of. Which of them a page uses, and how, is its theme
- * (web/shared/designs.ts); web/themes.css styles each choice.
- */
 import type { Html } from "foldkit/html";
 import type { Look, Design } from "../shared/designs";
 import { OVERALL, certNote, formatPct, type Tone } from "../domain";
@@ -68,7 +64,6 @@ const names = (list: readonly string[]) =>
         ? list.join(", ")
         : `${list.slice(0, 3).join(", ")} and ${list.length - 3} more`;
 
-/** One plain sentence about the page as it is now. */
 export const sentence = (page: PublicPage): string => {
     const all = monitorsOf(page);
     const down = all.filter((m) => m.state === "down").map((m) => m.name);
@@ -104,7 +99,6 @@ const HERO: Record<string, string> = {
     unknown: "Nothing to report yet",
 };
 
-/** The average of every service, day by day, for the one chart over the whole page. */
 export const combinedDays = (monitors: readonly Monitor[], count: number) => {
     const byDay = new Map<string, number[]>();
     for (const m of monitors)
@@ -200,7 +194,6 @@ export const summary = (h: H, page: PublicPage, look: Look): Html => {
     }
 };
 
-/** The row the Signal theme draws: the state as a badge, then the bars. */
 const card = (h: H, m: Monitor, look: Look): Html => {
     const [tone, label] = stateOf(m.state);
     const shown = look.history !== "none";
@@ -234,9 +227,7 @@ const card = (h: H, m: Monitor, look: Look): Html => {
 };
 
 interface Row {
-    /** Where the state's shape sits. */
     mark: "start" | "end" | "none";
-    /** Where the uptime figure sits. */
     uptime: "end" | "name" | "foot" | "under" | "none";
     /** Say the state in words for every service, not only for one that is not up. */
     word: boolean;

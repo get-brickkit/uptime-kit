@@ -35,16 +35,13 @@ float field(vec2 uv, vec2 res, float t) {
 
 type Scene = Pick<ShaderOptions, "field" | "uniforms" | "matrix" | "stillTime" | "cell">;
 
-/** The animated backgrounds, by name. Colours come from `--dither-paper` and `--dither-ink`. */
 export const SCENES = {
-    /** The landing page: light from the top right and the bottom left. */
     hero: {
         field: GLOW_FIELD,
         matrix: "bayer8",
         stillTime: 4,
         uniforms: { glowA: [0.9, 0.0], glowB: [0.05, 1.0], glowRadius: 0.75, glowIntensity: 0.6 },
     },
-    /** Beside the sign-in and sign-up forms. */
     panel: {
         field: GLOW_FIELD,
         matrix: "bayer8",

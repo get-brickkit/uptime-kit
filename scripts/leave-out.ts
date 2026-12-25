@@ -75,7 +75,6 @@ const INSTEAD: [filter: RegExp, source: string][] = [
 ];
 
 const modules = resolve(import.meta.dir, "../node_modules");
-/** Another build of the same module, from the package itself. */
 const ALIAS: [filter: RegExp, file: string][] = [
     // The CommonJS build, which Bun picks, cannot be tree shaken.
     [/^tslib$/, "tslib/tslib.es6.mjs"],

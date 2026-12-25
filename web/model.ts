@@ -43,11 +43,9 @@ export const Model = Schema.Struct({
     team: Schema.NullOr(Team),
     invite: Schema.NullOr(InviteInfo),
     instance: Schema.NullOr(Instance),
-    /** Whether the token in the address opens /setup. */
     setupLink: Schema.Literals(["none", "checking", "works"]),
     smtp: Schema.NullOr(Smtp),
     passkeys: Schema.NullOr(Schema.Array(Passkey)),
-    /** The ways this person signs in. */
     accounts: Schema.NullOr(Schema.Array(LinkedAccount)),
     apiKeys: Schema.NullOr(Schema.Array(ApiKey)),
     newKey: Schema.NullOr(Schema.Struct({ name: Schema.String, secret: Schema.String })),
@@ -76,7 +74,6 @@ export const Model = Schema.Struct({
     importPreview: Schema.NullOr(ImportPreview),
     importReport: Schema.NullOr(ImportReport),
     editing: Schema.NullOr(Schema.String),
-    /** The provider's status page typed in the open form, and what came of looking at it: nothing yet, a page or an error. */
     look: Schema.NullOr(
         Schema.Struct({
             url: Schema.String,
@@ -113,7 +110,7 @@ export const Message = defineMessageUnion({
     ChangedUrl: { url: Url },
     ClickedLink: { request: UrlRequest },
     CompletedNavigate: {},
-    /** The dithered background is running. It changes nothing: Mount needs a Message to report. */
+    /** Changes nothing: Mount needs a Message to report. */
     CompletedMountBackdrop: {},
     CompletedMountPreview: {},
     LoadedPagePreview: { pageId: Schema.String, page: PublicPage },
@@ -127,7 +124,7 @@ export const Message = defineMessageUnion({
     LoadedTeam: { team: Team },
     LoadedInvite: { invite: InviteInfo },
     ToggledSidebar: {},
-    /** The sidebar's folded state reached localStorage. It changes nothing: a Command needs a Message to report. */
+    /** Changes nothing: a Command needs a Message to report. */
     SavedSidebar: {},
     SetNav: { open: Schema.Boolean },
     LoadedInstance: { instance: Instance },
@@ -203,7 +200,6 @@ export const Message = defineMessageUnion({
         scope: Schema.String,
         error: Schema.String,
         unauthorized: Schema.Boolean,
-        /** Something the person asked to change, and not only to see. */
         change: Schema.optional(Schema.Boolean),
     },
 
@@ -219,7 +215,6 @@ export const Message = defineMessageUnion({
         error: Schema.NullOr(Schema.String),
     },
 
-    /** Half a second went by since this address was typed. */
     PausedTyping: { url: Schema.String },
     LookedAtPage: { url: Schema.String, page: PageView },
     FailedLook: { url: Schema.String, error: Schema.String, unauthorized: Schema.Boolean },
@@ -244,7 +239,7 @@ export const Message = defineMessageUnion({
     Subscribed: {},
     LoadedSubscribers: { pageId: Schema.String, list: Subscribers },
     ClickedExportSubscribers: { pageId: Schema.String },
-    /** The CSV file was handed to the browser. It changes nothing: a Command needs a Message to report. */
+    /** Changes nothing: a Command needs a Message to report. */
     ExportedSubscribers: {},
     ClickedRemoveGroup: { pageId: Schema.String, index: Schema.Number },
     SubmittedPost: { pageId: Schema.String },
@@ -270,7 +265,6 @@ export const Message = defineMessageUnion({
     SucceededMutation: {
         op: Schema.String,
         scope: Schema.String,
-        /** What the server answered: the row as it is now. */
         answer: Schema.optional(Schema.Unknown),
     },
 

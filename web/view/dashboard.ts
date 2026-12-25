@@ -348,7 +348,6 @@ const copyable = (
         ],
     );
 
-/** The address a monitor is called on, and what to paste to have it called. */
 const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html => {
     const url = m.pushToken === "" ? null : secretUrl(origin(), m.type, m.pushToken);
     const { source } = MONITOR_KINDS[m.type];
@@ -481,7 +480,6 @@ const RULES = [
     ["all", "All of them fail"],
 ] as const;
 
-/** Shown once the team has a location of its own. */
 const locationChoices = (h: H, model: Model, prefix: string, type: MonitorType): Html => {
     const list = model.locations ?? [];
     if (!hasLocations(type) || !list.some((l) => !l.builtin)) return h.empty;
@@ -519,7 +517,6 @@ const locationChoices = (h: H, model: Model, prefix: string, type: MonitorType):
 
 const LIST_WITHOUT_FILTER = 12;
 
-/** What came of looking at the status page typed above, and its components to choose from. */
 const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Html => {
     const { look } = model;
     const key = `${prefix}.components`;
@@ -1153,7 +1150,6 @@ const LEGEND_BARS = [
     ["none", "No data"],
 ] as const;
 
-/** Why nothing checks a monitor, in words. */
 const uncheckedReason = (model: Model, m: MonitorView) => {
     const gone = (model.locations ?? []).filter(
         (l) => m.locationIds.includes(l.id) && l.status !== "online",
@@ -1195,7 +1191,6 @@ const locationList = (h: H, model: Model, list: readonly Seen[]): Html =>
         ),
     ]);
 
-/** The combined result, or what one location saw, for the chart and the recent checks. */
 const viewSwitch = (h: H, m: MonitorView, list: readonly Seen[], current: string): Html =>
     list.length < 2
         ? h.empty

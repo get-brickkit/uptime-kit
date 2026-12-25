@@ -93,7 +93,6 @@ const replaced = (model: Model, c: Channel, f: FieldSpec) =>
         (o) => o.oneOf && o !== f && model.fields[`channelset.${o.name}`]?.trim(),
     );
 
-/** The saved secrets a channel's new address would leave behind, as long as nobody typed or removed them. */
 const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
     channelMoved(model.fields, c)
         ? CHANNEL_SPECS[c.kind as ChannelKind].fields.filter(

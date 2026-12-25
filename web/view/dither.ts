@@ -41,7 +41,6 @@ export const kindClass = (kind: Kind): string => `tone-${KIND_TONE[kind]} k-${ki
 export const tick = (h: H, kind: Kind, title?: string): Html =>
     h.span([h.Class(`tick ${kindClass(kind)}`), ...(title ? [h.Title(title)] : [])], []);
 
-/** The same states without the dither masks, for the themes that draw flat shapes. */
 const flatClass = (kind: Kind): string => `tone-${KIND_TONE[kind]} flat-${kind}`;
 
 export const dayCell = (h: H, kind: Kind, title: string, flat = false): Html =>

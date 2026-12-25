@@ -1,7 +1,3 @@
-/**
- * What Alertmanager sends to a webhook (version 4), which of its alerts a monitor counts, and how a later or
- * late call changes what is already known. No database here.
- */
 import { Option, Schema } from "effect";
 import { storable } from "./logic";
 import { MAX_PATTERN, REGEX_TIMEOUT_MS, testRegexAll } from "./regex";
@@ -47,7 +43,6 @@ const time = (text: string | undefined): number | null => {
     return ms > 0 ? ms : null;
 };
 
-/** The alerts of a call, one for each fingerprint, or null when the body is not Alertmanager's. */
 export function parseWebhook(body: string): Alert[] | null {
     let json: unknown;
     try {
@@ -122,8 +117,7 @@ const inEngine = (value: string) =>
         char === undefined ? pair : `\\u{${char.charCodeAt(0).toString(16)}}`,
     );
 
-/** Why RE2 syntax this engine does not have is refused, in words. */
-const NOT_HERE: readonly (readonly [RegExp, string])[] = [
+const RE2_ONLY_SYNTAX: readonly (readonly [RegExp, string])[] = [
     [/\[\[:/, "Write \\p{L}, \\d or a range such as [a-z], not a class such as [[:alpha:]]"],
     [/\\[pP](?!\{)/, "Write a Unicode class with braces, as \\p{L}"],
     [/\\[Az]/, "The whole value is matched already, so leave out \\A and \\z"],
@@ -142,13 +136,12 @@ const regexProblem = (value: string): string | null => {
     } catch (cause) {
         const plain = value.replaceAll("\\\\", "");
         const why =
-            NOT_HERE.find(([syntax]) => syntax.test(plain))?.[1] ?? (cause as Error).message;
+            RE2_ONLY_SYNTAX.find(([syntax]) => syntax.test(plain))?.[1] ?? (cause as Error).message;
         return `"${value.slice(0, 60)}" is not a regular expression Wakebird can run. ${why}`;
     }
 };
 const ESCAPES: Record<string, string> = { '\\"': '"', "\\\\": "\\", "\\n": "\n" };
 
-/** `severity=critical, service=~"api|web"`, with or without braces, or one to a line. A string is what is wrong. */
 export function parseMatchers(text: string): Matcher[] | string {
     let rest = text.trim();
     if (rest.startsWith("{") && rest.endsWith("}")) rest = rest.slice(1, -1).trim();
@@ -174,7 +167,6 @@ export function parseMatchers(text: string): Matcher[] | string {
 
 export interface Verdict {
     readonly matches: boolean[];
-    /** False when a regular expression ran out of time, so the answer is worth asking for again. */
     readonly settled: boolean;
 }
 
@@ -224,7 +216,6 @@ export async function matchLabels(
 
 export interface Known {
     readonly startsAt: number;
-    /** Null while firing. */
     readonly endsAt: number | null;
     /** When the resolved notice arrived. Null with an `endsAt`: a firing notice followed it, and is held. */
     readonly resolvedAt: number | null;
@@ -233,8 +224,8 @@ export interface Known {
 }
 
 /**
- * What an alert becomes when a call mentions it, or null when the call says nothing new. Alertmanager retries,
- * so a call can arrive after one that was sent later: startsAt and endsAt tell them apart where they can.
+ * Null when the call says nothing new. Alertmanager retries, so a call can arrive after one that was sent later:
+ * startsAt and endsAt tell them apart where they can.
  */
 export function nextAlert(known: Known | undefined, alert: Alert, now: number): Known | null {
     // A start in the future is a clock that runs ahead. Kept, it would outlast every resolved notice.
@@ -278,7 +269,6 @@ export function nextAlert(known: Known | undefined, alert: Alert, now: number): 
 const listed = (words: readonly string[]) =>
     words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
-/** "HighErrorRate, DiskFull and 3 more", each shown name with its summary when it has one. */
 export function reasonOf(firing: readonly { name: string; summary: string }[]): string {
     const names = [...new Set(firing.map((a) => a.name))];
     const shown = names.slice(0, 2).map((name) => {

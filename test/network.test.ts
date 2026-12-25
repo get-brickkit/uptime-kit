@@ -451,7 +451,6 @@ describe("cert probe", () => {
             fetch: () => new Response("secure"),
         });
         servers.push(server);
-        // Accepts at once, then sits on the client's hello.
         const slow = createServer((client) => {
             client.once("data", (hello) => {
                 client.pause();

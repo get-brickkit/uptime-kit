@@ -1,7 +1,3 @@
-/**
- * Every monitor type, and what sets it apart. A new type is added to MONITOR_TYPES first: the compiler then
- * lists each table and `switch` that has to answer for it.
- */
 export const MONITOR_TYPES = [
     "http",
     "tcp",
@@ -38,7 +34,6 @@ export type MonitorKind = Address & {
      * where a provider says how it is doing.
      */
     readonly source: "probe" | "heartbeat" | "alerts" | "page";
-    /** The settings only some types have. */
     readonly settings: readonly MonitorSetting[];
 };
 
@@ -113,7 +108,6 @@ export const isMonitorType = (value: string): value is MonitorType =>
 export const hasSetting = (type: MonitorType, setting: MonitorSetting): boolean =>
     MONITOR_KINDS[type].settings.includes(setting);
 
-/** The address a monitor of a "secret" type is called on, or null for the types that probe one. */
 export const secretUrl = (base: string, type: MonitorType, token: string): string | null => {
     const kind = MONITOR_KINDS[type];
     return kind.address === "secret" ? `${base.replace(/\/$/, "")}${kind.path}${token}` : null;

@@ -31,7 +31,6 @@ export interface Notice {
     monitor?: { id: string; name: string; url?: string };
     location?: { id: string; name: string };
     at: number;
-    /** A down that was already told, sent again while the monitor stays down. */
     reminder?: boolean;
     /** Takes the place of an earlier down notice, which may have been acknowledged. */
     replaces?: boolean;
@@ -57,7 +56,6 @@ export const MailerConsole = Layer.succeed(Mailer, {
 });
 
 export interface ChannelTarget {
-    /** Only for the log. */
     name?: string;
     kind: ChannelKind;
     config: ChannelConfig;
@@ -80,7 +78,6 @@ export interface Outgoing {
     body: string;
     /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
     verify?: (status: number, body: string) => string | null;
-    /** How long to wait for the answer, when 10 seconds is too short. */
     timeoutMs?: number;
 }
 
@@ -101,7 +98,6 @@ const statusOf = (notice: Notice) =>
         test: "test",
     })[notice.event];
 
-/** What a notice is about: one monitor, or one location. */
 const subjectOf = (notice: Notice) =>
     notice.location ? `location:${notice.location.id}` : (notice.monitor?.id ?? "test");
 
@@ -424,7 +420,6 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
     );
 };
 
-/** How many of a channel's Apprise URLs are sent at once, and how long they all have together. */
 export const APPRISE_AT_ONCE = 5;
 export const APPRISE_LIMIT_MS = 15_000;
 

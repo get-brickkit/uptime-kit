@@ -82,7 +82,6 @@ describe("the themes", () => {
     it("are ten, and Signal is what a page has until it chooses", () => {
         expect(DESIGN_IDS).toHaveLength(10);
         expect(DEFAULT_LOOK.design).toBe("signal");
-        // Signal brings no colours of its own, so the page keeps the ones it always had.
         expect(lookOf(DEFAULT_LOOK).colors).toEqual({});
     });
 
@@ -215,7 +214,6 @@ describe("a brand colour", () => {
         // An area with white text on it, so it need not be readable as text itself.
         expect(look("#2563eb", ribbon).colors["--d-fill"]).toBe("#2563eb");
         expect(look("#dc2626", ribbon).colors["--l-fill"]).toBe(STATE_COLORS.light.up);
-        // Without a brand colour the bar is the green of every other theme.
         expect(lookOf({ ...DEFAULT_LOOK, ...ribbon }).attributes.fill).toBeUndefined();
     });
 });

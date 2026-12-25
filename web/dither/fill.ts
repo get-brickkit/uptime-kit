@@ -17,28 +17,23 @@ import { cellsPath, ditherMask, svgUrl, times, type Css } from "./pattern";
 
 export type FillVariant = "gradient" | "dotted" | "hatched" | "solid";
 
-/** The side of a shape where a gradient fill is densest. */
 export type FillEdge = "top" | "bottom" | "left" | "right";
 
-/** One tile of a texture: its side in cells and the inked cells as a path. */
 export interface FillTile {
     size: number;
     path: string;
 }
 
-// Dots on a staggered lattice: every other cell, rows offset by one.
 const DOTTED: FillTile = {
     path: cellsPath(4, 4, (x, y) => y % 2 === 0 && (x + y / 2) % 2 === 0),
     size: 4,
 };
 
-// Rising diagonals, one cell wide, four cells apart.
 const HATCHED: FillTile = {
     path: cellsPath(4, 4, (x, y) => (x + y) % 4 === 3),
     size: 4,
 };
 
-/** The repeating tile of a textured variant. */
 export const fillTile = (variant: "dotted" | "hatched"): FillTile =>
     variant === "dotted" ? DOTTED : HATCHED;
 
@@ -57,9 +52,7 @@ export interface RampOptions {
 }
 
 export interface RampTile {
-    /** Tile width in cells. */
     width: number;
-    /** Tile height in cells. */
     height: number;
     path: string;
 }
@@ -113,17 +106,11 @@ const EDGE_POSITION: Record<FillEdge, string> = {
 };
 
 export interface FillStyleOptions {
-    /** Any CSS colour, or `var(--c)`. Default `var(--dither-ink)`. */
     color?: string;
-    /** Cell size: CSS pixels or any CSS length. Default `var(--dither-cell)`. */
     cell?: number | string;
-    /** Gradient only: the dense side. Default `bottom`. */
     edge?: FillEdge;
-    /** Gradient only: length of the fade in cells. Default 24. */
     length?: number;
-    /** Gradient only: coverage at the edge. Default 1. */
     from?: number;
-    /** Gradient only: coverage past the fade. Default 0.0625 (one cell in 16). */
     to?: number;
     matrix?: DitherMatrix;
 }

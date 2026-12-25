@@ -548,7 +548,7 @@ function readKumaDb(db: Database, now: number): Plan {
         } else skip(`${strategy || "this"} maintenance is not supported`);
     }
 
-    // History: v2 keeps a daily table, v1 only heartbeats.
+    // v2 keeps a daily table, v1 only heartbeats.
     const since = dayOf(now - HISTORY_DAYS * DAY_MS);
     const known = new Set(plan.monitors.map((m) => m.ref));
     const add = (monitorId: unknown, day: string, total: number, up: number, lat: number) => {

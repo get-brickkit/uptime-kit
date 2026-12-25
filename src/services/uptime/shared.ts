@@ -9,7 +9,6 @@ import { channels } from "./resources/channel/channels.table";
 import { monitors } from "./resources/monitor/monitors.table";
 import { Actor } from "./actor";
 
-/** One of a fixed list. A refusal names the list, so a person or an agent can pick again. */
 export const oneOf = (values: readonly string[]) =>
     Schema.Literals(values).annotate({ message: `Expected one of: ${values.join(", ")}` });
 
@@ -18,7 +17,6 @@ export const BrandColor = Schema.String.check(
         expected: "a hex colour such as #0f766e, or an empty string for none",
     }),
 );
-/** An https address of an image for a public page, or empty. */
 export const ImageUrl = Schema.String.check(
     Schema.isPattern(new RegExp(LOGO_PATTERN), {
         expected: "an https address of an image, or an empty string for none",

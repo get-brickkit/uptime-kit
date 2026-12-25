@@ -35,7 +35,6 @@ async function digestOpens(db: any, digest: string): Promise<boolean> {
 
 export const linkOpens = (db: any, token: string) => digestOpens(db, linkDigest(token));
 
-/** While there is no account, replaces the setup link and prints it. Afterwards it only forgets the old one. */
 export async function issueSetupLink(
     db: any,
     baseURL: string,

@@ -186,7 +186,6 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
     it(
         "keeps running when the server answers with an error",
         async () => {
-            // What Postgres says when every connection is taken.
             const error = postgresError("53300", "sorry, too many clients already");
             let refused = 0;
             const { output, code } = await run((client) => {

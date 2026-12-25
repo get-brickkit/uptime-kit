@@ -53,7 +53,6 @@ export const removeLocation = uptime.action({
                     ),
                 );
                 const refused = only.filter((_, i) => problems[i] !== null).map((m) => m.id);
-                // Their open rounds are dropped with the choice.
                 const changed: { id: string }[] = await tx
                     .update(monitors)
                     .set({

@@ -137,7 +137,6 @@ const panel = (h: H, model: Model): readonly Html[] => {
     ];
 };
 
-/** The menu, and the line that says what its last action did. */
 export const commandMenu = (h: H, model: Model): Html => {
     if (!canSearch(model)) return h.empty;
     const k = sdk(h);

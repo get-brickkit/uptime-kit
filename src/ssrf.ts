@@ -191,7 +191,6 @@ export async function firstAddress<A>(
     }
 }
 
-/** A TCP connection to the first address that accepts one, and how long that address took. */
 export const openSocket = (
     net: Net,
     host: string,
@@ -364,7 +363,6 @@ export async function guardedRequest(
     const started = performance.now();
     let url = new URL(target);
     const limit = options.redirects ?? 0;
-    // Summed over every redirect hop.
     const spent: Partial<Record<keyof Timing, number>> = {};
     const spend: Spend = (part, ms) => (spent[part] = (spent[part] ?? 0) + ms);
     const answer = (status: number, body: string): Answer => ({

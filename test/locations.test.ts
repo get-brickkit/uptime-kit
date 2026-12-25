@@ -41,7 +41,6 @@ const outcomeOf = (ok: boolean) => ({
     error: null as string | null,
 });
 
-/** A location driven by the test over the real endpoint. */
 async function location(x: Opened, owner: Account, name: string) {
     const made = await owner.call<{ id: string; token: string; command: string }>(
         "/api/uptime/add-location",
@@ -59,7 +58,6 @@ async function location(x: Opened, owner: Account, name: string) {
         await expectStatus(response, 200);
         return (await response.json()) as SyncResponse;
     };
-    /** Takes the waiting jobs and answers each. */
     const answer = async (ok: boolean, extra: Record<string, unknown> = {}) => {
         const { jobs } = await call();
         // No slots: a job that came up just now stays for the next call.
@@ -290,7 +288,6 @@ describe("a missing answer", () => {
         expect(after([-600, 600])).toEqual(["a"]);
         expect(after(Array(9).fill(1))).toEqual(["a"]);
         expect(after(Array(10).fill(1))).toEqual([]);
-        // A clock that is set back gives no extra time.
         expect(after([-600, ...Array(10).fill(1)])).toEqual([]);
     });
 
@@ -666,7 +663,6 @@ suite("a round", () => {
         const sent = JSON.stringify(jobs);
         expect(sent).not.toContain("secret name");
         expect(sent).not.toContain("orgId");
-        // Leased once: the same job is not handed out again.
         expect((await fra.call()).jobs).toEqual([]);
     });
 
@@ -1320,5 +1316,15 @@ suite("private addresses", () => {
             ["a", true, []],
             ["b", false, []],
         ]);
+    });
+
+    it("does not pause a monitor when its last location goes and its name is slow to resolve", async () => {
+        const net = fakeNet({ "nas.test": ["93.184.216.34"] }, () => true);
+        const { x, a, fra } = await start({ net });
+        await x.addMonitor(a, { url: "https://nas.test/", locationIds: [fra.id] });
+        net.resolve = () => new Promise(() => {});
+        await a.call("/api/uptime/remove-location", { id: fra.id });
+        const [row] = (await x.rows(monitors)) as any[];
+        expect(row).toMatchObject({ paused: false, locationIds: [] });
     });
 });

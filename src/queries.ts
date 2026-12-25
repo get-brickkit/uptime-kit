@@ -20,7 +20,14 @@ import { alias } from "drizzle-orm/pg-core";
 import { Effect, Schema } from "effect";
 import { isLocated } from "../web/shared/locations";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
-import { meanLatency, meanTiming, Timing, TIMING_PARTS, timingOf } from "../web/shared/timing";
+import {
+    meanLatency,
+    meanTiming,
+    SAMPLE_MS,
+    Timing,
+    TIMING_PARTS,
+    timingOf,
+} from "../web/shared/timing";
 import {
     DAY_MS,
     inMaintenance,
@@ -96,12 +103,9 @@ export const MonitorView = Schema.Struct({
     keywordMode: Schema.String,
     certWarnDays: Schema.Number,
     channelIds: Schema.Array(Schema.String),
-    /** Empty: the server alone. */
     locationIds: Schema.Array(Schema.String),
     locationRule: Schema.String,
-    /** Nothing checks it: its state is the last one seen. */
     unchecked: Schema.Boolean,
-    /** Too few locations answered the last round to decide, so its state is the one before. */
     undecided: Schema.Boolean,
     paused: Schema.Boolean,
     state: Schema.String,
@@ -142,7 +146,6 @@ const Series = Schema.Array(
 
 export const Detail = Schema.Struct({
     series: Series,
-    /** What each location saw on its own, for a monitor checked from more than the server. */
     locations: Schema.Array(
         Schema.Struct({
             id: Schema.String,
@@ -164,7 +167,6 @@ export const Detail = Schema.Struct({
     ),
     /** The average of each part over the last 24 hours. */
     timing: Schema.NullOr(Timing),
-    /** Which checks `timing` is of: the failed ones only when none succeeded. */
     avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
     incidents: Schema.Array(
@@ -233,7 +235,6 @@ export const PublicPage = Schema.Struct({
 
 type MonitorRow = typeof monitors.$inferSelect;
 type PageRow = typeof statusPages.$inferSelect;
-/** What tells whether anything still checks a monitor. */
 type CheckedRow = Pick<
     MonitorRow,
     "id" | "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "undecidedAt" | "createdAt"
@@ -265,7 +266,6 @@ type Beat = [
     parts: Parts,
 ];
 
-/** A check's timing without its names, in the order of `TIMING_PARTS`. */
 type Parts = (number | null)[];
 type CompactCheck = [
     checkedAt: number,
@@ -281,15 +281,12 @@ const timingParts = sql`json_build_array(${sql.join(
 const namedParts = (parts: Parts) =>
     Object.fromEntries(TIMING_PARTS.map(([part], i) => [part, parts[i] ?? null])) as Timing;
 
-/** The monitors under maintenance at `now`. Works out each window once, however many monitors ask. */
 const quietAt = (ws: Window[], now: number) => {
     const ids = new Set(
         ws.flatMap((w) => (w.monitorIds.length > 0 && isActive(w, now) ? w.monitorIds : [])),
     );
     return (id: string) => ids.has(id);
 };
-
-const BUCKET = 10 * 60_000;
 
 type Seen = {
     checkedAt: number;
@@ -298,25 +295,23 @@ type Seen = {
     maintenance: boolean;
 } & Partial<Timing>;
 
-/** A day of checks in ten minute samples, oldest first. */
 function seriesOf(rows: readonly Seen[], since: number) {
     const buckets = new Map<number, { ok: Seen[]; failed: Seen[]; down: boolean }>();
     for (const r of rows) {
-        const key = Math.floor((r.checkedAt - since) / BUCKET);
+        const key = Math.floor((r.checkedAt - since) / SAMPLE_MS);
         const b = buckets.get(key) ?? { ok: [], failed: [], down: false };
         (r.ok ? b.ok : b.failed).push(r);
         if (!r.ok && !r.maintenance) b.down = true;
         buckets.set(key, b);
     }
     return [...buckets].map(([key, b]) => ({
-        t: since + key * BUCKET,
+        t: since + key * SAMPLE_MS,
         latencyMs: b.ok.length ? meanLatency(b.ok) : null,
         down: b.down,
         timing: meanTiming(b.ok.length ? b.ok : b.failed),
     }));
 }
 
-/** The parts of a day's checks on average, and which checks those are. */
 function averageOf(rows: readonly Seen[]) {
     const counted = rows.filter((r) => !r.maintenance);
     const good = counted.filter((r) => r.ok);
@@ -327,7 +322,6 @@ function averageOf(rows: readonly Seen[]) {
     };
 }
 
-/** Null too for a type that has no response time to average. */
 const latencyOf = (m: { type: MonitorType }, latency: unknown): number | null =>
     latency === null || MONITOR_KINDS[m.type].source === "alerts"
         ? null
@@ -405,7 +399,6 @@ export function createQueries(db: any) {
 
     const locationsFor = (orgId: string, now: number) => q(() => locationsOf(db, orgId, now));
 
-    /** Which of these monitors nothing checks. Asked only when one of them is checked from a location. */
     const uncheckedOf = (orgId: string, rows: readonly CheckedRow[], now: number) =>
         Effect.gen(function* () {
             if (!rows.some(isLocated)) return new Set<string>();
@@ -704,8 +697,7 @@ export function createQueries(db: any) {
                       .orderBy(desc(incidents.startedAt))) as (typeof incidents.$inferSelect)[]),
         );
 
-    /** The monitors that are down only because a provider's status page could not be read. */
-    const unknownOf = (open: readonly (typeof incidents.$inferSelect)[]) => {
+    const downOnlyUnreadable = (open: readonly (typeof incidents.$inferSelect)[]) => {
         // The newest comes first, so it is the last one written here.
         const newest = new Map([...open].reverse().map((i) => [i.monitorId, i]));
         return new Set(
@@ -786,7 +778,7 @@ export function createQueries(db: any) {
             );
             const byId = new Map(rows.map((m) => [m.id, m]));
             const quiet = quietAt(ws, now);
-            const unknown = unknownOf(open);
+            const unknown = downOnlyUnreadable(open);
             const lost = yield* uncheckedOf(page.orgId, rows, now);
             const groups = page.groups.map((g) => ({
                 name: g.name,
@@ -1004,7 +996,7 @@ export function createQueries(db: any) {
                     m,
                     quietAt(ws, now),
                     yield* uncheckedOf(m.orgId, [m], now),
-                    unknownOf(open),
+                    downOnlyUnreadable(open),
                 ),
                 uptime24h: uptimePct(Number(day!.up), Number(day!.total)),
                 uptime7d: uptimePct(week.up, week.total),
@@ -1085,7 +1077,6 @@ export function createQueries(db: any) {
             return { page, items: items.slice(0, 50) };
         });
 
-    /** Confirmed email subscribers of one page. */
     const subscriberCount = (pageId: string) =>
         q(async () => {
             const [row] = await db

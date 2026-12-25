@@ -28,14 +28,12 @@ export type Row = {
     kind: string;
     detail?: string;
     status?: Status;
-    /** Also searched, after every match in a name. */
     words: readonly string[];
     go: Go;
     /** Deleted, or no longer fit for the action, since the list was made. It keeps its place. */
     gone?: boolean;
 };
 
-/** The most rows the list draws. */
 export const LIMIT = 50;
 
 const CANDIDATES: Record<Mode, (m: MonitorView) => boolean> = {
@@ -145,7 +143,6 @@ const fold = (text: string): string =>
         .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase();
 
-/** 0: the name starts with the text. 1: a word of it does. 2: it contains it. 3: another field does. */
 const rank = (row: Row, query: string): number | null => {
     const name = fold(row.name);
     if (name.startsWith(query)) return 0;
@@ -154,7 +151,6 @@ const rank = (row: Row, query: string): number | null => {
     return row.words.some((word) => fold(word).includes(query)) ? 3 : null;
 };
 
-/** Every row that fits, in order, from what the list was made of. */
 function ordered(model: Model): Row[] {
     const { mode } = model.search;
     const query = fold(model.search.query.trim());
@@ -217,7 +213,6 @@ export function results(model: Model): { rows: readonly Row[]; total: number } {
     };
 }
 
-/** -1 when no row is chosen, or the chosen one is gone. */
 export const activeIndex = (rows: readonly Row[], active: string | null): number =>
     rows.findIndex((row) => row.id === active && !row.gone);
 
@@ -233,7 +228,6 @@ const chooseFirst = (model: Model): Model => ({
     search: { ...model.search, active: results(model).rows[0]?.id ?? null },
 });
 
-/** Gives an open list what had not loaded when it was made, once. What it has stays as it is. */
 export function fillList(model: Model): Result {
     const { open, from, active } = model.search;
     const now = loaded(model);
@@ -259,7 +253,6 @@ export function fillList(model: Model): Result {
     };
 }
 
-/** The same start as ClickedCheck: busy, and without the last try's error. */
 const checking = (model: Model, key: string): Model => {
     const { [key]: _last, ...errors } = model.errors;
     return { ...model, errors, busy: [...model.busy, key] };
@@ -476,7 +469,7 @@ type Key = Pick<
     "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
 >;
 
-/** Enter in the menu. A held key must not go on to choose from the next list. */
+/** A held key must not go on to choose from the next list. */
 export const enterKey = (e: Key): SearchMessage | null =>
     e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing
         ? null

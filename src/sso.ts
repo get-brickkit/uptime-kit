@@ -50,7 +50,6 @@ export const NO_SSO: Sso = { passwordSignIn: true, allowedDomains: [], defaultRo
 
 export function ssoFromEnv(env: Record<string, string | undefined>): Sso {
     const get = (key: string) => env[key]?.trim() || undefined;
-    /** All of `keys`, or none of them and none of `extras`. */
     const all = (name: string, keys: string[], extras: string[] = []) => {
         if (![...keys, ...extras].some(get)) return undefined;
         const missing = keys.filter((key) => !get(key));
@@ -158,7 +157,6 @@ export async function admission(db: any, sso: Sso, email: string) {
         : null;
 }
 
-/** Puts a new person on the team that invited them, or the first team for an allowed domain. */
 export async function join(db: any, sso: Sso, userId: string, email: string): Promise<void> {
     const place = await admission(db, sso, email);
     if (!place) throw new Error("The invitation or the allowed domain is gone");
@@ -215,7 +213,6 @@ export const CLAIMED_COOKIE = "wakebird_claimed";
 
 const AGENTS = [oauthAccessToken, oauthRefreshToken, oauthConsent];
 
-/** Runs `change` with the account held, and says whether its address was proven before. */
 const holding = (db: any, userId: string, change: (tx: any, proven: boolean) => Promise<void>) =>
     db.transaction(async (tx: any) => {
         const [row] = await tx
@@ -310,7 +307,6 @@ export async function checkProvider(
 }
 const discoveryOf = (issuer: string) => `${issuer}/.well-known/openid-configuration`;
 
-/** What Better Auth needs for the providers that are set, and the rules above as its hooks. */
 export function ssoAuth(options: {
     auth: () => Auth;
     db: any;

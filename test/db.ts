@@ -75,7 +75,6 @@ export async function requireDatabase(): Promise<void> {
     await sql.end();
 }
 
-/** Checks the test Postgres before the first test and for as long as the run lasts. */
 export async function watchDatabase(): Promise<void> {
     if (!TEST_DATABASE_URL) return;
     let ready = false;

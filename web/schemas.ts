@@ -99,7 +99,6 @@ export const Heartbeat = Schema.Struct({
     maintenance: Schema.Boolean,
 });
 
-/** A provider's status page, as `lookAtStatusPage` describes it. */
 export const PageView = Schema.Struct({
     kind: Schema.String,
     name: Schema.String,

@@ -7,7 +7,6 @@ permissions:
 concurrency:
   group: release
 jobs:
-  # Every later job needs this one, directly or through the job before it.
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -151,7 +151,7 @@ export const SignUp = Command.define("SignUp", {
         ),
 });
 
-/** What a failed passkey or reset request says. A closed or timed-out browser prompt is a NotAllowedError. */
+/** A closed or timed-out browser prompt is a NotAllowedError. */
 const authError = (scope: string) => (cause: unknown) => {
     const inner = ((cause as { cause?: unknown })?.cause ?? cause) as { name?: string };
     return Effect.succeed(
@@ -168,7 +168,6 @@ const authError = (scope: string) => (cause: unknown) => {
 
 const setupToken = () => location.hash.slice(1);
 
-/** Leaves for the provider. It sends the browser back to the page it was pressed on, or `returnTo`. */
 export const SignInWithProvider = Command.define("SignInWithProvider", {
     args: {
         provider: Schema.String,
@@ -840,7 +839,6 @@ export const RunMutation = Command.define("RunMutation", {
         ),
 });
 
-/** The server's one-time word that a provider sign-in took over an account. Read once. */
 export const readClaimed = (): boolean => {
     if (typeof document === "undefined" || !/(^|; )wakebird_claimed=1/.test(document.cookie))
         return false;

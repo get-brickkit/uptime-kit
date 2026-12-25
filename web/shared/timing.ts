@@ -12,6 +12,9 @@ export const Timing = Schema.Struct({
 });
 export type Timing = typeof Timing.Type;
 
+/** What one point of a day's chart covers. */
+export const SAMPLE_MS = 10 * 60_000;
+
 /** In the order they happen. */
 export const TIMING_PARTS = [
     ["dnsMs", "DNS"],
@@ -38,7 +41,6 @@ export const averaged = <T extends Partial<Timing>>(rows: readonly T[]): readonl
     return some.length ? some : rows;
 };
 
-/** The average response time of the checks `averaged` picks. */
 export const meanLatency = (rows: readonly (Partial<Timing> & { latencyMs: number })[]): number => {
     const timed = averaged(rows);
     return Math.round(timed.reduce((sum, r) => sum + r.latencyMs, 0) / (timed.length || 1));

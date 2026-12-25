@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { Mount } from "foldkit";
 import { Message } from "../model";
 
-/** What the editor and the preview frame say to each other, both on this origin. */
 export const PREVIEW_READY = "wakebird:preview-ready";
 export const PREVIEW_PAGE = "wakebird:preview";
 export const PREVIEW_SEARCH = "wakebird:preview-search";

@@ -19,7 +19,6 @@ export type Votes = Record<string, { silentMs: number; last: number } | null>;
 const askedMs = (last: number, roundAt: number, bootedAt: number) =>
     last < bootedAt ? 0 : Math.min(Math.max(roundAt - last, 0), GAP_MS);
 
-/** The votes after a round, and the locations whose missing answer still counts. */
 export function countVotes(
     locationIds: readonly string[],
     before: Votes,

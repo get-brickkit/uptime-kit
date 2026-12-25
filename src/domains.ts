@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 
-/** A token from before the rename starts with `uptime-kit-verify=`, and its owner was told to use `_uptime-kit`. */
+/** An old token starts with `uptime-kit-verify=`, and its owner was told to use `_uptime-kit`. */
 export const txtName = (domain: string, token: string) =>
     `_${token.startsWith("uptime-kit-") ? "uptime-kit" : "wakebird"}.${domain}`;
 

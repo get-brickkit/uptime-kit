@@ -59,11 +59,9 @@ function staticHandler(dir: string, pageHead: (request: Request) => Promise<Page
     };
 }
 
-/** Where the built page is: the setting, else ./dist in a checkout that ran `bun run build`. */
 export const staticDirFromEnv = (): string | undefined =>
     process.env.UPTIME_STATIC_DIR || (existsSync("dist/index.html") ? "dist" : undefined);
 
-/** A refused input, said in full: which value, and what it may be. */
 const explained = <E>(cause: E): E =>
     cause instanceof Brick.ValidationError && cause.errors.length > 0
         ? (new Brick.ValidationError({

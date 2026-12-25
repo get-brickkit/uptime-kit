@@ -1,8 +1,5 @@
 /**
- * The themes a status page can take. The app calls them themes; the field is `design`, because
- * `theme` already means light or dark. A theme is one entry here: what the page is made of and its
- * colours. web/view/status.ts draws any entry, and web/themes.css styles each choice, so an
- * eleventh theme is one more entry and, at most, a little CSS.
+ * The app calls these themes. The field is `design`, because `theme` already means light or dark.
  */
 import { HEX_PATTERN, contrast, difference, isHex, onColor, warm } from "./color";
 
@@ -15,7 +12,6 @@ export interface Palette {
     ink: string;
     muted: string;
     line: string;
-    /** Links and buttons when the page sets no brand colour. */
     accent: string;
 }
 
@@ -36,14 +32,12 @@ export interface Design {
         | "split";
     history: "bars" | "squares" | "none";
     days: 30 | 90;
-    /** Where incidents and maintenance go: before the services, or in a second column. */
     events: "above" | "aside";
     width: "narrow" | "medium" | "wide";
     type: "sans" | "system" | "serif";
     corners: "square" | "soft" | "round";
     /** The summary bar takes the brand colour while all is well, where that cannot be read as trouble. */
     fill?: true;
-    /** Whether the theme has a place for a header image. */
     image: boolean;
     /** The colours are the app's own, already in web/style.css. */
     app?: true;
@@ -390,7 +384,6 @@ export const STATE_COLORS = {
     dark: { up: "#46c685", warn: "#f0b24a", down: "#ff7a73", maintenance: "#8fb0ff" },
 } as const;
 
-/** What a page stores, as the server sends it. */
 export interface LookSettings {
     design: string;
     brandColor: string;
@@ -414,7 +407,6 @@ export const DEFAULT_LOOK: LookSettings = {
 export const designOf = (id: string): Design =>
     Object.hasOwn(designs, id) ? DESIGNS[id as DesignId] : DESIGNS.signal;
 
-/** The look fields of a stored page, and nothing else of it. */
 export const lookSettings = (row: LookSettings): LookSettings => ({
     design: row.design,
     brandColor: row.brandColor,
@@ -432,7 +424,6 @@ const MODES = ["light", "dark"] as const;
 // About what the built-in green manages against them for the colour blind.
 const APART = 6;
 
-/** Whether nobody would read this colour as degraded or an outage, colour blind or not. */
 const brandIsCalm = (brand: string, mode: Mode): boolean =>
     !warm(brand) &&
     difference(brand, STATE_COLORS[mode].warn) >= APART &&
@@ -455,13 +446,10 @@ export interface Look {
     /** The owner turned history off, the page chart included. */
     hidden: boolean;
     headerUrl: string;
-    /** For web/themes.css: one attribute for each choice. */
     attributes: Record<string, string>;
-    /** Colours as custom properties, `--l-*` for light and `--d-*` for dark. */
     colors: Record<string, string>;
 }
 
-/** Turn what a page stores into what the view draws. Anything unknown falls back to the theme. */
 export function lookOf(settings: LookSettings): Look {
     const id = (Object.hasOwn(designs, settings.design) ? settings.design : "signal") as DesignId;
     const design = DESIGNS[id];
@@ -553,7 +541,6 @@ export const firstPaint = (page: { design: string; theme: string }): string => {
         : `${paint("light")}@media (prefers-color-scheme:dark){${paint("dark")}}`;
 };
 
-/** What the editor tells the person about their colour, one line for each thing it could not do. */
 export function brandNotes(settings: LookSettings): string[] {
     const { brand, design } = lookOf(settings);
     if (brand === "") return [];
