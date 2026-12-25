@@ -37,6 +37,7 @@ import {
     firingAlerts,
     matchCall,
     MAX_NOTE,
+    openHeld,
     rematch,
     storeVerdicts,
     type Rematched,
@@ -221,9 +222,10 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
             return isDue(m, now);
         case "heartbeat":
             return pushOverdue(m, now);
-        // Nothing is asked of Alertmanager: what it last said is written down on the usual rhythm.
+        // Nothing is asked of Alertmanager: what it last said is written down on the usual rhythm. Until it
+        // first calls there is nothing to write, and the monitor waits as a new one does.
         case "alerts":
-            return isDue(m, now);
+            return m.alertLastCallAt !== null && isDue(m, now);
         default:
             return unhandled(source);
     }
@@ -426,6 +428,7 @@ export function createChecks(deps: {
                     .set({ alertLastCallAt: at })
                     .where(eq(monitors.id, m.id));
             }
+            const ready = yield* openHeld(tx, held, at);
             const dropped = yield* dropSilent(tx, held, at);
             const firing = yield* firingAlerts(tx, held);
             const outcome: Outcome =
@@ -450,6 +453,12 @@ export function createChecks(deps: {
                     .update(checks)
                     .set({ error: outcome.error })
                     .where(eq(checks.id, last.id));
+            // Due again when the wait is over, not at the next minute. It is in the row, so a restart keeps it.
+            if (ready !== null)
+                yield* tx
+                    .update(monitors)
+                    .set({ lastCheckedAt: ready - held.intervalSec * 1000 })
+                    .where(eq(monitors.id, m.id));
             if (dropped.length > 0 && held.state === "down" && held.failingSince !== null) {
                 const note = droppedNote(dropped, held.alertExpiryHours);
                 yield* tx

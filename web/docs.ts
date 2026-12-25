@@ -82,7 +82,7 @@ The monitor goes down when no call arrives within its interval plus 10 seconds. 
 
 ## Prometheus Alertmanager
 
-An Alertmanager monitor has a secret address, \`POST /api/alertmanager/<token>\`, that takes Alertmanager's webhook (version 4). The monitor is down while at least one alert that counts is firing, and up when none is. An incident, its alerts and the status page follow as for any other monitor. The reason names the alerts, such as \`HighErrorRate, DiskFull and 3 more\`.
+An Alertmanager monitor has a secret address, \`POST /api/alertmanager/<token>\`, that takes Alertmanager's webhook (version 4). Until Alertmanager first calls, the monitor waits, as a new monitor does. After that it is down while at least one alert that counts is firing, and up when none is. An incident, its alerts and the status page follow as for any other monitor. The reason names the alerts, such as \`HighErrorRate, DiskFull and 3 more\`.
 
 The monitor's page shows the address and this block. Add it to \`alertmanager.yml\` and send alerts to the receiver with a route:
 
@@ -109,13 +109,20 @@ route:
 
 Alertmanager has to reach your server over the network.
 
-- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value and is JavaScript's, not RE2, so \`(?i)\` is refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
+- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
+- **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident within about 10 seconds. So a retry that really is late can open an incident that closes only when the alert expires.
 - **Silent alerts** are dropped. An alert that fires and is never repeated or resolved, for example after Alertmanager is reinstalled, is forgotten after 24 hours (1 to 720, your choice), and the incident says so. Keep this above your \`repeat_interval\`, or alerts that still fire are dropped between repeats.
 - **Calls** are accepted up to 2 MB and 300 a minute for each address. A call over 2 MB is answered 413, and the same call fails again. A call over 300 a minute is answered 429, and Alertmanager sends it again at the group's next \`group_interval\`. Leave \`max_alerts\` unset: a truncated call leaves alerts out.
 - **A paused monitor** answers and ignores the call. An alert that resolves while it is paused stays until it expires, counted from when you resume.
-- **Quiet is up.** Wakebird cannot tell an Alertmanager with nothing to say from one that cannot reach it. To watch Prometheus itself, give its always-firing \`Watchdog\` alert a route to a push monitor's address with \`group_interval: 1m\` and \`repeat_interval: 1m\`, and set that monitor to expect a push every 180 seconds. Alertmanager repeats only on a \`group_interval\`, which is 5 minutes by default.
+- **Quiet is up,** after the first call. Wakebird cannot tell an Alertmanager with nothing to say from one that cannot reach it. To watch Prometheus itself, give its always-firing \`Watchdog\` alert a route to a push monitor's address with \`group_interval: 1m\` and \`repeat_interval: 1m\`, and set that monitor to expect a push every 180 seconds. Alertmanager repeats only on a \`group_interval\`, which is 5 minutes by default.
 
-Uptime is measured over time, one sample a minute and one at every change. There is no response time, and no check now.
+To see a monitor turn up, send your Alertmanager a test alert. It fires, the monitor leaves Waiting, and it resolves by itself after \`resolve_timeout\`, 5 minutes by default. With matchers, give the alert labels they accept, or the monitor shows up and stays up:
+
+\`\`\`sh
+amtool alert add alertname=WakebirdTest severity=critical --alertmanager.url=http://localhost:9093
+\`\`\`
+
+Uptime is measured over time from the first call, one sample a minute and one at every change. There is no response time, and no check now.
 
 ## Timing and retries
 

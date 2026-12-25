@@ -10,8 +10,6 @@ export const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
 export const MAX_MATCHERS = 20;
 /** What the regular expressions of one call may take together, so that twenty slow ones cost no more than two. */
 const MATCH_BUDGET_MS = 2 * REGEX_TIMEOUT_MS;
-/** How long after a resolved notice a firing one that started before its end is still taken as a late retry. */
-export const REOPEN_AFTER_MS = 60_000;
 
 const Status = Schema.Literals(["firing", "resolved"]);
 const Text = Schema.Record(Schema.String, Schema.String);
@@ -117,6 +115,37 @@ const MATCHER =
     /[ \t]*([A-Za-z_:][A-Za-z0-9_:]*)[ \t]*(=~|!~|(?:!=|=)(?![=~]))[ \t]*(?:"((?:[^"\\\n]|\\.)*)"[ \t]*|([^,"\n]+))(?:[,\n]\s*|$)/y;
 
 const anchored = (value: string) => `^(?:${value})$`;
+
+// RE2 takes a backslash before any punctuation, this engine only before its own, so the rest go by number.
+const inEngine = (value: string) =>
+    value.replace(/\\\\|\\([ !"#%&',:;<=>@_`~-])/g, (pair, char: string | undefined) =>
+        char === undefined ? pair : `\\u{${char.charCodeAt(0).toString(16)}}`,
+    );
+
+/** Why RE2 syntax this engine does not have is refused, in words. */
+const NOT_HERE: readonly (readonly [RegExp, string])[] = [
+    [/\[\[:/, "Write \\p{L}, \\d or a range such as [a-z], not a class such as [[:alpha:]]"],
+    [/\\[pP](?!\{)/, "Write a Unicode class with braces, as \\p{L}"],
+    [/\\[Az]/, "The whole value is matched already, so leave out \\A and \\z"],
+    [/\\[QE]/, "Escape each character on its own, without \\Q and \\E"],
+];
+
+const regexProblem = (value: string): string | null => {
+    const source = inEngine(value);
+    if (anchored(source).length > MAX_PATTERN)
+        return `A matcher's regular expression is longer than ${MAX_PATTERN - anchored("").length} characters`;
+    try {
+        // Alone first: `a)|(b` would otherwise close the anchoring group and compile.
+        new RegExp(source, "u");
+        new RegExp(anchored(source), "u");
+        return null;
+    } catch (cause) {
+        const plain = value.replaceAll("\\\\", "");
+        const why =
+            NOT_HERE.find(([syntax]) => syntax.test(plain))?.[1] ?? (cause as Error).message;
+        return `"${value.slice(0, 60)}" is not a regular expression Wakebird can run. ${why}`;
+    }
+};
 const ESCAPES: Record<string, string> = { '\\"': '"', "\\\\": "\\", "\\n": "\n" };
 
 /** `severity=critical, service=~"api|web"`, with or without braces, or one to a line. A string is what is wrong. */
@@ -133,16 +162,8 @@ export function parseMatchers(text: string): Matcher[] | string {
             quoted?.replace(/\\["\\n]/g, (escape) => ESCAPES[escape]!) ?? bare?.trim() ?? "";
         if (!name || !op || (quoted === undefined && value === ""))
             return `Cannot read the matcher "${rest.slice(from, from + 60)}". Write matchers such as severity=critical, service=~"api|web"`;
-        if (op === "=~" || op === "!~") {
-            if (anchored(value).length > MAX_PATTERN)
-                return `A matcher's regular expression is longer than ${MAX_PATTERN - anchored("").length} characters`;
-            try {
-                new RegExp(value);
-                new RegExp(anchored(value));
-            } catch {
-                return `"${value.slice(0, 60)}" is not a regular expression Wakebird can run`;
-            }
-        }
+        const problem = op === "=~" || op === "!~" ? regexProblem(value) : null;
+        if (problem) return problem;
         matchers.push({ name, op: op as Matcher["op"], value });
     }
     return matchers.length > MAX_MATCHERS ? `Use at most ${MAX_MATCHERS} matchers` : matchers;
@@ -177,9 +198,10 @@ export async function matchLabels(
             const found =
                 left > 0
                     ? await testRegexAll(
-                          anchored(value),
+                          anchored(inEngine(value)),
                           distinct,
                           Math.min(REGEX_TIMEOUT_MS, left),
+                          "u",
                       )
                     : "slow";
             if (typeof found === "string") {
@@ -201,36 +223,38 @@ export interface Known {
     readonly startsAt: number;
     /** Null while firing. */
     readonly endsAt: number | null;
-    /** When the resolved notice arrived. */
+    /** When the resolved notice arrived. Null with an `endsAt`: a firing notice followed it, and is held. */
     readonly resolvedAt: number | null;
 }
 
 /**
- * What an alert becomes when a call mentions it, or null when the call is late and says nothing new. Alertmanager
- * retries, so a call can arrive after one that was sent later: startsAt and endsAt tell them apart.
+ * What an alert becomes when a call mentions it, or null when the call says nothing new. Alertmanager retries,
+ * so a call can arrive after one that was sent later: startsAt and endsAt tell them apart where they can.
  */
 export function nextAlert(known: Known | undefined, alert: Alert, now: number): Known | null {
+    // A start in the future is a clock that runs ahead. Kept, it would outlast every resolved notice.
+    const began = Math.min(alert.startsAt, now);
     if (alert.status === "firing") {
-        const startsAt = Math.max(alert.startsAt, known?.startsAt ?? 0);
-        const firing = { startsAt, endsAt: null, resolvedAt: null };
-        if (!known || known.endsAt === null) return firing;
-        if (alert.startsAt >= known.endsAt) return firing;
-        // Alertmanager that lost touch with Prometheus resolves an alert and later fires it again with its old
-        // start. A retry of the earlier notice comes within seconds, so after a while this is the alert again.
-        // The start can also move back, when two Prometheus replicas are merged, so only time tells.
-        const late = now - known.resolvedAt! < REOPEN_AFTER_MS;
-        return late ? null : firing;
+        const startsAt = Math.max(began, known?.startsAt ?? 0);
+        if (!known || known.endsAt === null || alert.startsAt >= known.endsAt)
+            return { startsAt, endsAt: null, resolvedAt: null };
+        // A retry of an earlier call, or the alert back again: Alertmanager that lost touch with Prometheus
+        // resolves and then fires with the old start. They look the same, and a missed alert is the worse
+        // mistake, so it is held for a moment and then counts, unless a newer resolved notice comes.
+        return known.resolvedAt === null
+            ? null
+            : { startsAt, endsAt: known.endsAt, resolvedAt: null };
     }
     const endsAt = alert.endsAt ?? now;
-    if (!known) return { startsAt: alert.startsAt, endsAt, resolvedAt: now };
+    if (!known) return { startsAt: began, endsAt, resolvedAt: now };
     // The end of an earlier run of this alert does not end the one that is firing now.
-    if (known.endsAt === null && endsAt <= known.startsAt) return null;
-    // A repeated notice keeps its first arrival; the end of a later run has one of its own.
-    const again = known.endsAt !== null && alert.startsAt < known.endsAt;
+    if (known.endsAt === null && endsAt < known.startsAt) return null;
+    // Nor does the notice that was already heard cancel a firing one held since.
+    if (known.endsAt !== null && known.resolvedAt === null && endsAt <= known.endsAt) return null;
     return {
-        startsAt: Math.max(known.startsAt, alert.startsAt),
+        startsAt: Math.max(known.startsAt, began),
         endsAt: Math.max(known.endsAt ?? 0, endsAt),
-        resolvedAt: again ? known.resolvedAt : now,
+        resolvedAt: known.resolvedAt ?? now,
     };
 }
 

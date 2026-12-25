@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import * as Brick from "@brickkit/core";
 import { Effect } from "effect";
 import { nextAlert, parseMatchers, parseWebhook, reasonOf, matchLabels } from "../src/alertmanager";
-import { MAX_TRACKED, rematch, storeVerdicts } from "../src/alerts";
+import { HOLD_MS, MAX_TRACKED, rematch, storeVerdicts } from "../src/alerts";
 import { CALLS_PER_MINUTE } from "../src/endpoints";
 import { checks, incidents, monitorAlerts, monitors } from "../src/schema";
 import { Checks } from "../src/services/uptime/context";
@@ -83,6 +83,25 @@ describe("matchers", () => {
         expect(read("")).toEqual([]);
     });
 
+    it("refuses the regexes Alertmanager takes and this engine would match wrongly, and says why", () => {
+        for (const [regex, reason] of [
+            ["[[:alpha:]]+", "[[:alpha:]]"],
+            ["\\pL+", "\\p{L}"],
+            ["\\Aapi\\z", "whole value"],
+            ["\\Qapi\\E", "\\Q"],
+        ] as const)
+            expect(parseMatchers(`a=~"${regex}"`), regex).toContain(reason);
+    });
+
+    it("runs Unicode classes, and punctuation escaped as Alertmanager allows", async () => {
+        const match = async (regex: string, a: string) =>
+            (await matchLabels(read(`a=~"${regex}"`), [{ a }])).matches[0];
+        expect(await match("\\p{L}+", "café")).toBe(true);
+        expect(await match("\\p{L}+", "42")).toBe(false);
+        expect(await match("web\\-1\\:9100", "web-1:9100")).toBe(true);
+        expect(await match("[\\-_]+", "-_")).toBe(true);
+    });
+
     it("says what is wrong with bad ones", () => {
         for (const bad of [
             "severity",
@@ -158,24 +177,29 @@ describe("order of calls", () => {
         expect(nextAlert(done, at("resolved", 100, 200), 2_000)).toEqual(done);
     });
 
-    it("does not reopen on a firing notice that arrives after its resolved one", () => {
-        expect(nextAlert(done, at("firing", 100), 2_000)).toBeNull();
-        expect(nextAlert(done, at("firing", 50), 2_000)).toBeNull();
-    });
+    const held = { startsAt: 100, endsAt: 200, resolvedAt: null };
 
-    it("fires again with an earlier start than it had, as merged replicas report it", () => {
-        expect(nextAlert(done, at("firing", 50), 1_000 + 60_000)?.endsAt).toBeNull();
-    });
-
-    it("opens again for a later run, or for the same start repeated well after the resolved", () => {
+    it("holds a firing notice that comes after its resolved one, and opens a later run at once", () => {
+        expect(nextAlert(done, at("firing", 100), 2_000)).toEqual(held);
+        expect(nextAlert(done, at("firing", 50), 10_000_000)).toEqual(held);
         expect(nextAlert(done, at("firing", 300), 2_000)?.endsAt).toBeNull();
-        expect(nextAlert(done, at("firing", 100), 1_000 + 60_000)?.endsAt).toBeNull();
+        expect(nextAlert(held, at("firing", 100), 3_000)).toBeNull();
     });
 
-    it("times a late retry from the newest run's resolved, when that run's firing never came", () => {
-        const second = nextAlert(done, at("resolved", 300, 400), 500_000)!;
-        expect(second.resolvedAt).toBe(500_000);
-        expect(nextAlert(second, at("firing", 300), 501_000)).toBeNull();
+    it("lets a newer resolved cancel a held one, not a repeat of the old", () => {
+        expect(nextAlert(held, at("resolved", 100, 200), 3_000)).toBeNull();
+        expect(nextAlert(held, at("resolved", 100, 250), 3_000)).toEqual({
+            startsAt: 100,
+            endsAt: 250,
+            resolvedAt: 3_000,
+        });
+    });
+
+    it("takes a resolved from a clock that ran ahead, and one that ends where it started", () => {
+        const ahead = nextAlert(undefined, at("firing", 3_600_000), 1_000)!;
+        expect(ahead.startsAt).toBe(1_000);
+        expect(nextAlert(ahead, at("resolved", 3_600_000, 2_000), 2_000)?.endsAt).toBe(2_000);
+        expect(nextAlert(firing, at("resolved", 100, 100), 1_000)?.endsAt).toBe(100);
     });
 
     it("does not end a later run with an earlier run's resolved", () => {
@@ -272,18 +296,48 @@ const start = async (extra: Record<string, unknown> = {}) => {
 };
 
 suite("Alertmanager monitors", () => {
-    it("gets a secret address, counts at once, and is up while nothing fires", async () => {
-        const { m, view, sweep } = await start({ retries: 5, intervalSec: 3600, invert: true });
+    it("gets a secret address and counts at once", async () => {
+        const { m } = await start({ retries: 5, intervalSec: 3600, invert: true });
         expect(m.pushToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
         expect(m).toMatchObject({ retries: 0, intervalSec: 60, invert: false });
-        await sweep();
-        expect(await view()).toMatchObject({
-            state: "up",
-            target: "alertmanager",
-            alertLastCallAt: null,
-            avgLatencyMs: null,
-            uptime24h: 100,
+    });
+
+    it("waits like a new monitor until the first call, however long, then is up if nothing counts", async () => {
+        const { x, a, m, send, view, sweep } = await start({ matchers: "severity=critical" });
+        await a.call("/api/uptime/status-page", {
+            title: "Status",
+            slug: "status",
+            description: "",
+            groups: [{ name: "Services", monitorIds: [m.id] }],
         });
+        const page = async () =>
+            (await x.send("/api/uptime/public-status?slug=status", "GET")).json() as Promise<any>;
+        await sweep();
+        await sweep(Date.now() + HOUR);
+        expect(await view()).toMatchObject({
+            state: "pending",
+            target: "alertmanager",
+            uptime24h: null,
+            uptime30d: null,
+            avgLatencyMs: null,
+            alertLastCallAt: null,
+        });
+        expect(await x.rows(checks)).toEqual([]);
+        expect(await page()).toMatchObject({
+            overall: "unknown",
+            groups: [{ monitors: [{ state: "pending", uptime90d: null }] }],
+        });
+        const { badgeToken } = await (async () => {
+            await a.call("/api/uptime/set-monitor-badges", { id: m.id, enabled: true });
+            return view();
+        })();
+        const badge = await x.app.handle(
+            new Request(`http://localhost/badge/${badgeToken}/status.svg`),
+        );
+        expect(await badge.text()).toContain("pending");
+
+        await send(alert("Noise", { labels: { severity: "warning" } }));
+        expect(await view()).toMatchObject({ state: "up", uptime24h: 100 });
     });
 
     it("opens one incident for a real firing call, tells the channels, and closes it on resolved", async () => {
@@ -350,17 +404,41 @@ suite("Alertmanager monitors", () => {
         expect(await state()).toBe("up");
     });
 
-    it("ends up right when a firing retry arrives after its resolved, and when a new run starts", async () => {
-        const { send, state, titles } = await start();
+    it("opens again for an alert that lapsed and came straight back, as Alertmanager sends it", async () => {
+        const { x, post, state, titles, incidentRows, sweep } = await start();
+        const lapsed = await fixture("lapsed");
+        const returned = await fixture("returned");
+        const firing = { ...returned, alerts: [...returned.alerts] };
+        for (const payload of [firing, lapsed, returned]) {
+            await expectStatus(await post(payload), 200);
+            await x.settle();
+        }
+        // Held for a moment, in case a resolved notice is on its way behind it.
+        expect(await state()).toBe("up");
+        await sweep(Date.now() + HOLD_MS + 1000);
+        expect(await state()).toBe("down");
+        expect(titles()).toEqual(["[DOWN] prod", "[UP] prod", "[DOWN] prod"]);
+        expect(await incidentRows()).toHaveLength(2);
+    });
+
+    it("does not open a held alert that a newer resolved notice follows", async () => {
+        const { send, state, titles, sweep } = await start();
         const startsAt = Date.now() - 60_000;
-        await send(resolved("A", { startsAt }));
         await send(alert("A", { startsAt }));
-        expect(await state()).not.toBe("down");
-        expect(titles()).toEqual([]);
-        await send(alert("A", { startsAt: Date.now() + 1000 }));
-        expect(await state()).toBe("down");
         await send(resolved("A", { startsAt, endsAt: startsAt + 1000 }));
-        expect(await state()).toBe("down");
+        await send(alert("A", { startsAt }));
+        await send(resolved("A", { startsAt, endsAt: startsAt + 2000 }));
+        await sweep(Date.now() + HOLD_MS + 61_000);
+        expect(await state()).toBe("up");
+        expect(titles()).toEqual(["[DOWN] prod", "[UP] prod"]);
+    });
+
+    it("closes on a resolved notice from a clock that ran ahead", async () => {
+        const { send, state } = await start();
+        const ahead = Date.now() + HOUR;
+        await send(alert("A", { startsAt: ahead }));
+        await send(resolved("A", { startsAt: ahead, endsAt: Date.now() + 1000 }));
+        expect(await state()).toBe("up");
     });
 
     it("keeps both alerts of two calls that arrive at once, with one incident", async () => {
@@ -536,14 +614,12 @@ suite("Alertmanager monitors", () => {
 
     it("measures uptime over time, not by how often it is called", async () => {
         const { x, send, sweep } = await start();
-        const began = Date.now();
-        await sweep(began);
         await send(alert("A"));
         await send(alert("A"));
         await send(alert("A"));
         await sweep(Date.now() + 61_000);
         const rows = ((await x.rows(checks)) as any[]).map((c) => c.ok).sort();
-        expect(rows).toEqual([false, false, true]);
+        expect(rows).toEqual([false, false]);
     });
 
     it("shows on the status page", async () => {
@@ -642,6 +718,20 @@ suite("Alertmanager monitors", () => {
         expect(titles()).toEqual(["[DOWN] prod"]);
         await sweep(began + 4.1 * HOUR);
         expect(await state()).toBe("up");
+    });
+
+    it("does not lose a held alert to a pause", async () => {
+        const { a, m, send, state, sweep } = await start({ alertExpiryHours: 1 });
+        const began = Date.now();
+        const startsAt = began - 60_000;
+        await send(alert("A", { startsAt }));
+        await send(resolved("A", { startsAt, endsAt: startsAt + 1000 }));
+        await send(alert("A", { startsAt }));
+        await crudOf(a, "monitor").update(m.id, { paused: true });
+        setSystemTime(new Date(began + 3 * HOUR));
+        await crudOf(a, "monitor").update(m.id, { paused: false });
+        await sweep(began + 3 * HOUR + HOLD_MS + 1000);
+        expect(await state()).toBe("down");
     });
 
     it("limits how often one address is called, and not the others", async () => {
