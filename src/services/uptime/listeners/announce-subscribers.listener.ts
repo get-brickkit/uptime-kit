@@ -19,6 +19,8 @@ type Monitor = {
     monitorId: string;
     name: string;
     incidentId: string;
+    since: number;
+    at: number;
     durationMs?: number;
     reason?: string;
 };
@@ -71,15 +73,33 @@ export const announceSubscribers = uptime.listener({
                                   and(eq(incidents.id, p.incidentId), eq(incidents.orgId, p.orgId)),
                               ),
                       )) as { reason: string }[]);
-            // Not being able to read a provider's status page is no news about the provider.
-            if (isUnreadable(incident?.reason)) return;
+            let durationMs = p.durationMs;
+            if (isUnreadable(incident?.reason)) {
+                // Not being able to read a provider's status page is no news about the provider. Its end is, when an
+                // outage that was announced went over into it.
+                if (delivery.name === events.monitorDown.name) return;
+                const [before] = (yield* q(() =>
+                    db
+                        .select({ startedAt: incidents.startedAt, reason: incidents.reason })
+                        .from(incidents)
+                        .where(
+                            and(
+                                eq(incidents.monitorId, p.monitorId),
+                                eq(incidents.orgId, p.orgId),
+                                eq(incidents.resolvedAt, p.since),
+                            ),
+                        ),
+                )) as { startedAt: number; reason: string }[];
+                if (!before || isUnreadable(before.reason)) return;
+                durationMs = p.at - before.startedAt;
+            }
             update = {
                 monitorId: p.monitorId,
                 ...(delivery.name === events.monitorDown.name
                     ? { title: `${p.name} is down`, detail: "" }
                     : {
                           title: `${p.name} is back up`,
-                          detail: `It was down for ${describeDuration(p.durationMs!)}.`,
+                          detail: `It was down for ${describeDuration(durationMs!)}.`,
                       }),
             };
             pages = (yield* q(() =>

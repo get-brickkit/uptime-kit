@@ -538,7 +538,7 @@ export function chosenParts(
     wanted: readonly { readonly id: string }[],
 ): { id: string; name: string }[] | string {
     const chosen = new Map<string, { id: string; name: string }>();
-    const same = (a: string, b: string) => a.toLowerCase() === b.trim().toLowerCase();
+    const same = (a: string, b: string) => a.toLowerCase() === plain(b, 250).toLowerCase();
     for (const { id } of wanted) {
         const exact = page.parts.find((p) => p.id === id);
         const named = page.parts.filter(

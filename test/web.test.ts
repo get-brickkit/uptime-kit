@@ -744,13 +744,19 @@ describe("forms", () => {
 
         it("is looked at again when the form opens from the search with an address left in it", () => {
             const left = typed("status.pay.test").model;
-            const away = { ...left, look: null, creating: null };
+            const away = {
+                ...left,
+                look: null,
+                creating: null,
+                picks: { "monitor.new.components": ["1"] },
+            };
             const search = { ...away.search, opening: "monitor" };
             const opened = update(
                 { ...away, search },
                 Message.ChangedUrl({ url: url("/") as never }),
             );
             expect(names(opened)).toContain("WaitForTyping");
+            expect(opened.model.picks["monitor.new.components"]).toEqual(["1"]);
         });
     });
 

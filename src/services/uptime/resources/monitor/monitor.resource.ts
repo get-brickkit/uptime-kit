@@ -85,12 +85,7 @@ type Following = { url?: unknown; components?: unknown };
 
 /** What an update makes a status page monitor follow, and whether the page has to say if that exists. */
 const following = (seen: Followed, data: Following) => {
-    const saved = ({ id }: Component) => {
-        const named = seen.components.filter((c) => c.name.toLowerCase() === id.toLowerCase());
-        return (
-            seen.components.find((c) => c.id === id) ?? (named.length === 1 ? named[0] : undefined)
-        );
-    };
+    const saved = ({ id }: Component) => seen.components.find((c) => c.id === id);
     const wanted = (data.components ?? seen.components) as readonly Component[];
     const moved = data.url !== undefined && pageAddress(String(data.url))?.href !== seen.url;
     const kept = [...new Set(wanted.flatMap((c) => saved(c) ?? []))];

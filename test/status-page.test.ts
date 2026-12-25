@@ -4,8 +4,10 @@ import { Effect, Layer } from "effect";
 import { Mailer, type Mail } from "../src/notify";
 import { probeLayer } from "../src/probe";
 import { checks, dailyStats, incidents, monitors, statusSubscribers } from "../src/schema";
+import { Queries } from "../src/services/uptime/context";
 import { isRefusedAddress, type Net } from "../src/ssrf";
 import {
+    chosenParts,
     createPageReader,
     cutText,
     MAX_PAGE_BYTES,
@@ -340,6 +342,13 @@ describe("what a page means for a monitor", () => {
         expect(verdict(both, only("Docs", "API"))).toBe("Major outage: API (API is out)");
     });
 
+    it("finds a component by the name its page writes, also one with signs that are replaced", () => {
+        const named = page([part("Amsterdam (AMS)", "operational", { id: "1" })]);
+        const chosen = [{ id: "1", name: "Amsterdam (AMS)" }];
+        expect(chosenParts(named, [{ id: "amsterdam [AMS]" }])).toEqual(chosen);
+        expect(chosenParts(named, [{ id: "Amsterdam (AMS)" }])).toEqual(chosen);
+    });
+
     it("does not call it fine when a chosen component is gone or in a state it does not know", () => {
         const now = page([part("API", "unknown"), part("Web", "major")]);
         expect(verdict(now, only("Old"))).toBe(
@@ -628,10 +637,24 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
     });
 
     it("says no answer again after a day without the page", async () => {
-        const { x, at, make, row, sweep } = await start({
+        const { x, a, at, make, row, sweep, mails } = await start({
             [SUMMARY]: summary([component("API", "major_outage")]),
         });
         const { id } = await made(await make({ retries: 0 }));
+        const ours = await a.call("/api/uptime/status-page", {
+            slug: "ours",
+            title: "Ours",
+            description: "",
+            emailUpdates: "all",
+            groups: [{ name: "G", monitorIds: [id] }],
+        });
+        await x.db.insert(statusSubscribers).values({
+            orgId: a.orgId,
+            pageId: ours.id,
+            email: "v@example.com",
+            confirmedAt: 1,
+            mailedAt: 1,
+        });
         const t = Date.now();
         await sweep(t);
         delete at.answers[SUMMARY];
@@ -649,6 +672,20 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
             { startedAt: hours(24), resolvedAt: null },
         ]);
         expect((await row(id)).state).toBe("down");
+        // It never came up in between, and the visitors who read "down" also read when it ends.
+        const events = async () =>
+            (await x.app.runPromise(
+                Effect.flatMap(Queries, (queries) => queries.changes(a.orgId, t - 1)),
+            )) as { event: string }[];
+        expect((await events()).map((c) => c.event)).toEqual(["down", "down"]);
+        at.answers[SUMMARY] = summary([component("API")]);
+        await sweep(hours(26));
+        expect((await events()).map((c) => c.event)).toEqual(["up", "down", "down"]);
+        expect(mails.map((m) => m.subject)).toEqual([
+            expect.stringContaining("Pay is down"),
+            expect.stringContaining("Pay is back up"),
+        ]);
+        expect(mails[1]!.text).toContain("26 h");
     });
 
     it("drops an old outage when other components are chosen, or it ended while one is gone", async () => {

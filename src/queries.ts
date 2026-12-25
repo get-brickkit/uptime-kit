@@ -633,6 +633,8 @@ export function createQueries(db: any) {
                 detail: string;
             };
             const out: Change[] = [];
+            // An incident that ends as the next begins was replaced: the monitor stayed down.
+            const starts = new Set(list.map((i) => `${i.monitorId}:${i.startedAt}`));
             for (const i of list) {
                 if (i.startedAt >= since)
                     out.push({
@@ -642,7 +644,11 @@ export function createQueries(db: any) {
                         monitor: i.monitorName,
                         detail: i.reason,
                     });
-                if (i.resolvedAt !== null && i.resolvedAt >= since)
+                if (
+                    i.resolvedAt !== null &&
+                    i.resolvedAt >= since &&
+                    !starts.has(`${i.monitorId}:${i.resolvedAt}`)
+                )
                     out.push({
                         at: i.resolvedAt,
                         event: "up",

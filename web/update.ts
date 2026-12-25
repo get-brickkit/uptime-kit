@@ -300,7 +300,7 @@ export const update = (model: Model, message: Message): Result =>
             const opened =
                 opening === "monitor" ? lookWhenTyped(next, "monitor.new.url") : { model: next };
             return {
-                model: opened.model,
+                model: { ...opened.model, picks: next.picks },
                 commands: redirect
                     ? [Navigate({ href: "/" })]
                     : [...enter(next, route), ...scrollToHash(url), ...(opened.commands ?? [])],
