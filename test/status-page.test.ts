@@ -220,6 +220,17 @@ describe("reading a status page", () => {
             "not an address",
         ])
             expect(await said(url), url).not.toContain(wait);
+        const locked = provider({
+            "/api/uptime/instance": { domainSlug: "s" },
+            "/api/uptime/public-status": {
+                title: "W",
+                locked: true,
+                overall: "unknown",
+                groups: [],
+            },
+        });
+        expect(await said(locked.url)).toContain("the page asks for a password");
+        expect(await said(locked.url)).not.toContain(wait);
         const other = await said(provider({}).url);
         expect(other).not.toContain(wait);
         for (const text of [other, await said("http://10.0.0.1/")])
@@ -401,6 +412,18 @@ describe("what a page means for a monitor", () => {
         expect(chosenParts(named, [{ id: "Amsterdam (AMS)" }])).toEqual(chosen);
     });
 
+    it("finds a hundred components of a large page at once", () => {
+        const parts = Array.from({ length: 2000 }, (_, i) =>
+            part(`${"Location ".repeat(8)}${i}`, "operational", { id: `id-${i}`, group: "Edge" }),
+        );
+        const wanted = Array.from({ length: 100 }, (_, i) => ({
+            id: `edge/${"location ".repeat(8)}${i}`,
+        }));
+        const started = performance.now();
+        expect(chosenParts(page(parts), wanted)).toHaveLength(100);
+        expect(performance.now() - started).toBeLessThan(50);
+    });
+
     it("does not call it fine when a chosen component is gone or in a state it does not know", () => {
         const now = page([part("API", "unknown"), part("Web", "major")]);
         expect(verdict(now, only("Old"))).toBe(
@@ -493,6 +516,15 @@ describeDatabase("a monitor that follows a status page", () => {
         await expectStatus(response, 200);
         return (await response.json()) as { id: string; url: string; components: any[] };
     };
+
+    it("says before it is saved which component alone would make it down", async () => {
+        const states = ["operational", "degraded_performance", "major_outage", "on_a_break"];
+        const { a, at } = await start({ [SUMMARY]: summary(states.map((s) => component(s, s))) });
+        const { components } = await a.call("/api/uptime/look-at-status-page", { url: at.url });
+        const down = components.map((c: { down: string }) => c.down);
+        // A state Wakebird does not know is "no answer", and that is not up either.
+        expect(down).toEqual(["no", "degraded", "yes", "yes"]);
+    });
 
     it("is made from an address alone, and refused for another kind of page", async () => {
         const { x, a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
@@ -724,6 +756,10 @@ describeDatabase("a monitor that follows a status page", () => {
             { startedAt: hours(24), resolvedAt: null },
         ]);
         expect((await row(id)).state).toBe("down");
+        // The end of the outage is not known, so the public feed does not say that it was resolved.
+        const feed = async () => (await x.send("/status/ours/rss", "GET")).text();
+        expect(await feed()).toContain("There is no data after 1440 min.");
+        expect(await feed()).not.toContain("Resolved");
         // It never came up in between, and the visitors who read "down" also read when it ends.
         const events = async () =>
             (await x.app.runPromise(
@@ -1048,6 +1084,14 @@ describeDatabase("a monitor that follows a status page", () => {
             return "error" in seen ? seen.error : { ...seen.page, says: verdict(seen.page, whole) };
         };
         expect(await read()).toMatchObject({ kind: "wakebird", name: "Theirs", url, says: null });
+        await a.call("/api/uptime/status-page", {
+            slug: "empty",
+            title: "Empty",
+            description: "",
+            groups: [],
+        });
+        const empty = pageOf(await look(url.replace("theirs", "empty")));
+        expect(verdict(empty, whole)).toContain("a state Wakebird does not know");
         await sweep(Date.now() + 10 * MINUTE);
         expect(await read()).toMatchObject({
             parts: [{ id: "Core/API", name: "API", group: "Core" }],

@@ -225,8 +225,13 @@ const wakebirdStatus = words(
 
 /** "degraded" is what a Wakebird page says when some of its monitors are down. */
 const wakebirdOverall = words(
-    { outage: "outage", degraded: "partial", maintenance: "maintenance" },
-    "operational",
+    {
+        operational: "operational",
+        outage: "outage",
+        degraded: "partial",
+        maintenance: "maintenance",
+    },
+    "unknown",
 );
 
 const worst = (statuses: readonly Status[], from: Status): Status =>
@@ -259,6 +264,9 @@ function partsOf(parts: readonly Part[]): Part[] {
 
 /** Thrown when an answer is not of the kind it was read as. Anything else thrown means there was no answer. */
 class NotThisKind extends Error {}
+
+/** Thrown when asking again later would not help. */
+class Lasting extends Error {}
 
 /** Asks the page at `path` for JSON of a shape. */
 type Ask = <S extends Schema.Codec<any, any>>(path: string, shape: S) => Promise<S["Type"]>;
@@ -356,7 +364,7 @@ const readWakebird: Read = async (address, ask) => {
         `/api/uptime/public-status?slug=${encodeURIComponent(slug)}`,
         WakebirdPage,
     );
-    if (found.locked) throw new Error("the page asks for a password");
+    if (found.locked) throw new Lasting("the page asks for a password");
     const groups = known(found.groups, valid(WakebirdGroup, found.groups, MAX_PARTS));
     const listed = groups.flatMap((g) => g.monitors);
     const parts = partsOf(
@@ -423,8 +431,8 @@ export const refusalOf = ({ error, lasting }: { error: string; lasting?: boolean
 
 const isLasting = (cause: unknown): boolean =>
     cause instanceof TargetRefused ||
-    (cause as { code?: unknown } | null)?.code === "ENOTFOUND" ||
-    (cause as { message?: unknown } | null)?.message === NOT_READABLE;
+    cause instanceof Lasting ||
+    (cause as { code?: unknown } | null)?.code === "ENOTFOUND";
 
 async function read(net: Net, address: URL, known: PageKind | undefined, signal: AbortSignal) {
     let refused: string | null = null;
@@ -464,7 +472,7 @@ async function read(net: Net, address: URL, known: PageKind | undefined, signal:
             // A page of a known kind that is in trouble is not asked for the other kinds as well.
             if (known && refused) break;
         }
-    throw new Error(refused ?? NOT_READABLE);
+    throw refused ? new Error(refused) : new Lasting(NOT_READABLE);
 }
 
 export interface LookOptions {
@@ -594,12 +602,19 @@ export function chosenParts(
     wanted: readonly { readonly id: string }[],
 ): { id: string; name: string }[] | string {
     const chosen = new Map<string, { id: string; name: string }>();
-    const same = (a: string, b: string) => a.toLowerCase() === plain(b, 250).toLowerCase();
+    // Looked up, not searched for: a page can have thousands of parts, and a hundred can be wanted.
+    const byId = new Map(page.parts.map((p) => [p.id, p]));
+    const byName = new Map<string, Part[]>();
+    for (const p of page.parts)
+        for (const name of p.group === "" ? [p.name] : [p.name, `${p.group}/${p.name}`]) {
+            const key = name.toLowerCase();
+            const others = byName.get(key);
+            if (others) others.push(p);
+            else byName.set(key, [p]);
+        }
     for (const { id } of wanted) {
-        const exact = page.parts.find((p) => p.id === id);
-        const named = page.parts.filter(
-            (p) => same(p.name, id) || (p.group !== "" && same(`${p.group}/${p.name}`, id)),
-        );
+        const exact = byId.get(id);
+        const named = byName.get(plain(id, 250).toLowerCase()) ?? [];
         if (!exact && named.length !== 1)
             return named.length > 1
                 ? `The status page has ${named.length} components named ${plain(id, 60)}. Name the group too, as in ${named[0]!.group || "Group"}/${named[0]!.name}, or give the id`

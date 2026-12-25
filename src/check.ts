@@ -267,6 +267,9 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
     }
 };
 
+/** "Cannot read the status page" is what Wakebird says of a page. The same words from a job or an alert are quoted. */
+const inTheirWords = (reason: string): string => (isUnreadable(reason) ? `"${reason}"` : reason);
+
 const AS_REPORTED = ", as last reported. ";
 /** How long an outage is taken to go on after the page that reported it can no longer be read. */
 const REPORT_TTL_MS = DAY_MS;
@@ -352,7 +355,9 @@ export function createChecks(deps: {
     const record = (m: MonitorRow, seen: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
             // The error can quote a push message or an answer. One that is not stored is a failure that is lost.
-            const outcome = { ...seen, error: seen.error && storable(seen.error) };
+            const error = seen.error && storable(seen.error);
+            const ofPage = seen.askedAt !== undefined;
+            const outcome = { ...seen, error: error && !ofPage ? inTheirWords(error) : error };
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
             // An answer that monitors share is written under the lock, where it is known to be new.
@@ -577,7 +582,7 @@ export function createChecks(deps: {
             const outcome: Outcome =
                 firing.length === 0
                     ? { ...failed(""), ok: true, error: null }
-                    : failed(reasonOf(firing));
+                    : failed(inTheirWords(reasonOf(firing)));
             const quiet = inMaintenance(ws, m.id, at);
             const [last] = (yield* tx
                 .select({ id: checks.id, ok: checks.ok, quiet: checks.maintenance })

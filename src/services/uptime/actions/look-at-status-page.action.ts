@@ -22,7 +22,7 @@ export const PageView = Schema.Struct({
             name: Schema.String,
             group: Schema.String,
             status: Schema.String,
-            /** What it alone would make of a monitor: down, or down when degraded performance counts. */
+            /** What it alone would make of a monitor: down (also in an unknown state), or down when degraded performance counts. */
             down: Schema.Literals(["yes", "degraded", "no"]),
         }),
     ),
@@ -58,11 +58,12 @@ export const lookAtStatusPage = uptime.action({
                 name: p.name,
                 group: p.group,
                 status: STATUS_LABEL[p.status],
-                down: isDown(p.status, false)
-                    ? ("yes" as const)
-                    : isDown(p.status, true)
-                      ? ("degraded" as const)
-                      : ("no" as const),
+                down:
+                    p.status === "unknown" || isDown(p.status, false)
+                        ? ("yes" as const)
+                        : isDown(p.status, true)
+                          ? ("degraded" as const)
+                          : ("no" as const),
             })),
         };
     },

@@ -4,6 +4,7 @@ import {
     count,
     desc,
     eq,
+    getTableColumns,
     gte,
     inArray,
     isNotNull,
@@ -13,6 +14,7 @@ import {
     or,
     sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
@@ -195,8 +197,7 @@ const averageOf = (m: { type: MonitorType }, latency: unknown): number | null =>
         ? null
         : Math.round(Number(latency));
 
-const unreadable = (reason: typeof checks.error | typeof incidents.reason) =>
-    like(reason, `${UNREADABLE}%`);
+const unreadable = (reason: Parameters<typeof like>[0]) => like(reason, `${UNREADABLE}%`);
 
 export function createQueries(db: any) {
     const q = <A>(run: () => PromiseLike<A>) => Effect.promise(run);
@@ -722,11 +723,21 @@ export function createQueries(db: any) {
                   )) as { id: string; name: string }[])
                 : [];
             const names = new Map(rows.map((m) => [m.id, m.name]));
+            // Where an outage of a status page was closed because the page went silent, not because it ended.
+            const silent = alias(incidents, "silent");
             const list = names.size
                 ? ((yield* q(() =>
                       db
-                          .select()
+                          .select({ ...getTableColumns(incidents), silent: silent.id })
                           .from(incidents)
+                          .leftJoin(
+                              silent,
+                              and(
+                                  eq(silent.monitorId, incidents.monitorId),
+                                  eq(silent.startedAt, incidents.resolvedAt),
+                                  unreadable(silent.reason),
+                              ),
+                          )
                           .where(
                               and(
                                   inArray(incidents.monitorId, [...names.keys()]),
@@ -736,7 +747,7 @@ export function createQueries(db: any) {
                           )
                           .orderBy(desc(incidents.startedAt))
                           .limit(50),
-                  )) as (typeof incidents.$inferSelect)[])
+                  )) as (typeof incidents.$inferSelect & { silent: string | null })[])
                 : [];
             const posts = (yield* q(() =>
                 db
@@ -762,7 +773,7 @@ export function createQueries(db: any) {
                     body:
                         i.resolvedAt === null
                             ? "Investigating."
-                            : `Resolved after ${Math.max(1, Math.round((i.resolvedAt - i.startedAt) / 60_000))} min.`,
+                            : `${i.silent ? "There is no data after" : "Resolved after"} ${Math.max(1, Math.round((i.resolvedAt - i.startedAt) / 60_000))} min.`,
                     at: i.startedAt,
                 })),
             ].sort((a, b) => b.at - a.at);
