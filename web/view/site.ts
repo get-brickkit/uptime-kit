@@ -553,7 +553,7 @@ export const landing = (h: H, model: Model): Html =>
                                     h.p(
                                         [h.Class("muted small")],
                                         [
-                                            "Free to run on your own server. A hosted version is coming later. ",
+                                            "Free to run on your own server. ",
                                             link(h, "/demo", "See a sample status page"),
                                         ],
                                     ),
