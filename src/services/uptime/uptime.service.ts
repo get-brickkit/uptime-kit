@@ -37,6 +37,8 @@ import { oauthConsent } from "./tables/oauth-consent.table";
 import { oauthClientAssertion } from "./tables/oauth-client-assertion.table";
 import { monitors } from "./resources/monitor/monitors.table";
 import { checks } from "./tables/checks.table";
+import { locations } from "./tables/locations.table";
+import { locationChecks } from "./tables/location-checks.table";
 import { dailyStats } from "./tables/daily-stats.table";
 import { incidents } from "./resources/incident/incidents.table";
 import { channels } from "./resources/channel/channels.table";
@@ -80,6 +82,8 @@ export const database = Brick.Database("uptime", {
         oauthClientAssertion,
         monitors,
         checks,
+        locations,
+        locationChecks,
         dailyStats,
         incidents,
         channels,

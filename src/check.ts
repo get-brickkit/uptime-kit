@@ -1,6 +1,7 @@
 import * as Brick from "@brickkit/core";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { isLocated } from "../web/shared/locations";
 import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
@@ -17,9 +18,11 @@ import {
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
+import { createRounds } from "./rounds";
 import {
     checks,
     dailyStats,
+    locationChecks,
     maintenance,
     monitors,
     notificationLog,
@@ -51,7 +54,8 @@ const tlsTarget = (url: string) => {
     return { host: parsed.hostname, port: Number(parsed.port) || 443 };
 };
 
-type Target = Pick<
+/** Everything a probe needs, and all of a monitor that a worker is sent. */
+export type Target = Pick<
     MonitorRow,
     | "type"
     | "url"
@@ -340,18 +344,25 @@ export function createChecks(deps: {
                 .where(eq(monitors.id, m.id)) as Effect.Effect<unknown, Error>;
         });
 
+    const rounds = createRounds({ db, brickDb, events, judge, record });
+
     const checkDue = (now = Date.now()) =>
         Effect.gen(function* () {
             const all = (yield* q(() =>
                 db.select().from(monitors).where(eq(monitors.paused, false)),
             )) as MonitorRow[];
             const due = all.filter((m) =>
-                m.type === "push" ? pushOverdue(m, now) : isDue(m, now),
+                m.type === "push"
+                    ? pushOverdue(m, now)
+                    : isDue(m, now) && !(isLocated(m) && m.roundAt !== null),
             );
             yield* Effect.forEach(
                 due,
                 (m) =>
-                    checkMonitor(m, now).pipe(
+                    (isLocated(m)
+                        ? Effect.asVoid(rounds.start(m, now))
+                        : Effect.asVoid(checkMonitor(m, now))
+                    ).pipe(
                         Effect.catchCause((cause) =>
                             Effect.sync(() =>
                                 console.error(`[uptime] check of ${m.name} broke:`, cause),
@@ -367,6 +378,10 @@ export function createChecks(deps: {
     const prune = (now = Date.now()) =>
         Effect.gen(function* () {
             yield* q(() => db.delete(checks).where(lt(checks.checkedAt, now - 7 * DAY_MS)));
+            // Only the last day of each location is shown.
+            yield* q(() =>
+                db.delete(locationChecks).where(lt(locationChecks.roundAt, now - DAY_MS)),
+            );
             yield* q(() =>
                 db.delete(dailyStats).where(lt(dailyStats.day, utcDay(now - 120 * DAY_MS))),
             );
@@ -386,5 +401,5 @@ export function createChecks(deps: {
             );
         });
 
-    return { checkMonitor, record, checkDue, prune, windows };
+    return { checkMonitor, record, checkDue, prune, windows, rounds };
 }

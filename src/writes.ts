@@ -37,6 +37,8 @@ export type MonitorSpec = {
     group?: string;
     certWarnDays?: number;
     channelIds?: string[];
+    locationIds?: string[];
+    locationRule?: "any" | "most" | "all";
 };
 
 const bareHost = /^[A-Za-z0-9.-]{1,253}$/;

@@ -32,6 +32,20 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | \`BACKUP_ENCRYPTION_KEY\` | No | Encrypts the backups (\`openssl rand -base64 32\`). Keep a copy: without it they cannot be read. |
 | \`BACKUP_KEEP_DAILY\`, \`BACKUP_KEEP_MONTHLY\` | No | How many daily and monthly backups to keep, 30 and 12 by default. |
 | \`PORT\` | No | The port the app is published on, 8080 by default. |
+| \`WAKEBIRD_OFFLINE_AFTER_SEC\` | No | How many seconds a location may be silent before it counts as offline, 60 by default. |
+
+## Check from other places
+
+Another machine can run checks for your server, so you know whether a site is down for everyone. Add it under Settings, Locations: you get the command to run there. It sets these variables, and no others are needed.
+
+| Variable | What it does |
+| --- | --- |
+| \`WAKEBIRD_ROLE\` | \`worker\` makes the image a location instead of a server. |
+| \`WAKEBIRD_SERVER\` | Your server's address. Use https://: the token and your monitors' request headers go over it. |
+| \`WAKEBIRD_WORKER_TOKEN\` | The token from Settings, Locations. |
+| \`UPTIME_ALLOW_PRIVATE_TARGETS\` | 1 to let this location check addresses on its own network. |
+
+[Locations](/docs/locations) explains the rest. A location keeps no data, so there is nothing to back up there.
 
 ## Backups
 

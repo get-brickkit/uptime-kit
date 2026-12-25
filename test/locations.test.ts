@@ -1,0 +1,701 @@
+import { describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { Effect, Layer } from "effect";
+import { member, user } from "../src/auth-schema";
+import { combine } from "../src/logic";
+import { Mailer, outgoing, offlineNotice, onlineNotice, type Mail } from "../src/notify";
+import { PROTOCOL, type SyncResponse } from "../src/protocol";
+import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
+import { isRefusedAddress } from "../src/ssrf";
+import { hasDatabase } from "./db";
+import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
+
+const suite = describe.skipIf(!hasDatabase);
+
+type Opened = Awaited<ReturnType<typeof open>>;
+
+const outcome = (ok: boolean, extra: Record<string, unknown> = {}) => ({
+    ok,
+    status: ok ? 200 : null,
+    latencyMs: ok ? 40 : 0,
+    certDaysLeft: null,
+    error: ok ? null : "connection refused",
+    timing: null,
+    ...extra,
+});
+
+/** A location driven by the test over the real endpoint. */
+async function location(x: Opened, owner: Account, name: string) {
+    const made = await owner.call<{ id: string; token: string; command: string }>(
+        "/api/uptime/add-location",
+        { name },
+    );
+    const sync = (results: unknown[] = [], extra: Record<string, unknown> = {}) =>
+        x.send(
+            "/api/worker/sync",
+            "POST",
+            { protocol: PROTOCOL, slots: 64, results, ...extra },
+            { authorization: `Bearer ${made.token}` },
+        );
+    const call = async (results: unknown[] = []) => {
+        const response = await sync(results);
+        await expectStatus(response, 200);
+        return (await response.json()) as SyncResponse;
+    };
+    /** Takes the waiting jobs and answers each. */
+    const answer = async (ok: boolean, extra: Record<string, unknown> = {}) => {
+        const { jobs } = await call();
+        // No slots: a job that came up just now stays for the next call.
+        const results = jobs.map((j) => ({ lease: j.lease, ...outcome(ok, extra) }));
+        await expectStatus(await sync(results, { slots: 0 }), 200);
+        return jobs;
+    };
+    await call();
+    return { ...made, sync, call, answer };
+}
+
+const mailbox = () => {
+    const mail: Mail[] = [];
+    return {
+        mail,
+        layer: Layer.succeed(Mailer, { send: (m) => Effect.sync(() => void mail.push(m)) }),
+    };
+};
+
+async function start(options?: Parameters<typeof open>[0]) {
+    const x = await open(options);
+    const a = await x.signUp();
+    const fra = await location(x, a, "Frankfurt");
+    const bom = await location(x, a, "Mumbai");
+    const add = (fields: Record<string, unknown> = {}) =>
+        x.addMonitor(a, {
+            locationIds: ["server", fra.id, bom.id],
+            retries: 0,
+            ...fields,
+        });
+    const view = async () => (await a.call("/api/uptime/overview")).monitors[0];
+    return { x, a, fra, bom, add, view };
+}
+
+/** Far enough ahead that every location has been silent too long, and past the grace after a start. */
+const later = () => Date.now() + 120_000;
+
+describe("one verdict from several locations", () => {
+    const report = (name: string, ok: boolean, latencyMs = ok ? 40 : 0, error = "no reply") => ({
+        name,
+        outcome: { ok, status: null, latencyMs, certDaysLeft: null, error: ok ? null : error },
+    });
+    const three = [report("This server", true, 10), report("A", false), report("B", false)];
+
+    it.each([
+        ["any", [true, true, false], false],
+        ["any", [true, true, true], true],
+        ["most", [true, false, false], false],
+        ["most", [true, true, false], true],
+        ["most", [true, false], true],
+        ["most", [false, false], false],
+        ["all", [false, false, true], true],
+        ["all", [false, false, false], false],
+    ] as const)("%s of %j is up: %p", (rule, oks, up) => {
+        expect(
+            combine(
+                rule,
+                oks.map((ok, i) => report(`l${i}`, ok)),
+            ).ok,
+        ).toBe(up);
+    });
+
+    it("averages the measured checks only, so the parts never add up to more than the total", () => {
+        const at = (latencyMs: number, waitMs: number | null) => ({
+            name: "x",
+            outcome: {
+                ...report("x", true, latencyMs).outcome,
+                timing:
+                    waitMs === null
+                        ? null
+                        : { dnsMs: null, connectMs: null, tlsMs: null, waitMs, downloadMs: null },
+            },
+        });
+        const { latencyMs, timing } = combine("most", [at(100, 90), at(300, 290), at(5, null)]);
+        expect([latencyMs, timing?.waitMs]).toEqual([200, 190]);
+    });
+
+    it("says where it is down from and where it is not, and takes its figures from the failing side", () => {
+        expect(combine("most", three)).toMatchObject({
+            ok: false,
+            latencyMs: 0,
+            error: "Down from A and B, up from This server: no reply",
+        });
+        expect(
+            combine("most", [report("A", false), report("B", false, 0, "timed out after 10s")])
+                .error,
+        ).toBe("Down from A and B: A: no reply; B: timed out after 10s");
+        const silent = {
+            ...report("C", false),
+            outcome: { ...report("C", false).outcome, error: null },
+        };
+        expect(combine("any", [report("A", false), silent]).error).toBe(
+            "Down from A and C: A: no reply; C: check failed",
+        );
+        expect(combine("all", three)).toMatchObject({ ok: true, latencyMs: 10, error: null });
+    });
+
+    it("warns of the certificate closest to its end", () => {
+        const cert = (certDaysLeft: number) => ({
+            name: "x",
+            outcome: { ...report("x", true).outcome, certDaysLeft },
+        });
+        expect(combine("most", [cert(30), cert(3)]).certDaysLeft).toBe(3);
+    });
+});
+
+suite("managing locations", () => {
+    it("shows the token once, inside a docker run command, and keeps only a hash", async () => {
+        const { x, a, fra } = await start();
+        expect(fra.token).toMatch(/^wbw_[A-Za-z0-9_-]{43}$/);
+        expect(fra.command).toContain("docker run");
+        expect(fra.command).toContain("-e WAKEBIRD_ROLE=worker");
+        expect(fra.command).toContain("-e WAKEBIRD_SERVER=http://localhost:5179");
+        expect(fra.command).toContain(`-e WAKEBIRD_WORKER_TOKEN=${fra.token}`);
+        const stored = JSON.stringify(await x.rows(locations));
+        expect(stored).not.toContain(fra.token);
+        const listed = JSON.stringify(await a.call("/api/uptime/locations"));
+        expect(listed).not.toContain("wbw_");
+        expect(listed).not.toContain("tokenHash");
+        const { items } = JSON.parse(listed);
+        expect(items.map((l: any) => [l.name, l.builtin, l.status])).toEqual([
+            ["This server", true, "online"],
+            ["Frankfurt", false, "online"],
+            ["Mumbai", false, "online"],
+        ]);
+    });
+
+    it("renames the server's own location, and never removes it", async () => {
+        const { a } = await start();
+        await a.call("/api/uptime/save-location", { id: "server", name: "Delhi" });
+        const { items } = await a.call("/api/uptime/locations");
+        expect(items[0]).toMatchObject({ id: "server", name: "Delhi", builtin: true });
+        await expectStatus(await a.raw("/api/uptime/remove-location", { id: "server" }), 404);
+    });
+
+    it("lets only an owner or admin add, rename and remove, and only in their own team", async () => {
+        const { x, a, fra, add } = await start();
+        const stranger = await x.signUp("stranger@example.com");
+        await expectStatus(
+            await stranger.raw("/api/uptime/save-location", { id: fra.id, name: "mine" }),
+            404,
+        );
+        await expectStatus(await stranger.raw("/api/uptime/remove-location", { id: fra.id }), 404);
+        expect((await stranger.call("/api/uptime/locations")).items).toHaveLength(1);
+        await expectStatus(
+            await stranger.raw("/api/uptime/monitor", {
+                name: "theirs",
+                url: "https://x.test/",
+                locationIds: [fra.id],
+            }),
+            400,
+        );
+        await x.db.update(member).set({ role: "member" }).where(eq(member.userId, a.id));
+        await expectStatus(await a.raw("/api/uptime/add-location", { name: "no" }), 403);
+        await expectStatus(
+            await a.raw("/api/uptime/save-location", { id: fra.id, name: "no" }),
+            403,
+        );
+        await expectStatus(await a.raw("/api/uptime/remove-location", { id: fra.id }), 403);
+        // A member still chooses where a monitor is checked from.
+        await add();
+    });
+
+    it("refuses a push monitor a location, and a channel of another team", async () => {
+        const { x, a, fra } = await start();
+        await expectStatus(
+            await a.raw("/api/uptime/monitor", {
+                name: "job",
+                type: "push",
+                locationIds: [fra.id],
+            }),
+            400,
+        );
+        const stranger = await x.signUp("stranger@example.com");
+        const theirs = await stranger.call("/api/uptime/channel", {
+            name: "hook",
+            kind: "webhook",
+            config: { url: "https://hooks.test/x" },
+        });
+        await expectStatus(
+            await a.raw("/api/uptime/save-location", {
+                id: fra.id,
+                name: "Frankfurt",
+                channelId: theirs.id,
+            }),
+            400,
+        );
+    });
+});
+
+suite("a monitor with no other location", () => {
+    it("is checked as before: at once, with one row and no round", async () => {
+        const { x, a, view } = await start();
+        await x.addMonitor(a, { retries: 0 });
+        x.world.down.add("https://site.test/");
+        expect(await a.call("/api/uptime/check", { id: (await view()).id })).toMatchObject({
+            ok: false,
+            error: "connection refused",
+        });
+        expect(await x.rows(checks)).toHaveLength(1);
+        expect(await x.rows(locationChecks)).toEqual([]);
+        expect(await view()).toMatchObject({ state: "down", locationIds: [], unchecked: false });
+        const [row] = (await x.rows(monitors)) as any[];
+        expect(row.roundAt).toBeNull();
+    });
+});
+
+suite("two at once", () => {
+    it("cannot take the last place twice, nor tell a pager twice that a location is back", async () => {
+        const { x, a, fra } = await start();
+        await x.db.insert(locations).values(
+            Array.from({ length: 17 }, (_, i) => ({
+                orgId: a.orgId,
+                name: `l${i}`,
+                tokenHash: `h${i}`,
+            })),
+        );
+        const added = await Promise.all(
+            ["one", "two", "three"].map((name) => a.raw("/api/uptime/add-location", { name })),
+        );
+        expect(added.map((r) => r.status).sort()).toEqual([200, 400, 400]);
+
+        await x.db
+            .update(locations)
+            .set({ offlineSince: Date.now() })
+            .where(eq(locations.id, fra.id));
+        const pager = await a.call("/api/uptime/channel", {
+            name: "pager",
+            kind: "pagerduty",
+            config: { routingKey: "r".repeat(32) },
+        });
+        await a.call("/api/uptime/save-location", {
+            id: fra.id,
+            name: "Frankfurt",
+            channelId: pager.id,
+        });
+        await Promise.all([fra.sync(), fra.sync(), fra.sync()]);
+        await x.settle();
+        expect(x.notifier.sent.map((s) => s.notice.event)).toEqual(["location.online"]);
+    });
+});
+
+suite("a round", () => {
+    it("is not opened again by a sweep that comes while it is being recorded", async () => {
+        const { x, a, fra } = await start();
+        for (let i = 0; i < 12; i++)
+            await x.addMonitor(a, {
+                name: `m${i}`,
+                url: `https://m${i}.test/`,
+                locationIds: [fra.id],
+            });
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        expect(jobs).toHaveLength(12);
+        const results = jobs.map((j) => ({ lease: j.lease, ...outcome(true) }));
+        let done = false;
+        const sent = fra.sync(results, { slots: 0 }).finally(() => (done = true));
+        while (!done) await x.checkDue();
+        await expectStatus(await sent, 200);
+        expect(((await x.rows(monitors)) as any[]).filter((m) => m.roundAt !== null)).toEqual([]);
+        expect(await x.rows(checks)).toHaveLength(12);
+    });
+
+    it("asks every location, records one check and one daily figure, and alerts on the combined result", async () => {
+        const { x, a, fra, bom, add, view } = await start();
+        await add();
+        await x.checkDue();
+        expect((await view()).state).toBe("pending");
+        await fra.answer(false);
+        expect(await x.rows(checks)).toEqual([]);
+        await bom.answer(false);
+        await x.settle();
+        expect(await x.rows(checks)).toHaveLength(1);
+        expect(await x.rows(dailyStats)).toMatchObject([{ total: 1, up: 0 }]);
+        expect(await x.rows(locationChecks)).toHaveLength(3);
+        expect(await view()).toMatchObject({ state: "down", unchecked: false });
+        expect(await x.rows(incidents)).toMatchObject([
+            { reason: "Down from Frankfurt and Mumbai, up from This server: connection refused" },
+        ]);
+        const detail = await a.call(`/api/uptime/monitor-detail?id=${(await view()).id}`);
+        expect(detail.locations.map((l: any) => [l.name, l.last.ok, l.recent.length])).toEqual([
+            ["This server", true, 1],
+            ["Frankfurt", false, 1],
+            ["Mumbai", false, 1],
+        ]);
+    });
+
+    it("still has its full time when slow probes held up the sweep that opens it", async () => {
+        const { x, fra, bom, add, view } = await start();
+        await add();
+        await x.checkDue(Date.now() - 60_000);
+        await fra.answer(true);
+        await bom.answer(true);
+        expect(await view()).toMatchObject({ state: "up" });
+    });
+
+    it("stays up when one of three fails, under most", async () => {
+        const { x, fra, bom, add, view } = await start();
+        await add();
+        await x.checkDue();
+        await fra.answer(false);
+        await bom.answer(true);
+        expect(await view()).toMatchObject({ state: "up", last: { latencyMs: 26 } });
+    });
+
+    it("sends a worker only what the check needs", async () => {
+        const { x, fra, add } = await start();
+        await add({
+            name: "secret name",
+            headers: [{ name: "Authorization", value: "Bearer abc" }],
+            body: "ping",
+        });
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        expect(jobs).toHaveLength(1);
+        expect(Object.keys(jobs[0]!).sort()).toEqual(["lease", "monitor"]);
+        expect(jobs[0]!.monitor).toMatchObject({
+            url: "https://site.test/",
+            headers: [{ name: "Authorization", value: "Bearer abc" }],
+            body: "ping",
+        });
+        const sent = JSON.stringify(jobs);
+        expect(sent).not.toContain("secret name");
+        expect(sent).not.toContain("orgId");
+        // Leased once: the same job is not handed out again.
+        expect((await fra.call()).jobs).toEqual([]);
+    });
+
+    it("closes without a silent location at its deadline, and ignores its late result", async () => {
+        const { x, fra, bom, add, view } = await start();
+        await add({ timeoutMs: 1000 });
+        await x.checkDue();
+        const { jobs } = await bom.call();
+        await fra.answer(false);
+        await x.sweep();
+        expect(await x.rows(checks)).toEqual([]);
+        await x.sweep(Date.now() + 30_000);
+        expect(await view()).toMatchObject({ state: "up" });
+        expect(await x.rows(checks)).toHaveLength(1);
+        await bom.call([{ lease: jobs[0]!.lease, ...outcome(false) }]);
+        expect(await x.rows(checks)).toHaveLength(1);
+        expect(await x.rows(locationChecks)).toHaveLength(2);
+        expect((await view()).state).toBe("up");
+    });
+
+    it("ignores a repeated result and another location's lease", async () => {
+        const { x, fra, bom, add } = await start();
+        await add();
+        await x.checkDue();
+        const mine = (await fra.call()).jobs[0]!;
+        await expectStatus(
+            await bom.sync([{ lease: mine.lease, ...outcome(false) }], { slots: 0 }),
+            200,
+        );
+        expect(
+            ((await x.rows(locationChecks)) as any[]).filter((r) => r.reportedAt !== null),
+        ).toHaveLength(1);
+        const replayed = [{ lease: mine.lease, ...outcome(true) }];
+        await fra.call(replayed);
+        await fra.call([{ lease: mine.lease, ...outcome(false) }]);
+        await bom.answer(true);
+        await fra.call(replayed);
+        expect(await x.rows(checks)).toMatchObject([{ ok: true }]);
+        expect(await x.rows(dailyStats)).toMatchObject([{ total: 1, up: 1 }]);
+    });
+
+    it("refuses a result of the wrong shape, and keeps a long or odd error within bounds", async () => {
+        const { x, fra, add } = await start();
+        await add();
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        const lease = jobs[0]!.lease;
+        await expectStatus(await fra.sync([{ lease, ok: "yes" }]), 400);
+        await expectStatus(
+            await fra.sync([{ lease, ...outcome(false, { latencyMs: 1e12 }) }]),
+            400,
+        );
+        await fra.call([
+            {
+                lease,
+                ...outcome(false, {
+                    error: `a\0${"b".repeat(600)}`,
+                    timing: {
+                        dnsMs: 1e15,
+                        connectMs: 2.7,
+                        tlsMs: -1,
+                        waitMs: null,
+                        downloadMs: null,
+                    },
+                }),
+            },
+        ]);
+        const row = ((await x.rows(locationChecks)) as any[]).find((r) => r.id === lease);
+        expect(row.error).toHaveLength(200);
+        expect(row).toMatchObject({ dnsMs: null, connectMs: 2, tlsMs: null });
+    });
+
+    it("answers Check now with the combined result", async () => {
+        const { a, fra, bom, add } = await start();
+        // Paused: nothing but the button opens a round, as for any monitor.
+        const m = await add({ locationRule: "any", paused: true });
+        let done = false;
+        const asked = a.call("/api/uptime/check", { id: m.id }).finally(() => (done = true));
+        while (!done) {
+            await fra.answer(true);
+            await bom.answer(false);
+            await Bun.sleep(100);
+        }
+        expect(await asked).toMatchObject({
+            ok: false,
+            error: "Down from Mumbai, up from This server and Frankfurt: connection refused",
+        });
+    });
+
+    it("is dropped when the choice of locations changes, and leaves no rows with the monitor", async () => {
+        const { x, a, fra, add } = await start();
+        const m = await add();
+        await x.checkDue();
+        await crudOf(a, "monitor").update(m.id, { locationIds: [fra.id] });
+        expect(((await x.rows(monitors)) as any[])[0].roundAt).toBeNull();
+        expect(
+            ((await x.rows(locationChecks)) as any[]).filter((r) => r.reportedAt === null),
+        ).toEqual([]);
+        await crudOf(a, "monitor").remove(m.id);
+        expect(await x.rows(locationChecks)).toEqual([]);
+    });
+
+    it("keeps a day of each location's results", async () => {
+        const { x, fra, bom, add } = await start();
+        await add();
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        await x.prune(Date.now() + 23 * 3_600_000);
+        expect(await x.rows(locationChecks)).toHaveLength(3);
+        await x.prune(Date.now() + 25 * 3_600_000);
+        expect(await x.rows(locationChecks)).toEqual([]);
+        expect(await x.rows(checks)).toHaveLength(1);
+    });
+});
+
+suite("a location that stops calling", () => {
+    it("is told to the owners once, by mail, and again only after it came back", async () => {
+        const box = mailbox();
+        const { x, a, fra } = await start({ mailer: box.layer });
+        await x.db.update(user).set({ email: "owner@example.com" }).where(eq(user.id, a.id));
+        await x.sweep();
+        await x.settle();
+        expect(box.mail).toEqual([]);
+        await x.sweep(later());
+        await x.sweep(later());
+        await x.settle();
+        expect(box.mail.map((m) => [m.to, m.subject]).sort()).toEqual([
+            ["owner@example.com", "[OFFLINE] Frankfurt"],
+            ["owner@example.com", "[OFFLINE] Mumbai"],
+        ]);
+        const status = async () =>
+            (await a.call("/api/uptime/locations")).items.find((l: any) => l.id === fra.id).status;
+        expect(await status()).toBe("offline");
+        await fra.call();
+        expect(await status()).toBe("online");
+        box.mail.length = 0;
+        await x.sweep(later());
+        await x.settle();
+        expect(box.mail.map((m) => m.subject)).toEqual(["[OFFLINE] Frankfurt"]);
+    });
+
+    it("tells its channel instead when one is set", async () => {
+        const box = mailbox();
+        const { x, a, fra, bom } = await start({ mailer: box.layer });
+        const channel = await a.call("/api/uptime/channel", {
+            name: "ops",
+            kind: "webhook",
+            config: { url: "https://hooks.test/ops" },
+        });
+        for (const l of [fra, bom])
+            await a.call("/api/uptime/save-location", {
+                id: l.id,
+                name: "node",
+                channelId: channel.id,
+            });
+        await x.sweep(later());
+        await x.settle();
+        expect(x.notifier.sent.map((s) => s.notice.event)).toEqual([
+            "location.offline",
+            "location.offline",
+        ]);
+        expect(box.mail).toEqual([]);
+        // Only a pager, which holds an alert open, hears that it is back.
+        await fra.call();
+        await x.settle();
+        expect(x.notifier.sent).toHaveLength(2);
+    });
+
+    it("names the location in a webhook's own template", () => {
+        const [sent] = outgoing(
+            {
+                kind: "webhook",
+                config: {
+                    url: "https://hooks.test/x",
+                    bodyTemplate: '{"text":"{{monitor.name}} is {{status}}"}',
+                },
+            },
+            offlineNotice({ id: "l1", name: "Frankfurt" }, 0, false, 60_000),
+        );
+        expect(sent!.body).toBe('{"text":"Frankfurt is offline"}');
+    });
+
+    it("opens and resolves one alert in a pager, per location", () => {
+        const channel = { kind: "pagerduty" as const, config: { routingKey: "k" } };
+        const who = { id: "l1", name: "Frankfurt" };
+        const bodies = [offlineNotice(who, 0, false, 60_000), onlineNotice(who, 90_000)].flatMap(
+            (n) => outgoing(channel, n).map((o) => JSON.parse(o.body)),
+        );
+        expect(bodies.map((b) => [b.event_action, b.dedup_key])).toEqual([
+            ["trigger", "uptime-kit:location:l1"],
+            ["resolve", "uptime-kit:location:l1"],
+        ]);
+    });
+
+    it("does not vote, and with none left the monitor keeps its state and says nothing checks it", async () => {
+        const { x, a, fra, bom, add, view } = await start();
+        const m = await add({ locationIds: undefined });
+        await crudOf(a, "monitor").update(m.id, { locationIds: [fra.id, bom.id] });
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        expect((await view()).state).toBe("up");
+        const page = await a.call("/api/uptime/status-page", {
+            slug: "shop",
+            title: "Shop",
+            groups: [{ name: "All", monitorIds: [m.id] }],
+        });
+        const badge = await a.call("/api/uptime/set-monitor-badges", { id: m.id, enabled: true });
+
+        await x.sweep(later());
+        await x.db
+            .update(locations)
+            .set({ offlineSince: Date.now() })
+            .where(eq(locations.orgId, a.orgId));
+        await x.checkDue(Date.now() + 100_000);
+        expect(await x.rows(checks)).toHaveLength(1);
+        expect(await view()).toMatchObject({ state: "up", unchecked: true });
+        const publicly = await x.send(`/api/uptime/public-status?slug=shop`, "GET");
+        const shown = (await publicly.json()) as any;
+        expect(page.id).toBeDefined();
+        expect(shown.overall).toBe("unchecked");
+        expect(shown.groups[0].monitors[0].state).toBe("unchecked");
+        const svg = await (await x.send(`/badge/${badge.token}/status.svg`, "GET")).text();
+        expect(svg).toContain("not checked");
+        await expectStatus(await a.raw("/api/uptime/check", { id: m.id }), 400);
+        const key = await a.call("/api/auth/api-key/create", {
+            name: "ci",
+            organizationId: a.orgId,
+        });
+        const auth = { authorization: `Bearer ${key.key}` };
+        const api = (await (
+            await x.send("/api/v1/monitors", "GET", undefined, auth)
+        ).json()) as any;
+        expect(api.monitors[0]).toMatchObject({ state: "up", checked: false });
+        const places = await (await x.send("/api/v1/locations", "GET", undefined, auth)).text();
+        expect(places).toContain("Frankfurt");
+        expect(places).not.toContain("wbw_");
+    });
+});
+
+suite("a removed location", () => {
+    it("stays on no monitor that was saved at the same moment", async () => {
+        const { x, a, bom } = await start();
+        const m = await x.addMonitor(a);
+        for (let i = 0; i < 8; i++) {
+            const gone = await location(x, a, `l${i}`);
+            const [saved] = await Promise.all([
+                crudOf(a, "monitor").update(m.id, { locationIds: [bom.id, gone.id] }),
+                a.call("/api/uptime/remove-location", { id: gone.id }),
+            ]);
+            expect([200, 400]).toContain(saved.status);
+            const [row] = (await x.rows(monitors)) as any[];
+            expect(row.locationIds).not.toContain(gone.id);
+        }
+    });
+
+    it("is refused at once, and its monitors are checked from the server again", async () => {
+        const { x, a, fra, bom, add, view } = await start();
+        await add({ locationIds: [fra.id] });
+        await x.checkDue();
+        await a.call("/api/uptime/remove-location", { id: fra.id });
+        await expectStatus(await fra.sync(), 401);
+        await expectStatus(await x.send("/api/worker/sync", "POST", { protocol: PROTOCOL }), 401);
+        expect(await view()).toMatchObject({ locationIds: [], unchecked: false });
+        expect(await x.rows(locationChecks)).toEqual([]);
+        await x.checkDue(Date.now() + 100_000);
+        expect(await x.rows(checks)).toMatchObject([{ ok: true }]);
+        await bom.call();
+        const m = (await view()).id;
+        await crudOf(a, "monitor").update(m, { locationIds: ["server", bom.id] });
+        await a.call("/api/uptime/remove-location", { id: bom.id });
+        const { key } = await a.call("/api/auth/api-key/create", {
+            name: "ci",
+            organizationId: a.orgId,
+        });
+        const api = await x.send("/api/v1/monitors", "GET", undefined, {
+            authorization: `Bearer ${key}`,
+        });
+        expect(((await api.json()) as any).monitors[0]).not.toHaveProperty("locationIds");
+    });
+});
+
+suite("a worker of another version", () => {
+    it("is told to upgrade, gets no work, and shows as needing one", async () => {
+        const { x, a, fra, add } = await start();
+        await add();
+        for (const odd of [1.5, 1e10, "1", null])
+            await expectStatus(await fra.sync([], { protocol: odd }), 426);
+        const response = await fra.sync([], { protocol: PROTOCOL + 1 });
+        await expectStatus(response, 426);
+        expect((await response.json()) as any).toMatchObject({
+            message: expect.stringContaining("Upgrade"),
+        });
+        const { items } = await a.call("/api/uptime/locations");
+        expect(items.find((l: any) => l.id === fra.id).status).toBe("upgrade");
+        await x.checkDue();
+        expect(((await x.rows(locationChecks)) as any[]).map((r) => r.locationId)).not.toContain(
+            fra.id,
+        );
+    });
+});
+
+suite("private addresses", () => {
+    it("may be named on a monitor the server never connects to, and on no other", async () => {
+        const net = fakeNet({}, (address) => !isRefusedAddress(address));
+        const { a, fra } = await start({ net });
+        const make = (locationIds: string[]) =>
+            a.raw("/api/uptime/monitor", {
+                name: "router",
+                url: "http://192.168.1.1/",
+                locationIds,
+            });
+        await expectStatus(await make([]), 400);
+        await expectStatus(await make(["server", fra.id]), 400);
+        await expectStatus(await make([fra.id]), 200);
+    });
+
+    it("pauses such a monitor when its last location goes, and does not call it down", async () => {
+        const net = fakeNet({}, (address) => !isRefusedAddress(address));
+        const { x, a, fra } = await start({ net });
+        await x.addMonitor(a, { name: "a", url: "http://192.168.1.1/", locationIds: [fra.id] });
+        await x.addMonitor(a, { name: "b", url: "http://93.184.216.34/", locationIds: [fra.id] });
+        await a.call("/api/uptime/remove-location", { id: fra.id });
+        const { monitors: list } = await a.call("/api/uptime/overview");
+        expect(list.map((m: any) => [m.name, m.paused, m.locationIds])).toEqual([
+            ["a", true, []],
+            ["b", false, []],
+        ]);
+    });
+});

@@ -38,6 +38,12 @@ export const averaged = <T extends Partial<Timing>>(rows: readonly T[]): readonl
     return some.length ? some : rows;
 };
 
+/** The average response time of the checks `averaged` picks. */
+export const meanLatency = (rows: readonly (Partial<Timing> & { latencyMs: number })[]): number => {
+    const timed = averaged(rows);
+    return Math.round(timed.reduce((sum, r) => sum + r.latencyMs, 0) / (timed.length || 1));
+};
+
 /** Every part is divided by the number of measured checks, one that lacks the part counting as nothing. */
 export const meanTiming = (rows: readonly Partial<Timing>[]): Timing | null => {
     const seen = rows.filter(measured);

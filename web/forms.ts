@@ -1,5 +1,6 @@
 import { CHANNEL_SPECS, type ChannelKind } from "./shared/channel-kinds";
 import type { StatusPage } from "./schemas";
+import { hasLocations, SERVER_LOCATION } from "./shared/locations";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { browserZone, fromLocalInput } from "./domain";
 
@@ -195,6 +196,14 @@ export function monitorPayload(
         data.certWarnDays = days.value;
     }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
+    const chosen = picks[`${prefix}.locations`];
+    if (chosen !== undefined && hasLocations(effectiveType)) {
+        if (chosen.length === 0) return fail("Choose at least one location");
+        if (chosen.some((id) => id !== SERVER_LOCATION)) {
+            data.locationIds = [...chosen];
+            data.locationRule = f("locationRule") || "most";
+        } else if (!options.creating) data.locationIds = [];
+    }
     return { ok: true, value: data };
 }
 
@@ -369,8 +378,10 @@ export function settingsFields(m: {
     keyword: string;
     keywordMode: string;
     certWarnDays: number;
+    locationRule: string;
 }): Record<string, string> {
     return {
+        "set.locationRule": m.locationRule,
         "set.name": m.name,
         "set.type": m.type,
         "set.url": "",

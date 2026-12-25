@@ -1,5 +1,8 @@
 import { REGEX_TIMEOUT_MS, testRegex } from "./regex";
+import type { LocationRule } from "../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
+import { meanLatency, meanTiming } from "../web/shared/timing";
+import type { Outcome } from "./check";
 import type { MonitorState } from "./schema";
 
 export const DAY_MS = 86_400_000;
@@ -154,6 +157,47 @@ export function nextState(
             transition: m.state === "down" ? null : "down",
         };
     return { state: m.state, failures, transition: null };
+}
+
+const listNames = (names: readonly string[]) =>
+    names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * One verdict from what each location saw. Only the locations that answered vote, and "most" is more than half
+ * of them. Figures come from the locations on the verdict's side.
+ */
+export function combine(
+    rule: LocationRule,
+    reports: readonly { name: string; outcome: Outcome }[],
+): Outcome {
+    const failed = reports.filter((r) => !r.outcome.ok);
+    const passed = reports.filter((r) => r.outcome.ok);
+    const down =
+        rule === "any"
+            ? failed.length > 0
+            : rule === "all"
+              ? failed.length === reports.length
+              : failed.length * 2 > reports.length;
+    const side = (down ? failed : passed).map((r) => ({ ...r.outcome, ...r.outcome.timing }));
+    const why = (o: Outcome) => o.error ?? "check failed";
+    const days = reports.flatMap((r) => r.outcome.certDaysLeft ?? []);
+    const errors = [...new Set(failed.map((r) => why(r.outcome)))];
+    return {
+        ok: !down,
+        status: side[0]?.status ?? null,
+        latencyMs: meanLatency(side),
+        certDaysLeft: days.length === 0 ? null : Math.min(...days),
+        timing: meanTiming(side),
+        error: !down
+            ? null
+            : `Down from ${listNames(failed.map((r) => r.name))}${
+                  passed.length === 0 ? "" : `, up from ${listNames(passed.map((r) => r.name))}`
+              }: ${
+                  errors.length === 1
+                      ? errors[0]
+                      : failed.map((r) => `${r.name}: ${why(r.outcome)}`).join("; ")
+              }`,
+    };
 }
 
 export function uptimePct(up: number, total: number): number | null {

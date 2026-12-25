@@ -2,6 +2,7 @@ import { Option } from "effect";
 import type { Update } from "foldkit";
 import { Message, SESSION, type Model } from "./model";
 import {
+    AddLocation,
     AddPasskey,
     AnswerConsent,
     ApplyImport,
@@ -13,6 +14,7 @@ import {
     LoadDetail,
     LoadHref,
     LoadInvite,
+    LoadLocations,
     LoadSmtp,
     LoadMonitors,
     LoadOAuthClient,
@@ -60,6 +62,7 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { SERVER_LOCATION } from "./shared/locations";
 
 type Result = Update.Return<Model, Message>;
 const same = <T>(a: readonly T[], x: T) => a.filter((y) => y !== x);
@@ -95,7 +98,11 @@ const enter = (model: Model, route: AppRoute) => {
     if (model.session !== SESSION.SignedIn) return [];
     if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
     if (route._tag === "Settings")
-        return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
+        return [
+            LoadWorkspace(),
+            ...(settingsTab(route) === "security" ? [LoadPasskeys()] : []),
+            ...(settingsTab(route) === "locations" ? [LoadLocations()] : []),
+        ];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
     if (route._tag === "StatusPage") return [LoadSubscribers({ pageId: route.id })];
@@ -141,6 +148,8 @@ const noOrg = {
     posts: [],
     windows: [],
     subscribers: null,
+    locations: null,
+    newLocation: null,
     adminLoaded: false,
 };
 
@@ -157,6 +166,8 @@ const signedOut = (model: Model): Model => ({
 const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
+    addLocation: ["location."],
+    saveLocation: ["location."],
     createChannel: ["channel."],
     createPage: ["page."],
     updatePage: ["group.", "pageset."],
@@ -176,6 +187,7 @@ const CREATE: Record<string, { scope: string; op: string }> = {
     window: { scope: "form:window", op: "createWindow" },
     key: { scope: "form:apikey", op: "createKey" },
     invite: { scope: "form:team", op: "inviteMember" },
+    location: { scope: "form:location", op: "addLocation" },
     group: { scope: "form:group", op: "updatePage" },
     post: { scope: "form:post", op: "createPost" },
 };
@@ -235,6 +247,10 @@ export const update = (model: Model, message: Message): Result =>
                 revoking: null,
                 creating: null,
                 confirm: null,
+                newLocation:
+                    route._tag === "Settings" && settingsTab(route) === "locations"
+                        ? model.newLocation
+                        : null,
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
@@ -278,6 +294,13 @@ export const update = (model: Model, message: Message): Result =>
                 model: next,
                 commands: [
                     LoadMonitors(),
+                    // Whether a location is there changes by itself.
+                    ...(model.locations?.some((l) => !l.builtin) &&
+                    (model.route._tag === "Monitor" ||
+                        (model.route._tag === "Settings" &&
+                            settingsTab(model.route) === "locations"))
+                        ? [LoadLocations()]
+                        : []),
                     ...(model.route._tag === "Settings" ? [LoadWorkspace()] : []),
                     ...(model.route._tag === "Monitor" ? [LoadDetail({ id: model.route.id })] : []),
                 ],
@@ -451,6 +474,68 @@ export const update = (model: Model, message: Message): Result =>
             },
             commands: verified ? [LoadAdmin()] : [],
         }),
+        LoadedLocations: ({ locations }) => ({
+            model: { ...model, locations, errors: withError(model, "locations", null) },
+        }),
+        SubmittedLocation: () => {
+            const name = (model.fields["location.new.name"] ?? "").trim();
+            if (name === "")
+                return {
+                    model: {
+                        ...model,
+                        errors: withError(model, "form:location", "Give the location a name"),
+                    },
+                };
+            return {
+                model: {
+                    ...model,
+                    busy: [...model.busy, "form:location"],
+                    errors: withError(model, "form:location", null),
+                },
+                commands: [
+                    AddLocation({
+                        name,
+                        channelId: model.fields["location.new.channel"] || null,
+                    }),
+                ],
+            };
+        },
+        CreatedLocation: ({ name, command }) => ({
+            model: {
+                ...model,
+                busy: same(model.busy, "form:location"),
+                fields: clearPrefix(model.fields, "location."),
+                creating: null,
+                newLocation: { name, command },
+            },
+            commands: [LoadLocations()],
+        }),
+        DismissedNewLocation: () => ({ model: { ...model, newLocation: null } }),
+        ClickedEditLocation: ({ id }) => {
+            const l = model.locations?.find((x) => x.id === id);
+            return l
+                ? {
+                      model: {
+                          ...model,
+                          editing: `location:${id}`,
+                          fields: {
+                              ...clearPrefix(model.fields, "location."),
+                              "location.edit.name": l.name,
+                              "location.edit.channel": l.channelId ?? "",
+                          },
+                          errors: withError(model, "form:locationEdit", null),
+                      },
+                  }
+                : { model };
+        },
+        SubmittedLocationSettings: ({ id }) =>
+            mutate(model, "form:locationEdit", "saveLocation", {
+                id,
+                name: model.fields["location.edit.name"] ?? "",
+                ...(id === SERVER_LOCATION
+                    ? {}
+                    : { channelId: model.fields["location.edit.channel"] || null }),
+            }),
         LoadedSmtp: ({ smtp }) => ({
             model: { ...model, smtp, errors: withError(model, "smtp", null) },
         }),
@@ -498,6 +583,10 @@ export const update = (model: Model, message: Message): Result =>
         ClickedOpenCreate: ({ kind }) => ({
             model: {
                 ...model,
+                picks:
+                    kind === "monitor"
+                        ? { ...model.picks, "monitor.new.locations": [SERVER_LOCATION] }
+                        : model.picks,
                 creating: kind,
                 errors: withError(model, CREATE[kind]?.scope ?? "", null),
             },
@@ -700,9 +789,10 @@ export const update = (model: Model, message: Message): Result =>
                       },
                   }
                 : { model },
-        LoadedAdmin: ({ channels, pages, posts, windows }) => ({
+        LoadedAdmin: ({ channels, pages, posts, windows, locations }) => ({
             model: {
                 ...model,
+                locations,
                 channels,
                 pages,
                 posts,
@@ -783,7 +873,12 @@ export const update = (model: Model, message: Message): Result =>
                           ...model,
                           editing: id,
                           fields: { ...clearPrefix(model.fields, "set."), ...settingsFields(m) },
-                          picks: { ...model.picks, "set.channels": m.channelIds },
+                          picks: {
+                              ...model.picks,
+                              "set.channels": m.channelIds,
+                              "set.locations":
+                                  m.locationIds.length === 0 ? [SERVER_LOCATION] : m.locationIds,
+                          },
                           errors: withError(model, "form:settings", null),
                       },
                   }
@@ -1024,7 +1119,7 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing: op === "updateMonitor" ? null : model.editing,
+                editing: op === "updateMonitor" || op === "saveLocation" ? null : model.editing,
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =

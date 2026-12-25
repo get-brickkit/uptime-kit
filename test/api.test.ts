@@ -401,6 +401,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "import_config",
             "list_channels",
             "list_incidents",
+            "list_locations",
             "list_monitors",
             "pause_monitor",
             "post_status_update",
@@ -416,6 +417,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "get_status_page",
             "list_channels",
             "list_incidents",
+            "list_locations",
             "list_monitors",
             "recent_changes",
         ];

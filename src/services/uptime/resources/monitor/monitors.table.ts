@@ -1,4 +1,5 @@
 import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import type { LocationRule } from "../../../../../web/shared/locations";
 import { id, ms, org, now } from "../../columns";
 import type {
     MonitorType,
@@ -66,6 +67,12 @@ export const monitors = pgTable(
         failingSince: ms("failing_since"),
         lastCheckedAt: ms("last_checked_at"),
         createdAt: now("created_at"),
+        /** Empty: the server alone, as before there were locations. */
+        locationIds: jsonb("location_ids").$type<string[]>().notNull().default([]),
+        locationRule: text("location_rule").$type<LocationRule>().notNull().default("most"),
+        /** The round now waiting for its locations, and when it closes without them. */
+        roundAt: ms("round_at"),
+        roundDeadline: ms("round_deadline"),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),

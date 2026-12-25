@@ -226,6 +226,24 @@ export const LoadMonitors = Command.define("LoadMonitors", {
     ),
 });
 
+export const LoadLocations = Command.define("LoadLocations", {
+    messages: [Message.LoadedLocations, Message.FailedRequest],
+    execute: call(() => api().uptime.locations()).pipe(
+        Effect.map(({ items }) => Message.LoadedLocations({ locations: items })),
+        Effect.catch(failed("locations")),
+    ),
+});
+
+export const AddLocation = Command.define("AddLocation", {
+    args: { name: Schema.String, channelId: Schema.NullOr(Schema.String) },
+    messages: [Message.CreatedLocation, Message.FailedRequest],
+    execute: ({ name, channelId }) =>
+        call(() => api().uptime.addLocation({ name, channelId })).pipe(
+            Effect.map(({ command }) => Message.CreatedLocation({ name, command })),
+            Effect.catch(failed("form:location")),
+        ),
+});
+
 export const LoadWorkspace = Command.define("LoadWorkspace", {
     messages: [Message.LoadedWorkspace, Message.FailedRequest],
     execute: call(() => api().uptime.workspace()).pipe(
@@ -437,11 +455,13 @@ export const LoadAdmin = Command.define("LoadAdmin", {
                     orderBy: [{ field: "startsAt", direction: "desc" }],
                 }),
             ),
+            call(() => api().uptime.locations()),
         ],
         { concurrency: 4 },
     ).pipe(
-        Effect.map(([channels, pages, posts, windows]) =>
+        Effect.map(([channels, pages, posts, windows, locations]) =>
             Message.LoadedAdmin({
+                locations: locations.items,
                 channels: channels.items,
                 pages: pages.items,
                 posts: posts.items,
@@ -596,6 +616,8 @@ export const ApplyImport = Command.define("ApplyImport", {
 
 const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createMonitor: (p) => api().uptime.monitor.create(p),
+    saveLocation: (p) => api().uptime.saveLocation(p),
+    deleteLocation: ({ id }) => api().uptime.removeLocation({ id }),
     updateMonitor: ({ id, data }) => api().uptime.monitor.update({ id, data }),
     deleteMonitor: ({ id }) => api().uptime.monitor.delete({ id }),
     createChannel: (p) => api().uptime.channel.create(p),

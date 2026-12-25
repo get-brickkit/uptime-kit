@@ -35,6 +35,7 @@ const TABS: Record<SettingsTab, readonly [string, IconName]> = {
     team: ["Team", "team"],
     security: ["Security", "shield"],
     "api-keys": ["API keys", "key"],
+    locations: ["Locations", "location"],
     mail: ["Mail", "mail"],
 };
 

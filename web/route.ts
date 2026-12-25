@@ -121,7 +121,14 @@ export const needsAccount = (route: AppRoute): boolean =>
     route._tag === "OAuthConsent" ||
     route._tag === "Settings";
 
-export const SETTINGS_TABS = ["profile", "team", "security", "api-keys", "mail"] as const;
+export const SETTINGS_TABS = [
+    "profile",
+    "team",
+    "security",
+    "api-keys",
+    "locations",
+    "mail",
+] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export const settingsTab = (route: AppRoute): SettingsTab =>

@@ -3,6 +3,7 @@ import { dateTime } from "../domain";
 import { Message, type Model } from "../model";
 import { settingsTab, type SettingsTab } from "../route";
 import { apiKeysPanel } from "./api-keys";
+import { locationsPanel } from "./locations";
 import { isAdmin, shell, tabLabel } from "./shell";
 import { teamPanel } from "./team";
 import {
@@ -289,6 +290,7 @@ const PANELS: Record<SettingsTab, (h: H, model: Model) => Html> = {
     team: teamPanel,
     security,
     "api-keys": apiKeysPanel,
+    locations: locationsPanel,
     mail,
 };
 
@@ -298,6 +300,8 @@ const DESCRIPTIONS: Record<SettingsTab, (model: Model) => string> = {
         `${m.workspace?.org.name ?? "Your team"}. Everyone here sees the same monitors, channels and status pages.`,
     security: () => "Passkeys, your password and where you are signed in.",
     "api-keys": () => "Keys for scripts and agents to read, or read and change, your monitors.",
+    locations: () =>
+        "Check your sites from other places too, to know whether one is down for everyone or only from one network.",
     mail: () =>
         "The SMTP server this install sends password resets, invitations and alerts through.",
 };

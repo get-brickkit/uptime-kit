@@ -59,6 +59,9 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keywordMode: "include",
     certWarnDays: 14,
     channelIds: [],
+    locationIds: [],
+    locationRule: "most",
+    unchecked: false,
     paused: false,
     state: "up",
     failures: 0,
@@ -1718,5 +1721,75 @@ describe("email subscribers in the app", () => {
         expect(removed.commands?.[0]).toMatchObject({
             args: { op: "deleteSubscriber", payload: { id: "s1" } },
         });
+    });
+});
+
+describe("locations", () => {
+    const places = [
+        { id: "server", name: "This server", builtin: true, status: "online" },
+        { id: "fra", name: "Frankfurt", builtin: false, status: "offline" },
+    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, monitors: 0 }));
+
+    it("starts a new monitor on the server, and saves that as no choice at all", () => {
+        const opened = update(
+            signedIn({ locations: places }),
+            Message.ClickedOpenCreate({ kind: "monitor" }),
+        ).model;
+        expect(opened.picks["monitor.new.locations"]).toEqual(["server"]);
+        const fields = { "monitor.new.name": "a", "monitor.new.url": "https://a.test" };
+        const payload = (locations: string[], type = "http") =>
+            monitorPayload(
+                "monitor.new",
+                { ...fields, "monitor.new.type": type },
+                { "monitor.new.locations": locations },
+                { creating: true },
+            );
+        const alone = payload(["server"]);
+        expect(alone.ok && "locationIds" in alone.value).toBe(false);
+        expect(payload(["server", "fra"])).toMatchObject({
+            ok: true,
+            value: { locationIds: ["server", "fra"], locationRule: "most" },
+        });
+        expect(payload([])).toMatchObject({ ok: false, error: "Choose at least one location" });
+        expect(payload([], "push")).toMatchObject({ ok: true });
+    });
+
+    it("goes back to the server alone when an edit unticks the others", () => {
+        const m = monitor("a", { locationIds: ["server", "fra"], locationRule: "any" });
+        const editing = update(
+            signedIn({ monitors: [m], locations: places }),
+            Message.ClickedEditMonitor({ id: "a" }),
+        ).model;
+        expect(editing.fields["set.locationRule"]).toBe("any");
+        const off = update(
+            editing,
+            Message.ToggledPick({ key: "set.locations", value: "fra" }),
+        ).model;
+        expect(monitorPayload("set", off.fields, off.picks, { creating: false })).toMatchObject({
+            ok: true,
+            value: { locationIds: [] },
+        });
+    });
+
+    it("never calls a monitor that nothing checks up", () => {
+        const lost = monitor("a", { unchecked: true });
+        expect(statusOf(lost)).toEqual({ tone: "warn", label: "Not checked" });
+        expect(statusOf({ ...lost, state: "down" }).label).toBe("Down");
+        expect(summarize([lost, monitor("b")])).toEqual({
+            tone: "warn",
+            text: "1 monitor is not checked",
+        });
+        expect(stats([lost, monitor("b")]).up).toBe(1);
+        expect(bucketOf(lost)).toBe("unchecked");
+    });
+
+    it("shows the command of a new location once, and forgets it on the way out", () => {
+        const made = update(
+            signedIn({ route: AppRoute.Settings({ tab: "locations" }), creating: "location" }),
+            Message.CreatedLocation({ name: "Frankfurt", command: "docker run" }),
+        ).model;
+        expect(made).toMatchObject({ creating: null, newLocation: { command: "docker run" } });
+        const left = update(made, Message.ChangedUrl({ url: url("/settings/team") })).model;
+        expect(left.newLocation).toBeNull();
     });
 });

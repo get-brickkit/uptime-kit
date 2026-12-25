@@ -5,6 +5,7 @@ import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
 import { pageLink, rssFeed } from "./pages";
+import { SYNC_PATH } from "./protocol";
 import { createApiRoutes } from "./routes";
 import { readConfirmToken, readUnsubscribeToken, subscriptionPage } from "./subscribers";
 import { Auth, Checks, Db, Queries, Reads, Settings } from "./services/uptime/context";
@@ -103,6 +104,26 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
             return yield* Effect.promise(async () => routes.mcp(request));
         }),
     );
+
+    // A worker calls every 2 seconds, or every 200 ms while it is behind. Several may share one address.
+    app.endpoint({
+        method: "POST",
+        path: SYNC_PATH,
+        rateLimit: { per: "ip", max: 1200, windowMs: 60_000 },
+        maxBodyBytes: 512 * 1024,
+        handler: ({ request, body }) =>
+            Effect.gen(function* () {
+                const checks = yield* Checks;
+                const token = /^Bearer\s+(wbw_[A-Za-z0-9_-]{1,100})$/i.exec(
+                    request.headers.get("authorization") ?? "",
+                )?.[1];
+                const answer = yield* checks.rounds.sync(token ?? null, body).pipe(Effect.orDie);
+                return Response.json(answer.body, {
+                    status: answer.status,
+                    headers: { "cache-control": "no-store" },
+                });
+            }),
+    });
 
     const pushedAt = new Map<string, number>();
     mount("/api/push/*", (request) =>

@@ -26,5 +26,5 @@ ENV NODE_ENV=production \
 USER uptime
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \
-  CMD wget -qO- "http://127.0.0.1:$PORT/_health" >/dev/null || exit 1
+  CMD test "$WAKEBIRD_ROLE" = worker || wget -qO- "http://127.0.0.1:$PORT/_health" >/dev/null || exit 1
 CMD ["./wakebird"]

@@ -53,6 +53,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 ## What you get
 
 - **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds.
+- **Locations:** check from several places, and go down only when most of them fail. Each one is the same image on another machine, with no database and no open port.
 - **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 7 more. You get one alert per outage and one when it ends.
 - **Status pages:** your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
@@ -74,7 +75,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 
 ## Built on Brick
 
-Wakebird is a [Brick](https://brickkit.dev) app: one Bun process and one Postgres database, with no Redis and no separate worker. When a check fails, the event is saved in the same transaction as the monitor's new state, so a crash cannot lose an alert. This is the listener that opens an incident:
+Wakebird is a [Brick](https://brickkit.dev) app: one Bun process and one Postgres database, with no Redis and no separate worker unless you add a location. When a check fails, the event is saved in the same transaction as the monitor's new state, so a crash cannot lose an alert. This is the listener that opens an incident:
 
 ```ts
 export const openIncident = uptime.listener({

@@ -9,6 +9,7 @@ const STATE_LABEL: Record<string, [string, string]> = {
     up: ["up", "Operational"],
     down: ["down", "Outage"],
     pending: ["idle", "Waiting"],
+    unchecked: ["warn", "Not checked"],
     paused: ["idle", "Paused"],
     maintenance: ["maintenance", "Maintenance"],
 };
