@@ -3,6 +3,7 @@ import { dateTime } from "../domain";
 import { Message, type Model } from "../model";
 import { settingsTab, type SettingsTab } from "../route";
 import { apiKeysPanel } from "./api-keys";
+import { YOUR_PASSWORD } from "./dialog";
 import { isAdmin, shell, tabLabel } from "./shell";
 import { passwordsOn, providersOf, ssoProblem } from "./sso";
 import { teamPanel } from "./team";
@@ -67,7 +68,7 @@ const methods = (h: H, model: Model): Html => {
                                                         id: a.id,
                                                         name:
                                                             a.providerId === "credential"
-                                                                ? "your password"
+                                                                ? YOUR_PASSWORD
                                                                 : nameOf(a.providerId),
                                                     }),
                                                 },

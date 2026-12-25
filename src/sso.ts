@@ -251,7 +251,12 @@ export function ssoAuth(options: {
                                   });
                               return `${oidc.issuer} ${profile.sub}`;
                           },
-                          mapProfileToUser: (profile) => ({ emailVerified: verified(profile) }),
+                          mapProfileToUser: (profile) => ({
+                              emailVerified: verified(profile),
+                              name:
+                                  String(profile.name ?? "").trim() ||
+                                  String(profile.email ?? "").split("@")[0]!,
+                          }),
                       },
                   ],
               }),

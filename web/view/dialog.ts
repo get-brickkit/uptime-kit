@@ -82,6 +82,8 @@ const WORDS: Record<string, string> = {
     passkey: "passkey",
 };
 
+export const YOUR_PASSWORD = "your password";
+
 const asked = (model: Model) => {
     const c = model.confirm;
     if (c === null) return null;
@@ -107,7 +109,9 @@ const asked = (model: Model) => {
                 : c.kind === "monitor"
                   ? "Its history and incidents go with it."
                   : c.kind === "account"
-                    ? "You will no longer be able to sign in with it."
+                    ? c.name === YOUR_PASSWORD
+                        ? "A password reset by email sets a new one."
+                        : "Signing in with it again links it back. To block it for good, block your account at the provider."
                     : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }

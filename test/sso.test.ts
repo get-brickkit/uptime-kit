@@ -286,8 +286,9 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         }
         expect(await s.users()).toHaveLength(1);
 
-        const dee = await signIn(s.x, { email: "Dee@Example.ORG" });
+        const dee = await signIn(s.x, { email: "Dee@Example.ORG", name: undefined });
         expect(dee.error).toBeNull();
+        expect((await s.users()).find((u) => u.id === dee.user!.id)).toMatchObject({ name: "Dee" });
         expect(await s.teamsOf(dee.user!.id)).toMatchObject([
             { organizationId: s.team.id, role: "admin" },
         ]);

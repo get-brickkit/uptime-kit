@@ -170,7 +170,7 @@ export const SignInWithProvider = Command.define("SignInWithProvider", {
                     provider,
                     callbackURL: back,
                     // A self-hosted server takes up a new person's invitation itself: nothing left to accept.
-                    newUserCallbackURL: selfHosted ? "/" : back,
+                    newUserCallbackURL: selfHosted && back.startsWith("/invite/") ? "/" : back,
                     errorCallbackURL: here.startsWith("/invite/")
                         ? here
                         : (returnTo ?? (agent ? `/signin?${agent}` : "/signin")),

@@ -1194,7 +1194,7 @@ describe("teams", () => {
 
     it("declining goes home without reloading, and switching organization reloads the new one's data", () => {
         const decline = update(
-            signedIn({ route: AppRoute.Invite({ id: "i1" }) }),
+            signedIn({ route: AppRoute.Invite({ id: "i1" }), returnTo: "/invite/i1" }),
             Message.SucceededMutation({ op: "declineInvite", scope: "invite:answer" }),
         );
         expect(names(decline)).toEqual(["Navigate"]);

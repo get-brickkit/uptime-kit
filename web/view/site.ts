@@ -933,7 +933,14 @@ export const signIn = (h: H, model: Model, note?: string): Html =>
             ],
         ),
         model.instance?.signUpOpen === false
-            ? h.span([], ["New here? Ask an admin of this server to invite you."])
+            ? h.span(
+                  [],
+                  [
+                      providersOf(model).length > 0
+                          ? "New here? Continue with your provider, or ask an admin of this server to invite you."
+                          : "New here? Ask an admin of this server to invite you.",
+                  ],
+              )
             : passwordsOn(model)
               ? h.span([], ["New here? ", link(h, "/signup", "Create an account")])
               : h.span([], ["New here? Continue with your provider to make an account."]),
