@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { ApiError, type ReadApi } from "./api";
 import { MCP_WRITE_SCOPE } from "./auth";
 import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
+import { LOCATION_RULES } from "../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { MAX_FOLLOWED } from "../web/shared/status-page";
 import { MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
@@ -195,6 +196,17 @@ export const MONITOR_FIELDS = {
     ),
     channelIds: Schema.optional(
         ids("Channels (from list_channels) to alert when it goes down or up"),
+    ),
+    locationIds: Schema.optional(
+        ids(
+            "Where to check it from (ids from list_locations; `server` is the server itself). Empty: the server alone. Not for push, alertmanager or statuspage monitors",
+        ),
+    ),
+    locationRule: Schema.optional(
+        oneOf(LOCATION_RULES).annotate({
+            description:
+                "With two or more locations, down when any, most (more than half, the default) or all of them fail",
+        }),
     ),
 };
 export const GROUPS = Schema.optional(

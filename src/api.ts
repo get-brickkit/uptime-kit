@@ -1,3 +1,4 @@
+import { isLocated } from "../web/shared/locations";
 import { badgeUrls } from "./badges";
 import { asc, eq } from "drizzle-orm";
 import { Effect } from "effect";
@@ -45,6 +46,16 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
     state: m.state,
     paused: m.paused,
     maintenance: m.maintenance,
+    // Only for a monitor checked from more than the server. `checked` false: its state is old news.
+    // `decided` false: too few locations answered the last round, so the state is the one before.
+    ...(!isLocated(m)
+        ? {}
+        : {
+              locationIds: m.locationIds,
+              locationRule: m.locationRule,
+              checked: !m.unchecked,
+              decided: !m.undecided,
+          }),
     uptime24h: m.uptime24h,
     uptime30d: m.uptime30d,
     avgResponseMs: m.avgLatencyMs,
@@ -140,6 +151,23 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     : null,
                 avgTiming: detail?.timing ?? null,
                 avgTimingOf: detail?.avgTimingOf ?? null,
+                ...(!isLocated(found)
+                    ? {}
+                    : {
+                          locations: (detail?.locations ?? []).map((l) => ({
+                              id: l.id,
+                              name: l.name,
+                              status: l.status,
+                              lastCheck: l.last
+                                  ? {
+                                        at: iso(l.last.at),
+                                        ok: l.last.ok,
+                                        responseMs: l.last.latencyMs,
+                                        error: l.last.error,
+                                    }
+                                  : null,
+                          })),
+                      }),
                 badges: found.badgeToken
                     ? badgeUrls(baseURL, found.badgeToken, timed(found))
                     : null,
@@ -164,6 +192,19 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     durationMs: i.durationMs,
                     reason: i.reason,
                     note: i.note,
+                })),
+            };
+        },
+
+        listLocations: async (orgId: string) => {
+            const list = await run(queries.locations(orgId, Date.now()));
+            return {
+                locations: list.map((l) => ({
+                    id: l.id,
+                    name: l.name,
+                    builtin: l.builtin,
+                    status: l.status,
+                    lastSeenAt: isoOrNull(l.lastSeenAt),
                 })),
             };
         },
@@ -283,6 +324,7 @@ export async function readRoute(api: ReadApi, caller: Caller, request: Request):
                     since: param("since"),
                 }),
             );
+        if (path === "/locations") return jsonResponse(await api.listLocations(caller.orgId));
         if (path === "/status-pages") return jsonResponse(await api.listStatusPages(caller.orgId));
         return errorResponse(404, "not_found", "No such endpoint");
     } catch (cause) {

@@ -17,9 +17,10 @@ import {
 import { touchesHost } from "../forms";
 import { receiverName, receiversBlock } from "../shared/alertmanager";
 import { samePlace } from "../shared/address";
+import { hasLocations } from "../shared/locations";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
-import type { MonitorView } from "../schemas";
+import type { Detail, MonitorView } from "../schemas";
 import { isUnreadable, READABLE_KINDS } from "../shared/status-page";
 import {
     asksOnDemand,
@@ -35,6 +36,7 @@ import {
 import { legend, loader } from "./dither";
 import { dialog } from "./dialog";
 import { icon } from "./icons";
+import { LOCATION_STATUS } from "./locations";
 import { shell } from "./shell";
 import {
     badge,
@@ -152,6 +154,7 @@ const BUCKETS: readonly (readonly [Bucket | "", string])[] = [
     ["waiting", "Waiting"],
     ["maintenance", "Maintenance"],
     ["paused", "Paused"],
+    ["unchecked", "Not checked"],
 ];
 
 const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
@@ -179,8 +182,8 @@ const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
                         value === ""
                             ? model.monitors.length
                             : model.monitors.filter((m) => bucketOf(m) === value).length;
-                    // These two pass by themselves, so they are offered only while something is in them.
-                    const passing = value === "waiting" || value === "maintenance";
+                    // These pass by themselves, so they are offered only while something is in them.
+                    const passing = ["waiting", "maintenance", "unchecked"].includes(value);
                     if (passing && count === 0 && status !== value) return [];
                     return [
                         h.button(
@@ -471,6 +474,48 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
 
 const channelChoices = (model: Model) =>
     model.channels.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }));
+
+const RULES = [
+    ["most", "Most of them fail"],
+    ["any", "Any one of them fails"],
+    ["all", "All of them fail"],
+] as const;
+
+/** Shown once the team has a location of its own. */
+const locationChoices = (h: H, model: Model, prefix: string, type: MonitorType): Html => {
+    const list = model.locations ?? [];
+    if (!hasLocations(type) || !list.some((l) => !l.builtin)) return h.empty;
+    return section(h, { title: "Locations", level: 3 }, [
+        checks(
+            h,
+            model,
+            `${prefix}.locations`,
+            "Check it from",
+            list.map((l) => ({
+                value: l.id,
+                label:
+                    l.status === "online"
+                        ? l.name
+                        : `${l.name} (${(LOCATION_STATUS[l.status]?.label ?? l.status).toLowerCase()})`,
+            })),
+            "",
+        ),
+        (model.picks[`${prefix}.locations`] ?? []).length < 2
+            ? h.empty
+            : h.div(
+                  [h.Class("fields")],
+                  [
+                      selectField(h, model, {
+                          key: `${prefix}.locationRule`,
+                          label: "Down when",
+                          choices: RULES,
+                          fallback: "most",
+                          hint: "Most means more than half of the locations that answered.",
+                      }),
+                  ],
+              ),
+    ]);
+};
 
 const LIST_WITHOUT_FILTER = 12;
 
@@ -946,6 +991,7 @@ const monitorFields = (
         [
             grid("Check", basics),
             grid("Schedule and retries", schedule),
+            locationChoices(h, model, prefix, type),
             section(h, { title: "Notifications", level: 3 }, [
                 checks(
                     h,
@@ -1107,6 +1153,72 @@ const LEGEND_BARS = [
     ["none", "No data"],
 ] as const;
 
+/** Why nothing checks a monitor, in words. */
+const uncheckedReason = (model: Model, m: MonitorView) => {
+    const gone = (model.locations ?? []).filter(
+        (l) => m.locationIds.includes(l.id) && l.status !== "online",
+    );
+    return gone.length === m.locationIds.length
+        ? `${gone.map((l) => l.name).join(", ")}: ${gone.length === 1 ? "not connected" : "none of them connected"}.`
+        : "No location has answered lately.";
+};
+
+type Seen = Detail["locations"][number];
+
+const locationList = (h: H, model: Model, list: readonly Seen[]): Html =>
+    section(h, { title: "Each location" }, [
+        listCard(
+            h,
+            "Locations of this monitor",
+            list.map((l) => {
+                const status = LOCATION_STATUS[l.status];
+                return listRow(h, l.id, {
+                    title: l.name,
+                    meta: [
+                        meta(
+                            h,
+                            l.last === null
+                                ? "No result in the last 24 hours"
+                                : `${l.last.ok ? formatMs(l.last.latencyMs) : (l.last.error ?? "failed")}, ${ago(model.now, l.last.at)}`,
+                        ),
+                    ],
+                    end: [
+                        l.status !== "online" && status
+                            ? pill(h, status.tone, status.label)
+                            : l.last === null
+                              ? h.empty
+                              : pill(h, l.last.ok ? "up" : "down", l.last.ok ? "Up" : "Down"),
+                    ],
+                });
+            }),
+            h.empty,
+        ),
+    ]);
+
+/** The combined result, or what one location saw, for the chart and the recent checks. */
+const viewSwitch = (h: H, m: MonitorView, list: readonly Seen[], current: string): Html =>
+    list.length < 2
+        ? h.empty
+        : h.div(
+              [h.Class("toolbar")],
+              [
+                  h.div(
+                      [h.Class("seg"), h.Role("group"), h.AriaLabel("Show results from")],
+                      [{ id: "", name: "Combined" }, ...list].map((l) =>
+                          h.button(
+                              [
+                                  h.Type("button"),
+                                  h.AriaPressed(String(current === l.id)),
+                                  h.OnClick(
+                                      Message.UpdatedField({ key: `view.${m.id}`, value: l.id }),
+                                  ),
+                              ],
+                              [l.name],
+                          ),
+                      ),
+                  ),
+              ],
+          );
 const responseStats = (h: H, model: Model, m: MonitorView): Html[] => [
     stat(h, "Avg response", formatMs(m.avgLatencyMs)),
     m.type === "cert"
@@ -1150,6 +1262,7 @@ const followsCard = (h: H, m: MonitorView): Html =>
 
 const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const detail = model.detail?.id === m.id ? model.detail.data : null;
+    const one = detail?.locations.find((l) => l.id === model.fields[`view.${m.id}`]);
     return [
         problem(h, model, `check:${m.id}`),
         problem(h, model, "form:list"),
@@ -1159,7 +1272,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   [
                       isUnreadable(m.last?.error)
                           ? `${m.last!.error}. This does not mean that the service is down.`
-                          : `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
+                          : `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error.replace(/^Down from /, "from ")}` : ""}`,
                   ],
               )
             : m.failures > 0 && !m.maintenance
@@ -1170,6 +1283,22 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                     ],
                 )
               : h.empty,
+        m.unchecked && !m.maintenance
+            ? h.p(
+                  [h.Class("banner warn"), h.Role("status")],
+                  [
+                      `Nothing checks this monitor. ${uncheckedReason(model, m)} What you see is the last result.`,
+                  ],
+              )
+            : h.empty,
+        m.undecided && !m.maintenance
+            ? h.p(
+                  [h.Class("banner warn"), h.Role("status")],
+                  [
+                      "Too few locations answered the last time to decide. The state is the one before, and they are asked again soon.",
+                  ],
+              )
+            : h.empty,
         m.maintenance
             ? h.p(
                   [h.Class("banner info")],
@@ -1195,28 +1324,42 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
             stat(h, "Uptime, 30 days", formatPct(m.uptime30d)),
             ...(MONITOR_KINDS[m.type].source === "alerts" ? [] : responseStats(h, model, m)),
         ]),
+        detail ? viewSwitch(h, m, detail.locations, one?.id ?? "") : h.empty,
         MONITOR_KINDS[m.type].source === "alerts"
             ? // No chart to say it in, so a failed load says it here.
               problem(h, model, `detail:${m.id}`)
             : section(h, { title: "Response time", variant: "card" }, [
                   detail
-                      ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
+                      ? responseChart(
+                            h,
+                            (one ?? detail).series,
+                            model.now,
+                            model.fields,
+                            `chart:${m.id}`,
+                        )
                       : model.errors[`detail:${m.id}`]
                         ? h.p(
                               [h.Class("problem"), h.Role("alert")],
                               [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
                           )
                         : loader(h, "Loading chart…"),
-                  timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
+                  timingBar(
+                      h,
+                      (one ?? detail)?.timing ?? null,
+                      (one ?? detail)?.avgTimingOf === "failed",
+                  ),
               ]),
         h.div(
             [h.Class("stack")],
             [
-                section(h, { title: "Recent checks" }, [heartbeatBar(h, m)]),
+                section(h, { title: "Recent checks" }, [
+                    heartbeatBar(h, one ? { ...m, heartbeats: one.recent } : m),
+                ]),
                 detail ? section(h, { title: "Last 30 days" }, [dayBars(h, detail.days)]) : h.empty,
                 legend(h, LEGEND_BARS),
             ],
         ),
+        detail && detail.locations.length > 0 ? locationList(h, model, detail.locations) : h.empty,
         section(h, { title: "Incidents" }, [
             detail ? incidentList(h, model, detail.incidents) : loader(h, "Loading…"),
         ]),

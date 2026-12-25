@@ -1,8 +1,14 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { isIP } from "node:net";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
+import {
+    hasLocations,
+    isLocated,
+    LOCATION_RULES,
+    SERVER_LOCATION,
+} from "../../../../../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
 import { isFraming, isHost, samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
@@ -14,6 +20,8 @@ import {
 } from "../../../../../web/shared/monitor-types";
 import { channels } from "../channel/channels.table";
 import { checks } from "../../tables/checks.table";
+import { locationChecks } from "../../tables/location-checks.table";
+import { locations } from "../../tables/locations.table";
 import { dailyStats } from "../../tables/daily-stats.table";
 import { incidents } from "../incident/incidents.table";
 import { monitorAlerts } from "../../tables/monitor-alerts.table";
@@ -27,6 +35,41 @@ import { Probe } from "../../../../probe";
 import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
 import { MAX_FOLLOWED } from "../../../../../web/shared/status-page";
 import { uptime } from "../../uptime.service";
+
+/**
+ * The chosen locations as saved: without repeats, and empty when that means the server alone. An error message
+ * when one is not the team's, or the monitor's type is not checked from anywhere.
+ */
+const chosenLocations = (tx: any, ids: unknown, type: MonitorType, orgId: string) =>
+    Effect.gen(function* () {
+        const list = [...new Set((ids ?? []) as string[])];
+        if (!isLocated({ locationIds: list })) return { list: [] as string[] };
+        if (!hasLocations(type))
+            return { list, problem: `Monitors of type ${type} have no locations` };
+        const workers = list.filter((id) => id !== SERVER_LOCATION);
+        const rows: unknown[] = yield* tx
+            .select({ id: locations.id })
+            .from(locations)
+            .where(
+                and(
+                    inArray(locations.id, workers),
+                    eq(locations.orgId, orgId),
+                    isNotNull(locations.tokenHash),
+                ),
+            )
+            // A removal waits for this save, and then takes the location off this monitor too.
+            .for("share");
+        return rows.length === workers.length ? { list } : { list, problem: "Unknown location" };
+    });
+
+/**
+ * The server only guards addresses it connects to itself. A monitor checked from workers alone may name a private
+ * one: each worker applies its own guard.
+ */
+const guardFor = (net: Net, locationIds: readonly string[]): Net =>
+    locationIds.length === 0 || locationIds.includes(SERVER_LOCATION)
+        ? net
+        : { resolve: net.resolve, allowed: () => true };
 
 type Header = { name: string; value: string };
 /** Only spaces and tabs may surround a header's value. Any other blank, such as a no-break space, is part of it. */
@@ -123,7 +166,7 @@ const readBefore = function* ({ operation, input }: { operation: string; input: 
     if (next.ask) yield* pageToFollow(org, next.url, next.wanted);
 };
 
-const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
+export const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
     switch (m.type) {
         case "push":
             return null;
@@ -391,6 +434,8 @@ export const monitor = Brick.crud(uptime, {
             ),
         },
         channelIds: { read: true, create: true, update: true, schema: Ids },
+        locationIds: { read: true, create: true, update: true, schema: Ids },
+        locationRule: { read: true, create: true, update: true, schema: oneOf(LOCATION_RULES) },
         state: { read: true },
         failures: { read: true },
         lastCheckedAt: { read: true },
@@ -414,8 +459,13 @@ export const monitor = Brick.crud(uptime, {
                 port: 0,
                 ...data,
             } as Shape & { intervalSec?: unknown };
+            const chosen = yield* chosenLocations(tx, data.locationIds, merged.type, org);
+            if (chosen.problem) error.BAD_REQUEST(chosen.problem);
+            data.locationIds = chosen.list;
             const { net } = yield* Network;
-            const problem = yield* Effect.promise(() => monitorProblem(net, merged));
+            const problem = yield* Effect.promise(() =>
+                monitorProblem(guardFor(net, chosen.list), merged),
+            );
             if (problem) error.BAD_REQUEST(problem);
             if (MONITOR_KINDS[type].source === "page")
                 Object.assign(
@@ -443,9 +493,15 @@ export const monitor = Brick.crud(uptime, {
                     .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
             const [seen]: (typeof monitors.$inferSelect)[] = yield* current();
             if (!seen) return;
+            let locationIds = seen.locationIds;
+            if (data.locationIds !== undefined) {
+                const chosen = yield* chosenLocations(tx, data.locationIds, seen.type, org);
+                if (chosen.problem) error.BAD_REQUEST(chosen.problem);
+                locationIds = data.locationIds = chosen.list;
+            }
             const { net } = yield* Network;
             const problem = yield* Effect.promise(() =>
-                monitorProblem(net, { ...seen, ...data } as Shape),
+                monitorProblem(guardFor(net, locationIds), { ...seen, ...data } as Shape),
             );
             if (problem) error.BAD_REQUEST(problem);
             if (MONITOR_KINDS[seen.type].source === "page") {
@@ -473,6 +529,12 @@ export const monitor = Brick.crud(uptime, {
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
+            // Its last location may be gone since, and the server may not reach every address a location may.
+            if (
+                data.locationIds === undefined &&
+                row.locationIds.join() !== seen.locationIds.join()
+            )
+                error.BAD_REQUEST("The monitor's locations changed just now. Save again.");
             // The components were looked up on the page as it was read above.
             if (
                 MONITOR_KINDS[row.type].source === "page" &&
@@ -528,6 +590,21 @@ export const monitor = Brick.crud(uptime, {
                     `Enter ${again.join(" and ")} again: ${changed}.${carried ? " Remove a header to save without it" : ""}`,
                 );
             if (headers) data.headers = headers;
+            // An open round was for the old choice, or of a monitor that is now to be quiet.
+            if (locationIds.join() !== row.locationIds.join() || data.paused === true) {
+                data.roundAt = null;
+                data.roundDeadline = null;
+                data.undecidedAt = null;
+                data.undecidedMs = 0;
+                yield* tx
+                    .delete(locationChecks)
+                    .where(
+                        and(
+                            eq(locationChecks.monitorId, row.id),
+                            isNull(locationChecks.reportedAt),
+                        ),
+                    );
+            }
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (
@@ -539,6 +616,7 @@ export const monitor = Brick.crud(uptime, {
         afterDelete: function* ({ id, tx }) {
             const key = String(id);
             yield* tx.delete(checks).where(eq(checks.monitorId, key));
+            yield* tx.delete(locationChecks).where(eq(locationChecks.monitorId, key));
             yield* tx.delete(dailyStats).where(eq(dailyStats.monitorId, key));
             yield* tx.delete(incidents).where(eq(incidents.monitorId, key));
             yield* tx.delete(monitorAlerts).where(eq(monitorAlerts.monitorId, key));

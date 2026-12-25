@@ -183,6 +183,8 @@ export async function open(
         auth,
         db,
         checkDue: (now?: number) => app.runPromise(checks.checkDue(now)),
+        sweep: (now?: number) => app.runPromise(checks.rounds.sweep(now)),
+        pruneLocations: (now?: number) => app.runPromise(checks.rounds.prune(now)),
     };
     const send = (path: string, method: string, body?: unknown, headers: HeadersInit = {}) =>
         made.app.handle(

@@ -147,6 +147,10 @@ export const MonitorView = Schema.Struct({
     keywordMode: Schema.String,
     certWarnDays: Schema.Number,
     channelIds: Schema.Array(Schema.String),
+    locationIds: Schema.Array(Schema.String),
+    locationRule: Schema.String,
+    unchecked: Schema.Boolean,
+    undecided: Schema.Boolean,
     paused: Schema.Boolean,
     state: Schema.String,
     failures: Schema.Number,
@@ -172,13 +176,34 @@ export type MonitorView = typeof MonitorView.Type;
 
 const Day = Schema.Struct({ day: Schema.String, uptime: NullNumber });
 
+const Series = Schema.Array(
+    Schema.Struct({
+        t: Schema.Number,
+        latencyMs: NullNumber,
+        down: Schema.Boolean,
+        timing: Schema.NullOr(Timing),
+    }),
+);
+
 export const Detail = Schema.Struct({
-    series: Schema.Array(
+    series: Series,
+    locations: Schema.Array(
         Schema.Struct({
-            t: Schema.Number,
-            latencyMs: NullNumber,
-            down: Schema.Boolean,
+            id: Schema.String,
+            name: Schema.String,
+            status: Schema.String,
+            series: Series,
             timing: Schema.NullOr(Timing),
+            avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
+            recent: Schema.Array(Heartbeat),
+            last: Schema.NullOr(
+                Schema.Struct({
+                    ok: Schema.Boolean,
+                    latencyMs: Schema.Number,
+                    error: Schema.NullOr(Schema.String),
+                    at: Schema.Number,
+                }),
+            ),
         }),
     ),
     timing: Schema.NullOr(Timing),
@@ -196,6 +221,17 @@ export const Detail = Schema.Struct({
     ),
 });
 export type Detail = typeof Detail.Type;
+
+export const Location = Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    builtin: Schema.Boolean,
+    status: Schema.String,
+    lastSeenAt: NullNumber,
+    channelId: Schema.NullOr(Schema.String),
+    monitors: Schema.Number,
+});
+export type Location = typeof Location.Type;
 
 export const Channel = Schema.Struct({
     id: Schema.String,

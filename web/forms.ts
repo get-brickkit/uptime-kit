@@ -2,6 +2,7 @@ import { isHost, samePlace } from "./shared/address";
 import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
 import type { SavedMonitor } from "./commands";
 import type { Channel, MonitorView, StatusPage } from "./schemas";
+import { hasLocations, isLocated, SERVER_LOCATION } from "./shared/locations";
 import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { MAX_FOLLOWED } from "./shared/status-page";
@@ -224,6 +225,14 @@ export function monitorPayload(
         data.degradedIsDown = f("degradedIsDown") === "true";
     }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
+    const places = picks[`${prefix}.locations`];
+    if (places !== undefined && hasLocations(chosen)) {
+        if (places.length === 0) return fail("Choose at least one location");
+        if (places.some((id) => id !== SERVER_LOCATION)) {
+            data.locationIds = [...places];
+            data.locationRule = f("locationRule") || "most";
+        } else if (!options.creating) data.locationIds = [];
+    }
     return { ok: true, value: data };
 }
 
@@ -454,11 +463,13 @@ export function settingsFields(m: {
     keyword: string;
     keywordMode: string;
     certWarnDays: number;
+    locationRule: string;
     matchers: string;
     alertExpiryHours: number;
     degradedIsDown: boolean;
 }): Record<string, string> {
     return {
+        "set.locationRule": m.locationRule,
         "set.name": m.name,
         "set.type": m.type,
         "set.url": "",
@@ -497,9 +508,13 @@ export function settingsFields(m: {
 /** A monitor of the list with what the server answered to an update of it. The next list brings the rest. */
 export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
     const { headers, url, pushToken, badgeToken, ...row } = answer;
+    const now = { ...m, ...row };
+    // Only a monitor with locations can wait for their answers.
+    const located = isLocated(now);
     return {
-        ...m,
-        ...row,
+        ...now,
+        unchecked: m.unchecked && located,
+        undecided: m.undecided && located,
         target:
             url ||
             (MONITOR_KINDS[row.type].address === "hostPort"

@@ -1430,7 +1430,7 @@ ui-dialog-content.dialog.lg {
     display: inline-flex;
     align-items: center;
     gap: var(--s-1-5);
-    height: 25px;
+    min-height: 25px;
     padding: 0 10px;
     border: 0;
     border-radius: var(--radius-sm);

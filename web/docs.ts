@@ -194,6 +194,76 @@ The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, avera
 Monitor addresses are checked when you save and again when the check runs. Loopback, private networks, link-local and cloud metadata addresses, and names such as \`localhost\` or \`*.internal\` are refused. On a server you host yourself, set \`UPTIME_ALLOW_PRIVATE_TARGETS=1\` to lift this. See [Configuration](/docs/configuration).`,
     },
     {
+        slug: "locations",
+        title: "Locations",
+        summary: "Check from several places, to know whether a site is down for everyone.",
+        md: `A site can be down for you and up for everyone else, because one network between you and it has a problem. With locations, Wakebird checks from several places and goes by what most of them see.
+
+Your server is the first location, called "This server" until you rename it. Each other location is a small Wakebird process on another machine. It is the same Docker image. It needs no database and no open port: it calls your server over HTTPS, takes checks, runs them and sends back the results.
+
+## Add a location
+
+1. Open Settings, then Locations, and choose Add location. Only owners and admins can.
+2. Name it after the place, such as Frankfurt.
+3. Copy the \`docker run\` command and run it on the other machine. The command holds the token of this location. It is shown once, and only a hash is stored.
+
+The location turns Online within seconds. \`WAKEBIRD_SERVER\` is your \`BASE_URL\`, and the other machine must be able to reach it. With the default, \`http://localhost:8080\`, it cannot: set \`BASE_URL\` to your server's https:// address first.
+
+To run two locations on one machine, give the second container another name, such as \`--name wakebird-mumbai\`. Each needs its own token.
+
+## Choose where a monitor is checked from
+
+Once you have a location, a monitor's settings list where to check it from. A monitor you do not change is checked from the server only, exactly as before. Push and Alertmanager monitors have no locations, because they call Wakebird. Neither has a monitor that follows a provider's status page: the server reads that page.
+
+With two or more locations, choose when the monitor is down:
+
+| Rule | Down when |
+| --- | --- |
+| Most (default) | More than half of the locations fail. With two locations, both must fail |
+| Any | One location fails |
+| All | Every location fails |
+
+### When an answer is missing
+
+Wakebird decides only when the missing answers could not change the result. Until then the monitor keeps its state, nobody gets an alert, and the app shows "Too few answers". It asks again within a minute.
+
+Say your server's own internet line drops at night. Its check of your site fails, and no other location can reach it. Your site may be fine, so under "most" or "all" the server does not decide alone. When the line is back, the others answer and checks go on.
+
+A location that does not answer counts for 10 minutes. After that the others decide without it, so a location that is gone does not hide a real outage. It counts again with its next answer. If there are still too few answers after 20 minutes, because locations answer only now and then, Wakebird decides from the ones it has. The retries of the monitor come on top of these 20 minutes.
+
+Meanwhile the status page and the badge show the state from before, so only the app tells you that answers are missing.
+
+If your server's line is down for more than 10 minutes, the server does decide alone. That alert cannot leave without a line, so it arrives when the line is back. The message that the site is up follows after the next check. Under "any", one failure is enough, also when it is your server's own line.
+
+The result of all locations together is what counts: for the state, incidents, alerts, uptime and response time. The response time is the average of the locations on the side of the result: those that passed when the monitor is up, those that failed when it is down. An alert says where: "Down from Frankfurt and Mumbai, up from This server". The monitor's page can show the chart and the recent checks of each location.
+
+## When a location is silent
+
+A location that has not called for a minute is offline. Its checks do not count as failures, and after 10 minutes the others decide without it. The team's owners get one email, or a channel gets the message if you chose one for that location. PagerDuty and Opsgenie also get the "resolved" when it is back.
+
+If every location of a monitor is offline, the monitor keeps its last state and shows "Not checked". The status page and the badge say so too.
+
+A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more.
+
+## What a location can see
+
+A location gets what it needs for each check: the address, the request headers and body, and the rules for the answer. If those hold a password or a key, whoever runs that machine can read it. It does not get the monitor's name, your channels or anything else. Run locations on machines you trust.
+
+A location can only send results for checks it was given. Remove it under Settings and its token stops working at once. A monitor that was checked only from it is checked from the server again. If it names a private address that your server may not reach, it is paused until you choose another location.
+
+## Private networks
+
+Each location decides for itself whether it may connect to private addresses. To watch services on that machine's own network, add \`-e UPTIME_ALLOW_PRIVATE_TARGETS=1\` to the command. A monitor may name a private address when it is checked only from such locations, even if your server does not allow it.
+
+## Upgrade
+
+After you upgrade the server, pull the new image on each location and start it again with the same settings. A location whose version does not fit the server gets no checks and shows "Needs an upgrade". Its log says what to do.
+
+## How much traffic
+
+A location calls the server every 2 seconds, however many monitors there are. With 500 monitors checked every minute from the server and 2 more locations, that is 60 calls a minute in all. The database gets 720,000 combined results a day, as it would without locations, and 2.2 million results of single locations. Those are kept for a day, which takes about 0.5 GB.`,
+    },
+    {
         slug: "alerts",
         title: "Alerts and channels",
         summary: `Where alerts go: ${CHANNEL_KINDS.length} kinds of channel, reminders, tests and webhooks.`,
@@ -263,7 +333,7 @@ A channel can skip the "up" notice. Leave it on unless you resolve by hand. Turn
 
 ## PagerDuty and Opsgenie
 
-These open an alert when a monitor goes down, with one stable key per monitor (\`uptime-kit:<monitor id>\`), and resolve or close it when the monitor is up. Their test opens an alert and closes it at once.
+These open an alert when a monitor goes down, with one stable key per monitor (\`uptime-kit:<monitor id>\`), and resolve or close it when the monitor is up. They do the same when a [location](/docs/locations) goes offline and comes back, with the key \`uptime-kit:location:<location id>\`. Their test opens an alert and closes it at once.
 
 ## Generic webhook
 
@@ -478,7 +548,7 @@ A monitor has badges only after you turn them on, from its page. That gives it a
 | Uptime | \`/badge/<token>/uptime/24h.svg\`, also \`7d\` and \`30d\` |
 | Response time | \`/badge/<token>/response-time.svg\` (average of the last 24 hours) |
 
-Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or unknown when a provider's status page cannot be read. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
+Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, unknown when a provider's status page cannot be read, or not checked when every [location](/docs/locations) of the monitor is silent. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
 
 Badges are plain SVG, cached for 60 seconds. The \`/badge\` route is not rate limited, so if you expose it to abuse, add limits at your proxy.`,
     },
@@ -502,15 +572,15 @@ Invitations go by email, so set up a mail server first. Without one the link is 
 
 | Role | Can |
 | --- | --- |
-| Owner | Everything a member can, plus inviting people, changing roles, removing members and making API keys |
+| Owner | Everything a member can, plus inviting people, changing roles, removing members, making API keys, and adding or removing [locations](/docs/locations) |
 | Admin | The same as an owner |
 | Member | Read and change monitors, channels, status pages, posts and maintenance windows |
 
-All three roles work with monitoring data. Only owners and admins invite people, cancel invitations, change roles, remove members, and make API keys. On a self-hosted server they also set the mail server. Custom roles are not available.
+All three roles work with monitoring data. Only owners and admins invite people, cancel invitations, change roles, remove members, make API keys, and add, rename and remove locations. On a self-hosted server they also set the mail server. Custom roles are not available.
 
 ## Settings
 
-Settings has Profile, Team, Security, API keys and Mail. Mail is for owners and admins on a self-hosted server.
+Settings has Profile, Team, Security, API keys, Locations and Mail. Mail is for owners and admins on a self-hosted server.
 
 ## Accounts
 
@@ -549,8 +619,9 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 
 | Endpoint | Returns |
 | --- | --- |
-| \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. A monitor of a provider's status page adds \`components\` (names, empty for the whole page) and \`degradedIsDown\` (in the list too). An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
+| \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\` (false: nothing checks it and its state is old) and \`decided\` (false: too few locations answered the last time to change its state) |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. A monitor of a provider's status page adds \`components\` (names, empty for the whole page) and \`degradedIsDown\` (in the list too). An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
+| \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
     },
@@ -594,7 +665,7 @@ Claude Desktop reaches a remote server through \`mcp-remote\`. Settings, then AP
 
 ## Read and write
 
-A key or token with read access can use the first six tools. Every other tool needs write access, and without it answers with a tool error that says so. All of them change something but \`read_status_page\`, which sends requests to an address you name.
+A key or token with read access can use the read tools below. Every other tool needs write access, and without it answers with a tool error that says so. All of them change something but \`read_status_page\`, which sends requests to an address you name.
 
 Writes are not a second implementation. Each tool does what the page does, as your team, so the public-address rule and the ownership checks apply to an agent too. Write tools are rate limited per key or account.
 
@@ -610,13 +681,14 @@ All tools answer JSON text.
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
 | \`list_channels\` | none | Channels with their settings. Secrets show only as a hint |
+| \`list_locations\` | none | Where monitors can be checked from, and whether each is online. Locations are added in the app, because that shows a token |
 
 ## Write tools
 
 | Tool | What it does |
 | --- | --- |
 | \`setup_monitoring\` | One shot. Takes \`urls\`, an optional \`alert\` and an optional \`statusPage\` (\`title\`, \`slug\`). \`alert\` is given by channel kind: a string for the one required setting (a webhook URL, an email address, a PagerDuty key) or an object of the kind's settings. It reuses a channel or monitor that already exists, and returns ids and the status page address |
-| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block, \`statuspage\` for the status page of a provider), \`matchers\`, \`alertExpiryHours\`, \`components\`, \`degradedIsDown\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags and \`channelIds\`. A bad item fails alone |
+| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block, \`statuspage\` for the status page of a provider), \`matchers\`, \`alertExpiryHours\`, \`components\`, \`degradedIsDown\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags, \`channelIds\`, and \`locationIds\` with \`locationRule\`. A bad item fails alone |
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
 | \`read_status_page\` | Look at the public status page of a provider by \`url\`: whether Wakebird can follow it, what it reports and its components. Creates nothing |
 | \`check_monitor_now\` | Check now and return the result |
