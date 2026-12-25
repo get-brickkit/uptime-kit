@@ -1,6 +1,7 @@
 import * as Brick from "@brickkit/core";
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { isFraming } from "../web/shared/address";
 import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
@@ -212,7 +213,10 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
                     timeoutMs: m.timeoutMs,
                     wantBody: m.keyword !== "" || m.jsonPath !== "",
                     method: m.method,
-                    headers: Object.fromEntries(m.headers.map((h) => [h.name, h.value])),
+                    // A monitor saved before these were refused is still checked, without them.
+                    headers: Object.fromEntries(
+                        m.headers.filter((h) => !isFraming(h.name)).map((h) => [h.name, h.value]),
+                    ),
                     body: m.body,
                     ignoreTls: m.ignoreTls,
                     followRedirects: m.followRedirects,

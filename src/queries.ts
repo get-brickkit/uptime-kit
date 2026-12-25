@@ -632,7 +632,8 @@ export function createQueries(db: any) {
                         event: "up",
                         monitorId: i.monitorId,
                         monitor: i.monitorName,
-                        detail: "",
+                        // An up that only means alerts went quiet must not read like a recovery.
+                        detail: i.note,
                     });
             }
             for (const w of ws)

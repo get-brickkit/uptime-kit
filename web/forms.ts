@@ -1,6 +1,6 @@
-import { isHost } from "./shared/address";
-import { CHANNEL_SPECS, type ChannelKind } from "./shared/channel-kinds";
-import type { StatusPage } from "./schemas";
+import { isHost, samePlace } from "./shared/address";
+import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
+import type { Channel, StatusPage } from "./schemas";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { MAX_FOLLOWED } from "./shared/status-page";
 import { hasSetting, isMonitorType, MONITOR_KINDS } from "./shared/monitor-types";
@@ -225,22 +225,57 @@ export function monitorPayload(
     return { ok: true, value: data };
 }
 
-export function channelPayload(fields: Fields): Built<Record<string, unknown>> {
-    const name = (fields["channel.name"] ?? "").trim();
-    const kind = (fields["channel.kind"] || "slack") as ChannelKind;
+/** Without `saved` it is a new channel. With it, a secret left empty is not sent, and `null` takes a setting away. */
+export function channelPayload(fields: Fields, saved?: Channel): Built<Record<string, unknown>> {
+    const get = (key: string) =>
+        (fields[`${saved ? "channelset" : "channel"}.${key}`] ?? "").trim();
+    const name = get("name");
+    const kind = (saved?.kind ?? (get("kind") || "slack")) as ChannelKind;
     if (name === "") return fail("Give the channel a name");
-    const config: Record<string, string> = {};
+    const config: Record<string, string | null> = {};
     for (const f of CHANNEL_SPECS[kind].fields) {
-        const value = (fields[`channel.${f.name}`] ?? "").trim();
-        if (value === "" && f.required && f.fallback === undefined)
-            return fail(`${f.label} is required`);
+        const value = get(f.name);
+        const kept = saved?.config[f.name];
         if (value !== "") config[f.name] = value;
+        else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
+            config[f.name] = null;
+        else if (f.required && f.fallback === undefined && !(kept && f.secret))
+            return fail(`${f.label} is required`);
     }
-    return {
-        ok: true,
-        value: { name, kind, config, sendOnRecovery: fields["channel.recovery"] !== "no" },
-    };
+    if (saved?.config[SIGNING_FIELD] && removes(fields, SIGNING_FIELD))
+        config[SIGNING_FIELD] = null;
+    const data = { name, config, sendOnRecovery: get("recovery") !== "no" };
+    return { ok: true, value: saved ? { id: saved.id, data } : { ...data, kind } };
 }
+
+/** The key of the box that takes a saved secret away. It counts only while nothing new is typed. */
+export const removeKey = (name: string) => `channelset.remove.${name}`;
+export const removes = (fields: Fields, name: string) =>
+    fields[removeKey(name)] === "yes" && !fields[`channelset.${name}`]?.trim();
+
+/** What the edit form starts with. A secret is not in it: the browser only has a hint of it. */
+export const channelFields = (c: Channel): Record<string, string> => ({
+    "channelset.name": c.name,
+    "channelset.recovery": c.sendOnRecovery ? "yes" : "no",
+    ...Object.fromEntries(
+        CHANNEL_SPECS[c.kind as ChannelKind].fields
+            .filter((f) => !f.secret)
+            .map((f) => [`channelset.${f.name}`, c.config[f.name] ?? f.fallback ?? ""]),
+    ),
+});
+
+/**
+ * Whether the form names another address, which the saved secrets are not sent to. Only the server knows an address
+ * that is itself a secret, so any typed there counts.
+ */
+export const channelMoved = (fields: Fields, saved: Channel): boolean =>
+    CHANNEL_SPECS[saved.kind as ChannelKind].fields.some((f) => {
+        if (f.input !== "url") return false;
+        const typed = fields[`channelset.${f.name}`]?.trim() ?? "";
+        if (f.secret) return typed !== "";
+        const next = typed || (f.fallback ?? "");
+        return URL.canParse(next) && !samePlace(saved.config[f.name] ?? f.fallback ?? "", next);
+    });
 
 export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     const slug = (fields["page.slug"] ?? "").trim().toLowerCase();
