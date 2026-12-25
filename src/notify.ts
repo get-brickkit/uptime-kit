@@ -6,6 +6,8 @@ import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
+    /** A `once` mail that the server took in and never answered for. */
+    readonly maybeSent?: boolean;
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {
@@ -25,6 +27,9 @@ export interface Mail {
     to: string;
     subject: string;
     text: string;
+    headers?: Record<string, string>;
+    /** Better lost than twice: wait long for the server's last answer, and say when it may have the mail. */
+    once?: boolean;
 }
 
 export class Mailer extends Context.Service<
@@ -317,7 +322,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
         }),
     );
 
-const duration = (ms: number) => {
+export const describeDuration = (ms: number) => {
     const minutes = Math.round(ms / 60_000);
     if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
     if (minutes < 120) return `${minutes} min`;
@@ -343,7 +348,7 @@ export const upNotice = (
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${duration(durationMs)}.`,
+    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.`,
     monitor,
     at,
 });

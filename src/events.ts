@@ -19,6 +19,17 @@ export const uptimeEvents = {
         at: Schema.Number,
         reason: Schema.String,
     }),
+    subscriberMail: Schema.Struct({
+        subscriberId: Schema.String,
+        /** Null is the confirmation mail. */
+        update: Schema.NullOr(
+            Schema.Struct({
+                title: Schema.String,
+                detail: Schema.String,
+                monitorId: Schema.optional(Schema.String),
+            }),
+        ),
+    }),
     monitorUp: Schema.Struct({
         orgId: Schema.String,
         monitorId: Schema.String,

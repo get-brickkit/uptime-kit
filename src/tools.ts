@@ -5,7 +5,14 @@ import { MCP_WRITE_SCOPE } from "./auth";
 import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
-import { CHANNEL_KINDS, DNS_TYPES, HTTP_METHODS, JSON_OPS, PAGE_THEMES } from "./schema";
+import {
+    CHANNEL_KINDS,
+    DNS_TYPES,
+    EMAIL_UPDATES,
+    HTTP_METHODS,
+    JSON_OPS,
+    PAGE_THEMES,
+} from "./schema";
 import type { Importer as ImportApi } from "./import";
 import type { Call, WriteApi } from "./writes";
 import { Actor } from "./services/uptime/actor";
@@ -193,6 +200,12 @@ export const PAGE_SETTINGS = {
     ),
     noindex: Schema.optional(
         Schema.Boolean.annotate({ description: "Ask search engines not to list the page" }),
+    ),
+    emailUpdates: Schema.optional(
+        oneOf(EMAIL_UPDATES).annotate({
+            description:
+                "Let visitors subscribe by email: posts (status updates only) or all (also outages of the page's monitors). off is the default. Needs a mail server",
+        }),
     ),
     password: Schema.optional(
         Schema.String.check(Schema.isMaxLength(200)).annotate({
