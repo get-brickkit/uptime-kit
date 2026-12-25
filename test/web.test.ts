@@ -1652,6 +1652,15 @@ describe("status page settings, passwords and badges", () => {
         expect(heading("alertmanager", "Webhook address")).toBe("h2");
     });
 
+    it("says when an Alertmanager monitor's details could not be loaded, though it has no chart", () => {
+        const model = signedIn({
+            monitors: [monitor("m", { type: "alertmanager" })],
+            errors: { "detail:m": "the server is busy" },
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+        expect(drawn).toContain("the server is busy");
+    });
+
     it("says before badges are on that response time becomes public, where there is one", () => {
         expect(badgeInvitation("http")).toContain("status, uptime and response time");
         expect(badgeInvitation("alertmanager")).toContain("status and uptime");

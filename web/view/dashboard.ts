@@ -1007,7 +1007,8 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
             ...(MONITOR_KINDS[m.type].source === "alerts" ? [] : responseStats(h, model, m)),
         ]),
         MONITOR_KINDS[m.type].source === "alerts"
-            ? h.empty
+            ? // No chart to say it in, so a failed load says it here.
+              problem(h, model, `detail:${m.id}`)
             : section(h, { title: "Response time", variant: "card" }, [
                   detail
                       ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
