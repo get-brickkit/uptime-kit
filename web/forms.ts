@@ -1,6 +1,7 @@
 import { isHost, samePlace } from "./shared/address";
 import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
-import type { Channel, StatusPage } from "./schemas";
+import type { SavedMonitor } from "./commands";
+import type { Channel, MonitorView, StatusPage } from "./schemas";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { browserZone, fromLocalInput } from "./domain";
 
@@ -444,6 +445,19 @@ export function settingsFields(m: {
         "set.keyword": m.keyword,
         "set.keywordMode": m.keywordMode,
         "set.certWarn": String(m.certWarnDays),
+    };
+}
+
+/** A monitor of the list with what the server answered to an update of it. The next list brings the rest. */
+export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
+    const { headers, url, pushToken, badgeToken, ...row } = answer;
+    return {
+        ...m,
+        ...row,
+        target: url || m.target,
+        headerNames: headers.map((h) => h.name),
+        pushToken: pushToken ?? "",
+        badgeToken: badgeToken ?? "",
     };
 }
 

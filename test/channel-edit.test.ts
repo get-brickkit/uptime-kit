@@ -222,6 +222,23 @@ describe("the channel edit form", () => {
         expect(update(second, monitor).model.editing).toBe("c2");
     });
 
+    it("opens on what was saved, before the list has loaded again", () => {
+        const m = save(opened(ntfy, { name: "New name" })).model;
+        const answer = { ...ntfy, name: "New name", config: { ...ntfy.config, priority: "5" } };
+        for (const op of ["updateChannel", "saveAndTestChannel"]) {
+            const done = update(
+                m,
+                Message.SucceededMutation({ op, scope: "channelset:c1", answer }),
+            ).model;
+            expect(done.editing).toBeNull();
+            const again = update(done, Message.ClickedEditChannel({ id: "c1" })).model;
+            expect(again.fields).toMatchObject({
+                "channelset.name": "New name",
+                "channelset.priority": "5",
+            });
+        }
+    });
+
     it("does not open again on the old values while it still saves", () => {
         const closed = update(save(opened(ntfy)).model, Message.ClickedCancelEdit()).model;
         const early = update(closed, Message.ClickedEditChannel({ id: "c1" })).model;

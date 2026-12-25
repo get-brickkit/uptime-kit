@@ -40,6 +40,7 @@ import {
     LoadSubscribers,
     DownloadCsv,
     VerifyDomain,
+    type SavedMonitor,
 } from "./commands";
 import { csvOf } from "./shared/csv";
 import {
@@ -58,8 +59,10 @@ import {
     signUpPayload,
     smtpPayload,
     windowPayload,
+    withSaved,
     type Built,
 } from "./forms";
+import type { Channel } from "./schemas";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
@@ -158,6 +161,26 @@ const signedOut = (model: Model): Model => ({
     errors: {},
 });
 
+/** Several requests can find the session gone, in any order. What the first one said must stay. */
+const sessionEnded = (model: Model, change: boolean): Result => {
+    const out = model.session === SESSION.SignedOut ? model : signedOut(model);
+    if (!change) return { model: out };
+    const told = {
+        ...out,
+        errors: withError(
+            out,
+            "form:signin",
+            "Your session ended, so your last change was not saved. Sign in and make it again.",
+        ),
+    };
+    return {
+        model: told,
+        commands: ["signIn", "SignIn"].includes(screenOf(told))
+            ? []
+            : [Navigate({ href: "/signin" })],
+    };
+};
+
 const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
@@ -208,6 +231,19 @@ const confirmed = (c: { kind: string; id: string }): Message => {
 };
 
 const SWITCHES = ["acceptInvite", "switchOrg"];
+
+/**
+ * The lists with the row a save answered with. They load again after it, and a form opened before they arrive must
+ * not start on the old values: saving it would undo the change.
+ */
+const withAnswer = (model: Model, op: string, answer: unknown): Partial<Model> => {
+    if (op === "updateMonitor") {
+        const row = answer as SavedMonitor;
+        return { monitors: model.monitors.map((m) => (m.id === row.id ? withSaved(m, row) : m)) };
+    }
+    const row = answer as Channel;
+    return { channels: model.channels.map((c) => (c.id === row.id ? { ...c, ...row } : c)) };
+};
 
 const DONE: Record<string, string> = {
     updateProfile: "Name saved.",
@@ -723,9 +759,9 @@ export const update = (model: Model, message: Message): Result =>
                 adminLoaded: true,
                 errors: withError(model, "admin", null),
             }),
-        FailedRequest: ({ scope, error, unauthorized }) =>
+        FailedRequest: ({ scope, error, unauthorized, change }) =>
             unauthorized
-                ? { model: signedOut(model) }
+                ? sessionEnded(model, change === true)
                 : {
                       model: {
                           ...model,
@@ -790,7 +826,8 @@ export const update = (model: Model, message: Message): Result =>
 
         ClickedEditMonitor: ({ id }) => {
             const m = model.monitors.find((x) => x.id === id);
-            return m
+            // While the form still saves, the list holds the old values, and the answer would close the form.
+            return m && !model.busy.includes("form:settings")
                 ? {
                       model: {
                           ...model,
@@ -936,13 +973,16 @@ export const update = (model: Model, message: Message): Result =>
                 done: { ...model.done, subscribe: "Check your inbox to confirm." },
             },
         }),
-        LoadedSubscribers: ({ pageId, list }) => ({
-            model: {
-                ...model,
-                subscribers: { pageId, list },
-                errors: withError(model, "subscribers", null),
-            },
-        }),
+        LoadedSubscribers: ({ pageId, list }) =>
+            model.route._tag === "StatusPage" && model.route.id === pageId
+                ? {
+                      model: {
+                          ...model,
+                          subscribers: { pageId, list },
+                          errors: withError(model, "subscribers", null),
+                      },
+                  }
+                : { model },
         ClickedExportSubscribers: ({ pageId }) => {
             const page = model.pages.find((p) => p.id === pageId);
             const items =
@@ -1047,11 +1087,16 @@ export const update = (model: Model, message: Message): Result =>
             id === model.workspace?.org.id
                 ? { model }
                 : mutate(model, "org:switch", "switchOrg", { id }),
-        SucceededMutation: ({ op, scope }) => {
+        SucceededMutation: ({ op, scope, answer }) => {
             const channelId = scope.startsWith("channelset:") ? scope.slice(11) : null;
-            // Closed while it saved, and another channel may be open by now: its form stays.
-            const elsewhere = channelId !== null && channelId !== model.editing;
-            const prefixes = elsewhere ? [] : (FORM_PREFIX[op] ?? []);
+            // Pause is an update too, and the form that sent this may be closed and another one open by now.
+            const closes =
+                channelId === null
+                    ? scope === "form:settings" &&
+                      !model.channels.some((c) => c.id === model.editing)
+                    : channelId === model.editing;
+            const edits = op === "updateMonitor" || channelId !== null;
+            const prefixes = edits && !closes ? [] : (FORM_PREFIX[op] ?? []);
             const switched = SWITCHES.includes(op);
             const leaves = switched || op === "declineInvite";
             const next: Model = {
@@ -1068,13 +1113,9 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing:
-                    (op === "updateMonitor" &&
-                        !model.channels.some((c) => c.id === model.editing)) ||
-                    (channelId !== null && !elsewhere)
-                        ? null
-                        : model.editing,
+                editing: closes ? null : model.editing,
                 tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
+                ...(edits && answer !== undefined ? withAnswer(model, op, answer) : {}),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =

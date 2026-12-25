@@ -300,7 +300,14 @@ export const Act = Command.define("ActOnMonitor", {
     execute: ({ act, id, name, who }) => {
         const finished = (text: string, failed = false, unauthorized = false) =>
             Message.GotSearch({
-                message: SearchMessage.Finished({ monitorId: id, who, text, failed, unauthorized }),
+                message: SearchMessage.Finished({
+                    act,
+                    monitorId: id,
+                    who,
+                    text,
+                    failed,
+                    unauthorized,
+                }),
             });
         return Effect.tryPromise(async () => {
             if (act === "check") {
@@ -422,14 +429,23 @@ export function searchUpdate(
             }
         },
         Settled: () => ({ model: to({ settling: false }) }),
-        Finished: ({ monitorId, who, text, failed, unauthorized }) => {
-            const freed = { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) };
+        Finished: ({ act, monitorId, who, text, failed, unauthorized }) => {
+            // A pause marks nothing busy, and a check of the same monitor may still run.
+            const freed =
+                act === "check"
+                    ? { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) }
+                    : model;
             // It may answer after a sign-out or a change of team: that reader must not see it.
             if (who !== whoIs(model)) return { model: freed };
             if (unauthorized)
                 return update(
                     model,
-                    Message.FailedRequest({ scope: "search", error: text, unauthorized }),
+                    Message.FailedRequest({
+                        scope: "search",
+                        error: text,
+                        unauthorized,
+                        change: act !== "check",
+                    }),
                 );
             return {
                 model: to({ said: { text, failed } }, freed),

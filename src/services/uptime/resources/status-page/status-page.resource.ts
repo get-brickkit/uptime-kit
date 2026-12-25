@@ -9,7 +9,7 @@ import { statusPosts } from "../status-post/status-posts.table";
 import { statusSubscribers } from "../../tables/status-subscribers.table";
 import { Actor } from "../../actor";
 import { Settings, Smtp } from "../../context";
-import { error, oneOf, SLUG, Ids, inOrg, ownIds } from "../../shared";
+import { dropUnset, error, oneOf, SLUG, Ids, inOrg, ownIds } from "../../shared";
 import { uptime } from "../../uptime.service";
 
 const monitorIdsOf = (groups: unknown) => [
@@ -116,6 +116,7 @@ export const statusPage = Brick.crud(uptime, {
             yield* needsMail(data.emailUpdates, "off");
         },
         beforeUpdate: function* ({ id, data, tx }) {
+            dropUnset(data);
             const org = (yield* Actor).org.id;
             cleanCss(data);
             if (data.slug !== undefined) {
