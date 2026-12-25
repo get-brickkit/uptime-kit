@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
+import { symmetricEncrypt } from "better-auth/crypto";
 import { clientIp } from "../src/client-ip";
-import { member } from "../src/auth-schema";
+import { jwks, member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { Probe, ProbeFailed } from "../src/probe";
@@ -253,6 +254,21 @@ export async function open(
     opened.push({ ...result, test });
     return result;
 }
+
+/** Signing keys that no secret of the tests opens, each newer than the keys already there. */
+export const hideKeys = async (db: any, count: number) => {
+    const privateKey = JSON.stringify(await symmetricEncrypt({ key: "z".repeat(40), data: "{}" }));
+    if (count > 0)
+        await db.insert(jwks).values(
+            Array.from({ length: count }, (_, i) => ({
+                id: `hidden-${i}`,
+                publicKey: "{}",
+                privateKey,
+                createdAt: new Date(),
+                alg: "EdDSA",
+            })),
+        );
+};
 
 export const expectStatus = async (response: Response, status: number) => {
     const text = await response.clone().text();
