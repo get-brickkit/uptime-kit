@@ -413,7 +413,7 @@ describe("what a page means for a monitor", () => {
     });
 
     it("finds a hundred components of a large page at once", () => {
-        const parts = Array.from({ length: 2000 }, (_, i) =>
+        const parts = Array.from({ length: 20_000 }, (_, i) =>
             part(`${"Location ".repeat(8)}${i}`, "operational", { id: `id-${i}`, group: "Edge" }),
         );
         const wanted = Array.from({ length: 100 }, (_, i) => ({
@@ -421,7 +421,7 @@ describe("what a page means for a monitor", () => {
         }));
         const started = performance.now();
         expect(chosenParts(page(parts), wanted)).toHaveLength(100);
-        expect(performance.now() - started).toBeLessThan(50);
+        expect(performance.now() - started).toBeLessThan(500);
     });
 
     it("does not call it fine when a chosen component is gone or in a state it does not know", () => {
@@ -434,6 +434,30 @@ describe("what a page means for a monitor", () => {
         expect(verdict(page([], { overall: "unknown" }), whole)).toContain("does not know");
         expect(verdict(page([part("API", "unknown"), part("Web", "none")]), whole)).toBeNull();
         expect(verdict(now, only("Old", "Web"))).toBe("Major outage: Web");
+        const silent = [part("API", "unknown"), part("Web", "none")];
+        expect(verdict(page(silent, { overall: "unknown" }), whole)).toContain("does not know");
+        const fine = [part("API", "unknown"), part("Web", "operational")];
+        expect(verdict(page(fine, { overall: "unknown" }), whole)).toBeNull();
+    });
+
+    it("keeps the state it does not know when two components share a name", async () => {
+        for (const states of [
+            ["up", "unknown"],
+            ["unknown", "up"],
+        ]) {
+            const monitors = states.map((state) => ({ name: "API", state }));
+            const twins = provider({
+                "/api/uptime/instance": { domainSlug: "s" },
+                "/api/uptime/public-status": {
+                    title: "W",
+                    locked: false,
+                    overall: "operational",
+                    groups: [{ name: "G", monitors }],
+                },
+            });
+            const { parts } = pageOf(await look(twins.url));
+            expect(parts.map((p) => p.status)).toEqual(["unknown"]);
+        }
     });
 });
 
@@ -677,7 +701,14 @@ describeDatabase("a monitor that follows a status page", () => {
             { startedAt: t + MINUTE, resolvedAt: t + 3 * MINUTE },
             { startedAt: t + 3 * MINUTE, resolvedAt: null, reason: "Major outage: API" },
         ]);
+        // An older incident that is still being closed says nothing about now.
+        const older = eq(incidents.startedAt, t + MINUTE);
+        await x.db.update(incidents).set({ resolvedAt: null }).where(older);
         expect((await seen()).page.groups[0].monitors[0].state).toBe("down");
+        await x.db
+            .update(incidents)
+            .set({ resolvedAt: t + 3 * MINUTE })
+            .where(older);
         at.answers[SUMMARY] = summary([component("API")]);
         await sweep(t + 5 * MINUTE);
         expect(x.notifier.sent.at(-1)!.notice.text).toContain("is back up after 2 min");

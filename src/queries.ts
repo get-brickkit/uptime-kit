@@ -439,8 +439,13 @@ export function createQueries(db: any) {
         );
 
     /** The monitors that are down only because a provider's status page could not be read. */
-    const unknownOf = (open: readonly (typeof incidents.$inferSelect)[]) =>
-        new Set(open.filter((i) => isUnreadable(i.reason)).map((i) => i.monitorId));
+    const unknownOf = (open: readonly (typeof incidents.$inferSelect)[]) => {
+        // The newest comes first, so it is the last one written here.
+        const newest = new Map([...open].reverse().map((i) => [i.monitorId, i]));
+        return new Set(
+            [...newest.values()].flatMap((i) => (isUnreadable(i.reason) ? i.monitorId : [])),
+        );
+    };
 
     /** The state for people outside the team, who should not read "down" where nobody said so. */
     const publicState = (

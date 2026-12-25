@@ -250,7 +250,9 @@ function partsOf(parts: readonly Part[]): Part[] {
     for (const part of parts.slice(0, MAX_PARTS)) {
         const id = plain(part.id, 250);
         const same = byId.get(id);
-        const status = same ? worst([part.status], same.status) : part.status;
+        // Of two in no trouble, the one whose state is not known counts.
+        const [a, b] = part.status === "unknown" ? [part, same] : [same, part];
+        const status = worst(b ? [b.status] : [], (a ?? part).status);
         byId.set(id, {
             ...part,
             id,
@@ -577,7 +579,11 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
             return `${UNREADABLE}: it gives a state Wakebird does not know`;
         // Of a whole page, one odd part among many says little. All of them say that nothing is known.
         const unknown = followed.filter((p) => p.status === "unknown");
-        const odd = whole && unknown.length < followed.length ? [] : unknown;
+        const silent =
+            unknown.length === followed.length ||
+            (page.overall === "unknown" &&
+                followed.every((p) => p.status === "unknown" || p.status === "none"));
+        const odd = whole && !silent ? [] : unknown;
         return odd.length > 0
             ? `${UNREADABLE}: it gives ${listed(odd.map((p) => cutText(p.name, 60)))} a state Wakebird does not know`
             : null;
