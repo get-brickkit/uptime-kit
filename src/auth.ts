@@ -18,6 +18,7 @@ import {
 } from "better-auth/plugins/organization/access";
 import * as schema from "./auth-schema";
 import { invitation } from "./auth-schema";
+import { endInvitations } from "./invitations";
 
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
@@ -34,6 +35,16 @@ const roles = {
     admin: ac.newRole({ ...adminAc.statements, apiKey: ["create", "read", "update", "delete"] }),
     member: ac.newRole({ ...memberAc.statements, apiKey: [] }),
 };
+
+// Better Auth has no hook of its own for a person who leaves.
+const MEMBER_CHANGES = new Set([
+    "/organization/remove-member",
+    "/organization/leave",
+    "/organization/update-member-role",
+]);
+
+const invitedAs = (email: unknown) =>
+    eq(sql`lower(${invitation.email})`, String(email).trim().toLowerCase());
 
 export interface AuthOptions {
     db: unknown;
@@ -71,7 +82,19 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 ac,
                 roles,
                 allowUserToCreateOrganization: false,
-                sendInvitationEmail: async ({ id, email, organization, inviter }) => {
+                sendInvitationEmail: async ({
+                    id,
+                    email,
+                    organization,
+                    inviter,
+                    invitation: sent,
+                }) => {
+                    // Sent again by somebody else, it is theirs now, and does not end with the first sender.
+                    if (sent.inviterId !== inviter.user.id)
+                        await (db as any)
+                            .update(invitation)
+                            .set({ inviterId: inviter.user.id })
+                            .where(eq(invitation.id, id));
                     await sendMail({
                         to: email,
                         subject: `${inviter.user.name} invited you to ${organization.name} on Wakebird`,
@@ -108,16 +131,26 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
         session: { expiresIn: 60 * 60 * 24 * 7 },
         hooks: {
             before: createAuthMiddleware(async (ctx) => {
+                // Checked again here: the sender may have lost the right before we ended invitations.
+                if (ctx.path === "/organization/accept-invitation")
+                    await endInvitations(db, eq(invitation.id, String(ctx.body?.invitationId)));
+                if (ctx.path === "/organization/get-invitation")
+                    await endInvitations(db, eq(invitation.id, String(ctx.query?.id)));
+                // One that should have ended would make Better Auth say that the person is already invited.
+                if (ctx.path === "/organization/invite-member")
+                    await endInvitations(db, invitedAs(ctx.body?.email));
                 if (!selfHosted || signUpOpen || ctx.path !== "/sign-up/email") return;
                 const email = String((ctx.body as { email?: unknown } | undefined)?.email ?? "")
                     .trim()
                     .toLowerCase();
+                const sameEmail = invitedAs(email);
+                await endInvitations(db, sameEmail);
                 const [invited] = await (db as any)
                     .select({ id: invitation.id })
                     .from(invitation)
                     .where(
                         and(
-                            eq(sql`lower(${invitation.email})`, email),
+                            sameEmail,
                             eq(invitation.status, "pending"),
                             gt(invitation.expiresAt, new Date()),
                         ),
@@ -127,6 +160,19 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                     throw new APIError("FORBIDDEN", {
                         message: "Sign-up is by invitation on this server",
                     });
+            }),
+            after: createAuthMiddleware(async (ctx) => {
+                if (!MEMBER_CHANGES.has(ctx.path)) return;
+                const changed = ctx.context.returned as any;
+                const { userId, organizationId } = changed?.member ?? changed ?? {};
+                if (userId && organizationId)
+                    await endInvitations(
+                        db,
+                        and(
+                            eq(invitation.inviterId, userId),
+                            eq(invitation.organizationId, organizationId),
+                        ),
+                    );
             }),
         },
         databaseHooks: {
