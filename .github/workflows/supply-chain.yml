@@ -53,7 +53,8 @@ jobs:
             exit 1
           fi
 
-  # Keys and passwords in every commit that this one is built on. .gitleaksignore lists what only looks like one.
+  # Keys and passwords in every commit that this one is built on. .gitleaks.toml lists what only looks like one. The
+  # scan reads text: it does not open an archive such as a .tgz, another binary file, or the layers of the image.
   secrets:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

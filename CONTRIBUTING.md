@@ -56,6 +56,10 @@ A maintainer can accept a hole that has no fix we can use, or that cannot be rea
     CVE-2026-140044 exp:2027-01-31
     ```
 
+### When the secret scan stops CI
+
+A real key counts as stolen, even when a later commit removes it: revoke it first. For a made-up one, add its exact value to `.gitleaks.toml`. The scan reads text only. It does not look inside archives, other binary files or the layers of the image, so check those yourself before you commit or publish one.
+
 ## Where things are
 
 Wakebird is built on [Brick](https://brickkit.dev). There is one service, `uptime`, in `src/services/uptime/`:

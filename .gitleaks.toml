@@ -1,0 +1,13 @@
+# What the secret scan takes for a key and is not one. List the made-up value, not the commit: a squash merge gives the
+# commit another hash. A real key is revoked, not listed here.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up values"
+regexes = [
+  # The curl example on the API keys page.
+  '''^YOUR_API_KEY$''',
+  # The PagerDuty channel in the import test.
+  '''^R0UTINGKEY1234567890$''',
+]
