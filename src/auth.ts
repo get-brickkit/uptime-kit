@@ -90,7 +90,8 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt(),
+            // Otherwise every session lookup, so every request, signs a token for a header that nothing here accepts.
+            jwt({ disableSettingJwtHeader: true }),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",
