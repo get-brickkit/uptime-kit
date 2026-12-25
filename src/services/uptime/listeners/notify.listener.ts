@@ -14,6 +14,7 @@ import {
     type Notice,
 } from "../../../notify";
 import { channels } from "../resources/channel/channels.table";
+import { incidents } from "../resources/incident/incidents.table";
 import { monitors } from "../resources/monitor/monitors.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { q } from "../shared";
@@ -95,10 +96,17 @@ export const notify = uptime.listener({
                 ),
         )) as (typeof channels.$inferSelect)[];
         const who = { id: monitor.id, name: p.name, url: targetOf(monitor) };
+        // An up that only means the alerts went quiet must not read like a recovery.
+        const [incident] = (yield* q(() =>
+            db
+                .select({ note: incidents.note })
+                .from(incidents)
+                .where(and(eq(incidents.id, p.incidentId), eq(incidents.orgId, p.orgId))),
+        )) as { note: string }[];
         const reminder = delivery.name === events.monitorReminder.name;
         const notice: Notice =
             delivery.name === events.monitorUp.name
-                ? upNotice(who, p.durationMs, p.at)
+                ? upNotice(who, p.durationMs, p.at, incident?.note)
                 : downNotice(who, reminder ? `${p.reason} (still down)` : p.reason, p.at, reminder);
         const notifier = yield* Notifier;
         const recovered = delivery.name === events.monitorUp.name;

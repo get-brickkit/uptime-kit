@@ -1,16 +1,23 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { isIP } from "node:net";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
 import { isFraming, isHost, samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
+import {
+    MONITOR_KINDS,
+    unhandled,
+    type MonitorType,
+} from "../../../../../web/shared/monitor-types";
 import { channels } from "../channel/channels.table";
 import { checks } from "../../tables/checks.table";
 import { dailyStats } from "../../tables/daily-stats.table";
 import { incidents } from "../incident/incidents.table";
+import { monitorAlerts } from "../../tables/monitor-alerts.table";
+import { parseMatchers } from "../../../../alertmanager";
 import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
@@ -34,7 +41,7 @@ const refuseFraming = (headers: unknown) => {
 const hasQuery = (url: string) => URL.canParse(url) && new URL(url).search !== "";
 
 type Shape = {
-    type: string;
+    type: MonitorType;
     url: string;
     host: string;
     port: number;
@@ -42,50 +49,62 @@ type Shape = {
     dnsServer?: string;
     jsonOp?: string;
     jsonExpected?: string;
+    matchers?: string;
 };
-const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
-    if (m.type === "push") return null;
-    if (m.type === "tcp")
-        return HOST.test(m.host.trim()) && m.port >= 1 && m.port <= 65535
-            ? refuseTarget(net, m.host.trim())
-            : "A TCP monitor needs a host and a port from 1 to 65535";
-    if (m.type === "ping")
-        return HOST.test(m.host.trim())
-            ? refuseTarget(net, m.host.trim())
-            : "A ping monitor needs a host";
-    if (m.type === "dns") {
-        if (!HOST.test(m.host.trim())) return "A DNS monitor needs a name to resolve";
-        const server = (m.dnsServer ?? "").trim();
-        return server !== "" && (!isIP(server) || !net.allowed(server))
-            ? "The resolver must be a public IP address"
-            : null;
-    }
+
+/** An alert counts at once, Alertmanager already waited, and there is nothing to schedule or turn around. */
+const ALERT_MONITOR = { retries: 0, intervalSec: 60, invert: false };
+
+const urlProblem = (net: Net, url: string, protocols: string[]) => {
     let host = "";
     try {
-        host = new URL(m.url).hostname;
+        host = new URL(url).hostname;
     } catch {}
-    if (m.type === "http") {
-        if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
-            return "Accepted status codes look like 200-299,301";
-        if (m.jsonOp === "regex")
-            try {
-                new RegExp(m.jsonExpected ?? "");
-                if ((m.jsonExpected ?? "").length > MAX_PATTERN)
-                    return `The regular expression is longer than ${MAX_PATTERN} characters`;
-            } catch {
-                return "The expected value is not a valid regular expression";
-            }
+    return refuseTarget(net, host, url, protocols);
+};
+
+const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
+    switch (m.type) {
+        case "push":
+            return null;
+        case "alertmanager": {
+            const matchers = parseMatchers(m.matchers ?? "");
+            return typeof matchers === "string" ? matchers : null;
+        }
+        case "tcp":
+            return HOST.test(m.host.trim()) && m.port >= 1 && m.port <= 65535
+                ? refuseTarget(net, m.host.trim())
+                : "A TCP monitor needs a host and a port from 1 to 65535";
+        case "ping":
+            return HOST.test(m.host.trim())
+                ? refuseTarget(net, m.host.trim())
+                : "A ping monitor needs a host";
+        case "dns": {
+            if (!HOST.test(m.host.trim())) return "A DNS monitor needs a name to resolve";
+            const server = (m.dnsServer ?? "").trim();
+            return server !== "" && (!isIP(server) || !net.allowed(server))
+                ? "The resolver must be a public IP address"
+                : null;
+        }
+        case "cert":
+            return urlProblem(net, m.url, ["https:"]);
+        case "websocket":
+            return urlProblem(net, m.url, ["ws:", "wss:"]);
+        case "http":
+            if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
+                return "Accepted status codes look like 200-299,301";
+            if (m.jsonOp === "regex")
+                try {
+                    new RegExp(m.jsonExpected ?? "");
+                    if ((m.jsonExpected ?? "").length > MAX_PATTERN)
+                        return `The regular expression is longer than ${MAX_PATTERN} characters`;
+                } catch {
+                    return "The expected value is not a valid regular expression";
+                }
+            return urlProblem(net, m.url, ["http:", "https:"]);
+        default:
+            return unhandled(m.type);
     }
-    return refuseTarget(
-        net,
-        host,
-        m.url,
-        m.type === "cert"
-            ? ["https:"]
-            : m.type === "websocket"
-              ? ["ws:", "wss:"]
-              : ["http:", "https:"],
-    );
 };
 
 export const monitor = Brick.crud(uptime, {
@@ -216,6 +235,22 @@ export const monitor = Brick.crud(uptime, {
             schema: Schema.String.check(Schema.isMaxLength(45)),
         },
         pushToken: { read: true },
+        matchers: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.String.check(Schema.isMaxLength(1000)),
+        },
+        alertExpiryHours: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.Int.check(
+                Schema.isGreaterThanOrEqualTo(1),
+                Schema.isLessThanOrEqualTo(720),
+            ),
+        },
+        alertLastCallAt: { read: true },
         badgeToken: { read: true },
         retryIntervalSec: {
             read: true,
@@ -291,10 +326,12 @@ export const monitor = Brick.crud(uptime, {
             const org = (yield* Actor).org.id;
             data.orgId = org;
             refuseFraming(data.headers);
-            if (data.type === "push")
+            const type = (data.type ?? "http") as MonitorType;
+            if (MONITOR_KINDS[type].address === "secret")
                 data.pushToken = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
                     "base64url",
                 );
+            if (MONITOR_KINDS[type].source === "alerts") Object.assign(data, ALERT_MONITOR);
             const merged = {
                 type: "http",
                 url: "",
@@ -330,6 +367,30 @@ export const monitor = Brick.crud(uptime, {
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
+            // An empty update stays empty: Brick answers it with 400.
+            if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {
+                Object.assign(data, ALERT_MONITOR);
+                // Looked at again within seconds, so the change shows without waiting for a call.
+                if (
+                    data.matchers !== undefined ||
+                    data.alertExpiryHours !== undefined ||
+                    data.paused === false
+                )
+                    Object.assign(data, { lastCheckedAt: null });
+                // Repeats were ignored while paused, so silence then says nothing: the clock starts again.
+                if (row.paused && data.paused === false)
+                    yield* tx
+                        .update(monitorAlerts)
+                        .set({ seenAt: Date.now() })
+                        .where(
+                            and(
+                                eq(monitorAlerts.monitorId, row.id),
+                                eq(monitorAlerts.orgId, org),
+                                // Firing, or held after a resolved notice.
+                                isNull(monitorAlerts.resolvedAt),
+                            ),
+                        );
+            }
             const given = data.headers as Header[] | undefined;
             // A blank value keeps the saved one. The second of a repeated name keeps the second, and so on.
             const headers = given?.map((h, i) => {
@@ -367,6 +428,7 @@ export const monitor = Brick.crud(uptime, {
             yield* tx.delete(checks).where(eq(checks.monitorId, key));
             yield* tx.delete(dailyStats).where(eq(dailyStats.monitorId, key));
             yield* tx.delete(incidents).where(eq(incidents.monitorId, key));
+            yield* tx.delete(monitorAlerts).where(eq(monitorAlerts.monitorId, key));
         },
     },
 });

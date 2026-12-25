@@ -1,3 +1,4 @@
+import { MONITOR_KINDS } from "./shared/monitor-types";
 import { Effect, Option, Schema, Stream } from "effect";
 import { Command, Dom, type Update } from "foldkit";
 import { api, describe, LoadAdmin, LoadDetail, LoadMonitors, Navigate } from "./commands";
@@ -38,14 +39,16 @@ export type Row = {
 export const LIMIT = 50;
 
 const CANDIDATES: Record<Mode, (m: MonitorView) => boolean> = {
-    check: (m) => m.type !== "push",
+    check: (m) => MONITOR_KINDS[m.type].source === "probe",
     pause: (m) => !m.paused,
     resume: (m) => m.paused,
 };
 
 const monitorRow = (m: MonitorView, mode: Mode | null): Row => {
     const address =
-        m.type === "push" ? "" : m.target || (m.port ? `${m.host}:${m.port}` : m.host || "");
+        MONITOR_KINDS[m.type].address === "secret"
+            ? ""
+            : m.target || (m.port ? `${m.host}:${m.port}` : m.host || "");
     const tags = m.tags.map((t) => t.name);
     return {
         id: `monitor:${m.id}`,

@@ -1,0 +1,40 @@
+{
+    "receiver": "all",
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "HighErrorRate",
+                "instance": "api-1",
+                "service": "api",
+                "severity": "critical"
+            },
+            "annotations": {
+                "summary": "5xx above 5% for 5 minutes"
+            },
+            "startsAt": "2026-12-25T02:55:01Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://prometheus:9090/graph?g0.expr=up",
+            "fingerprint": "84f3db9106b9f6a2"
+        }
+    ],
+    "notification_reason": "first notification",
+    "groupLabels": {
+        "service": "api"
+    },
+    "commonLabels": {
+        "alertname": "HighErrorRate",
+        "instance": "api-1",
+        "service": "api",
+        "severity": "critical"
+    },
+    "commonAnnotations": {
+        "summary": "5xx above 5% for 5 minutes"
+    },
+    "routeLabels": {},
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}:{service=\"api\"}",
+    "truncatedAlerts": 0
+}
