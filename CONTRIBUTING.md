@@ -29,6 +29,17 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 
 The tests make that database if it is missing, and **empty it before each test**. Without `TEST_DATABASE_URL` the database tests are skipped, so look at the skip count.
 
+## Add or update a package
+
+CI looks at each package version that a pull request adds. It fails when a version:
+
+- is younger than 3 days (`bunfig.toml`),
+- has a licence that is not on the list in `scripts/ci/review-dependencies.ts`,
+- does not come from the npm registry,
+- has a known hole of high or critical severity (`bun audit --audit-level=high`).
+
+No package runs an install script: `trustedDependencies` in `package.json` is empty. CI and the Dockerfile use the Bun version in `.bun-version`, so change both together.
+
 ## Where things are
 
 Wakebird is built on [Brick](https://brickkit.dev). There is one service, `uptime`, in `src/services/uptime/`:
