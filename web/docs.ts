@@ -15,7 +15,7 @@ export const DOCS: readonly Doc[] = [
         summary: "Create an account, add a monitor, get alerted and share a status page.",
         md: `## Create your account
 
-Open Wakebird and create an account. You get a team of your own, named after you, and you are its owner. On a self-hosted server sign-up is closed: you sign in with the account the administrator made, or sign up from an invitation. See [Self-host Wakebird](/guides/self-hosting).
+Open Wakebird and create an account. You get a team of your own, named after you, and you are its owner. On a new self-hosted server, open the setup link from the server's log to create the first account. After that sign-up is closed: people join from an invitation. See [Self-host Wakebird](/guides/self-hosting).
 
 ## Add a monitor
 
@@ -789,8 +789,8 @@ For step 3, after the change in \`.env\`: \`docker compose up -d\`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | \`UPTIME_EDITION\` | \`cloud\` | \`cloud\` lets anyone sign up and gives each person a team. \`self-hosted\` closes sign-up except by invitation |
-| \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | unset | Self-hosted: the first account, made at startup when no user exists. The password is 8 or more characters. Ignored afterwards: change the password in the app |
-| \`ADMIN_ORG_NAME\` | \`My team\` | The name of the first team |
+| \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | unset | Self-hosted, optional: makes the first account at startup when no user exists. The password is 8 to 128 characters. Ignored afterwards: change the password in the app. Without them, the log prints a setup link that creates the account in the browser |
+| \`ADMIN_ORG_NAME\` | \`My team\` | The name of the team made with \`ADMIN_EMAIL\` |
 
 ## Mail
 

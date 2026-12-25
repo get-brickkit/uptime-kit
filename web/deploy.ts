@@ -15,6 +15,12 @@ const BACKUPS = `## Backups (optional)
 
 Add \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\` and, for R2 or MinIO, \`BACKUP_S3_ENDPOINT\`. Wakebird then saves a database backup to the bucket every 6 hours. Set \`BACKUP_ENCRYPTION_KEY\` (\`openssl rand -base64 32\`) to encrypt them, and keep a copy of the key: without it they cannot be read.`;
 
+const account = (where: string) => `## Create your account
+
+While there is no account, the app writes a setup link to its log at each start. ${where} Open the link and enter your name, email, password and team name.
+
+Anyone who has the link can create the first account, so do not share it. The newest link is the one that works, and it stops working once the account exists. For a scripted install, set \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\` instead.`;
+
 const SECRET = `\`AUTH_SECRET\`: 32 or more random characters, such as the output of \`openssl rand -hex 32\`.`;
 
 export const DEPLOYS: readonly Deploy[] = [
@@ -34,8 +40,9 @@ export const DEPLOYS: readonly Deploy[] = [
         md: `## Steps
 
 1. Choose **Deploy to Render** above, or in Render choose New, then Blueprint, and pick the repository.
-2. Enter \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\` for your first account. Render makes the database and \`AUTH_SECRET\` itself.
-3. Wait for the deploy, then open the \`onrender.com\` address and sign in.
+2. Render makes the database and \`AUTH_SECRET\` itself. Wait for the deploy.
+
+${account("Open the service's Logs and search for `/setup`.")}
 
 The Blueprint uses the Starter plan. A free service sleeps when nobody visits it, and a sleeping service checks nothing.
 
@@ -57,8 +64,9 @@ ${BACKUPS}`,
 3. Open the app's Variables and add:
    - \`DATABASE_URL\` set to \`\${{Postgres.DATABASE_URL}}\`
    - ${SECRET}
-   - \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`: your first account.
-4. Under Settings, Networking, choose Generate Domain. Open it and sign in.
+4. Under Settings, Networking, choose Generate Domain. Then redeploy the app, so the setup link and sign-in use that address.
+
+${account("Open the app's deploy logs and search for `/setup`.")}
 
 The address Railway gives the app is used for sign-in on its own. With your own domain, set \`BASE_URL\` to it.
 
@@ -76,9 +84,10 @@ ${BACKUPS}`,
 3. Under Environment Variables set:
    - ${SECRET}
    - \`BASE_URL\`: the address you will open, such as \`https://uptime.example.com\`.
-   - \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`: your first account.
    - \`POSTGRES_PASSWORD\`: another random value.
 4. Give the \`app\` service the domain \`https://uptime.example.com:8080\` (the port tells Coolify where the app listens), then Deploy.
+
+${account("Open the logs of the `app` service and search for `/setup`.")}
 
 ${BACKUPS}`,
     },
@@ -94,9 +103,10 @@ ${BACKUPS}`,
 3. Under Environment set:
    - ${SECRET}
    - \`BASE_URL\`: the address you will open, such as \`https://uptime.example.com\`.
-   - \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`: your first account.
    - \`POSTGRES_PASSWORD\`: another random value.
 4. Under Domains add your domain for the service \`app\`, port 8080, with HTTPS on. Then Deploy.
+
+${account("Open the Logs tab, pick the `app` container and search for `/setup`.")}
 
 ${BACKUPS}`,
     },
@@ -111,9 +121,10 @@ ${BACKUPS}`,
 2. Set the environment:
    - ${SECRET}
    - \`BASE_URL\`: the address you will open, such as \`https://uptime.example.com\`.
-   - \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`: your first account.
    - \`POSTGRES_PASSWORD\`: another random value.
 3. Point your domain at the \`app\` service on port 8080 and deploy.
+
+${account("Open the logs of the `app` service and search for `/setup`.")}
 
 ${BACKUPS}`,
     },

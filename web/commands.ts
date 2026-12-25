@@ -147,6 +147,57 @@ export const SignUp = Command.define("SignUp", {
         ),
 });
 
+const setupToken = () => location.hash.slice(1);
+
+export const CheckSetupLink = Command.define("CheckSetupLink", {
+    messages: [Message.CheckedSetupLink, Message.FailedRequest],
+    execute: call(async () => {
+        const token = setupToken();
+        return token !== "" && (await api().uptime.checkSetupLink({ token })).valid;
+    }).pipe(
+        Effect.map((works) => Message.CheckedSetupLink({ works })),
+        Effect.catch(failed("form:setup")),
+    ),
+});
+
+export const CreateFirstAccount = Command.define("CreateFirstAccount", {
+    args: {
+        name: Schema.String,
+        email: Schema.String,
+        password: Schema.String,
+        team: Schema.String,
+    },
+    messages: [Message.SucceededAuth, Message.FinishedSetup, Message.FailedRequest],
+    execute: (body) =>
+        call(async () => {
+            const made = await api().uptime.setup({ token: setupToken(), ...body });
+            const session = await authRequest("sign-in/email", {
+                email: made.email,
+                password: body.password,
+            }).catch(() => null);
+            return userOf(session);
+        }).pipe(
+            Effect.map((user) =>
+                user
+                    ? Message.SucceededAuth({ user })
+                    : Message.FinishedSetup({ notice: "Your account is made. Sign in." }),
+            ),
+            Effect.catch((cause) => {
+                const { error } = describe(cause);
+                const status = ((cause as { cause?: { status?: number } }).cause ?? {}).status;
+                return Effect.succeed(
+                    status === 409
+                        ? Message.FinishedSetup({ notice: error })
+                        : Message.FailedRequest({
+                              scope: "form:setup",
+                              error,
+                              unauthorized: false,
+                          }),
+                );
+            }),
+        ),
+});
+
 /** What a failed passkey or reset request says. A closed or timed-out browser prompt is a NotAllowedError. */
 const authError = (scope: string) => (cause: unknown) => {
     const inner = ((cause as { cause?: unknown })?.cause ?? cause) as { name?: string };

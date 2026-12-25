@@ -30,7 +30,13 @@ const textOf = (model: ModelType): { title: string; text: string } => {
 const out = (route: AppRoute): ModelType => ({
     ...emptyModel(route, 0),
     session: SESSION.SignedOut,
-    instance: { edition: "cloud", signUpOpen: true, appUrl: "https://app.test", domainSlug: null },
+    instance: {
+        edition: "cloud",
+        signUpOpen: true,
+        setupNeeded: false,
+        appUrl: "https://app.test",
+        domainSlug: null,
+    },
 });
 
 describe("docs", () => {

@@ -147,6 +147,7 @@ describe("routes and the first screen", () => {
             instance: {
                 edition: "cloud",
                 signUpOpen: true,
+                setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
             },
@@ -167,6 +168,7 @@ describe("routes and the first screen", () => {
             instance: {
                 edition: "self-hosted",
                 signUpOpen: false,
+                setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
             },
@@ -185,6 +187,7 @@ describe("custom domains", () => {
                 instance: {
                     edition: "cloud",
                     signUpOpen: true,
+                    setupNeeded: false,
                     appUrl: "https://app.test",
                     domainSlug: "acme",
                 },
@@ -201,6 +204,7 @@ describe("custom domains", () => {
         const instance = (edition: "cloud" | "self-hosted") => ({
             edition,
             signUpOpen: true,
+            setupNeeded: false,
             appUrl: "http://localhost",
             domainSlug: null,
         });
@@ -2115,6 +2119,59 @@ describe("status page settings, passwords and badges", () => {
         expect(certNote(40)).toBe("Certificate expires in 40 days");
         expect(certNote(-2)).toBe("Certificate expired");
         expect(certNote(null)).toBeNull();
+    });
+});
+
+describe("first account setup", () => {
+    const server = (setupNeeded: boolean) => ({
+        edition: "self-hosted",
+        signUpOpen: false,
+        setupNeeded,
+        appUrl: "https://app.test",
+        domainSlug: null,
+    });
+    const signedOut = (route: ModelType["route"], setupNeeded: boolean): ModelType => ({
+        ...emptyModel(route, 0),
+        session: SESSION.SignedOut,
+        instance: server(setupNeeded),
+    });
+
+    it("shows how to set up on every way in while there is no account", () => {
+        for (const route of [
+            AppRoute.Home(),
+            AppRoute.SignIn(),
+            AppRoute.Notifications(),
+            AppRoute.Setup(),
+        ]) {
+            expect(screenOf(signedOut(route, true))).toBe("Setup");
+        }
+        expect(screenOf(signedOut(AppRoute.SignIn(), false))).toBe("SignIn");
+        expect(screenOf(signedOut(AppRoute.Status({ slug: "s" }), true))).toBe("Status");
+    });
+
+    it("still says that the link could not be checked when the session answers later", () => {
+        const failed = update(
+            { ...emptyModel(AppRoute.Setup(), 0), instance: server(true) },
+            Message.FailedRequest({ scope: "form:setup", error: "No answer", unauthorized: false }),
+        ).model;
+        const later = update(failed, Message.LoadedSession({ user: null })).model;
+        expect(later.errors["form:setup"]).toBe("No answer");
+    });
+
+    it("leaves /setup for sign-in once there is an account", () => {
+        const result = update(
+            { ...emptyModel(AppRoute.Setup(), 0), session: SESSION.SignedOut },
+            Message.LoadedInstance({ instance: server(false) }),
+        );
+        expect(names(result)).toEqual(["Replace"]);
+    });
+
+    it("forgets that setup was needed once signed in", () => {
+        const { model } = update(
+            signedOut(AppRoute.Setup(), true),
+            Message.SucceededAuth({ user: { id: "u", email: "a@b.co", name: "a" } }),
+        );
+        expect(model.instance?.setupNeeded).toBe(false);
     });
 });
 

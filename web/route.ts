@@ -15,6 +15,7 @@ export const AppRoute = defineRouteUnion({
     Landing: {},
     SignIn: {},
     SignUp: {},
+    Setup: {},
     ForgotPassword: {},
     ResetPassword: {},
     Monitor: { id: Schema.String },
@@ -43,6 +44,7 @@ export const homeRouter = pipe(root, mapTo(AppRoute.Home));
 export const landingRouter = pipe(literal("home"), mapTo(AppRoute.Landing));
 export const signInRouter = pipe(literal("signin"), mapTo(AppRoute.SignIn));
 export const signUpRouter = pipe(literal("signup"), mapTo(AppRoute.SignUp));
+export const setupRouter = pipe(literal("setup"), mapTo(AppRoute.Setup));
 export const forgotPasswordRouter = pipe(
     literal("forgot-password"),
     mapTo(AppRoute.ForgotPassword),
@@ -89,6 +91,7 @@ export const urlToRoute = parseUrlWithFallback(
         landingRouter,
         signInRouter,
         signUpRouter,
+        setupRouter,
         forgotPasswordRouter,
         resetPasswordRouter,
         monitorRouter,

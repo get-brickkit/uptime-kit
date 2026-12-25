@@ -42,6 +42,8 @@ export const Model = Schema.Struct({
     team: Schema.NullOr(Team),
     invite: Schema.NullOr(InviteInfo),
     instance: Schema.NullOr(Instance),
+    /** Whether the token in the address opens /setup. */
+    setupLink: Schema.Literals(["none", "checking", "works"]),
     smtp: Schema.NullOr(Smtp),
     passkeys: Schema.NullOr(Schema.Array(Passkey)),
     apiKeys: Schema.NullOr(Schema.Array(ApiKey)),
@@ -166,6 +168,10 @@ export const Message = defineMessageUnion({
     ToggledPick: { key: Schema.String, value: Schema.String },
     SubmittedSignIn: {},
     SubmittedSignUp: {},
+    SubmittedSetup: {},
+    CheckedSetupLink: { works: Schema.Boolean },
+    /** Setup is over without a session: the account exists, made here or by someone else. */
+    FinishedSetup: { notice: Schema.String },
     ClickedPasskeySignIn: {},
     ClickedAddPasskey: {},
     CompletedAddPasskey: {},

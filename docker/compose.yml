@@ -15,6 +15,7 @@ services:
       # The origin you open the page at: it is the only origin Better Auth trusts.
       BASE_URL: ${BASE_URL:-http://localhost:8080}
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to 32 or more random characters}
+      # Optional. Without them the log prints a link that creates the first account in the browser.
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_ORG_NAME: ${ADMIN_ORG_NAME:-My team}

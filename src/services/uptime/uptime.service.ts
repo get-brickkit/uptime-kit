@@ -51,6 +51,7 @@ import { maintenance } from "./resources/maintenance/maintenance.table";
 import { instanceSettings } from "./tables/instance-settings.table";
 import { outbox } from "./tables/outbox.table";
 import { schedules } from "./tables/schedules.table";
+import { setupLink } from "./tables/setup-link.table";
 
 export const cache = Brick.Storage({
     driver: process.env.REDIS_URL ? Brick.redis() : Brick.memory(),
@@ -97,6 +98,7 @@ export const database = Brick.Database("uptime", {
         instanceSettings,
         outbox,
         schedules,
+        setupLink,
     },
 });
 

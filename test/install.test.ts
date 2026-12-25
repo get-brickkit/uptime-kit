@@ -1,0 +1,176 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+const LINK = "http://localhost:8080/setup#";
+
+// The app the script waits for and asks, and a `docker` that only prints the log.
+let instance: object = {};
+const CREATED = "[uptime] Created the first user ada@example.com";
+let server: ReturnType<typeof Bun.serve>;
+let bin: string;
+const made: string[] = [];
+const tmp = () => {
+    const dir = mkdtempSync(join(tmpdir(), "wakebird-install-"));
+    made.push(dir);
+    return dir;
+};
+
+beforeAll(() => {
+    server = Bun.serve({
+        port: 0,
+        fetch: (request) =>
+            new URL(request.url).pathname === "/_health"
+                ? Response.json({ status: "ok" })
+                : Response.json(instance),
+    });
+    bin = tmp();
+    writeFileSync(
+        join(bin, "docker"),
+        `#!/bin/sh
+case "$*" in
+    "compose logs app")
+        echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}old-token"
+        echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}new_Token-1"
+        echo "app-1  | $APP_LOG" ;;
+esac
+`,
+    );
+    chmodSync(join(bin, "docker"), 0o755);
+});
+afterAll(async () => {
+    await server.stop(true);
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
+
+async function install(env: Record<string, string> = {}, dir = tmp()) {
+    const child = Bun.spawn(["sh", join(root, "scripts/install.sh")], {
+        env: {
+            PATH: `${bin}:${process.env.PATH}`,
+            HOME: dir,
+            WAKEBIRD_DIR: dir,
+            WAKEBIRD_URL: `file://${root}/docker`,
+            PORT: String(server.port),
+            ...env,
+        },
+        // No controlling terminal, so the script asks nothing.
+        detached: true,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+    ]);
+    expect({ code, err }).toEqual({ code: 0, err: "" });
+    return { out, dir, env: readFileSync(join(dir, ".env"), "utf8") };
+}
+
+describe("install.sh", () => {
+    it("asks for no account and prints the newest setup link on a new install", async () => {
+        instance = { setupNeeded: true };
+        const { out, env } = await install();
+        expect(out).toContain(`${LINK}new_Token-1`);
+        expect(out).not.toContain("old-token");
+        expect(out).not.toContain("Sign in as");
+        expect(env).toContain("ADMIN_EMAIL=''\nADMIN_PASSWORD=''\n");
+    });
+
+    it("prints no link when there is an account, even with an old one in the log", async () => {
+        instance = { setupNeeded: true };
+        const first = await install();
+        instance = { setupNeeded: false };
+        const again = await install({}, first.dir);
+        expect(again.out).not.toContain("/setup#");
+        expect(again.out).toContain("Wakebird is running at");
+        const secret = /^AUTH_SECRET=.*$/m;
+        expect(again.env.match(secret)![0]).toBe(first.env.match(secret)![0]);
+    });
+
+    it("keeps the admin variables of a script and of an existing .env", async () => {
+        instance = { setupNeeded: false };
+        const first = await install({
+            ADMIN_EMAIL: "ada@example.com",
+            ADMIN_PASSWORD: "correct horse battery",
+            ADMIN_ORG_NAME: "Acme",
+        });
+        const kept =
+            "ADMIN_EMAIL='ada@example.com'\nADMIN_PASSWORD='correct horse battery'\nADMIN_ORG_NAME='Acme'\n";
+        expect(first.env).toContain(kept);
+        expect(first.out).toContain("Sign in as ada@example.com");
+        expect(first.out).not.toContain("correct horse");
+        expect((await install({}, first.dir)).env).toContain(kept);
+    });
+
+    it("makes a password for a script that sets only the email", async () => {
+        instance = { setupNeeded: false };
+        const { out, env } = await install({ ADMIN_EMAIL: "ada@example.com", APP_LOG: CREATED });
+        const password = /^ADMIN_PASSWORD='(.{20})'$/m.exec(env)?.[1];
+        expect(out).toContain(`Sign in as ada@example.com with the password ${password}`);
+    });
+
+    it("prints no made-up password when there was an account already", async () => {
+        instance = { setupNeeded: false };
+        const { out } = await install({ ADMIN_EMAIL: "ada@example.com" });
+        expect(out).toContain("There is an account already");
+        expect(out).not.toContain("with the password");
+    });
+
+    it("waits for the app when PORT names an address and a proxy is set", async () => {
+        instance = { setupNeeded: true };
+        const { out, env } = await install({
+            PORT: `127.0.0.1:${server.port}`,
+            http_proxy: "http://127.0.0.1:1",
+        });
+        expect(out).toContain(`${LINK}new_Token-1`);
+        expect(env).toContain(`BASE_URL='http://localhost:${server.port}'`);
+        // 127.1 is this machine too, and stands in for an address on the network.
+        const other = await install({ PORT: `127.1:${server.port}` });
+        expect(other.env).toContain(`BASE_URL='http://127.1:${server.port}'`);
+    });
+
+    const FOLDER = "ada's wakebird";
+    // The line it prints is run as it is: a variable in front of curl would never reach the script.
+    const printedCommand = async (output: string, dir: string) => {
+        const command = /^ *(curl .* sh)$/m.exec(output)![1]!;
+        const child = Bun.spawn(["sh", "-c", command], {
+            env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, PORT: String(server.port) },
+            detached: true,
+            stdin: "ignore",
+            stdout: "pipe",
+        });
+        expect(await child.exited).toBe(0);
+        return readFileSync(join(dir, FOLDER, ".env"), "utf8");
+    };
+    it("prints a whole command to an install pinned to the old name", async () => {
+        const child = Bun.spawn(["sh", join(root, "scripts/install.sh")], {
+            env: { PATH: process.env.PATH!, HOME: tmp(), UPTIME_KIT_VERSION: "0.1.3" },
+            stdin: "ignore",
+            stderr: "pipe",
+        });
+        expect(await child.exited).toBe(1);
+        expect(await new Response(child.stderr).text()).toContain(
+            "curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=latest sh",
+        );
+    });
+
+    /** What the site serves: the script next to compose.yml. */
+    const site = () => {
+        const dir = tmp();
+        copyFileSync(join(root, "scripts/install.sh"), join(dir, "install.sh"));
+        copyFileSync(join(root, "docker/compose.yml"), join(dir, "compose.yml"));
+        return `file://${dir}`;
+    };
+
+    it("prints a command that works for an image with no setup page", async () => {
+        instance = { edition: "self-hosted" };
+        const home = tmp();
+        const first = await install({ WAKEBIRD_URL: site(), HOME: home }, join(home, FOLDER));
+        expect(first.env).toContain("ADMIN_EMAIL=''");
+        expect(await printedCommand(first.out, home)).toContain("ADMIN_EMAIL='you@example.com'");
+    });
+});

@@ -36,7 +36,13 @@ const visitor = (edition?: "self-hosted"): ModelType => ({
     ...emptyModel(AppRoute.Changelog(), 0),
     session: SESSION.SignedOut,
     instance: edition
-        ? { edition, signUpOpen: false, appUrl: "https://app.test", domainSlug: null }
+        ? {
+              edition,
+              signUpOpen: false,
+              setupNeeded: false,
+              appUrl: "https://app.test",
+              domainSlug: null,
+          }
         : null,
 });
 

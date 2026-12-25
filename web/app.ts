@@ -2,6 +2,7 @@ import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
 import { createLazy, type Document, type Html } from "foldkit/html";
 import {
+    CheckSetupLink,
     LoadInstance,
     LoadPublic,
     LoadSession,
@@ -30,6 +31,7 @@ import {
     loading,
     notFound,
     resetPassword,
+    setup,
     signIn,
     signUp,
 } from "./view/site";
@@ -58,7 +60,15 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     if (route._tag === "Status") return { model, commands: [LoadPublic({ slug: route.slug })] };
     // The frame draws what the editor sends it and asks the server for nothing.
     if (route._tag === "Preview") return { model };
-    return { model, commands: [LoadSession(), LoadInstance(), ...scrollToHash(url)] };
+    return {
+        model,
+        commands: [
+            LoadSession(),
+            LoadInstance(),
+            ...(route._tag === "Setup" ? [CheckSetupLink()] : []),
+            ...scrollToHash(url),
+        ],
+    };
 };
 
 export const refreshEvery = (model: Model): number =>
@@ -156,6 +166,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     OAuthConsent: "Allow access",
     SignIn: "Sign in",
     SignUp: "Create account",
+    Setup: "Set up",
     ForgotPassword: "Reset password",
     ResetPassword: "New password",
 };
@@ -235,6 +246,8 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return signIn(h, model);
         case "SignUp":
             return signUp(h, model);
+        case "Setup":
+            return setup(h, model);
         case "ForgotPassword":
             return forgotPassword(h, model);
         case "ResetPassword":

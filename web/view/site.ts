@@ -757,7 +757,7 @@ export const landing = (h: H, model: Model): Html =>
                                             h.li(
                                                 [],
                                                 [
-                                                    "Run one command. It asks for your address, an admin login and an optional mail server, then starts everything.",
+                                                    "Run one command. It asks for your address and an optional mail server, starts everything and prints a link to create your account.",
                                                 ],
                                             ),
                                             h.li(
@@ -1005,6 +1005,72 @@ export const signUp = (h: H, model: Model): Html =>
         ),
         h.span([], ["Already have an account? ", link(h, "/signin", "Sign in")]),
     );
+
+export const setup = (h: H, model: Model): Html => {
+    const field = (
+        key: string,
+        label: string,
+        more: { type?: string; autocomplete: string; hint?: string; required?: boolean },
+    ) => textField(h, model, { key: `setup.${key}`, label, wide: true, ...more });
+    if (model.setupLink !== "works") {
+        const checking = model.setupLink === "checking";
+        return authShell(
+            h,
+            model,
+            "Set up Wakebird",
+            model.errors["form:setup"] !== undefined
+                ? "The setup link could not be checked. Reload the page to try again."
+                : checking
+                  ? "Checking your setup link…"
+                  : "This server has no account yet. To create it, open the setup link from the server's log.",
+            h.div(
+                [h.Class("auth-methods")],
+                checking
+                    ? [problem(h, model, "form:setup")]
+                    : [
+                          h.p([], ["With Docker Compose, run this in the folder of compose.yml:"]),
+                          h.div(
+                              [h.Class("snippet")],
+                              [
+                                  h.pre(
+                                      [h.Class("snippet-body")],
+                                      [h.code([], ["docker compose logs app | grep /setup"])],
+                                  ),
+                              ],
+                          ),
+                          h.p([], ["Otherwise, look in your platform's logs."]),
+                      ],
+            ),
+            h.span([], ["The newest link is the one that works. A restart prints a new one."]),
+        );
+    }
+    return authShell(
+        h,
+        model,
+        "Create the first account",
+        "It owns this server. Invite your team after you sign in.",
+        h.form(
+            [h.Class("form"), h.OnSubmit(Message.SubmittedSetup())],
+            [
+                field("name", "Name", { autocomplete: "name", hint: "Optional" }),
+                field("email", "Email", { type: "email", autocomplete: "email", required: true }),
+                field("password", "Password", {
+                    type: "password",
+                    autocomplete: "new-password",
+                    required: true,
+                    hint: "At least 8 characters",
+                }),
+                field("team", "Team name", {
+                    autocomplete: "organization",
+                    hint: "Optional. My team if left empty",
+                }),
+                problem(h, model, "form:setup"),
+                submitButton(h, "Create account", isBusy(model, "form:setup")),
+            ],
+        ),
+        h.span([], ["This link stops working once the account exists."]),
+    );
+};
 
 export const forgotPassword = (h: H, model: Model): Html =>
     authShell(

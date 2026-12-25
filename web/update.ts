@@ -7,8 +7,10 @@ import {
     AnswerConsent,
     ApplyImport,
     CheckMonitor,
+    CheckSetupLink,
     CopyText,
     CreateApiKey,
+    CreateFirstAccount,
     LoadAdmin,
     LoadApiKeys,
     LoadDetail,
@@ -60,6 +62,7 @@ import {
     postPayload,
     profilePayload,
     settingsFields,
+    setupPayload,
     signInPayload,
     signUpPayload,
     smtpPayload,
@@ -75,6 +78,8 @@ import { emptySearch } from "./search-model";
 import { SERVER_LOCATION } from "./shared/locations";
 
 type Result = Update.Return<Model, Message>;
+const isAuthRoute = (route: AppRoute) =>
+    route._tag === "SignIn" || route._tag === "SignUp" || route._tag === "Setup";
 const same = <T>(a: readonly T[], x: T) => a.filter((y) => y !== x);
 
 const withError = (m: Model, scope: string, error: string | null): Model["errors"] => {
@@ -107,6 +112,10 @@ const reload = (model: Model) => [
 
 const enter = (model: Model, route: AppRoute) => {
     if (route._tag === "Status") return [LoadPublic({ slug: route.slug })];
+    if (route._tag === "Setup")
+        return model.instance?.setupNeeded === false
+            ? [Replace({ href: "/signin" })]
+            : [CheckSetupLink()];
     if (model.session !== SESSION.SignedIn) return [];
     if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
     if (route._tag === "Settings")
@@ -228,7 +237,8 @@ const signedOut = (model: Model): Model => ({
     ...noOrg,
     tests: {},
     busy: [],
-    errors: {},
+    // The setup link is checked while the session loads: its answer is not the session's to drop.
+    errors: withError({ ...model, errors: {} }, "form:setup", model.errors["form:setup"] ?? null),
 });
 
 /** Several requests can find the session gone, in any order. What the first one said must stay. */
@@ -348,6 +358,7 @@ export const update = (model: Model, message: Message): Result =>
                         ? `/invite/${route.id}`
                         : model.returnTo,
                 navOpen: false,
+                setupLink: route._tag === "Setup" ? ("checking" as const) : ("none" as const),
                 editing: null,
                 newKey:
                     (route._tag === "Settings" && settingsTab(route) === "api-keys") ||
@@ -366,9 +377,7 @@ export const update = (model: Model, message: Message): Result =>
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
-            const redirect =
-                model.session === SESSION.SignedIn &&
-                (route._tag === "SignIn" || route._tag === "SignUp");
+            const redirect = model.session === SESSION.SignedIn && isAuthRoute(route);
             const opened =
                 opening === "monitor" ? lookWhenTyped(next, "monitor.new.url") : { model: next };
             return {
@@ -443,9 +452,7 @@ export const update = (model: Model, message: Message): Result =>
                       model: { ...model, session: SESSION.SignedIn, user },
                       commands: [
                           ...reload({ ...model, session: SESSION.SignedIn, user }),
-                          ...(model.route._tag === "SignIn" || model.route._tag === "SignUp"
-                              ? [Navigate({ href: "/" })]
-                              : []),
+                          ...(isAuthRoute(model.route) ? [Navigate({ href: "/" })] : []),
                       ],
                   },
         SucceededAuth: ({ user }) => ({
@@ -455,15 +462,14 @@ export const update = (model: Model, message: Message): Result =>
                 user,
                 returnTo: null,
                 notice: null,
-                busy: model.busy.filter((k) => !k.startsWith("form:sign")),
-                errors: clearPrefix(model.errors, "form:sign"),
-                fields: clearPrefix(model.fields, "signin.", "signup."),
+                instance: model.instance && { ...model.instance, setupNeeded: false },
+                busy: model.busy.filter((k) => !k.startsWith("form:s")),
+                errors: clearPrefix(model.errors, "form:s"),
+                fields: clearPrefix(model.fields, "signin.", "signup.", "setup."),
             },
             commands: [
                 ...reload({ ...model, session: SESSION.SignedIn }),
-                ...(model.route._tag === "SignIn" || model.route._tag === "SignUp"
-                    ? [Navigate({ href: model.returnTo ?? "/" })]
-                    : []),
+                ...(isAuthRoute(model.route) ? [Navigate({ href: model.returnTo ?? "/" })] : []),
             ],
         }),
         LoadedWorkspace: ({ workspace }) => ({
@@ -495,7 +501,39 @@ export const update = (model: Model, message: Message): Result =>
                       },
                       commands: [LoadPublic({ slug: instance.domainSlug })],
                   }
-                : fillList({ ...model, instance }),
+                : model.route._tag === "Setup" && !instance.setupNeeded
+                  ? { model: { ...model, instance }, commands: [Replace({ href: "/signin" })] }
+                  : fillList({ ...model, instance }),
+        CheckedSetupLink: ({ works }) => ({
+            model: {
+                ...model,
+                setupLink: works ? ("works" as const) : ("none" as const),
+                errors: withError(model, "form:setup", null),
+            },
+        }),
+        SubmittedSetup: () => {
+            const built = setupPayload(model.fields);
+            return built.ok
+                ? {
+                      model: {
+                          ...model,
+                          busy: [...model.busy, "form:setup"],
+                          errors: withError(model, "form:setup", null),
+                      },
+                      commands: [CreateFirstAccount(built.value)],
+                  }
+                : { model: { ...model, errors: withError(model, "form:setup", built.error) } };
+        },
+        FinishedSetup: ({ notice }) => ({
+            model: {
+                ...model,
+                notice,
+                instance: model.instance && { ...model.instance, setupNeeded: false },
+                busy: same(model.busy, "form:setup"),
+                fields: clearPrefix(model.fields, "setup."),
+            },
+            commands: [Navigate({ href: "/signin" })],
+        }),
         SubmittedImportPreview: () => {
             const f = model.fields;
             const source = f["import.source"] || "uptime-kuma";
@@ -1387,6 +1425,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     session: SESSION.Loading,
     user: null,
     ...noOrg,
+    setupLink: route._tag === "Setup" ? "checking" : "none",
     oauthClient: null,
     instance: null,
     returnTo: route._tag === "Invite" ? `/invite/${route.id}` : null,
@@ -1403,6 +1442,17 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
 });
 
 export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] {
+    const screen = accountScreen(model);
+    // With no account there is nothing to sign in to: every way in shows how to make one.
+    const wayIn = screen === "signIn" || screen === "SignIn" || screen === "SignUp";
+    return wayIn && model.instance?.setupNeeded ? "Setup" : screen;
+}
+
+function accountScreen(model: Model): "loading" | "signIn" | AppRoute["_tag"] {
+    if (model.route._tag === "Setup") {
+        if (model.instance?.setupNeeded) return "Setup";
+        return model.errors.instance === undefined ? "loading" : "SignIn";
+    }
     if (model.route._tag === "Invite" && model.session === SESSION.Loading) return "loading";
     if (needsAccount(model.route)) {
         if (model.session === SESSION.Loading) return "loading";

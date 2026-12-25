@@ -202,6 +202,7 @@ describe("the Ctrl+K menu", () => {
             instance: {
                 edition: "self-hosted",
                 signUpOpen: false,
+                setupNeeded: false,
                 appUrl: "",
                 domainSlug: null,
             },
