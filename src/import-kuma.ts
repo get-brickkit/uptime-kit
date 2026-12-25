@@ -11,6 +11,7 @@ import {
     Losses,
     NOT_COMPARED,
     NOT_PUBLISHED,
+    SWITCHED_OFF,
     bool,
     clamp,
     eachRow,
@@ -1107,13 +1108,18 @@ function readKumaDb(db: Database, now: number): Plan {
                                 "Maintenance on the last day of the month was not copied, only on the numbered days",
                                 name,
                             );
+                        if (monthDays.some((d) => d > 28))
+                            losses.add(
+                                "In a month without the day, maintenance runs on its last day. Uptime Kuma skips that month",
+                                name,
+                            );
                         return { ...timing, kind: "monthly", monthDays };
                     }
                     default:
                         return `${strategy || "this"} maintenance is not supported`;
                 }
             })();
-            if (typeof window === "string") return skip(window);
+            if (typeof window === "string") return skip(bool(w.active) ? window : SWITCHED_OFF);
             // One of them may still be refused, and then the others that were not collected would be lost.
             if (monitorRefs.size > MAX_IN_WINDOW) return skip("it has more than 100 monitors");
             if (monitorRefs.size === 0) return skip("none of its monitors can be imported");

@@ -136,7 +136,7 @@ const kuma = () =>
                     description: "text",
                     active: 1,
                     strategy: "recurring-day-of-month",
-                    days_of_month: '[1, 45, "lastDay1"]',
+                    days_of_month: '[31, 45, "lastDay1"]',
                     start_time: "01:00",
                     end_time: "02:00",
                 },
@@ -153,7 +153,7 @@ alerting:
   email: { to: "a@x.co,b@x.co" }
   discord: { webhook-url: "\${HOOK}" }
   twilio: { sid: SECRET }
-maintenance: { start: "1am", duration: 1h, every: [Someday] }
+maintenance: { start: "1am", duration: long, every: [Someday] }
 external-endpoints: [{ name: job, token: SECRET }]
 endpoints:
   - { name: off, url: "https://a.example.com", enabled: false }
@@ -292,6 +292,7 @@ const EXPECTED = {
         "Groups that are not public were left off the page: Acme (Hidden)",
         "A day could not be read and was left out: Month",
         "Maintenance on the last day of the month was not copied, only on the numbered days: Month",
+        "In a month without the day, maintenance runs on its last day. Uptime Kuma skips that month: Month",
         "The time zone of the server is not in the file, or is not a known one, so the times were read as UTC. Check these windows: Month",
         "The description of a maintenance window was not copied: Month",
         "A kuma.db also holds things that never come along: single heartbeats, history older than 90 days, the Uptime Kuma login and its two-factor sign-in, API keys and general settings.",
@@ -330,6 +331,7 @@ const EXPECTED = {
         "External endpoints became push monitors with new addresses. Point each job at its new push URL: job",
         "Alert providers that no endpoint uses were left out: twilio",
         "Settings of the Gatus server that were not copied: debug",
+        "The duration of the maintenance could not be read. One hour is used: Maintenance",
         "Maintenance has a day or a start time that could not be read: Maintenance",
     ],
     checkmate: [

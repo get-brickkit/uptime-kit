@@ -69,6 +69,32 @@ describe("a maintenance window that was not public", () => {
         ]);
     });
 
+    it("comes along when it has ended, and is no alert to miss when it is switched off", async () => {
+        const base = file([]);
+        const [first, second] = base.maintenance;
+        const plan = await readDb({
+            ...base,
+            maintenance: [
+                {
+                    ...first,
+                    strategy: "single",
+                    start_date: "2020-01-01 10:00:00",
+                    end_date: "2020-01-01 12:00:00",
+                },
+                second!,
+                { ...first, id: 3, title: "Off", active: 0 },
+            ],
+            monitor_maintenance: [
+                ...base.monitor_maintenance,
+                { id: 3, maintenance_id: 3, monitor_id: 1 },
+            ],
+        });
+        expect(plan.maintenance.map((w) => w.title)).toEqual(["Firewall change", "Not on a page"]);
+        expect(left(plan)).toEqual([
+            "window:Off:it is switched off, and when on it would show on the status page A, B, where it was not public",
+        ]);
+    });
+
     it("comes along when every page with its monitors showed it", async () => {
         const plan = await readDb(file([1, 2]));
         expect(plan.maintenance).toHaveLength(2);
@@ -307,6 +333,7 @@ describe("a file made to hold up the server", () => {
                     conditions: [
                         `a${" ".repeat(200_000)}a`,
                         ...Array(1000).fill(`a${" ".repeat(4900)}a`),
+                        ...Array(1000).fill(`[BODY] != pat(a${"*".repeat(4900)}a)`),
                     ],
                 },
             ],

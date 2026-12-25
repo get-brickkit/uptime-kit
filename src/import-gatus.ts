@@ -227,7 +227,7 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
                 drop();
                 continue;
             }
-            const core = pat?.replace(/^\*+|\*+$/g, "") ?? unwrap(right);
+            const core = pat?.replace(/^\*+|(?<!\*)\*+$/g, "") ?? unwrap(right);
             const parts = pat === null ? [core] : core.split("*");
             const longest = parts.toSorted((a, b) => b.length - a.length)[0]!;
             // Text that must be absent may not get looser: it would refuse more answers than before.
@@ -337,6 +337,7 @@ export function parseGatusConfig(yamlText: string): Plan {
 
     const usedTypes = new Set<string>();
     const refused = new Set<string>();
+    const reported = new Set<string>();
     const byRef = new Map<string, PlanChannel>();
     const channelFor = (name: string, type: string, override: unknown, recover: boolean) => {
         const base = isObject(alerting[type]) ? alerting[type] : null;
@@ -372,7 +373,7 @@ export function parseGatusConfig(yamlText: string): Plan {
                 "An email channel has one address, so only the first recipient gets alerts. Add a channel for each of the others",
                 type,
             );
-        if (Array.isArray(overrides) && overrides.length > 0)
+        if (!reported.has(type) && Array.isArray(overrides) && overrides.length > 0)
             losses.add(
                 "Some groups sent their alerts elsewhere (overrides). In Wakebird they all go to the main address",
                 type,
@@ -383,6 +384,7 @@ export function parseGatusConfig(yamlText: string): Plan {
                 "Alerts with a ${...} placeholder, which Gatus filled from the environment. Put in the real value yourself, or add the channel if it is left out",
                 type,
             );
+        reported.add(type);
         const channel: PlanChannel = {
             ref,
             name: type[0]!.toUpperCase() + type.slice(1),
@@ -495,7 +497,7 @@ export function parseGatusConfig(yamlText: string): Plan {
                         "The resolver has a name and not an IP address. Wakebird asks its own resolver",
                         label,
                     );
-                if (/^[\d.]+:(?!53$)\d+$/.test(rest))
+                if (/^([\d.]+|\[.+\]):(?!53$)\d+$/.test(rest))
                     losses.add("Resolvers are asked on port 53, not on their own port", label);
             } else if (kind === "http" || kind === "https") {
                 spec.type = "http";
@@ -639,6 +641,11 @@ export function parseGatusConfig(yamlText: string): Plan {
         const every = named
             .map((d: unknown) => DAYS.indexOf(str(d).toLowerCase()))
             .filter((d: number) => d >= 0);
+        if (durationSec(m.duration ?? "1h") === null)
+            losses.add(
+                "The duration of the maintenance could not be read. One hour is used",
+                "Maintenance",
+            );
         const start = str(m.start);
         const isTime = /^\d{2}:\d{2}$/.test(start);
         if (every.length < named.length || !isTime)

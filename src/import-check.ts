@@ -148,6 +148,9 @@ const exposureOf = (pages: readonly Shown[]) => {
             else pagesOf.set(id, [p]);
         }
     return (w: PlanWindow, ids: readonly string[]): string | null => {
+        // One that has ended is never shown. One that is switched off would be, as soon as somebody switches it on.
+        const whenOn = { ...windowInput(w, [...ids]), active: true } as unknown as Window;
+        if (currentOrNext(whenOn, Date.now()) === null) return null;
         const titles = new Set<string>();
         for (const id of ids)
             for (const p of pagesOf.get(id) ?? []) {
@@ -156,7 +159,7 @@ const exposureOf = (pages: readonly Shown[]) => {
             }
         return titles.size === 0
             ? null
-            : `it would show on the status page ${[...titles].slice(0, 5).join(", ")}, where it was not public`;
+            : `${w.active ? "it" : `${SWITCHED_OFF}, and when on it`} would show on the status page ${[...titles].slice(0, 5).join(", ")}, where it was not public`;
     };
 };
 const refsOf = (p: PlanPage) => p.groups.flatMap((g) => g.monitorRefs);
@@ -164,7 +167,7 @@ const showedOn = (p: PlanPage) => (w: PlanWindow) =>
     p.ref !== undefined && (w.shownOn ?? []).includes(p.ref);
 
 /** A window that did nothing for the monitors of the plan before either. */
-const NOT_MISSED = [NO_MONITORS, SWITCHED_OFF];
+const isMissed = (reason: string) => reason !== NO_MONITORS && !reason.startsWith(SWITCHED_OFF);
 
 const silentNote = (list: readonly PlanMonitor[], channels: Plan["channels"]) => {
     const refs = new Set(channels.map((c) => c.ref));
@@ -389,7 +392,7 @@ export async function comparePlan(db: any, orgId: string, plan: Plan): Promise<P
         const after = silentNote(fresh, plan.channels);
         warnings = warnings.flatMap((w) => (w === before ? (after ?? []) : [w]));
     }
-    const missed = skipped.filter((s) => s.kind === "window" && !NOT_MISSED.includes(s.reason));
+    const missed = skipped.filter((s) => s.kind === "window" && isMissed(s.reason));
     if (missed.length > 0) notes.push(`${ALERTS_DURING}: ${counted(missed.map((s) => s.name))}`);
     return {
         ...plan,
