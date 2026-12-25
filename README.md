@@ -103,6 +103,14 @@ bun run dev            # API on :4000, page on :5179
 
 To run it as a server does, without Vite: `bun run build`, then `bun run start` (API and page on one port, and it applies `drizzle/` first).
 
+Sample data for screenshots and local work, with a signed-in session for Playwright in `.data/demo-session.json`:
+
+```sh
+bun scripts/demo.ts
+```
+
+It prints a sign-in for `demo@acme.example`. Its monitors point at addresses that do not exist and are never checked. It refuses a database with monitors or users of your own. `--reset` empties the database first, and needs `demo`, `dev` or `test` in its name.
+
 Tests use a database of their own, which they empty before each test:
 
 ```sh

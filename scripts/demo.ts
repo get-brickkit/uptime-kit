@@ -1,0 +1,314 @@
+/**
+ * Fills a database with sample data for screenshots and local work, and saves one signed-in browser
+ * session for Playwright: `bun scripts/demo.ts [--reset]`.
+ */
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+import { count, eq, getTableName, inArray, is, like, ne, not, sql } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { authSecret, createAuth, createTeam } from "../src/auth";
+import { member, user } from "../src/auth-schema";
+import * as tables from "../src/db-schema";
+import { migrate } from "../src/migrate";
+import { channels, checks, dailyStats, incidents, monitors, statusPages } from "../src/schema";
+
+export const DEMO_EMAIL = "demo@acme.example";
+/** Every row the script writes has an id that starts so. It deletes only those, and `--reset`. */
+const OWN = "demo-%";
+const DAY = 86_400_000;
+/** Far enough ahead that no monitor is ever due: the sample addresses do not exist. */
+const NEVER_DUE = 3650 * DAY;
+
+export interface DemoOptions {
+    reset?: boolean;
+    baseURL?: string;
+    secret?: string;
+    password?: string;
+    now?: number;
+}
+
+export function refusal(database: string, foreign: number, reset: boolean): string | null {
+    const disposable = /demo|dev|test/i.test(database);
+    if (reset && !disposable)
+        return `--reset empties the database, and "${database}" does not have demo, dev or test in its name.`;
+    if (foreign > 0 && !reset)
+        return `"${database}" has monitors or users this script did not make. Use an empty database, or --reset (which deletes everything in it).`;
+    return null;
+}
+
+export async function seed(databaseUrl: string, options: DemoOptions = {}) {
+    const {
+        reset = false,
+        baseURL = "http://localhost:5179",
+        password = randomBytes(12).toString("base64url"),
+        now = Date.now(),
+    } = options;
+    const client = postgres(databaseUrl, { max: 2, onnotice: () => {} });
+    const db = drizzle({ client });
+    try {
+        // Looked at before anything is written, migrations included.
+        const [found] =
+            await client`SELECT to_regclass('public.user') AS users, to_regclass('public.monitors') AS monitors`;
+        let foreign = 0;
+        if (found!.users) {
+            const [row] = await db
+                .select({ n: count() })
+                .from(user)
+                .where(ne(user.email, DEMO_EMAIL));
+            foreign += row!.n;
+        }
+        if (found!.monitors) {
+            const [row] = await db
+                .select({ n: count() })
+                .from(monitors)
+                .where(not(like(monitors.id, OWN)));
+            foreign += row!.n;
+        }
+        const name = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
+        const refused = refusal(name, foreign, reset);
+        if (refused) throw new Error(refused);
+
+        await migrate(databaseUrl, join(import.meta.dir, "../drizzle"));
+        if (reset) {
+            const names = Object.values(tables)
+                .filter((value) => is(value, PgTable))
+                .map((table) => `"${getTableName(table as never)}"`);
+            await db.execute(sql.raw(`TRUNCATE TABLE ${names.join(", ")} CASCADE`));
+        }
+
+        const auth = createAuth({
+            db,
+            secret: options.secret ?? authSecret(),
+            baseURL,
+            selfHosted: true,
+            sendMail: async () => {},
+        });
+        let [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, DEMO_EMAIL));
+        me ??= (
+            await auth.bootstrapping(() =>
+                auth.api.signUpEmail({ body: { email: DEMO_EMAIL, password, name: "demo" } }),
+            )
+        ).user;
+        const context = await auth.$context;
+        await context.internalAdapter.updatePassword(me.id, await context.password.hash(password));
+        const teamOf = () =>
+            db
+                .select({ id: member.organizationId })
+                .from(member)
+                .where(eq(member.userId, me.id))
+                .limit(1);
+        if ((await teamOf()).length === 0) await createTeam(auth, "Acme", me.id);
+        const [team] = await teamOf();
+
+        await db.transaction((tx) => writeSample(tx, team!.id, now));
+
+        const signedIn = await auth.api.signInEmail({
+            body: { email: DEMO_EMAIL, password },
+            asResponse: true,
+        });
+        if (!signedIn.ok) throw new Error(`Could not sign in: ${await signedIn.text()}`);
+        return { email: DEMO_EMAIL, password, state: storageState(signedIn, baseURL, now) };
+    } finally {
+        await client.end();
+    }
+}
+
+/** The session cookie in the shape of Playwright's `storageState`. */
+function storageState(response: Response, baseURL: string, now: number) {
+    const cookies = response.headers.getSetCookie().map((line) => {
+        const [pair = "", ...attributes] = line.split(";").map((part) => part.trim());
+        const at = pair.indexOf("=");
+        const maxAge = attributes.find((a) => /^max-age=/i.test(a))?.split("=")[1];
+        return {
+            name: pair.slice(0, at),
+            value: pair.slice(at + 1),
+            domain: new URL(baseURL).hostname,
+            path: "/",
+            expires: maxAge ? Math.floor(now / 1000) + Number(maxAge) : -1,
+            httpOnly: attributes.some((a) => /^httponly$/i.test(a)),
+            secure: attributes.some((a) => /^secure$/i.test(a)),
+            sameSite: "Lax" as const,
+        };
+    });
+    return { cookies, origins: [] };
+}
+
+const MONITORS = [
+    // id, name, type, address, group, usual latency (ms), interval (s), state
+    ["demo-m1", "Website", "http", "https://acme.example", "App", 118, 60, "up"],
+    ["demo-m2", "API", "http", "https://api.acme.example/health", "App", 64, 30, "up"],
+    ["demo-m3", "Checkout", "http", "https://checkout.acme.example/health", "App", 212, 30, "down"],
+    ["demo-m4", "Docs", "http", "https://docs.acme.example", "App", 91, 60, "up"],
+    ["demo-m5", "Postgres", "tcp", "db.acme.example", "Infrastructure", 9, 30, "up"],
+    [
+        "demo-m6",
+        "Live updates",
+        "websocket",
+        "wss://live.acme.example/socket",
+        "Infrastructure",
+        47,
+        60,
+        "up",
+    ],
+    ["demo-m7", "TLS certificate", "cert", "https://acme.example", "Infrastructure", 38, 60, "up"],
+    ["demo-m8", "DNS", "dns", "acme.example", "Infrastructure", 14, 60, "up"],
+] as const;
+
+/** Failed checks in the last 24 hours, counted back from now. */
+const failed = (id: string, g: number) =>
+    (id === "demo-m3" && (g <= 8 || (g >= 1310 && g <= 1322))) ||
+    (id === "demo-m2" && g >= 700 && g <= 703);
+
+/** Failed checks on earlier days, as [monitor, days ago, how many]. */
+const BAD_DAYS = [
+    ["demo-m3", 0, 40],
+    ["demo-m3", 17, 91],
+    ["demo-m3", 18, 94],
+    ["demo-m3", 52, 196],
+    ["demo-m1", 41, 25],
+    ["demo-m2", 9, 30],
+    ["demo-m2", 63, 30],
+    ["demo-m6", 28, 18],
+] as const;
+
+async function writeSample(db: any, orgId: string, now: number) {
+    const ids = MONITORS.map(([id]) => id);
+    for (const table of [checks, dailyStats, incidents])
+        await db.delete(table).where(inArray(table.monitorId, ids));
+    for (const table of [monitors, channels, statusPages])
+        await db.delete(table).where(like(table.id, OWN));
+
+    await db.insert(channels).values([
+        {
+            id: "demo-c1",
+            orgId,
+            name: "#ops",
+            kind: "slack",
+            config: { url: "https://hooks.slack.com/services/T000/B000/sample" },
+        },
+        {
+            id: "demo-c2",
+            orgId,
+            name: "On call",
+            kind: "email",
+            config: { email: "oncall@acme.example" },
+        },
+    ]);
+
+    // The same sample on every run.
+    let seedValue = 42;
+    const random = () => (seedValue = (seedValue * 48_271) % 2_147_483_647) / 2_147_483_647;
+
+    for (const [i, [id, name, type, address, group, base, interval, state]] of MONITORS.entries()) {
+        const url = address.includes("://") ? address : "";
+        await db.insert(monitors).values({
+            id,
+            orgId,
+            name,
+            type,
+            url,
+            host: url ? "" : address,
+            port: type === "tcp" ? 5432 : 0,
+            group,
+            intervalSec: interval,
+            state,
+            failures: state === "down" ? 9 : 0,
+            failingSince: state === "down" ? now - 260_000 : null,
+            lastCheckedAt: now + NEVER_DUE,
+            createdAt: now - 90 * DAY + i,
+            channelIds: ["demo-c1", "demo-c2"],
+        });
+        const rows = Array.from({ length: DAY / 1000 / interval }, (_, g) => {
+            const ok = !failed(id, g);
+            const wave = 0.18 * Math.sin(g / 211) + 0.12 * Math.sin(g / 37);
+            const spike = random() < 0.012 ? 1.6 : 0;
+            return {
+                id: `${id}-${g}`,
+                monitorId: id,
+                ok,
+                status: type === "http" ? (ok ? 200 : 503) : null,
+                latencyMs: Math.max(
+                    3,
+                    Math.round(base * (1 + wave + 0.22 * (random() - 0.4) + spike)),
+                ),
+                certDaysLeft: url.startsWith("https") ? 61 : null,
+                error: ok ? null : "503 Service Unavailable",
+                checkedAt: now - 3000 - g * interval * 1000,
+            };
+        });
+        for (let from = 0; from < rows.length; from += 1000)
+            await db.insert(checks).values(rows.slice(from, from + 1000));
+        await db.insert(dailyStats).values(
+            Array.from({ length: 90 }, (_, ago) => {
+                const day = new Date(now - ago * DAY).toISOString().slice(0, 10);
+                const total = DAY / 1000 / interval;
+                const bad = BAD_DAYS.find(([m, d]) => m === id && d === ago)?.[2] ?? 0;
+                return {
+                    id: `${id}:${day}`,
+                    monitorId: id,
+                    day,
+                    total,
+                    up: total - bad,
+                    latencySum: total * base,
+                };
+            }),
+        );
+    }
+
+    await db.insert(incidents).values(
+        (
+            [
+                ["demo-i1", "demo-m3", 260_000, null, "503 Service Unavailable"],
+                ["demo-i2", "demo-m3", 39_600_000, 390_000, "503 Service Unavailable"],
+                ["demo-i3", "demo-m3", 1_468_800_000, 1_500_000, "Timed out after 10 s"],
+                ["demo-i4", "demo-m2", 21_000_000, 120_000, "500 Internal Server Error"],
+                ["demo-i5", "demo-m1", 3_542_400_000, 1_500_000, "Connection refused"],
+            ] as const
+        ).map(([id, monitorId, ago, durationMs, reason]) => ({
+            id,
+            orgId,
+            monitorId,
+            startedAt: now - ago,
+            resolvedAt: durationMs === null ? null : now - ago + durationMs,
+            durationMs,
+            reason,
+        })),
+    );
+
+    await db.insert(statusPages).values({
+        id: "demo-p1",
+        orgId,
+        slug: "acme",
+        title: "Acme status",
+        description: "Live status of the Acme website, API and checkout.",
+        groups: [
+            { name: "App", monitorIds: ["demo-m1", "demo-m2", "demo-m3", "demo-m4"] },
+            { name: "Infrastructure", monitorIds: ["demo-m5", "demo-m6"] },
+        ],
+    });
+}
+
+if (import.meta.main) {
+    try {
+        const { values } = parseArgs({ options: { reset: { type: "boolean" } } });
+        const databaseUrl = process.env.DATABASE_URL;
+        if (!databaseUrl) throw new Error("Set DATABASE_URL (see .env.example).");
+        const { email, password, state } = await seed(databaseUrl, {
+            reset: values.reset,
+            baseURL: process.env.BASE_URL || undefined,
+            password: process.env.DEMO_PASSWORD || undefined,
+        });
+        const file = ".data/demo-session.json";
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, JSON.stringify(state, null, 4), { mode: 0o600 });
+        console.log(`Sample data is in. Sign in as ${email} with the password ${password}`);
+        console.log(`A signed-in session for Playwright's storageState is in ${file}`);
+    } catch (error) {
+        console.error(error instanceof Error ? error.message : error);
+        process.exit(1);
+    }
+}
