@@ -24,7 +24,8 @@ describe("the demo script", () => {
 
 describeDatabase("the demo data", () => {
     // Databases of its own: the suite's may have any name, and the name is what is tested.
-    const made: string[] = [];
+    const made: Promise<string>[] = [];
+    let over = false;
     const at = (name: string) =>
         Object.assign(new URL(TEST_DATABASE_URL!), { pathname: `/${name}` }).href;
     const query = async (database: string, text: string) => {
@@ -35,14 +36,25 @@ describeDatabase("the demo data", () => {
             await sql.end();
         }
     };
-    const fresh = async (kind: "demo" | "prod") => {
+    // Noted as the creation starts, so that a test that times out in the middle of one still leaves nothing behind.
+    const fresh = (kind: "demo" | "prod") => {
+        // A test that timed out runs on, and must not make a database after the cleanup.
+        if (over) return new Promise<never>(() => {});
         const name = `wakebird_guard_${randomBytes(4).toString("hex")}_${kind}`;
-        await query("postgres", `CREATE DATABASE ${name}`);
-        made.push(name);
-        return name;
+        const created = query("postgres", `CREATE DATABASE ${name}`).then(() => name);
+        made.push(created);
+        return created;
     };
+    // All at once: each drop waits for a checkpoint of the server, and drops that wait together share one.
     afterAll(async () => {
-        for (const name of made) await query("postgres", `DROP DATABASE ${name} WITH (FORCE)`);
+        over = true;
+        const drop = async (created: Promise<string>) =>
+            query("postgres", `DROP DATABASE ${await created} WITH (FORCE)`);
+        // Every drop is waited for, also when one of the creations failed.
+        const failed = (await Promise.allSettled(made.map(drop))).find(
+            (r) => r.status !== "fulfilled",
+        );
+        if (failed) throw (failed as PromiseRejectedResult).reason;
     }, DATABASE_TIMEOUT_MS);
     const tablesIn = async (database: string) =>
         (await query(database, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(
