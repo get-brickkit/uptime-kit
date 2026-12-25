@@ -219,6 +219,15 @@ describe("order of calls", () => {
         expect(nextAlert(held, at("firing", 100), 3_000)).toBeNull();
     });
 
+    it("holds a late firing notice from a clock that runs ahead too", () => {
+        const ahead = nextAlert(undefined, at("resolved", 5_000, 6_000), 1_000)!;
+        expect(nextAlert(ahead, at("firing", 5_000), 2_000)).toMatchObject({
+            endsAt: 1_000,
+            resolvedAt: null,
+        });
+        expect(nextAlert(ahead, at("firing", 7_000), 8_000)?.endsAt).toBeNull();
+    });
+
     it("lets a newer resolved cancel a held one, not a repeat of the old", () => {
         expect(nextAlert(held, at("resolved", 100, 200), 3_000)).toBeNull();
         expect(nextAlert(held, at("resolved", 100, 250), 3_000)).toEqual({
@@ -772,7 +781,7 @@ suite("Alertmanager monitors", () => {
         expect(held).toHaveLength(MAX_TRACKED);
         expect(held.filter((r) => r.matches)).toHaveLength(1);
         expect(await state()).toBe("down");
-    }, 20_000);
+    });
 
     it("reports an alert whose text a length limit would cut inside an emoji", async () => {
         const { send, state, titles } = await start();

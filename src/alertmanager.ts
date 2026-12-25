@@ -242,7 +242,12 @@ export function nextAlert(known: Known | undefined, alert: Alert, now: number): 
     const sentEndsAt = known?.sentEndsAt ?? null;
     if (alert.status === "firing") {
         const startsAt = Math.max(began, known?.startsAt ?? 0);
-        if (!known || known.endsAt === null || alert.startsAt >= known.endsAt)
+        // `endsAt` is capped to our clock and `alert.startsAt` is the sender's, so the sender's end counts too.
+        if (
+            !known ||
+            known.endsAt === null ||
+            alert.startsAt >= Math.max(known.endsAt, sentEndsAt ?? 0)
+        )
             return { startsAt, endsAt: null, resolvedAt: null, sentEndsAt };
         // A retry of an earlier call, or the alert back again: Alertmanager that lost touch with Prometheus
         // resolves and then fires with the old start. They look the same, and a missed alert is the worse
