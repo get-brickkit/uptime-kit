@@ -5,10 +5,12 @@ import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { createServer as createTlsServer } from "node:tls";
 import { Duplex } from "node:stream";
 import { Effect, Layer } from "effect";
+import Mail from "nodemailer/lib/mailer";
+import SMTPTransport from "nodemailer/lib/smtp-transport";
 import { createMailer } from "../src/mail";
 import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
 import { Probe, probeLayer } from "../src/probe";
@@ -547,6 +549,32 @@ describe("cert probe", () => {
     });
 });
 
+/** Speaks just enough SMTP. A command or the end of a message may be split over chunks, so it reads finished lines. */
+const mailServer = async (listen: (onSocket: (socket: Socket) => void) => Server) => {
+    const mails: string[] = [];
+    const smtp = listen((socket) => {
+        let unread = "";
+        let message: string[] | undefined;
+        socket.write("220 hi\r\n");
+        socket.on("error", () => {});
+        socket.on("data", (chunk) => {
+            const lines = (unread + chunk).split("\r\n");
+            unread = lines.pop()!;
+            for (const line of lines) {
+                if (message && line !== ".") {
+                    message.push(line);
+                    continue;
+                }
+                if (message) mails.push(message.join("\n"));
+                message = !message && line === "DATA" ? [] : undefined;
+                socket.write(message ? "354 go\r\n" : "250 ok\r\n");
+            }
+        });
+    });
+    await new Promise<void>((done) => smtp.listen(0, "127.0.0.1", done));
+    return { smtp, port: (smtp.address() as AddressInfo).port, mails };
+};
+
 describe("a name with more than one address", () => {
     it.each(["::1", "192.0.2.1"])("tcp goes on to the next when %s is dead", async (dead) => {
         const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
@@ -615,23 +643,7 @@ describe("a name with more than one address", () => {
     });
 
     it("sends mail through the next one", async () => {
-        const mails: string[] = [];
-        const smtp = createServer((socket) => {
-            let data = false;
-            let message = "";
-            socket.write("220 hi\r\n");
-            socket.on("data", (chunk) => {
-                const line = String(chunk);
-                // The end of the message may be split over chunks, so it is looked for in all that has come.
-                if (data && !(message += line).includes("\r\n.\r\n")) return;
-                message = "";
-                if (data) mails.push("mail");
-                data = !data && line.startsWith("DATA");
-                socket.write(data ? "354 go\r\n" : "250 ok\r\n");
-            });
-        });
-        await new Promise<void>((done) => smtp.listen(0, "127.0.0.1", done));
-        const { port } = smtp.address() as { port: number };
+        const { smtp, port, mails } = await mailServer(createServer);
         const mailer = createMailer({
             db: null,
             secret: "s".repeat(40),
@@ -644,7 +656,7 @@ describe("a name with more than one address", () => {
                 yield* (yield* Mailer).send({ to: "b@two.test", subject: "s", text: "t" });
             }).pipe(Effect.provide(mailer.layer)),
         );
-        expect(mails).toEqual(["mail"]);
+        expect(mails).toHaveLength(1);
         smtp.close();
     });
 
@@ -732,6 +744,50 @@ describe("a name with more than one address", () => {
         );
         await expect(refused).rejects.toThrow(/private or reserved/);
         expect(tried).toEqual([]);
+    });
+});
+
+describe("mail over smtps", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uptime-smtps-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const [keyFile, certFile] = [join(dir, "k.pem"), join(dir, "c.pem")];
+    const made = spawnSync(
+        "openssl",
+        `req -x509 -newkey rsa:2048 -nodes -days 40 -subj /CN=mail.test -addext subjectAltName=DNS:mail.test -keyout ${keyFile} -out ${certFile}`.split(
+            " ",
+        ),
+    );
+
+    it.skipIf(made.status !== 0)("arrives every time, however the server gets it", async () => {
+        const cert = readFileSync(certFile, "utf8");
+        const { smtp, port, mails } = await mailServer((onSocket) =>
+            createTlsServer({ key: readFileSync(keyFile, "utf8"), cert }, onSocket),
+        );
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
+            selfHosted: false,
+            env: { SMTP_URL: `smtps://mail.test:${port}`, MAIL_FROM: "a@mail.test" },
+            createTransport: (options) => {
+                const trusting = { ...options, tls: { ...options.tls, ca: cert } };
+                return new Mail(new SMTPTransport(trusting), trusting);
+            },
+        });
+        const send = (text: string) =>
+            Effect.gen(function* () {
+                yield* (yield* Mailer).send({ to: "b@mail.test", subject: "s", text });
+            });
+        await Effect.runPromise(
+            Effect.forEach(
+                Array.from({ length: 30 }, (_, i) => `mail ${i}`),
+                send,
+            ).pipe(Effect.provide(mailer.layer)),
+        );
+        expect(mails.map((mail) => mail.split("\n\n")[1]?.trim())).toEqual(
+            Array.from({ length: 30 }, (_, i) => `mail ${i}`),
+        );
+        smtp.close();
     });
 });
 
