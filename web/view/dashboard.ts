@@ -2,6 +2,7 @@ import type { Html } from "foldkit/html";
 import {
     ago,
     badgeSnippets,
+    bucketOf,
     dateTime,
     formatDuration,
     formatMs,
@@ -9,6 +10,7 @@ import {
     stats,
     statusOf,
     summarize,
+    type Bucket,
 } from "../domain";
 import { touchesHost } from "../forms";
 import { samePlace } from "../shared/address";
@@ -64,7 +66,7 @@ const downBanner = (h: H, model: Model): Html => {
 const headline = (h: H, model: Model): Html => {
     const t = stats(model.monitors);
     return kpiStrip(h, [
-        stat(h, "Up", String(t.up)),
+        stat(h, "Up", String(t.up), t.waiting > 0 ? `${t.waiting} waiting` : undefined),
         stat(h, "Down", String(t.down)),
         stat(h, "Uptime, 24 h", formatPct(t.uptime24h)),
         stat(h, "Avg response", formatMs(t.avgLatencyMs)),
@@ -121,14 +123,12 @@ const row = (h: H, model: Model, m: MonitorView) => {
     };
 };
 
-type Bucket = "up" | "down" | "paused";
-const bucket = (m: MonitorView): Bucket =>
-    m.paused ? "paused" : m.state === "down" && !m.maintenance ? "down" : "up";
-
 const BUCKETS: readonly (readonly [Bucket | "", string])[] = [
     ["", "All"],
     ["up", "Up"],
     ["down", "Down"],
+    ["waiting", "Waiting"],
+    ["maintenance", "Maintenance"],
     ["paused", "Paused"],
 ];
 
@@ -152,29 +152,25 @@ const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
             ),
             h.div(
                 [h.Class("seg"), h.Role("group"), h.AriaLabel("Filter by status")],
-                BUCKETS.map(([value, label]) =>
-                    h.button(
-                        [
-                            h.Type("button"),
-                            h.AriaPressed(String(status === value)),
-                            h.OnClick(Message.UpdatedField({ key: "filter.status", value })),
-                        ],
-                        [
-                            label,
-                            h.span(
-                                [],
-                                [
-                                    String(
-                                        value === ""
-                                            ? model.monitors.length
-                                            : model.monitors.filter((m) => bucket(m) === value)
-                                                  .length,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                ),
+                BUCKETS.flatMap(([value, label]) => {
+                    const count =
+                        value === ""
+                            ? model.monitors.length
+                            : model.monitors.filter((m) => bucketOf(m) === value).length;
+                    // These two pass by themselves, so they are offered only while something is in them.
+                    const passing = value === "waiting" || value === "maintenance";
+                    if (passing && count === 0 && status !== value) return [];
+                    return [
+                        h.button(
+                            [
+                                h.Type("button"),
+                                h.AriaPressed(String(status === value)),
+                                h.OnClick(Message.UpdatedField({ key: "filter.status", value })),
+                            ],
+                            [label, h.span([], [String(count)])],
+                        ),
+                    ];
+                }),
             ),
             tags.length === 0
                 ? h.empty
@@ -196,7 +192,7 @@ const groupedBoard = (h: H, model: Model): Html => {
     const shown = model.monitors.filter(
         (m) =>
             (tag === "" || m.tags.some((x) => x.name === tag)) &&
-            (status === "" || bucket(m) === status) &&
+            (status === "" || bucketOf(m) === status) &&
             (q === "" || `${m.name} ${m.target}`.toLowerCase().includes(q)),
     );
     const groups = [...new Set(shown.map((m) => m.group))].sort((a, b) =>
@@ -921,7 +917,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
         ]),
         section(h, { title: "Response time", variant: "card" }, [
             detail
-                ? responseChart(h, detail.series, model.now)
+                ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
                 : model.errors[`detail:${m.id}`]
                   ? h.p(
                         [h.Class("problem"), h.Role("alert")],
