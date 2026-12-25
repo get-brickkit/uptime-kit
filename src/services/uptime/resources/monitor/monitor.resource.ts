@@ -68,12 +68,14 @@ const urlProblem = (net: Net, url: string, protocols: string[]) => {
 
 type Component = { id: string; name: string };
 const LOOK_MS = 10_000;
+/** The transaction uses the answer from just before it, even if that turned a minute old since. */
+const IN_WRITE_MS = 45_000;
 
 /** What is kept of a status page that is about to be followed: its address, and its own names for the components. */
-const pageToFollow = (team: string, url: string, components: readonly Component[]) =>
+const pageToFollow = (team: string, url: string, components: readonly Component[], graceMs = 0) =>
     Effect.gen(function* () {
         const probe = yield* Probe;
-        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS });
+        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS, graceMs });
         if ("error" in look) return error.BAD_REQUEST(refusalOf(look));
         const chosen = chosenParts(look.page, components);
         if (typeof chosen === "string") return error.BAD_REQUEST(chosen);
@@ -418,7 +420,12 @@ export const monitor = Brick.crud(uptime, {
             if (MONITOR_KINDS[type].source === "page")
                 Object.assign(
                     data,
-                    yield* pageToFollow(org, merged.url, (data.components ?? []) as Component[]),
+                    yield* pageToFollow(
+                        org,
+                        merged.url,
+                        (data.components ?? []) as Component[],
+                        IN_WRITE_MS,
+                    ),
                 );
             if (merged.intervalSec !== undefined && Number(merged.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
@@ -443,7 +450,7 @@ export const monitor = Brick.crud(uptime, {
             if (problem) error.BAD_REQUEST(problem);
             if (MONITOR_KINDS[seen.type].source === "page") {
                 const { url, wanted, kept, ask, moved } = following(seen, data);
-                if (ask) Object.assign(data, yield* pageToFollow(org, url, wanted));
+                if (ask) Object.assign(data, yield* pageToFollow(org, url, wanted, IN_WRITE_MS));
                 else {
                     if (data.url !== undefined) data.url = seen.url;
                     if (data.components !== undefined) data.components = kept;

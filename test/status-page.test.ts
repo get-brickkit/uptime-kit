@@ -994,6 +994,24 @@ describeDatabase("a monitor that follows a status page", () => {
         expect((await row(id)).url).toBe(elsewhere.url);
     });
 
+    it("saves with the answer it read before, also when that turns a minute old on the way", async () => {
+        const { at, make } = await start({ [SUMMARY]: summary([]) });
+        await made(await make());
+        const read = Date.now();
+        at.answers[SUMMARY] = () => new Promise<Response>(() => {});
+        const { resolve } = net;
+        // The address is looked up between the read before the transaction and the one inside it.
+        net.resolve = async (host) => {
+            setSystemTime(read + MINUTE + 5000);
+            return resolve(host);
+        };
+        setSystemTime(read + MINUTE - 5000);
+        const started = performance.now();
+        await made(await make({ name: "Second" }).finally(() => (net.resolve = resolve)));
+        expect(performance.now() - started).toBeLessThan(3000);
+        expect(at.seen).toHaveLength(1);
+    });
+
     it("answers 400 to an update of nothing but null, and does not ask the page for it", async () => {
         const { a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
         const { id } = await made(await make({ components: [{ id: "API", name: "" }] }));

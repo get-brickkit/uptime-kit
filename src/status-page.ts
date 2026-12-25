@@ -473,6 +473,8 @@ export interface LookOptions {
     readonly url: string;
     readonly timeoutMs: number;
     readonly now?: number;
+    /** How much more than a minute old the kept answer may be, for work that began with it. Under a minute. */
+    readonly graceMs?: number;
 }
 
 /** Looks at pages, each at most once a minute for a team: in between, the last answer or failure is given again. */
@@ -482,8 +484,8 @@ export function createPageReader(net: Net) {
     const kinds = new Map<string, { at: number; kind: PageKind }>();
 
     const ask = (key: string, address: URL, now: number): Asked => {
-        // An answer can be large, so it is held no longer than it is given again.
-        for (const [old, { at }] of asked) if (now - at >= ASK_EVERY_MS) asked.delete(old);
+        // An answer can be large, so it is held no longer than it can be given again.
+        for (const [old, { at }] of asked) if (now - at >= 2 * ASK_EVERY_MS) asked.delete(old);
         for (const [old, { at }] of kinds) if (now - at > FORGET_MS) kinds.delete(old);
         const started = performance.now();
         const entry: Asked = {
@@ -504,13 +506,21 @@ export function createPageReader(net: Net) {
         return entry;
     };
 
-    return async ({ team, url, timeoutMs, now = Date.now() }: LookOptions): Promise<Look> => {
+    return async ({
+        team,
+        url,
+        timeoutMs,
+        now = Date.now(),
+        graceMs = 0,
+    }: LookOptions): Promise<Look> => {
         const address = pageAddress(url);
         if (!address) return { at: now, error: "that is not a web address", lasting: true };
         const key = `${team} ${address.href}`;
         const last = asked.get(key);
         const entry =
-            last && Math.abs(now - last.at) < ASK_EVERY_MS ? last : ask(key, address, now);
+            last && Math.abs(now - last.at) < ASK_EVERY_MS + graceMs
+                ? last
+                : ask(key, address, now);
         // Each monitor waits as long as it is set to. The request itself goes on for the others.
         const late = Promise.withResolvers<Look>();
         const timer = setTimeout(() => {
