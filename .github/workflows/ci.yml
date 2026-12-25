@@ -117,6 +117,7 @@ jobs:
         run: docker build -t wakebird:smoke .
       - run: bun scripts/smoke.ts wakebird:smoke
       # The Alpine packages. The npm packages are inside the executable: the audit in supply-chain.yml covers them.
+      # CONTRIBUTING.md says how to accept a hole.
       - name: Scan the image for known holes that have a fix
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
