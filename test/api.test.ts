@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { apikey } from "../src/auth-schema";
-import { incidents } from "../src/schema";
+import { checks, incidents } from "../src/schema";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, open, type Account } from "./helpers";
 
@@ -251,6 +251,12 @@ describe.skipIf(!hasDatabase)("REST API", () => {
         const chart = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
         expect(chart.timing).toEqual(detail.avgTiming);
         expect(chart.series.at(-1).timing).toEqual(detail.avgTiming);
+
+        // A point's parts go with its total, which counts maintenance. The 24 hour average does not.
+        await x.db.update(checks).set({ maintenance: true }).where(eq(checks.dnsMs, 4));
+        const after = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
+        expect(after.timing).toEqual({ ...rest, dnsMs: 3, waitMs: 6 });
+        expect(after.series.at(-1).timing).toEqual(chart.series.at(-1).timing);
     });
 
     it("gives one monitor with its checks, and 404 for another organization's", async () => {
