@@ -65,27 +65,29 @@ The example adds `smtp`: the monitor is up when a mail server answers with its `
 The type check helps very little here: it fails when `smtp` is added to `Probe` without a real and a fake version, and for nothing else. Do every step, then add such a monitor in the app.
 
 1. **`src/schema.ts`**: add `"smtp"` to `MONITOR_TYPES`. The database type and the API's validation come from it.
-2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Resolve the host with `resolveAllowed` and connect to the address it returns**, so that a monitor cannot reach the server's private network.
+2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Connect through `firstAddress`**: it refuses a host in the server's private network, and tries every address of a name until one answers. Connect to the `address` it hands you, never to `host`, and stop when its signal says so: another address won, or the time is up.
 
     ```ts
     // With the other imports: import { connect, isIP } from "node:net";
     smtp: ({ host, port, timeoutMs }) =>
-        attempt(timeoutMs, async (signal) => {
-            const [address] = await resolveAllowed(net, host);
-            const started = performance.now();
-            return new Promise<TcpObservation>((resolve, reject) => {
-                const socket = connect({ host: address!, port, signal });
-                socket.once("error", reject);
-                socket.once("data", (data) => {
-                    socket.destroy();
-                    if (data.toString().startsWith("220"))
-                        resolve({ latencyMs: elapsed(started) });
-                    else reject(new Error("no SMTP greeting"));
+        attempt(timeoutMs, (signal) =>
+            firstAddress(net, host, timeoutMs, signal, (address, stopped) => {
+                const started = performance.now();
+                const socket = connect({ host: address, port });
+                stopped.addEventListener("abort", () => socket.destroy(stopped.reason));
+                return new Promise<TcpObservation>((resolve, reject) => {
+                    socket.once("data", (data) => {
+                        socket.destroy();
+                        if (data.toString().startsWith("220"))
+                            resolve({ latencyMs: elapsed(started) });
+                        else reject(new Error("no SMTP greeting"));
+                    });
+                    socket.on("error", reject);
+                    // A server that hangs up without a word. After an answer this does nothing.
+                    socket.once("close", () => reject(new Error("closed without a greeting")));
                 });
-                // A server that hangs up without a word. After an answer this does nothing.
-                socket.once("close", () => reject(new Error("closed without a greeting")));
-            });
-        }),
+            }),
+        ),
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.
