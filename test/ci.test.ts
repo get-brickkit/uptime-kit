@@ -1,11 +1,11 @@
 import { $ } from "bun";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Each test starts processes, which a busy machine does slowly.
-setDefaultTimeout(30_000);
+setDefaultTimeout(60_000);
 
 const script = (name: string) => join(import.meta.dir, "../scripts/ci", name);
 async function run(name: string, args: string[], options: { cwd?: string; env: object }) {
@@ -143,15 +143,15 @@ describe.concurrent("the review of new dependencies", () => {
         copyleft: { license: "AGPL-3.0" },
         "both-sides": { license: "MIT AND GPL-3.0" },
         nameless: {},
+        "@a/b": { license: "MIT" },
         runs: { license: "MIT", scripts: { postinstall: "node x.js" } },
         sneaky: { license: "MIT\n::add-mask::x" },
     };
     const npm = Bun.serve({
         port: 0,
         fetch(request) {
-            const { age = 30, ...release } = registry[
-                new URL(request.url).pathname.slice(1)
-            ] as any;
+            const name = decodeURIComponent(new URL(request.url).pathname.slice(1));
+            const { age = 30, ...release } = registry[name] as any;
             return Response.json({
                 time: { "1.0.0": new Date(Date.now() - age * DAY).toISOString() },
                 versions: { "1.0.0": release },
@@ -160,36 +160,41 @@ describe.concurrent("the review of new dependencies", () => {
     });
     afterAll(() => npm.stop(true));
 
-    async function review(added: Record<string, unknown[]>, manifest: object = {}, files = {}) {
+    const newDir = () => {
         const dir = mkdtempSync(join(tmpdir(), "wakebird-ci-"));
         folders.push(dir);
-        const git = (...args: string[]) =>
-            $`git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false ${args}`
-                .cwd(dir)
-                .quiet();
-        const write = async (packages: object, extra: object) => {
-            await Bun.write(join(dir, "bun.lock"), JSON.stringify({ packages }));
-            await Bun.write(
-                join(dir, "package.json"),
-                JSON.stringify({ trustedDependencies: [], ...extra }),
-            );
-        };
-        await git("init", "-q");
-        await Bun.write(
-            join(dir, "bunfig.toml"),
-            '[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = ["ours"]\n',
-        );
-        const old = { old: ["old@1.0.0", "", {}, "sha512-a"] };
-        await write(old, {});
-        await git("add", ".");
-        await git("commit", "-qm", "base");
-        await write({ ...old, ...added }, manifest);
+        return dir;
+    };
+    const old = { old: ["old@1.0.0", "", {}, "sha512-a"] };
+    const BUNFIG = '[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = ["ours"]\n';
+    const write = async (dir: string, files: Record<string, string>) => {
         for (const [path, text] of Object.entries(files)) {
             mkdirSync(join(dir, path, ".."), { recursive: true });
-            await Bun.write(join(dir, path), text as string);
+            await Bun.write(join(dir, path), text);
         }
-        await git("add", ".");
-        await git("commit", "-qm", "change", "--allow-empty");
+    };
+    const project = (packages: object, manifest: object) => ({
+        "bun.lock": JSON.stringify({ packages }),
+        "package.json": JSON.stringify({ trustedDependencies: [], ...manifest }),
+    });
+    const commit = (dir: string) =>
+        $`git add . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm x --allow-empty`
+            .cwd(dir)
+            .quiet();
+    // One repository for all tests, copied for each: a commit is the slow part.
+    const base = (async () => {
+        const dir = newDir();
+        await $`git init -q`.cwd(dir).quiet();
+        await write(dir, { "bunfig.toml": BUNFIG, ...project(old, {}) });
+        await commit(dir);
+        return dir;
+    })();
+
+    async function review(added: Record<string, unknown[]>, manifest: object = {}, files = {}) {
+        const dir = newDir();
+        cpSync(await base, dir, { recursive: true });
+        await write(dir, { ...project({ ...old, ...added }, manifest), ...files });
+        await commit(dir);
         return run("review-dependencies.ts", [], {
             cwd: dir,
             env: { NPM_REGISTRY: npm.url.origin },
@@ -244,29 +249,84 @@ describe.concurrent("the review of new dependencies", () => {
         expect(moved.code).toBe(1);
     });
 
-    it("warns about an install script, and fails when the change lets it run", async () => {
-        const quiet = await review(from("runs"));
-        expect(quiet.text).toContain("runs@1.0.0 has an install script. Bun does not run it.");
-        expect(quiet.code).toBe(0);
-        const trusted = await review(from("runs"), { trustedDependencies: ["runs"] });
-        expect(trusted.text).toContain(
-            "::error file=package.json::runs may run its install script",
+    it("warns about an install script that stays blocked", async () => {
+        const { code, text } = await review(from("runs"));
+        expect(text).toContain("runs@1.0.0 has an install script. Bun does not run it.");
+        expect(code).toBe(0);
+    });
+
+    it("fails when the change lets an install script run", async () => {
+        const { code, text } = await review(from("runs"), { trustedDependencies: ["runs"] });
+        expect(text).toContain("::error file=package.json::runs may run its install script");
+        expect(text).toContain("::warning file=package.json::May now run an install script: runs.");
+        expect(code).toBe(1);
+    });
+
+    it("fails without trustedDependencies, which turns Bun's own list on", async () => {
+        const { code, text } = await review({}, { trustedDependencies: undefined });
+        expect(text).toContain("trustedDependencies is missing");
+        expect(code).toBe(1);
+    });
+
+    it("warns when the change makes the rules for packages weaker", async () => {
+        const { code, text } = await review(
+            {},
+            {},
+            {
+                "bunfig.toml":
+                    '[install]\nminimumReleaseAge = 86400\nminimumReleaseAgeExcludes = ["ours", "theirs"]\nregistry = "https://npm.evil.test/"\n',
+                ".npmrc": "registry=https://npm.evil.test/",
+                "web/.npmrc": "registry=https://npm.evil.test/",
+            },
         );
-        expect(trusted.code).toBe(1);
-        const unset = await review({}, { trustedDependencies: undefined });
-        expect(unset.text).toContain("trustedDependencies is missing");
-        expect(unset.code).toBe(1);
+        for (const warning of [
+            "bunfig.toml::Versions wait 1 days now. It was 3.",
+            "bunfig.toml::New versions no longer wait for: theirs.",
+            "bunfig.toml::This changes the registry",
+            ".npmrc::This file can change the registry",
+            "web/.npmrc::This file can change the registry",
+        ])
+            expect(text).toContain(`::warning file=${warning}`);
+        expect(code).toBe(0);
+    });
+
+    it("says nothing when the rules get stricter", async () => {
+        const { code, text } = await review(
+            {},
+            {},
+            { "bunfig.toml": "[install]\nminimumReleaseAge = 604800\n" },
+        );
+        expect(text).not.toContain("::warning");
+        expect(code).toBe(0);
     });
 
     it("points at a changed patch, wherever package.json keeps it", async () => {
         const { code, text } = await review(
             {},
             { patchedDependencies: { "old@1.0.0": "elsewhere/old.patch" } },
-            { "patches/other.patch": "x", "elsewhere/old.patch": "y" },
+            { "elsewhere/old.patch": "y" },
         );
-        expect(text).toContain("::warning file=patches/other.patch::");
         expect(text).toContain("::warning file=elsewhere/old.patch::");
         expect(code).toBe(0);
+    });
+
+    it("fails when a package moves on and its patch does not", async () => {
+        const path = "patches/@a%2Fb@0.9.0.patch";
+        const { code, text } = await review(
+            from("@a/b"),
+            { patchedDependencies: { "@a/b@0.9.0": path } },
+            { [path]: "x" },
+        );
+        const reason = "is not used: bun.lock has @a/b@1.0.0.";
+        expect(text).toContain(`::error file=package.json::The patch for @a/b@0.9.0 ${reason}`);
+        expect(text).toContain("::error file=patches/@a%2Fb@0.9.0.patch::This patch " + reason);
+        expect(code).toBe(1);
+    });
+
+    it("fails on a patch file that package.json does not name", async () => {
+        const { code, text } = await review({}, {}, { "patches/old@1.0.0.patch": "x" });
+        expect(text).toContain("patchedDependencies does not name it");
+        expect(code).toBe(1);
     });
 
     it("does not let the registry write a workflow command", async () => {

@@ -38,7 +38,23 @@ CI looks at each package version that a pull request adds. It fails when a versi
 - does not come from the npm registry,
 - has a known hole of high or critical severity (`bun audit --audit-level=high`).
 
+It also fails when a patch in `patches/` is for a version that `bun.lock` does not have, or does not apply. Make the patch again for the new version with `bun patch`.
+
 No package runs an install script: `trustedDependencies` in `package.json` is empty. CI and the Dockerfile use the Bun version in `.bun-version`, so change both together.
+
+### When a new advisory stops CI
+
+An advisory can appear for a package that did not change, and then every pull request fails. Take the fix when there is one: `bun audit fix` for a package, a new build for an Alpine package in the image. If the fixed version is younger than 3 days, add the package to `minimumReleaseAgeExcludes` in `bunfig.toml`, with the advisory in a comment.
+
+A maintainer can accept a hole that has no fix we can use, or that cannot be reached in Wakebird. Do it in a pull request of its own, and give the reason:
+
+- **Audit**: add `--ignore=<GHSA id>` to `bun audit` in `.github/workflows/supply-chain.yml`, with the reason in a comment above it. Use the flag once for each id. It does not end by itself, so write down when to look again.
+- **Image scan**: add the id to a file named `.trivyignore` in the top folder. After the date, the scan fails on it again:
+
+    ```
+    # Wakebird never starts the busybox web server.
+    CVE-2026-140044 exp:2027-01-31
+    ```
 
 ## Where things are
 

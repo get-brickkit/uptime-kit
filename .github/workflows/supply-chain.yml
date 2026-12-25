@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Known holes in the packages of bun.lock. To accept one, add --ignore=<GHSA id> and say why in a comment here.
+  # Known holes in the packages of bun.lock. CONTRIBUTING.md says how to accept one.
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -43,6 +43,15 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun scripts/ci/review-dependencies.ts HEAD^1
+      - name: Every patch applies as a whole
+        if: ${{ !cancelled() }}
+        shell: bash # Fails when the install fails, not only when tee does.
+        run: |
+          bun install --frozen-lockfile 2>&1 | tee install.log
+          if grep 'warn: .*patch' install.log; then
+            echo "::error file=package.json::Bun left out a patch, or a part of one. The log of this step names it."
+            exit 1
+          fi
 
   # Keys and passwords in every commit that this one is built on. .gitleaksignore lists what only looks like one.
   secrets:
@@ -54,7 +63,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: scripts/ci/install-tool.sh gitleaks
-      - run: gitleaks git --log-opts HEAD --redact --verbose --no-banner
+      # --remerge-diff also shows what a merge commit adds by itself.
+      - run: gitleaks git --log-opts "--remerge-diff HEAD" --redact --verbose --no-banner
 
   # To accept a result, put a comment with the reason and a "codeql[<rule>]" line right above the line it names.
   code:

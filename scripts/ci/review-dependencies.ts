@@ -28,7 +28,12 @@ const EXCEPTIONS: { licence: Record<string, string>; installScript: Record<strin
 type Lock = { packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]> };
 type Manifest = { trustedDependencies?: string[]; patchedDependencies?: Record<string, string> };
 type Bunfig = {
-    install?: { minimumReleaseAge?: number; minimumReleaseAgeExcludes?: string[] };
+    install?: {
+        minimumReleaseAge?: number;
+        minimumReleaseAgeExcludes?: string[];
+        registry?: unknown;
+        scopes?: unknown;
+    };
 };
 type Published = {
     time: Record<string, string>;
@@ -75,6 +80,22 @@ const licenceOf = ({ license, licenses }: { license?: unknown; licenses?: unknow
     return names.join(" OR ") || "none";
 };
 
+/** The files that differ from the base, under the given git paths. */
+async function changed(...paths: string[]) {
+    const names = await $`git diff --name-only --no-renames -z ${base} HEAD -- ${paths}`
+        .quiet()
+        .text();
+    return names.split("\0").filter(Boolean);
+}
+/** Says which versions of the package bun.lock has, for a patch that names another one. */
+function versionsOf(id: string) {
+    const { name } = splitId(id);
+    const versions = [...idsOf(after)].map(splitId).filter((one) => one.name === name);
+    return versions.length
+        ? `bun.lock has ${versions.map((one) => `${name}@${one.version}`).join(" and ")}`
+        : `bun.lock has no ${name || id}`;
+}
+
 async function published(name: string): Promise<Published> {
     for (let attempt = 1; ; attempt++) {
         const response = await fetch(`${registry}/${encodeURIComponent(name)}`, {
@@ -89,10 +110,13 @@ async function published(name: string): Promise<Published> {
     }
 }
 
-const before = Bun.JSONC.parse(await $`git show ${`${base}:bun.lock`}`.quiet().text()) as Lock;
+const atBase = (path: string) => $`git show ${`${base}:${path}`}`.quiet().text();
+const before = Bun.JSONC.parse(await atBase("bun.lock")) as Lock;
 const after = await read<Lock>("bun.lock");
 const manifest = await read<Manifest>("package.json");
 const { install = {} } = Bun.TOML.parse(await Bun.file("bunfig.toml").text()) as Bunfig;
+const manifestBefore = JSON.parse(await atBase("package.json")) as Manifest;
+const { install: installBefore = {} } = Bun.TOML.parse(await atBase("bunfig.toml")) as Bunfig;
 const minAge = install.minimumReleaseAge;
 if (!minAge) throw new Error("bunfig.toml sets no minimumReleaseAge");
 
@@ -177,12 +201,43 @@ for (const name of manifest.trustedDependencies ?? [])
             `${name} may run its install script. Give the reason in scripts/ci/review-dependencies.ts.`,
         );
 
+// Every rule that this pull request makes weaker for the ones after it.
+const more = (now: string[] = [], then: string[] = []) =>
+    now.filter((name) => !then.includes(name));
+if (minAge < (installBefore.minimumReleaseAge ?? 0))
+    report(
+        "warning",
+        "bunfig.toml",
+        `Versions wait ${minAge / 86_400} days now. It was ${installBefore.minimumReleaseAge! / 86_400}.`,
+    );
+const early = more(install.minimumReleaseAgeExcludes, installBefore.minimumReleaseAgeExcludes);
+if (early.length)
+    report("warning", "bunfig.toml", `New versions no longer wait for: ${early.join(", ")}.`);
+const trusted = more(manifest.trustedDependencies, manifestBefore.trustedDependencies);
+if (trusted.length)
+    report("warning", "package.json", `May now run an install script: ${trusted.join(", ")}.`);
+const sources = ({ registry, scopes }: NonNullable<Bunfig["install"]>) =>
+    JSON.stringify([registry, scopes]);
+if (sources(install) !== sources(installBefore))
+    report("warning", "bunfig.toml", "This changes the registry that packages come from.");
+for (const path of await changed(":(glob)**/.npmrc"))
+    report("warning", path, "This file can change the registry that packages come from.");
+
+// Bun installs without a patch that names another version, and only prints a warning.
+const installed = idsOf(after);
+for (const id of Object.keys(manifest.patchedDependencies ?? {}))
+    if (!installed.has(id))
+        report("error", "package.json", `The patch for ${id} is not used: ${versionsOf(id)}.`);
+for (const path of (await $`git ls-files -z -- patches`.quiet().text()).split("\0")) {
+    if (!path.endsWith(".patch")) continue;
+    const id = decodeURIComponent(path.slice("patches/".length, -".patch".length));
+    if (!installed.has(id)) report("error", path, `This patch is not used: ${versionsOf(id)}.`);
+    else if (!manifest.patchedDependencies?.[id])
+        report("error", path, "This patch is not used: patchedDependencies does not name it.");
+}
+
 const patched = Object.values(manifest.patchedDependencies ?? {});
-const patches = (
-    await $`git diff --name-only --no-renames ${base} HEAD -- patches ${patched}`.quiet().text()
-)
-    .split("\n")
-    .filter(Boolean);
+const patches = await changed("patches", ...patched);
 for (const path of patches)
     report(
         "warning",
