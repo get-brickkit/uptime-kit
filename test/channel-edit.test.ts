@@ -211,6 +211,21 @@ describe("the channel edit form", () => {
         });
     });
 
+    it("apprise: typing URLs drops the saved key with its tag, and typing a key keeps the tag", () => {
+        const config = { server: OLD, key: SECRET, tag: "ops" };
+        const c = shown("apprise", config);
+        const save = (typed: Record<string, string>) =>
+            normalizeConfig("apprise", sent(c, typed), config);
+        expect(save({ urls: "ntfy://topic" })).toEqual({
+            config: { server: OLD, urls: "ntfy://topic" },
+            problem: null,
+        });
+        expect(save({ key: "other" }).config).toEqual({ server: OLD, key: "other", tag: "ops" });
+        expect(save({ tag: "" }).config).toEqual({ server: OLD, key: SECRET });
+        // A tag typed together with URLs is not dropped in silence.
+        expect(save({ urls: "ntfy://topic", tag: "new" }).problem).toContain("tag");
+    });
+
     it("keeps what was typed when the save fails, and shows the error", () => {
         const m = save(opened(ntfy, { token: "typed" })).model;
         expect(m.busy).toEqual(["channelset:c1"]);
