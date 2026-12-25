@@ -173,7 +173,9 @@ export const SignInWithProvider = Command.define("SignInWithProvider", {
                     newUserCallbackURL: selfHosted && back.startsWith("/invite/") ? "/" : back,
                     errorCallbackURL: wayIn
                         ? (returnTo ?? (agent ? `/signin?${agent}` : "/signin"))
-                        : here,
+                        : agent
+                          ? `${here}?${agent}`
+                          : here,
                     oauth_query: agent,
                     ...(setup ? { additionalData: { team } } : {}),
                 },

@@ -27,6 +27,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
     if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
         env_line=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
         # Compose fills in a $ outside single quotes. The file written below has only single quotes.
+        case $env_line in "'"* | '"'*) ;; *) env_line=${env_line%%[[:space:]]#*} ;; esac
         case $env_line in
             "'"*) ;;
             *'$'*) echo "Put the value of $key in $DIR/$ENV_FILE in single quotes: it has a \$ in it." >&2; exit 1 ;;
@@ -60,7 +61,7 @@ ask() {
         [ -n "$answer" ] && current=$answer
     fi
     case $current in
-        *"'"*) echo "Leave out the ' character." >&2; exit 1 ;;
+        *"'"* | *\\) echo "Leave out the ' character and a \\ at the end." >&2; exit 1 ;;
     esac
     eval "$1=\$current"
 }

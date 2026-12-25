@@ -73,6 +73,9 @@ describe("provider buttons", () => {
             expect(screenOf({ ...at(route), instance: null })).toBe("loading");
             const failed = { ...at(route), instance: null, errors: { instance: "No answer" } };
             expect(screenOf(failed)).toBe(route._tag);
+            // The same when the answer about the session comes after the failure.
+            const later = update(failed, Message.LoadedSession({ user: null })).model;
+            expect(screenOf(later)).toBe(route._tag);
         }
     });
 
