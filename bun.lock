@@ -41,6 +41,7 @@
       },
     },
   },
+  "trustedDependencies": [],
   "overrides": {
     "@better-auth/oauth-provider": "1.7.27",
   },
