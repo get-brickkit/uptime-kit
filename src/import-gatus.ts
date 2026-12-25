@@ -132,21 +132,23 @@ function acceptedStatus(
 ): string | undefined {
     let lo = 0;
     let hi = 599;
+    let understood = true;
     const exact: number[] = [];
     for (const [op, right] of rules) {
         const any = inner(right, "any");
         const values = (any ?? right).split(",").map((v) => Number(unwrap(v)));
-        if (values.some((n) => !Number.isInteger(n)) || op === "!=")
+        if (values.some((n) => !Number.isInteger(n)) || op === "!=") {
+            understood = false;
             losses.add(DROPPED, name, "[STATUS]");
-        else if (op === "==") exact.push(...values);
+        } else if (op === "==") exact.push(...values);
         else if (op === "<") hi = Math.min(hi, values[0]! - 1);
         else if (op === "<=") hi = Math.min(hi, values[0]!);
         else if (op === ">") lo = Math.max(lo, values[0]! + 1);
         else lo = Math.max(lo, values[0]!);
     }
     if (exact.length) return [...new Set(exact)].join(",");
-    if (lo === 0 && hi === 599) return undefined;
-    return `${lo === 0 ? 200 : lo}-${hi}`;
+    if (lo === 0 && hi === 599) return understood ? "100-599" : undefined;
+    return `${lo === 0 ? 200 : Math.max(lo, 100)}-${Math.min(hi, 599)}`;
 }
 
 const REGEX_CHARS = /[.+?^${}()|[\]\\]/g;
@@ -239,7 +241,10 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             const unusable =
                 pattern !== null
                     ? op !== "==" || pattern.length > MAX_PATTERN
-                    : !jsonOp || expected.length > 500;
+                    : !jsonOp ||
+                      expected.length > 500 ||
+                      /^\[[A-Z_]+\]/i.test(expected) ||
+                      (["<", ">"].includes(jsonOp) && toNumber(expected) === null);
             if (spec.jsonPath !== undefined || unusable) {
                 drop();
                 continue;
@@ -262,7 +267,12 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
     }
     if (isHttp) {
         // Without a condition on it, Gatus takes any status. After one that was dropped, the usual codes are safer.
-        const accepted = status.length === 0 ? "100-599" : acceptedStatus(losses, name, status);
+        const accepted =
+            status.length > 0
+                ? acceptedStatus(losses, name, status)
+                : list.some((c) => /\[STATUS\]/i.test(str(c)))
+                  ? undefined
+                  : "100-599";
         if (accepted) spec.acceptedStatus = accepted;
     }
     return { certDays };
@@ -552,6 +562,12 @@ export function parseGatusConfig(yamlText: string): Plan {
             const name = str(e.name) || `External ${i + 1}`;
             const label = labelOf(e, name);
             const heartbeat = isObject(e.heartbeat) ? e.heartbeat.interval : undefined;
+            const isTimed = (durationSec(heartbeat) ?? 0) > 0;
+            if (!isTimed)
+                losses.add(
+                    "Gatus waits for no heartbeat here, and a push monitor always does. These are paused: set how often the job reports, then resume them",
+                    label,
+                );
             const { refs, retries } = alertsOf(label, e);
             const group = losses.cut(str(e.group), 60, label, "group name");
             endpointLosses(losses, label, e);
@@ -562,11 +578,11 @@ export function parseGatusConfig(yamlText: string): Plan {
                 spec: {
                     type: "push",
                     name: losses.cut(name, 100, label, "name"),
-                    intervalSec: checkedEvery(heartbeat, 300, label),
+                    intervalSec: isTimed ? checkedEvery(heartbeat, 300, label) : 300,
                     ...(retries !== undefined ? { retries } : {}),
                     ...(group ? { group } : {}),
                 },
-                paused: e.enabled === false,
+                paused: e.enabled === false || !isTimed,
                 channelRefs: refs,
             });
             losses.add(

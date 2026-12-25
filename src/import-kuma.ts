@@ -740,9 +740,7 @@ function jsonQuery(losses: Losses, name: string, m: Row, spec: MonitorSpec) {
         losses.add(
             "The comparison of a JSON value is not supported, so a near one is used",
             name,
-            ["<=", ">="].includes(op)
-                ? `${op} became ${spec.jsonOp} ${expected}`
-                : `it became ${spec.jsonOp}`,
+            ["<=", ">="].includes(op) ? `${op} became ${spec.jsonOp}` : `it became ${spec.jsonOp}`,
         );
 }
 

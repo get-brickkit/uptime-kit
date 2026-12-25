@@ -482,6 +482,23 @@ endpoints:
 `);
         // It must not count a 500 as up.
         expect(gatus.monitors[2]!.spec.acceptedStatus).toBeUndefined();
+        const more = parseGatusConfig(`
+endpoints:
+  - { name: d, url: "https://d.example.com", conditions: ["200 == [STATUS]", "[BODY].t > 24h"] }
+  - { name: e, url: "https://e.example.com", conditions: ["[STATUS] < 600", "[BODY].a == [BODY].b"] }
+  - { name: f, url: "https://f.example.com", conditions: ["[STATUS] >= 1"] }
+external-endpoints:
+  - { name: rare, token: SECRET }
+`);
+        expect(more.monitors.map((m) => m.spec.acceptedStatus)).toEqual([
+            undefined,
+            "100-599",
+            "100-599",
+            undefined,
+        ]);
+        expect(more.monitors.map((m) => m.spec.jsonPath)).toEqual(Array(4).fill(undefined));
+        expect(more.monitors[3]!.paused).toBe(true);
+        expect(more.warnings.some((w) => /waits for no heartbeat.*: rare$/.test(w))).toBe(true);
         expect(gatus.monitors[0]!.spec).toMatchObject({
             acceptedStatus: "100-599",
             jsonOp: ">",
@@ -497,7 +514,7 @@ endpoints:
             }),
         ]);
         expect(kuma.monitors[0]!.spec).toMatchObject({ jsonOp: "<", jsonExpected: "6" });
-        expect(warned(kuma, "The comparison of a JSON value")).toBe("Site 1 (<= became < 6)");
+        expect(warned(kuma, "The comparison of a JSON value")).toBe("Site 1 (<= became <)");
     });
 
     it("Checkmate: does not look for a regular expression as if it were text", () => {
