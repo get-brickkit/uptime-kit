@@ -80,22 +80,41 @@ const downBanner = (h: H, model: Model): Html => {
           );
 };
 
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
 const alertsBanner = (h: H, model: Model): Html => {
-    const failed = model.channels.filter((c) => c.lastFailure !== null);
-    const [first] = failed;
-    if (!first || !isAdmin(model)) return h.empty;
+    const channels = model.channels.filter((c) => c.lastFailure !== null);
+    const locations = (model.locations ?? []).filter((l) => l.lastFailure !== null);
+    const total = channels.length + locations.length;
+    if (total === 0 || !isAdmin(model)) return h.empty;
+    const [channel] = channels;
+    const [location] = locations;
     return h.div(
         [h.Class("banner problem"), h.Role("status")],
         [
             h.span(
                 [],
                 [
-                    failed.length === 1
-                        ? `The channel “${first.name}” could not deliver an alert`
-                        : `${failed.length} channels could not deliver an alert`,
+                    channel && total === 1
+                        ? `The channel “${channel.name}” could not deliver an alert`
+                        : location && total === 1
+                          ? location.lastFailure?.partly
+                              ? `Not every owner got a mail about the location “${location.name}”`
+                              : `A mail to the owners about the location “${location.name}” was not delivered`
+                          : locations.length === 0
+                            ? `${total} channels could not deliver an alert`
+                            : channels.length === 0
+                              ? `Not every owner got the mails about ${total} locations`
+                              : `Not every alert was delivered: ${count(channels.length, "channel")} and ${count(locations.length, "location")}`,
                 ],
             ),
-            link(h, `/notifications#channel-${first.id}`, "See why"),
+            link(
+                h,
+                channel
+                    ? `/notifications#channel-${channel.id}`
+                    : `/settings/locations#location-${location!.id}`,
+                "See why",
+            ),
         ],
     );
 };
@@ -1181,29 +1200,34 @@ const uncheckedReason = (model: Model, m: MonitorView) => {
 
 type Seen = Detail["locations"][number];
 
-const locationList = (h: H, model: Model, list: readonly Seen[]): Html =>
+const locationList = (h: H, model: Model, m: MonitorView, list: readonly Seen[]): Html =>
     section(h, { title: "Each location" }, [
         listCard(
             h,
             "Locations of this monitor",
             list.map((l) => {
                 const status = LOCATION_STATUS[l.status];
+                const broke = m.broken.find((b) => b.id === l.id);
                 return listRow(h, l.id, {
                     title: l.name,
                     meta: [
                         meta(
                             h,
-                            l.last === null
-                                ? "No result in the last 24 hours"
-                                : `${l.last.ok ? formatMs(l.last.latencyMs) : (l.last.error ?? "failed")}, ${ago(model.now, l.last.at)}`,
+                            broke
+                                ? `The check broke, ${ago(model.now, broke.at)}`
+                                : l.last === null
+                                  ? "No result in the last 24 hours"
+                                  : `${l.last.ok ? formatMs(l.last.latencyMs) : (l.last.error ?? "failed")}, ${ago(model.now, l.last.at)}`,
                         ),
                     ],
                     end: [
                         l.status !== "online" && status
                             ? pill(h, status.tone, status.label)
-                            : l.last === null
-                              ? h.empty
-                              : pill(h, l.last.ok ? "up" : "down", l.last.ok ? "Up" : "Down"),
+                            : broke
+                              ? pill(h, "warn", "Check broke")
+                              : l.last === null
+                                ? h.empty
+                                : pill(h, l.last.ok ? "up" : "down", l.last.ok ? "Up" : "Down"),
                     ],
                 });
             }),
@@ -1306,6 +1330,14 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   ],
               )
             : h.empty,
+        m.broken.length > 0 && !m.paused
+            ? h.p(
+                  [h.Class("banner warn"), h.Role("status")],
+                  [
+                      `The check broke at ${m.broken.map((b) => `${b.name} (${dateTime(b.at)})`).join(", ")}. This is a fault in Wakebird, not in what you monitor, so it does not count as a failure. The log of the location says why.`,
+                  ],
+              )
+            : h.empty,
         m.undecided && !m.maintenance
             ? h.p(
                   [h.Class("banner warn"), h.Role("status")],
@@ -1374,7 +1406,9 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                 legend(h, LEGEND_BARS),
             ],
         ),
-        detail && detail.locations.length > 0 ? locationList(h, model, detail.locations) : h.empty,
+        detail && detail.locations.length > 0
+            ? locationList(h, model, m, detail.locations)
+            : h.empty,
         section(h, { title: "Incidents" }, [
             detail ? incidentList(h, model, detail.incidents) : loader(h, "Loading…"),
         ]),

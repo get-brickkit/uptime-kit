@@ -1,0 +1,1 @@
+ALTER TABLE "locations" ADD COLUMN "last_failure" jsonb;

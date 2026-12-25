@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { Clock, Effect, Semaphore } from "effect";
 import { appriseUrls } from "../../../channels";
-import { ALERT_ATTEMPTS, keepLastFailure, type Part } from "../../../last-failure";
+import { ALERT_ATTEMPTS, keepLastFailure, setLastFailure, type Part } from "../../../last-failure";
 import { targetOf } from "../../../logic";
 import {
     APPRISE_AT_ONCE,
@@ -185,7 +185,7 @@ export const notify = uptime.listener({
                 // Around the wait for a slot too: a channel that never gets one has not been told either.
                 return keepLastFailure(
                     db,
-                    channel,
+                    (failure) => setLastFailure(db, channel, failure),
                     delivery.attempt,
                     parts.map((part) => part.key),
                     about,

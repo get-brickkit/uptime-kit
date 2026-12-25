@@ -7,9 +7,10 @@ import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { channels, notificationLog, outbox } from "../src/schema";
 import { Message, SESSION, emptyModel, update, type ModelType } from "../web/app";
 import { AppRoute } from "../web/route";
-import type { Channel } from "../web/schemas";
+import type { Channel, Location } from "../web/schemas";
 import { notifications } from "../web/view/admin";
 import { home } from "../web/view/dashboard";
+import { settingsPage } from "../web/view/settings";
 import { describeDatabase } from "./db";
 import { crudOf, open, type Account } from "./helpers";
 
@@ -295,6 +296,16 @@ const channel = (id: string, lastFailure: LastFailure | null): Channel => ({
     sendOnRecovery: true,
     lastFailure,
 });
+const place = (id: string, lastFailure: LastFailure | null): Location => ({
+    id,
+    name: `Place ${id}`,
+    builtin: false,
+    status: "offline",
+    lastSeenAt: 1,
+    channelId: null,
+    lastFailure,
+    monitors: 0,
+});
 const page = (role: string, list: Channel[], route: AppRoute = AppRoute.Home()): ModelType => ({
     ...emptyModel(route, 0),
     session: SESSION.SignedIn,
@@ -325,6 +336,57 @@ describe("a failed alert in the app", () => {
         }
         expect(drawn(page("member", [channel("b", old)]))).not.toContain("could not deliver");
         expect(drawn(page("owner", [channel("a", null)]))).not.toContain("could not deliver");
+    });
+
+    it("counts the owners' mail about a location in the same line", () => {
+        const all = (channels: Channel[], locations: Location[], role = "owner") =>
+            drawn({ ...page(role, channels), locations });
+        const one = all([], [place("a", null), place("b", old)]);
+        expect(one).toContain("the owners about the location “Place b” was not delivered");
+        expect(one).toContain("/settings/locations#location-b");
+        expect(all([], [place("a", old), place("b", old)])).toContain(
+            "Not every owner got the mails about 2 locations",
+        );
+        const both = all([channel("a", old)], [place("b", old)]);
+        expect(both).toContain("Not every alert was delivered: 1 channel and 1 location");
+        expect(both).toContain("/notifications#channel-a");
+        expect(all([], [place("b", old)], "member")).not.toContain("not delivered");
+        expect(all([], [place("a", null)])).not.toContain("not delivered");
+    });
+
+    it("is on the location, and is asked for again after a test mail that worked", () => {
+        const at = AppRoute.Settings({ tab: "locations" });
+        const m = { ...page("owner", [], at), locations: [place("a", null), place("b", old)] };
+        const list = JSON.stringify(settingsPage(Html.inertHtml as never, m));
+        expect(list.match(/Mail to the owners about Place b not delivered on/g)).toHaveLength(1);
+        expect(list).toContain(": old. Fix it, then choose Send test mail.");
+        const some = { ...m, locations: [place("b", { ...old, partly: true })] };
+        const partly = JSON.stringify(settingsPage(Html.inertHtml as never, some));
+        expect(partly).toContain("Not every owner got the mail about Place b on");
+        expect(partly).not.toContain("not delivered");
+        const unset = { ...m, workspace: { ...m.workspace!, mail: false } };
+        const silent = JSON.stringify(settingsPage(Html.inertHtml as never, unset));
+        expect(silent).toContain("no working mail server is set up. Choose a channel");
+        expect(silent).not.toContain("the owners by mail");
+        // Only owners and admins have the menu with the test.
+        const seen = { ...page("member", [], at), locations: m.locations };
+        const plain = JSON.stringify(settingsPage(Html.inertHtml as never, seen));
+        expect(plain).toContain(": old.");
+        expect(plain).not.toContain("Send test mail");
+        // Its result was about the owners' mail, and a channel is told now.
+        const moved = { ...place("b", null), channelId: "c" };
+        const now = {
+            ...page("owner", [channel("c", null)], at),
+            locations: [moved],
+            tests: { b: "refused" },
+        };
+        expect(JSON.stringify(settingsPage(Html.inertHtml as never, now))).not.toContain("refused");
+        const asked = update(m, Message.ClickedTestLocationMail({ id: "b" }));
+        expect(names(asked)).toEqual(["TestLocationMail"]);
+        const done = update(m, Message.SucceededTestChannel({ id: "b", ok: true, error: null }));
+        expect(names(done)).toEqual(["LoadLocations"]);
+        const home = { ...page("owner", []), locations: m.locations };
+        expect(names(update(home, Message.Ticked({ now: 1 })))).toContain("LoadLocations");
     });
 
     it("is on the channel, with the monitor and the reason", () => {

@@ -759,6 +759,24 @@ export const TestChannel = Command.define("TestChannel", {
         ),
 });
 
+export const TestLocationMail = Command.define("TestLocationMail", {
+    args: { id: Schema.String },
+    messages: [Message.SucceededTestChannel, Message.FailedRequest],
+    execute: ({ id }) =>
+        call(() => api().uptime.testLocationMail({ id })).pipe(
+            Effect.map(({ ok, error, partly }) =>
+                Message.SucceededTestChannel({
+                    id,
+                    ok,
+                    error:
+                        error &&
+                        `${partly ? "Not every owner got the test" : "Test failed"}: ${error}`,
+                }),
+            ),
+            Effect.catch(failed(`test:${id}`)),
+        ),
+});
+
 export const PreviewImport = Command.define("PreviewImport", {
     args: {
         source: Schema.String,

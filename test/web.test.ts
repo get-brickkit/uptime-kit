@@ -7,6 +7,7 @@ import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
     bucketOf,
     chartGeometry,
+    dateTime,
     formatPct,
     isLocalUrl,
     stats,
@@ -71,6 +72,7 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     locationRule: "most",
     unchecked: false,
     undecided: false,
+    broken: [],
     paused: false,
     state: "up",
     failures: 0,
@@ -2397,7 +2399,7 @@ describe("locations", () => {
     const places = [
         { id: "server", name: "This server", builtin: true, status: "online" },
         { id: "fra", name: "Frankfurt", builtin: false, status: "offline" },
-    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, monitors: 0 }));
+    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, lastFailure: null, monitors: 0 }));
 
     it("starts a new monitor on the server, and saves that as no choice at all", () => {
         const opened = update(
@@ -2471,7 +2473,8 @@ describe("locations", () => {
 
     it("goes by the saved locations at once, before the list has loaded again", () => {
         const answered = (locationIds: string[]) => {
-            const old = { locationIds: ["fra"], unchecked: true, undecided: true };
+            const broken = [{ id: "fra", name: "Frankfurt", at: 1 }];
+            const old = { locationIds: ["fra"], unchecked: true, undecided: true, broken };
             const answer = { id: "a", type: "http", url: "https://a.test", headers: [] };
             const { model } = update(
                 signedIn({ monitors: [monitor("a", old)], locations: places, editing: "a" }),
@@ -2488,10 +2491,11 @@ describe("locations", () => {
         const kept = answered(["server", "fra"]);
         expect(kept.picks).toEqual(["server", "fra"]);
         expect(kept.row).toMatchObject({ unchecked: true, undecided: true });
+        expect(kept.row!.broken).toHaveLength(1);
         // The server alone waits for no location.
         const alone = answered([]);
         expect(alone.picks).toEqual(["server"]);
-        expect(alone.row).toMatchObject({ unchecked: false, undecided: false });
+        expect(alone.row).toMatchObject({ unchecked: false, undecided: false, broken: [] });
     });
 
     it("closes the form of a location when it is saved", () => {
@@ -2535,6 +2539,22 @@ describe("locations", () => {
             expect(isLocalUrl(url)).toBe(true);
         for (const url of ["https://uptime.example.com", "http://192.168.1.5:8080", "", "x"])
             expect(isLocalUrl(url)).toBe(false);
+    });
+
+    it("says on the monitor where the check broke and when, and does not count it as down", () => {
+        const at = Date.UTC(2026, 11, 25, 12);
+        const broken = [{ id: "fra", name: "Frankfurt", at }];
+        const shown = (extra: Partial<MonitorView>) => {
+            const m = monitor("a", { locationIds: ["server", "fra"], broken, ...extra });
+            const route = AppRoute.Monitor({ id: "a" });
+            const model = { ...signedIn({ monitors: [m], locations: places }), route };
+            return { m, page: JSON.stringify(monitorPage(Html.inertHtml as never, model, "a")) };
+        };
+        const { m, page } = shown({});
+        expect(page).toContain(`The check broke at Frankfurt (${dateTime(at)}).`);
+        expect(statusOf(m).label).toBe("Up");
+        expect(shown({ broken: [] }).page).not.toContain("The check broke");
+        expect(shown({ paused: true }).page).not.toContain("The check broke");
     });
 
     it("says when too few locations answered, and does not count the monitor as down", () => {

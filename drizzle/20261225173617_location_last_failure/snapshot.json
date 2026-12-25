@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4767828c-c980-4bfb-be92-338051c77670",
+  "prevIds": [
+    "682dee0e-8da9-4562-8362-5c537cfb9d6d"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "locations",
+        "last_failure"
+      ],
+      "writes": [
+        "s|col|public.locations.last_failure",
+        "n|col|public.locations.last_failure",
+        "e|col|public.locations.last_failure"
+      ],
+      "reads": [
+        "n|tbl|public.locations",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "locations",
+        "name": "last_failure",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

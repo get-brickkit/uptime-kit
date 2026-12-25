@@ -10,12 +10,14 @@ import {
     listCard,
     listRow,
     meta,
+    notDelivered,
     pill,
     problem,
     rowMenu,
     section,
     selectField,
     submitButton,
+    testResult,
     textField,
     type H,
 } from "./ui";
@@ -55,16 +57,29 @@ const newCard = (h: H, model: Model): Html =>
               [h.Role("status")],
           );
 
+const TEST_MAIL = "Send test mail";
+
+const noMail = (model: Model) => model.workspace?.mail === false;
+
 const channelName = (model: Model, id: string | null) =>
     model.channels.find((c) => c.id === id)?.name;
 
 const row = (h: H, model: Model, l: Location): Html => {
     const status = LOCATION_STATUS[l.status] ?? { tone: "idle" as Tone, label: l.status };
+    const mails = !l.builtin && channelName(model, l.channelId) === undefined;
     const manage: Parameters<typeof rowMenu>[2] = [
         { label: "Edit", message: Message.ClickedEditLocation({ id: l.id }) },
         ...(l.builtin
             ? []
             : [
+                  ...(mails
+                      ? [
+                            {
+                                label: TEST_MAIL,
+                                message: Message.ClickedTestLocationMail({ id: l.id }),
+                            },
+                        ]
+                      : []),
                   {
                       label: "Remove",
                       danger: true,
@@ -77,6 +92,7 @@ const row = (h: H, model: Model, l: Location): Html => {
               ]),
     ];
     return listRow(h, l.id, {
+        id: `location-${l.id}`,
         title: l.name,
         meta: [
             meta(
@@ -93,8 +109,28 @@ const row = (h: H, model: Model, l: Location): Html => {
                 : [
                       meta(
                           h,
-                          `Offline notice to ${channelName(model, l.channelId) ?? "the owners by mail"}`,
+                          mails && noMail(model)
+                              ? "No offline notice by mail: no working mail server is set up. Choose a channel, or set one up."
+                              : `Offline notice to ${channelName(model, l.channelId) ?? "the owners by mail"}`,
                       ),
+                      ...(l.lastFailure
+                          ? [
+                                notDelivered(
+                                    h,
+                                    l.lastFailure.partly
+                                        ? `Not every owner got the mail about ${l.name}`
+                                        : `Mail to the owners about ${l.name} not delivered`,
+                                    l.lastFailure,
+                                    isAdmin(model) ? TEST_MAIL : null,
+                                ),
+                            ]
+                          : []),
+                      ...(mails
+                          ? [
+                                testResult(h, model.tests[l.id], "Test sent to the owners.", ""),
+                                problem(h, model, `test:${l.id}`),
+                            ]
+                          : []),
                   ]),
         ],
         end: [
@@ -109,7 +145,7 @@ const channelSelect = (h: H, model: Model, key: string): Html =>
         key,
         label: "When it goes offline, tell",
         choices: [
-            ["", "The owners, by mail"],
+            ["", noMail(model) ? "Nobody: no working mail server" : "The owners, by mail"],
             ...model.channels.map((c) => [c.id, c.name] as const),
         ],
         fallback: "",

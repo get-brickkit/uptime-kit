@@ -42,6 +42,7 @@ export async function runWorker(env: Record<string, string | undefined> = proces
     console.log(`[worker] Checking for ${server}`);
 
     const finished: Result[] = [];
+    const broken: string[] = [];
     let running = 0;
     let trouble = "";
     const say = (problem: string) => {
@@ -56,8 +57,8 @@ export async function runWorker(env: Record<string, string | undefined> = proces
             const outcome = await Effect.runPromise(examine(target).pipe(Effect.provide(probes)));
             finished.push({ lease, ...outcome, timing: outcome.timing ?? null });
         } catch (cause) {
-            // Nothing is sent: the server closes the round without this location.
             console.error("[worker] A check broke:", cause);
+            broken.push(lease);
         } finally {
             running--;
         }
@@ -65,6 +66,11 @@ export async function runWorker(env: Record<string, string | undefined> = proces
 
     for (;;) {
         const sending = finished.splice(0, MAX_SLOTS);
+        const sendingBroken = broken.splice(0, MAX_SLOTS);
+        const putBack = () => {
+            finished.unshift(...sending);
+            broken.unshift(...sendingBroken);
+        };
         const slots = MAX_SLOTS - running;
         let waitMs = UNREACHABLE_MS;
         try {
@@ -74,7 +80,12 @@ export async function runWorker(env: Record<string, string | undefined> = proces
                     "content-type": "application/json",
                     authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ protocol: PROTOCOL, slots, results: sending }),
+                body: JSON.stringify({
+                    protocol: PROTOCOL,
+                    slots,
+                    results: sending,
+                    broken: sendingBroken,
+                }),
                 redirect: "error",
                 signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             });
@@ -89,7 +100,7 @@ export async function runWorker(env: Record<string, string | undefined> = proces
                 const body = (await response.json().catch(() => null)) as {
                     message?: string;
                 } | null;
-                if (response.status >= 500 || response.status === 429) finished.unshift(...sending);
+                if (response.status >= 500 || response.status === 429) putBack();
                 if (response.status === 429) waitMs = 10_000;
                 else if (response.status < 500) waitMs = REFUSED_MS;
                 say(
@@ -100,7 +111,7 @@ export async function runWorker(env: Record<string, string | undefined> = proces
             }
         } catch (cause) {
             // Kept for the next call. The server ignores a result whose round has closed.
-            finished.unshift(...sending);
+            putBack();
             say(`Cannot reach ${server}: ${errorMessage(cause)}`);
         }
         await Bun.sleep(waitMs);
