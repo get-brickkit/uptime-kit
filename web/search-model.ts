@@ -5,7 +5,7 @@ import { defineMessageUnion } from "foldkit/message";
 export const Search = Schema.Struct({
     open: Schema.Boolean,
     query: Schema.String,
-    /** The row the arrow keys or the pointer are on. Null is the first one. */
+    /** The id of the chosen row. A refresh leaves it, so the choice never moves to another row. */
     active: Schema.NullOr(Schema.String),
     /** Choosing which monitor to check, pause or resume. */
     mode: Schema.NullOr(Schema.Literals(["check", "pause", "resume"])),
@@ -32,7 +32,7 @@ export const SearchMessage = defineMessageUnion({
     Typed: { query: Schema.String },
     Moved: { to: Schema.Literals(["up", "down", "first", "last"]) },
     Pointed: { id: Schema.String },
-    /** Null is the active row: Enter. */
+    /** Null is Enter: the chosen row. */
     Chose: { id: Schema.NullOr(Schema.String) },
     Backed: {},
     Finished: {

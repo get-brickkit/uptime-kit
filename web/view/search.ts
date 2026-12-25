@@ -35,12 +35,17 @@ const panel = (h: H, model: Model): readonly Html[] => {
     const { rows, total } = results(model);
     const active = activeIndex(rows, model.search.active);
     const prompt = model.search.mode ? PROMPT[model.search.mode] : "Search monitors and pages";
+    const waiting = model.monitorsLoaded
+        ? null
+        : model.errors.overview
+          ? "Could not load your monitors."
+          : "Loading your monitors…";
     const count =
-        total === 0
-            ? "No results"
-            : total > rows.length
-              ? `${rows.length} of ${total} results shown`
-              : `${total} ${total === 1 ? "result" : "results"}`;
+        total > rows.length
+            ? `${rows.length} of ${total} results shown`
+            : `${total} ${total === 1 ? "result" : "results"}`;
+    const status =
+        total === 0 ? (waiting ?? "No results") : waiting ? `${count}. ${waiting}` : count;
     return [
         k.title([h.Class("vh")], [model.search.mode ? prompt : "Search"]),
         h.div(
@@ -60,7 +65,7 @@ const panel = (h: H, model: Model): readonly Html[] => {
                     h.AriaAutocomplete("list"),
                     h.AriaControls("search-list"),
                     h.AriaExpanded(rows.length > 0),
-                    ...(rows.length > 0 ? [h.AriaActiveDescendant(`search-row-${active}`)] : []),
+                    ...(active >= 0 ? [h.AriaActiveDescendant(`search-row-${active}`)] : []),
                     h.OnInput((query) => send(SearchMessage.Typed({ query }))),
                     h.OnKeyDownPreventDefault((key, mods) => {
                         if (mods.altKey || mods.ctrlKey || mods.metaKey || mods.shiftKey)
@@ -126,8 +131,10 @@ const panel = (h: H, model: Model): readonly Html[] => {
                 ),
             ),
         ),
-        total === 0 ? h.p([h.Class("search-none muted")], ["No results"]) : h.empty,
-        h.div([h.Class("vh"), h.Role("status")], [count]),
+        total === 0 || waiting
+            ? h.p([h.Class("search-none muted")], [waiting ?? "No results"])
+            : h.empty,
+        h.div([h.Class("vh"), h.Role("status")], [status]),
     ];
 };
 

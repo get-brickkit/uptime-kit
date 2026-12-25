@@ -4,39 +4,62 @@ import { Option } from "effect";
 import { Message, SESSION, emptyModel, update, type ModelType } from "../web/app";
 import { AppRoute } from "../web/route";
 import type { MonitorView, StatusPage } from "../web/schemas";
-import { canSearch, isShortcut, LIMIT, results } from "../web/search";
+import { canSearch, LIMIT, results, shortcut } from "../web/search";
 import { SearchMessage, type SearchMessage as Sent } from "../web/search-model";
 import { commandMenu } from "../web/view/search";
 
-const monitor = (name: string, extra: Partial<MonitorView> = {}) =>
-    ({
-        id: name,
-        name,
-        type: "http",
-        target: `https://${name}.test/`,
-        host: "",
-        port: 0,
-        tags: [],
-        group: "",
-        paused: false,
-        maintenance: false,
-        state: "up",
-        failures: 0,
-        retries: 1,
-        last: null,
-        heartbeats: [],
-        channelIds: [],
-        uptime24h: null,
-        uptime30d: null,
-        avgLatencyMs: null,
-        downSince: null,
-        ...extra,
-    }) as unknown as MonitorView;
+const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
+    id,
+    name: id,
+    type: "http",
+    target: `https://${id}.test/`,
+    host: "",
+    port: 0,
+    intervalSec: 60,
+    timeoutMs: 10_000,
+    acceptedStatus: "200-399",
+    method: "GET",
+    headerNames: [],
+    body: "",
+    ignoreTls: false,
+    followRedirects: true,
+    invert: false,
+    maxResponseMs: 0,
+    jsonPath: "",
+    jsonOp: "==",
+    jsonExpected: "",
+    dnsType: "A",
+    dnsServer: "",
+    pushToken: "",
+    badgeToken: "",
+    retryIntervalSec: 0,
+    resendMinutes: 0,
+    description: "",
+    tags: [],
+    group: "",
+    keyword: "",
+    keywordMode: "include",
+    certWarnDays: 14,
+    channelIds: [],
+    paused: false,
+    state: "up",
+    failures: 0,
+    retries: 1,
+    maintenance: false,
+    downSince: null,
+    last: null,
+    heartbeats: [],
+    uptime24h: 100,
+    uptime30d: 100,
+    avgLatencyMs: 120,
+    ...extra,
+});
 
 const signedIn = (extra: Partial<ModelType> = {}): ModelType => ({
     ...emptyModel(AppRoute.Home(), 0),
     session: SESSION.SignedIn,
     adminLoaded: true,
+    monitorsLoaded: true,
     ...extra,
 });
 
@@ -52,6 +75,20 @@ const commands = (r: { commands?: readonly { name: string; args?: unknown }[] })
 const names = (r: { commands?: readonly { name: string }[] }) =>
     (r.commands ?? []).map((c) => c.name);
 const enter = (model: ModelType) => send(model, SearchMessage.Chose({ id: null }));
+
+const nodes = (model: ModelType) => {
+    const all: any[] = [];
+    const walk = (n: any) => {
+        if (!n) return;
+        all.push(n);
+        (n.children ?? []).forEach(walk);
+    };
+    walk(commandMenu(Html.inertHtml as never, model));
+    return all;
+};
+const attr = (node: any, key: string) => node.data?.attrs?.[key] ?? node.data?.props?.[key];
+const texts = (model: ModelType) =>
+    nodes(model).flatMap((n) => (typeof n.text === "string" ? [n.text] : []));
 
 const at = (pathname: string) => ({
     protocol: "http:",
@@ -159,6 +196,78 @@ describe("the Ctrl+K menu", () => {
         expect(chosen("down", "down")).toEqual({ href: "/monitors/srv-a" });
         expect(chosen("last", "first")).toEqual({ href: "/monitors/srv-a" });
         expect(enter(model).model.search.open).toBe(false);
+    });
+
+    describe("when the monitors are refreshed while it is open", () => {
+        const zetas = ["zeta one", "zeta two", "zeta three"].map((n) => monitor(n));
+        const pausing = run(
+            enter(typed("pause a", { monitors: zetas })).model,
+            SearchMessage.Typed({ query: "zeta" }),
+        );
+        const refresh = (model: ModelType, monitors: MonitorView[]) =>
+            update(model, Message.LoadedMonitors({ monitors })).model;
+        const target = (model: ModelType) => commands(enter(model)).map(([, args]) => args);
+
+        it("does nothing on Enter once the chosen monitor is gone, until one is chosen again", () => {
+            const chosen = run(pausing, SearchMessage.Moved({ to: "last" }));
+            const [one, two, three] = zetas as [MonitorView, MonitorView, MonitorView];
+            for (const left of [
+                [one, two, { ...three, paused: true }],
+                [one, two],
+            ]) {
+                const after = refresh(chosen, left);
+                expect(found(after)).toEqual(["zeta one", "zeta two"]);
+                expect(enter(after).model).toEqual(after);
+                expect(target(after)).toEqual([]);
+                const input = nodes(after).find((n) => attr(n, "role") === "combobox");
+                expect(attr(input, "aria-activedescendant")).toBeUndefined();
+                const again = (to: "up" | "down") =>
+                    target(run(after, SearchMessage.Moved({ to })));
+                expect(again("down")).toMatchObject([{ id: "zeta one" }]);
+                expect(again("up")).toMatchObject([{ id: "zeta two" }]);
+            }
+        });
+
+        it("keeps the first row chosen when another monitor goes down and moves above it", () => {
+            const untouched = run(pausing, SearchMessage.Typed({ query: "" }));
+            const after = refresh(
+                untouched,
+                zetas.map((m) => (m.name === "zeta three" ? { ...m, state: "down" } : m)),
+            );
+            expect(found(after)[0]).toBe("zeta three");
+            expect(target(after)).toMatchObject([{ id: "zeta one" }]);
+        });
+
+        it("keeps the first row of a menu that was only opened", () => {
+            const after = refresh(open({ monitors: [] }), [monitor("api", { state: "down" })]);
+            expect(found(after)[0]).toBe("api");
+            expect(target(after)).toEqual([{ href: "/" }]);
+        });
+    });
+
+    it("says that monitors are loading, or could not be loaded, and not that there are none", () => {
+        const loading = typed("zeta", { monitorsLoaded: false });
+        expect(texts(loading)).not.toContain("No results");
+        // Seen, and announced.
+        expect(texts(loading).filter((t) => t === "Loading your monitors…")).toHaveLength(2);
+        expect(texts(open({ monitorsLoaded: false })).join()).toMatch(
+            /results\. Loading your monitors…/,
+        );
+        const failed = typed("zeta", { monitorsLoaded: false, errors: { overview: "Offline" } });
+        expect(texts(failed)).toContain("Could not load your monitors.");
+        expect(texts(typed("zeta"))).toContain("No results");
+    });
+
+    it("finds a name with accents however they are typed or stored", () => {
+        const monitors = ["İstanbul", "Überwachung", "Café Zürich", "Cafe\u0301 split"].map((n) =>
+            monitor(n),
+        );
+        const search = (query: string) => found(typed(query, { monitors }));
+        expect(search("istanbul")).toEqual(["İstanbul"]);
+        expect(search("uber")).toEqual(["Überwachung"]);
+        for (const query of ["cafe", "café", "cafe\u0301", "CAFÉ"])
+            expect(search(query)).toEqual(["Café Zürich", "Cafe\u0301 split"]);
+        expect(search("zurich")).toEqual(["Café Zürich"]);
     });
 
     it("does nothing on Enter when nothing matches", () => {
@@ -300,14 +409,7 @@ describe("the Ctrl+K menu", () => {
             typed("srv", { monitors: [monitor("srv-a"), monitor("srv-b")] }),
             SearchMessage.Moved({ to: "down" }),
         );
-        const all: any[] = [];
-        const walk = (n: any) => {
-            if (!n) return;
-            all.push(n);
-            (n.children ?? []).forEach(walk);
-        };
-        walk(commandMenu(Html.inertHtml as never, model));
-        const attr = (node: any, key: string) => node.data?.attrs?.[key] ?? node.data?.props?.[key];
+        const all = nodes(model);
         const input = all.find((n) => attr(n, "role") === "combobox");
         const chosen = all.find((n) => attr(n, "id") === attr(input, "aria-activedescendant"));
         expect(attr(chosen, "role")).toBe("option");
@@ -326,11 +428,50 @@ describe("the Ctrl+K menu", () => {
             isComposing: false,
             ...extra,
         });
-        expect(isShortcut(key({ ctrlKey: true }), false, false)).toBe(true);
-        expect(isShortcut(key({ metaKey: true }), true, true)).toBe(true);
-        expect(isShortcut(key({ ctrlKey: true }), true, false)).toBe(true);
-        expect(isShortcut(key({ ctrlKey: true }), true, true)).toBe(false);
-        expect(isShortcut(key(), false)).toBe(false);
-        expect(isShortcut(key({ ctrlKey: true, shiftKey: true }), false)).toBe(false);
+        const pressed = SearchMessage.PressedShortcut();
+        expect(shortcut(key({ ctrlKey: true }), false, false)).toEqual(pressed);
+        expect(shortcut(key({ metaKey: true }), true, true)).toEqual(pressed);
+        expect(shortcut(key({ ctrlKey: true }), true, false)).toEqual(pressed);
+        expect(shortcut(key({ ctrlKey: true }), true, true)).toBeNull();
+        expect(shortcut(key(), false)).toBeNull();
+        expect(shortcut(key({ ctrlKey: true, shiftKey: true }), false)).toBeNull();
+    });
+
+    it("keeps a held Ctrl+K from the browser without closing the menu again", () => {
+        const held = shortcut(
+            {
+                key: "k",
+                ctrlKey: true,
+                metaKey: false,
+                altKey: false,
+                shiftKey: false,
+                repeat: true,
+                isComposing: false,
+            },
+            false,
+        );
+        // A message is what stops the browser's own Ctrl+K; this one changes nothing.
+        expect(held).not.toBeNull();
+        expect(run(open(), held!)).toEqual(open());
+        expect(run(signedIn(), held!)).toEqual(signedIn());
+    });
+});
+
+describe("reduced motion", () => {
+    it("wins over every transition of a dialog or a menu", async () => {
+        const css = await Bun.file(new URL("../web/style.css", import.meta.url)).text();
+        // Of two rules as specific as each other, the later one wins.
+        for (const selector of [
+            "ui-dialog-content.dialog",
+            "ui-dialog-backdrop",
+            "ui-menu-content.menu",
+        ]) {
+            const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+                ([, on, body]) =>
+                    on!.split(",").some((part) => part.trim() === selector) &&
+                    /transition:/.test(body!),
+            );
+            expect(rules.at(-1)![2]).toContain("transition: none");
+        }
     });
 });

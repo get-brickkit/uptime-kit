@@ -126,18 +126,25 @@ const morePages = (): Row[] => [
     ...GUIDES.map((g) => page(`Switch from ${g.name}`, `/guides/${g.slug}`, "Docs")),
 ];
 
+/** Lower case without accent marks, whether a name stores "é" as one character or as two. */
+const fold = (text: string): string =>
+    text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+
 /** 0: the name starts with the text. 1: a word of it does. 2: it contains it. 3: another field does. */
 const rank = (row: Row, query: string): number | null => {
-    const name = row.name.toLowerCase();
+    const name = fold(row.name);
     if (name.startsWith(query)) return 0;
-    if (name.split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(query))) return 1;
+    if (name.split(/[^\p{L}\p{M}\p{N}]+/u).some((word) => word.startsWith(query))) return 1;
     if (name.includes(query)) return 2;
-    return row.words.some((word) => word.toLowerCase().includes(query)) ? 3 : null;
+    return row.words.some((word) => fold(word).includes(query)) ? 3 : null;
 };
 
 export function results(model: Model): { rows: readonly Row[]; total: number } {
     const { mode } = model.search;
-    const query = model.search.query.trim().toLowerCase();
+    const query = fold(model.search.query.trim());
     const picked = mode
         ? model.monitors
               .filter(CANDIDATES[mode])
@@ -180,11 +187,9 @@ export function results(model: Model): { rows: readonly Row[]; total: number } {
     return { rows: all.slice(0, LIMIT), total: all.length };
 }
 
+/** -1 when no row is chosen, or a refresh took the chosen one away. */
 export const activeIndex = (rows: readonly Row[], active: string | null): number =>
-    Math.max(
-        0,
-        rows.findIndex((row) => row.id === active),
-    );
+    rows.findIndex((row) => row.id === active);
 
 /** The same start as ClickedCheck: busy, and without the last try's error. */
 const checking = (model: Model, key: string): Model => {
@@ -258,9 +263,12 @@ export function searchUpdate(
         ...from,
         search: { ...from.search, ...search },
     });
+    /** For a list the person just asked for. A refresh must not come here. */
+    const chooseFirst = (next: Model): Model =>
+        to({ active: results(next).rows[0]?.id ?? null }, next);
     const close = () => to({ open: false, query: "", active: null, mode: null });
     const open = (): Result => ({
-        model: { ...to({ ...emptySearch, open: true }), navOpen: false },
+        model: { ...chooseFirst(to({ ...emptySearch, open: true })), navOpen: false },
         commands: [Focus(), ...(model.adminLoaded ? [] : [LoadAdmin()])],
     });
 
@@ -274,7 +282,7 @@ export function searchUpdate(
         },
         Closed: () => ({ model: close() }),
         Typed: ({ query }) => ({
-            model: to({ query, active: null }),
+            model: chooseFirst(to({ query })),
             commands: [ShowActive()],
         }),
         Moved: ({ to: where }) => {
@@ -282,7 +290,7 @@ export function searchUpdate(
             if (rows.length === 0) return { model };
             const at = activeIndex(rows, model.search.active);
             const next = {
-                up: (at - 1 + rows.length) % rows.length,
+                up: at > 0 ? at - 1 : rows.length - 1,
                 down: (at + 1) % rows.length,
                 first: 0,
                 last: rows.length - 1,
@@ -290,7 +298,7 @@ export function searchUpdate(
             return { model: to({ active: rows[next]!.id }), commands: [ShowActive()] };
         },
         Pointed: ({ id }) => ({ model: id === model.search.active ? model : to({ active: id }) }),
-        Backed: () => ({ model: to({ mode: null, active: null }), commands: [ShowActive()] }),
+        Backed: () => ({ model: chooseFirst(to({ mode: null })), commands: [ShowActive()] }),
         Chose: ({ id }) => {
             const { rows } = results(model);
             const row =
@@ -311,7 +319,7 @@ export function searchUpdate(
                           };
                 case "pick":
                     return {
-                        model: to({ mode: go.mode, query: "", active: null }),
+                        model: chooseFirst(to({ mode: go.mode, query: "" })),
                         commands: [Focus(), ShowActive()],
                     };
                 case "signOut":
@@ -360,22 +368,29 @@ export function searchUpdate(
 const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const SHORTCUT = APPLE ? "⌘K" : "Ctrl K";
 
-/** Ctrl+K or Cmd+K. On a Mac, Ctrl+K in a text field deletes to the end of the line: it stays. */
-export const isShortcut = (
+/**
+ * What a key does if it is Ctrl+K or Cmd+K. A message also keeps the key from the browser, so a held
+ * key sends one that changes nothing. On a Mac, Ctrl+K in a text field deletes to the end of the
+ * line: it stays.
+ */
+export const shortcut = (
     e: Pick<
         KeyboardEvent,
         "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
     >,
     inTextField: boolean,
     apple = APPLE,
-): boolean =>
+): SearchMessage | null =>
     e.key.toLowerCase() === "k" &&
     (e.ctrlKey || e.metaKey) &&
     !e.altKey &&
     !e.shiftKey &&
-    !e.repeat &&
     !e.isComposing &&
-    !(apple && inTextField && !e.metaKey);
+    !(apple && inTextField && !e.metaKey)
+        ? e.repeat
+            ? SearchMessage.Completed()
+            : SearchMessage.PressedShortcut()
+        : null;
 
 export const shortcutStream = (): Stream.Stream<Message> =>
     Dom.streamFromEventFilterMapPreventDefault({
@@ -386,8 +401,7 @@ export const shortcutStream = (): Stream.Stream<Message> =>
                 event.target instanceof Element &&
                 event.target.closest("textarea, input:not(#search-input), [contenteditable]") !==
                     null;
-            return !event.defaultPrevented && isShortcut(event, field)
-                ? Option.some(Message.GotSearch({ message: SearchMessage.PressedShortcut() }))
-                : Option.none();
+            const message = event.defaultPrevented ? null : shortcut(event, field);
+            return message ? Option.some(Message.GotSearch({ message })) : Option.none();
         },
     });
