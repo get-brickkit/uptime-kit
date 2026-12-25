@@ -226,6 +226,12 @@
     padding-top: var(--s-5);
     border-top: 1px solid var(--line);
 }
+/* On its own tint like a problem: green text is too weak on some of the page colours. */
+:where(.pub[data-skin]) .pub-subscribe + .done {
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--up) 5%, var(--surface));
+}
 :where(.pub[data-skin]) .pub-lock form {
     max-width: 420px;
     padding: var(--s-6);

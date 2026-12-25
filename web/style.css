@@ -2892,6 +2892,9 @@ ui-menu-item.danger {
     align-items: flex-end;
     gap: var(--s-2);
 }
+.pub-subscribe + :is(.done, .problem) {
+    margin-top: var(--s-2);
+}
 .pub-subscribe > :first-child {
     flex: 1 1 220px;
 }
