@@ -154,7 +154,7 @@ Your own status page never shows the provider's words, only the name you gave th
 
 | Setting | Meaning |
 | --- | --- |
-| Interval | Seconds between checks. At least the team's minimum (60 by default, 20 at the least on a self-hosted server), at most 86,400 |
+| Interval | Seconds between checks. 60 by default, at least 20, at most 86,400 |
 | Retries | Failed checks in a row tolerated before the monitor is down, 0 to 10. Default 1 |
 | Retry interval | Seconds between checks while failing but not yet down. Leave it at 0 for the default of about 20 seconds |
 | Timeout | How long one attempt may take, 1 to 60 seconds. Default 10 |
@@ -890,7 +890,7 @@ Ask your agent: "Monitor https://example.com and https://api.example.com/health,
 
 ## Start an import
 
-- In the app, open Import from the sidebar. Choose the tool, add the file, review the plan, then apply it.
+- In the app, press Import on the Monitors page. Choose the tool, add the file, review the plan, then apply it.
 - Or ask an agent to call \`import_config\`. A dry run shows the plan and the import creates it. See [MCP for agents](/docs/mcp).
 
 Importing needs an owner or admin. It works on a self-hosted server too.

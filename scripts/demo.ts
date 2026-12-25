@@ -15,7 +15,20 @@ import { authSecret, createAuth, createTeam } from "../src/auth";
 import { member, user } from "../src/auth-schema";
 import { createOwner } from "../src/bootstrap";
 import * as tables from "../src/db-schema";
-import { channels, checks, dailyStats, incidents, monitors, statusPages } from "../src/schema";
+import type { Outcome } from "../src/check";
+import { combine } from "../src/logic";
+import { PROTOCOL } from "../src/protocol";
+import {
+    channels,
+    checks,
+    dailyStats,
+    incidents,
+    locationChecks,
+    locations,
+    monitors,
+    statusPages,
+} from "../src/schema";
+import { SERVER_LOCATION, SERVER_NAME } from "../web/shared/locations";
 
 export const DEMO_EMAIL = "demo@acme.example";
 const MIGRATIONS = join(import.meta.dir, "../drizzle");
@@ -179,6 +192,23 @@ const failedInLastDay = (id: string, checksAgo: number) =>
     (id === "demo-m3" && (checksAgo <= 8 || (checksAgo >= 1310 && checksAgo <= 1322))) ||
     (id === "demo-m2" && checksAgo >= 700 && checksAgo <= 703);
 
+/** Where Checkout is checked from, and how its response time there compares. The outage now is not seen by the server. */
+const LOCATIONS = [
+    [SERVER_LOCATION, SERVER_NAME, 0.6],
+    ["demo-l1", "Frankfurt", 0.8],
+    ["demo-l2", "Mumbai", 1.6],
+] as const;
+const DOWN = "status 503 is outside 200-399";
+
+/** The parts of one HTTP check, which add up to its response time. */
+const timingOf = (latencyMs: number) => {
+    const [dnsMs, connectMs, tlsMs, downloadMs] = [0.06, 0.14, 0.2, 0.08].map((share) =>
+        Math.round(latencyMs * share),
+    ) as [number, number, number, number];
+    const waitMs = latencyMs - dnsMs - connectMs - tlsMs - downloadMs;
+    return { dnsMs, connectMs, tlsMs, waitMs, downloadMs };
+};
+
 const BAD_DAYS = [
     ["demo-m3", 0, 40],
     ["demo-m3", 17, 91],
@@ -192,9 +222,9 @@ const BAD_DAYS = [
 
 async function writeSample(db: any, orgId: string, now: number) {
     const ids = MONITORS.map(([id]) => id);
-    for (const table of [checks, dailyStats, incidents])
+    for (const table of [checks, dailyStats, incidents, locationChecks])
         await db.delete(table).where(inArray(table.monitorId, ids));
-    for (const table of [monitors, channels, statusPages])
+    for (const table of [monitors, channels, statusPages, locations])
         await db.delete(table).where(like(table.id, OWN));
 
     await db.insert(channels).values([
@@ -214,11 +244,25 @@ async function writeSample(db: any, orgId: string, now: number) {
         },
     ]);
 
+    await db.insert(locations).values(
+        LOCATIONS.filter(([id]) => id !== SERVER_LOCATION).map(([id, name], i) => ({
+            id,
+            orgId,
+            name,
+            // Nobody has the token, so nothing can call in as this location.
+            tokenHash: randomBytes(32).toString("hex"),
+            protocol: PROTOCOL,
+            lastSeenAt: now + NEVER_DUE,
+            createdAt: now - 60 * DAY + i,
+        })),
+    );
+
     let seedValue = 42;
     const random = () => (seedValue = (seedValue * 48_271) % 2_147_483_647) / 2_147_483_647;
 
     for (const [i, [id, name, type, address, group, base, interval, state]] of MONITORS.entries()) {
         const url = address.includes("://") ? address : "";
+        const located = id === "demo-m3";
         await db.insert(monitors).values({
             id,
             orgId,
@@ -235,27 +279,59 @@ async function writeSample(db: any, orgId: string, now: number) {
             lastCheckedAt: now + NEVER_DUE,
             createdAt: now - 90 * DAY + i,
             channelIds: ["demo-c1", "demo-c2"],
+            locationIds: located ? LOCATIONS.map(([location]) => location) : [],
+            votes: located
+                ? Object.fromEntries(LOCATIONS.map(([location]) => [location, null]))
+                : {},
         });
+        const seen: (typeof locationChecks.$inferInsert)[] = [];
         const rows = Array.from({ length: DAY / 1000 / interval }, (_, g) => {
             const ok = !failedInLastDay(id, g);
             const wave = 0.18 * Math.sin(g / 211) + 0.12 * Math.sin(g / 37);
             const spike = random() < 0.012 ? 1.6 : 0;
-            return {
+            const latencyMs = Math.max(
+                3,
+                Math.round(base * (1 + wave + 0.22 * (random() - 0.4) + spike)),
+            );
+            const checkedAt = now - 3000 - g * interval * 1000;
+            const outcome = (up: boolean, ms: number): Outcome => ({
+                ok: up,
+                status: type === "http" ? (up ? 200 : 503) : null,
+                latencyMs: ms,
+                certDaysLeft: url.startsWith("https") ? 61 : null,
+                error: up ? null : DOWN,
+                timing: type === "http" ? timingOf(ms) : null,
+            });
+            const row = ({ timing, ...rest }: Outcome) => ({
                 id: `${id}-${g}`,
                 monitorId: id,
-                ok,
-                status: type === "http" ? (ok ? 200 : 503) : null,
-                latencyMs: Math.max(
-                    3,
-                    Math.round(base * (1 + wave + 0.22 * (random() - 0.4) + spike)),
+                ...rest,
+                ...timing,
+            });
+            if (!located) return { ...row(outcome(ok, latencyMs)), checkedAt };
+            const reports = LOCATIONS.map(([locationId, name, share]) => ({
+                locationId,
+                name,
+                outcome: outcome(
+                    ok || (g <= 8 && locationId === SERVER_LOCATION),
+                    Math.round(latencyMs * share),
                 ),
-                certDaysLeft: url.startsWith("https") ? 61 : null,
-                error: ok ? null : "503 Service Unavailable",
-                checkedAt: now - 3000 - g * interval * 1000,
-            };
+            }));
+            for (const { locationId, outcome: one } of reports)
+                seen.push({
+                    ...row(one),
+                    id: `${id}-${g}-${locationId}`,
+                    locationId,
+                    roundAt: checkedAt,
+                    leasedAt: checkedAt,
+                    reportedAt: checkedAt,
+                });
+            return { ...row(combine("most", reports)!), checkedAt };
         });
         for (let from = 0; from < rows.length; from += 1000)
             await db.insert(checks).values(rows.slice(from, from + 1000));
+        for (let from = 0; from < seen.length; from += 1000)
+            await db.insert(locationChecks).values(seen.slice(from, from + 1000));
         await db.insert(dailyStats).values(
             Array.from({ length: 90 }, (_, ago) => {
                 const day = new Date(now - ago * DAY).toISOString().slice(0, 10);
@@ -277,11 +353,23 @@ async function writeSample(db: any, orgId: string, now: number) {
     await db.insert(incidents).values(
         (
             [
-                ["demo-i1", "demo-m3", 260_000, null, "503 Service Unavailable"],
-                ["demo-i2", "demo-m3", 39_600_000, 390_000, "503 Service Unavailable"],
-                ["demo-i3", "demo-m3", 1_468_800_000, 1_500_000, "Timed out after 10 s"],
-                ["demo-i4", "demo-m2", 21_000_000, 120_000, "500 Internal Server Error"],
-                ["demo-i5", "demo-m1", 3_542_400_000, 1_500_000, "Connection refused"],
+                [
+                    "demo-i1",
+                    "demo-m3",
+                    260_000,
+                    null,
+                    `Down from Frankfurt and Mumbai, up from This server: ${DOWN}`,
+                ],
+                [
+                    "demo-i2",
+                    "demo-m3",
+                    39_600_000,
+                    390_000,
+                    `Down from This server, Frankfurt and Mumbai: ${DOWN}`,
+                ],
+                ["demo-i3", "demo-m3", 1_468_800_000, 1_500_000, "timed out after 10s"],
+                ["demo-i4", "demo-m2", 21_000_000, 120_000, DOWN],
+                ["demo-i5", "demo-m1", 3_542_400_000, 1_500_000, "connection refused"],
             ] as const
         ).map(([id, monitorId, ago, durationMs, reason]) => ({
             id,

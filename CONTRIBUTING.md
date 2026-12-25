@@ -109,7 +109,7 @@ The example adds Lark, which takes a webhook URL. No database change is needed: 
    The type check fails until this case is there.
 3. **`web/view/brand-icons.ts`**: add the name to `KIND_NAME`, and the kind to `KINDS_BY_USE`. The second is the "Add channel" menu, and **nothing fails if you forget it**. A logo in `MARKS` is optional.
 4. **`src/services/uptime/tools/create-channel.tool.ts`**: if the kind has one required setting, name it in the list in the description. Agents read that text.
-5. **`web/docs.ts`**: add a row to the "Channel kinds" table. A test counts the rows. Then raise the number of kinds in `web/docs.ts` (twice), `site/pages.ts` and `README.md` ("and 7 more"). Leave the number in `web/guides.ts`: it counts the kinds that the Uptime Kuma import maps.
+5. **`web/docs.ts`**: add a row to the "Channel kinds" table. A test counts the rows. Then raise the number of kinds in `README.md` ("16 kinds of channel", and once in the text of a picture). The other pages count the kinds themselves.
 6. **`test/channels.test.ts`**: test the request you send. If your kind has a field name no other kind has, add a value for it to `sample`.
 
 The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gatus or Checkmate. That can be a later change, and `web/guides.ts` changes with it.
