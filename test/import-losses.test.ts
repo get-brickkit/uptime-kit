@@ -433,6 +433,51 @@ endpoints:
         expect(JSON.stringify([plan.warnings, plan.skipped])).not.toContain("SECRET");
     });
 
+    it("Gatus: drops a condition whose meaning would turn around, break or never match", () => {
+        const long = Array.from({ length: 100 }, (_, i) => `value-${i}`).join(", ");
+        const plan = parseGatusConfig(`
+endpoints:
+  - { name: any, url: "https://a.example.com", conditions: ["[BODY] == any(a, b)"] }
+  - { name: not, url: "https://b.example.com", conditions: ["[BODY].x != pat(*bad*)"] }
+  - { name: long, url: "https://c.example.com", conditions: ["[BODY].x == any(${long})"] }
+suites: nope
+`);
+        for (const { spec } of plan.monitors)
+            expect([spec.keyword, spec.jsonPath, spec.jsonExpected]).toEqual([
+                undefined,
+                undefined,
+                undefined,
+            ]);
+        expect(warned(plan, "Conditions that Wakebird cannot check")).toBe(
+            "any ([BODY]), not ([BODY].x), long ([BODY].x)",
+        );
+        expect(skipped(plan)).toEqual(["monitor:Every suite:the list could not be read"]);
+    });
+
+    it("Uptime Kuma: reads a long JSON path at once, and cuts CSS by its bytes", () => {
+        const query = (id: number, jsonPath: string) => site(id, { type: "json-query", jsonPath });
+        const started = performance.now();
+        const plan = backup([
+            query(1, `${"a".repeat(60)} `.concat("!")),
+            query(2, "$.data.items[0].status"),
+            query(3, "$count(items)"),
+        ]);
+        expect(performance.now() - started).toBeLessThan(1000);
+        expect(warned(plan, "The JSON query is an expression")).toBe("Site 1, Site 3");
+        const page = { id: 1, slug: "main", title: "Main", custom_css: "é".repeat(10_000) };
+        const db = parseKumaDb(
+            dbOf({
+                monitor: [site(1), dns(2, "A", { conditions: "null" })],
+                status_page: [page, { id: 2, slug: "old", title: "Old", published: 0 }],
+            }),
+        );
+        expect(db.statusPages.map((p) => p.customCss)).toEqual(["é".repeat(5120)]);
+        expect(skipped(db)).toEqual([
+            "page:Old:it is not published, and in Wakebird anyone could open it",
+        ]);
+        expect(db.warnings.join()).not.toContain("Conditions on DNS");
+    });
+
     it("Checkmate: brings headers and the token of an export, and names what is lost", () => {
         const plan = parseCheckmateExport([
             { id: "1", name: "Caa", type: "dns", url: "example.com", dnsRecordType: "CAA" },

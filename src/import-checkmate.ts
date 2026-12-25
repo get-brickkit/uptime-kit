@@ -2,6 +2,7 @@ import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
     Losses,
+    NOT_PUBLISHED,
     bool,
     clamp,
     eachRow,
@@ -283,7 +284,7 @@ export function parseCheckmate(data: CheckmateData): Plan {
             plan.skipped.push({
                 kind: "page",
                 name: title,
-                reason: "it is not published, and in Wakebird anyone could open it",
+                reason: NOT_PUBLISHED,
             });
             return;
         }
@@ -312,7 +313,7 @@ export function parseCheckmate(data: CheckmateData): Plan {
                 "description",
             ),
             theme: (["light", "dark"] as const).find((x) => x === str(raw.themeMode)) ?? "auto",
-            ...(css ? { customCss: losses.cut(css, 10_240, title, "custom CSS") } : {}),
+            ...(css ? { customCss: losses.css(css, title) } : {}),
             ...(str(raw.customDomain) ? { domain: str(raw.customDomain) } : {}),
             groups: refs.length ? [{ name: "Services", monitorRefs: refs }] : [],
         });

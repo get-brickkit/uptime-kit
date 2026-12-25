@@ -1,5 +1,6 @@
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import { isFraming } from "../web/shared/address";
+import { MAX_CSS_BYTES } from "./pages";
 import type { MaintenanceKind, PageTheme } from "./schema";
 import type { MonitorSpec } from "./writes";
 
@@ -85,6 +86,9 @@ export const warn = (plan: Plan, text: string) => {
 
 export class ImportError extends Error {}
 
+const CUT = "Longer than Wakebird allows, so the end was cut off";
+export const NOT_PUBLISHED = "it is not published, and in Wakebird anyone could open it";
+
 /**
  * What an import loses: one warning for each kind of loss, with the names it happened to. The kind and the detail are
  * shown to the team, so neither may hold a value from the file that could be a secret.
@@ -101,9 +105,19 @@ export class Losses {
     }
 
     cut(value: string, max: number, name: string, what: string) {
-        if (value.length > max)
-            this.add("Longer than Wakebird allows, so the end was cut off", name, what);
+        if (value.length > max) this.add(CUT, name, what);
         return value.slice(0, max);
+    }
+
+    /** CSS is limited in bytes. Half a character at the end is dropped too. */
+    css(value: string, name: string) {
+        const bytes = Buffer.from(value);
+        if (bytes.length <= MAX_CSS_BYTES) return value;
+        this.add(CUT, name, "custom CSS");
+        return bytes
+            .subarray(0, MAX_CSS_BYTES)
+            .toString("utf8")
+            .replace(/\ufffd+$/, "");
     }
 
     fit(value: number, lo: number, hi: number, name: string, what: string) {
@@ -138,10 +152,11 @@ export function eachRow(
     rows: unknown,
     nameOf: (row: Record<string, any>) => unknown,
     read: (row: Record<string, any>, index: number) => void,
+    listName = `Every ${kind}`,
 ) {
     if (rows === undefined || rows === null) return;
     if (!Array.isArray(rows)) {
-        plan.skipped.push({ kind, name: `Every ${kind}`, reason: "the list could not be read" });
+        plan.skipped.push({ kind, name: listName, reason: "the list could not be read" });
         return;
     }
     for (const [i, row] of rows.entries()) {
@@ -183,7 +198,7 @@ export const readArray = (v: unknown): unknown[] | null => {
     if (Array.isArray(v)) return v;
     try {
         const parsed: unknown = JSON.parse(str(v));
-        return Array.isArray(parsed) ? parsed : null;
+        return parsed === null ? [] : Array.isArray(parsed) ? parsed : null;
     } catch {
         return null;
     }

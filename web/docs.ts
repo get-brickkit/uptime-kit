@@ -924,8 +924,9 @@ An entry that cannot be read is left out by name, and the rest is imported.
 
 The import from Uptime Kuma stopped at the first DNS monitor for a CAA, SRV, PTR or SOA record. The monitors after it, and with \`kuma.db\` also their places on status pages and in maintenance windows, are missing. The plan did not say so.
 
-To find out, look for such a DNS monitor in Uptime Kuma. If you have one, import the same file again. Monitors and channels that are already there are kept, and the missing monitors are created. Status pages and maintenance windows are created a second time:
+To find out, look for such a DNS monitor in Uptime Kuma. If you have one, import the same file again. Monitors and channels that are already there are kept, and the missing monitors are created. Push monitors, status pages and maintenance windows are created a second time:
 
+- **Push monitors:** keep the old one, which your job already calls, and delete the new one.
 - **Maintenance:** keep the new window, which has all its monitors, and delete the old one.
 - **Status pages:** the old page keeps its address and its domain. Add the missing monitors to it, and delete the new page.
 

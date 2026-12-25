@@ -14,6 +14,7 @@ import {
     type Plan,
     type PlanChannel,
 } from "./import-plan";
+import { MAX_PATTERN } from "./regex";
 import { DNS_TYPES, JSON_OPS } from "./schema";
 import type { MonitorSpec } from "./writes";
 
@@ -203,7 +204,7 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
         } else if (key === "[BODY]" && (isHttp || spec.type === "dns")) {
             const pat = inner(right, "pat");
             const isMatch = op === "==" || op === "!=";
-            if (!isMatch || spec.keyword !== undefined) {
+            if (!isMatch || inner(right, "any") !== null || spec.keyword !== undefined) {
                 drop();
                 continue;
             }
@@ -214,7 +215,20 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             spec.keyword = losses.cut(longest, 200, name, "keyword");
             spec.keywordMode = op === "==" ? "include" : "exclude";
         } else if (/^\[BODY\][.[]/i.test(left) && isHttp) {
-            if (spec.jsonPath !== undefined) {
+            const any = inner(right, "any");
+            const pat = inner(right, "pat");
+            const pattern =
+                any !== null
+                    ? `^(${any
+                          .split(",")
+                          .map((v) => unwrap(v).replace(REGEX_CHARS, "\\$&"))
+                          .join("|")})$`
+                    : pat !== null
+                      ? patToRegex(pat)
+                      : null;
+            // Neither the opposite of a pattern nor a pattern without its end says what was meant.
+            const unusable = pattern !== null && (op !== "==" || pattern.length > MAX_PATTERN);
+            if (spec.jsonPath !== undefined || unusable) {
                 drop();
                 continue;
             }
@@ -224,19 +238,9 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
                 name,
                 "JSON path",
             );
-            const any = inner(right, "any");
-            const pat = inner(right, "pat");
-            if (any !== null || pat !== null) {
+            if (pattern !== null) {
                 spec.jsonOp = "regex";
-                const pattern =
-                    any !== null
-                        ? `^(${any
-                              .split(",")
-                              .map((v) => unwrap(v).replace(REGEX_CHARS, "\\$&"))
-                              .join("|")})$`
-                        : patToRegex(pat!);
-                spec.jsonExpected = losses.cut(pattern, 500, name, "expected value");
-                if (op !== "==") change();
+                spec.jsonExpected = pattern;
             } else {
                 const mapped = op === "<=" ? "<" : op === ">=" ? ">" : op;
                 spec.jsonOp = JSON_OPS.find((x) => x === mapped) ?? "==";
@@ -571,6 +575,7 @@ export function parseGatusConfig(yamlText: string): Plan {
                 name: str(suite.name) || `Suite ${i + 1}`,
                 reason: "suites are not supported",
             }),
+        "Every suite",
     );
     for (const type of Object.keys(alerting))
         if (!usedTypes.has(type))

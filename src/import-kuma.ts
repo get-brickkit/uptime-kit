@@ -9,6 +9,7 @@ import { APPRISE_URL } from "./channels";
 import {
     ImportError,
     Losses,
+    NOT_PUBLISHED,
     bool,
     clamp,
     eachRow,
@@ -325,7 +326,7 @@ const CONTENT_TYPE: Record<string, string> = {
     xml: "text/xml; charset=utf-8",
 };
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
-const SIMPLE_PATH = /^\$?(\.?[\w-]+|\[\d+\])*$/;
+const SIMPLE_PATH = /^\$?(?:[\w-]+)?(?:\.[\w-]+|\[\d+\])*$/;
 
 const nameOf = (m: Row) => text(m, "name") || `Monitor ${m.id}`;
 
@@ -533,6 +534,7 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
                 PLAIN_HOST.test(address) ? address : `Proxy ${p.id}`,
             );
         },
+        "Every proxy",
     );
     return family;
 }
@@ -869,6 +871,10 @@ function readKumaDb(db: Database, now: number): Plan {
         (p) => {
             const slug = str(p.slug);
             const title = str(p.title).trim() || slug || "Status";
+            if (pick(p, "published") !== undefined && !bool(p.published)) {
+                plan.skipped.push({ kind: "page", name: title, reason: NOT_PUBLISHED });
+                return;
+            }
             const lose = (kind: string, detail?: string) => losses.add(kind, title, detail);
             const isSlug = /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug);
             if (!isSlug) lose("The address of the status page had to change");
@@ -885,8 +891,6 @@ function readKumaDb(db: Database, now: number): Plan {
                 lose("The logo was not copied. Set its address on the status page");
             if (isSet(p.password))
                 lose("The password was not copied, so the page is open to anyone");
-            if (pick(p, "published") !== undefined && !bool(p.published))
-                lose("Not published in Uptime Kuma, but anyone can open it in Wakebird");
             const settings = {
                 "showing tags": isSet(p.show_tags),
                 "showing certificate expiry": isSet(p.show_certificate_expiry),
@@ -937,7 +941,7 @@ function readKumaDb(db: Database, now: number): Plan {
                     (["light", "dark"] as const).find((x) => x === str(p.theme)) ??
                     ("auto" as const),
                 footer: losses.cut(str(p.footer_text), 500, title, "footer"),
-                customCss: losses.cut(str(p.custom_css), 10_240, title, "custom CSS"),
+                customCss: losses.css(str(p.custom_css), title),
                 noindex:
                     pick(p, "search_engine_index") !== undefined && !bool(p.search_engine_index),
                 domain: names[0],
