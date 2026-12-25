@@ -112,7 +112,7 @@ export interface Matcher {
 }
 
 const MATCHER =
-    /[ \t]*([A-Za-z_:][A-Za-z0-9_:]*)[ \t]*(=~|!~|(?:!=|=)(?![=~]))[ \t]*(?:"((?:[^"\\\n]|\\.)*)"[ \t]*|([^,"\n]+))(?:[,\n]\s*|$)/y;
+    /[ \t]*([A-Za-z_:][A-Za-z0-9_:]*)[ \t]*(=~|!~|(?:!=|=)(?![=~]))[ \t]*(?:"((?:[^"\\\n]|\\.)*)"[ \t\r]*|([^,"\n]+))(?:[,\n]\s*|$)/y;
 
 const anchored = (value: string) => `^(?:${value})$`;
 
@@ -132,7 +132,7 @@ const NOT_HERE: readonly (readonly [RegExp, string])[] = [
 
 const regexProblem = (value: string): string | null => {
     const source = inEngine(value);
-    if (anchored(source).length > MAX_PATTERN)
+    if (anchored(value).length > MAX_PATTERN)
         return `A matcher's regular expression is longer than ${MAX_PATTERN - anchored("").length} characters`;
     try {
         // Alone first: `a)|(b` would otherwise close the anchoring group and compile.

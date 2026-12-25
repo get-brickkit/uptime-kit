@@ -8,14 +8,13 @@
 export const REGEX_TIMEOUT_MS = 250;
 export const MAX_PATTERN = 500;
 
-/** One pattern against many texts, in one Worker and under one time limit. */
+/** One pattern against many texts, in one Worker and under one time limit. The caller bounds its length. */
 export function testRegexAll(
     pattern: string,
     texts: readonly string[],
     timeoutMs = REGEX_TIMEOUT_MS,
     flags = "",
 ): Promise<boolean[] | "invalid" | "slow"> {
-    if (pattern.length > MAX_PATTERN) return Promise.resolve("invalid");
     const worker = new Worker(new URL("./regex-worker.ts", import.meta.url));
     return new Promise((resolve) => {
         const timer = setTimeout(() => {
@@ -36,6 +35,7 @@ export async function testRegex(
     text: string,
     timeoutMs = REGEX_TIMEOUT_MS,
 ): Promise<boolean | "invalid" | "slow"> {
+    if (pattern.length > MAX_PATTERN) return "invalid";
     const found = await testRegexAll(pattern, [text], timeoutMs);
     return typeof found === "string" ? found : found[0]!;
 }
