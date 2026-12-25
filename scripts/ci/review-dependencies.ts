@@ -89,11 +89,11 @@ async function changed(...paths: string[]) {
 }
 /** Says which versions of the package bun.lock has, for a patch that names another one. */
 function versionsOf(id: string) {
-    const { name } = splitId(id);
+    const name = id.replace(/(.)@.*/, "$1");
     const versions = [...idsOf(after)].map(splitId).filter((one) => one.name === name);
     return versions.length
         ? `bun.lock has ${versions.map((one) => `${name}@${one.version}`).join(" and ")}`
-        : `bun.lock has no ${name || id}`;
+        : `bun.lock has no ${name}`;
 }
 
 async function published(name: string): Promise<Published> {
@@ -225,18 +225,19 @@ for (const path of await changed(":(glob)**/.npmrc"))
 
 // Bun installs without a patch that names another version, and only prints a warning.
 const installed = idsOf(after);
+const patched = Object.values(manifest.patchedDependencies ?? {});
 for (const id of Object.keys(manifest.patchedDependencies ?? {}))
     if (!installed.has(id))
         report("error", "package.json", `The patch for ${id} is not used: ${versionsOf(id)}.`);
 for (const path of (await $`git ls-files -z -- patches`.quiet().text()).split("\0")) {
     if (!path.endsWith(".patch")) continue;
     const id = decodeURIComponent(path.slice("patches/".length, -".patch".length));
-    if (!installed.has(id)) report("error", path, `This patch is not used: ${versionsOf(id)}.`);
-    else if (!manifest.patchedDependencies?.[id])
+    if (!patched.includes(path))
         report("error", path, "This patch is not used: patchedDependencies does not name it.");
+    else if (/.@\d/.test(id) && !installed.has(id))
+        report("error", path, `This patch is for another version: ${versionsOf(id)}.`);
 }
 
-const patched = Object.values(manifest.patchedDependencies ?? {});
 const patches = await changed("patches", ...patched);
 for (const path of patches)
     report(

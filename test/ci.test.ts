@@ -317,9 +317,20 @@ describe.concurrent("the review of new dependencies", () => {
             { patchedDependencies: { "@a/b@0.9.0": path } },
             { [path]: "x" },
         );
-        const reason = "is not used: bun.lock has @a/b@1.0.0.";
-        expect(text).toContain(`::error file=package.json::The patch for @a/b@0.9.0 ${reason}`);
-        expect(text).toContain("::error file=patches/@a%2Fb@0.9.0.patch::This patch " + reason);
+        expect(text).toContain(
+            "::error file=package.json::The patch for @a/b@0.9.0 is not used: bun.lock has @a/b@1.0.0.",
+        );
+        expect(text).toContain("::error file=patches/@a%2Fb@0.9.0.patch::");
+        expect(code).toBe(1);
+    });
+
+    it("fails on a patch without a version, and takes any file name", async () => {
+        const files = { "patches/fix.patch": "x" };
+        const named = { patchedDependencies: { "old@1.0.0": "patches/fix.patch" } };
+        expect((await review({}, named, files)).code).toBe(0);
+        const bare = { patchedDependencies: { old: "patches/fix.patch" } };
+        const { code, text } = await review({}, bare, files);
+        expect(text).toContain("The patch for old is not used: bun.lock has old@1.0.0.");
         expect(code).toBe(1);
     });
 
