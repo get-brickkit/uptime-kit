@@ -28,8 +28,8 @@ describe("custom CSS", () => {
             '@im@im@import;port;port "//evil.test/x"; <sty<stylele> a{b:url(<stylehttps://evil.test/y)}',
         );
         expect(css).not.toMatch(/@import|<\/?style|url\([^)]*evil\.test/i);
-        // A browser closes what the style sheet leaves open at its end.
-        expect(safeCss("a{b:url( ' //evil.test/x")).toBe("a{b:url()");
+        expect(safeCss("a{b:url( ' /\t/evil.test/x")).toBe("a{b:url()");
+        expect(safeCss("a{b:url(ht\ntps://evil.test/x)}")).toBe("a{b:url()}");
     });
 });
 
