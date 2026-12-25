@@ -649,7 +649,7 @@ export const responseChart = (
 };
 
 const reading = ({ latencyMs, down, t }: ChartPoint): [string, string] => [
-    latencyMs === null ? (down ? "Down" : "No answer") : formatMs(latencyMs),
+    latencyMs !== null ? formatMs(latencyMs) : down ? "Down" : "Failed",
     `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
 ];
 

@@ -1542,13 +1542,22 @@ describe("what the screens say", () => {
             },
             { t: 600_000, latencyMs: null, down: true },
             { t: 1_200_000, latencyMs: 95, down: true },
+            // In maintenance: every check was answered too slowly, and then one failed without parts.
+            {
+                t: 1_800_000,
+                latencyMs: null,
+                down: false,
+                timing: { dnsMs: 4, connectMs: 12, tlsMs: null, waitMs: 900, downloadMs: 3 },
+            },
+            { t: 2_400_000, latencyMs: null, down: false },
+            { t: 3_000_000, latencyMs: 95, down: true },
         ];
         const drawn = (picked?: number) =>
             JSON.stringify(
                 responseChart(
                     Html.inertHtml as never,
                     series,
-                    1_200_000,
+                    3_000_000,
                     picked === undefined ? {} : { chart: String(picked) },
                 ),
             );
@@ -1562,6 +1571,10 @@ describe("what the screens say", () => {
         );
         expect(spoken(1)).toEndWith(", Down");
         expect(drawn(590_000)).toContain(", Down");
+        expect(spoken(3)).toEndWith(
+            ", Failed, DNS 4 ms, Connect 12 ms, Waiting 900 ms, Download 3 ms",
+        );
+        expect(spoken(4)).toEndWith(", Failed");
     });
 
     it("scales the response chart to the slowest answer, in round steps", () => {
