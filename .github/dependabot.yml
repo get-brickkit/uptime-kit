@@ -31,3 +31,5 @@ updates:
     groups:
       images:
         patterns: ["*"]
+        # A new Bun also needs a new .bun-version, so it does not hold up the others.
+        exclude-patterns: ["oven/bun"]

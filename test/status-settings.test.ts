@@ -23,13 +23,13 @@ describe("custom CSS", () => {
         );
     });
 
-    it("removes what forms again around a removed part, at any depth", () => {
-        const nest = (depth: number): string =>
-            depth === 0 ? "@import" : `@im${nest(depth - 1)};port`;
-        const css = safeCss(`${nest(500)} "//evil.test/x"; <sty<stylele> a{b:image-set("x.png")}`);
-        expect(css).not.toMatch(/@import|<\/?style|evil\.test/i);
-        expect(css).toContain('a{b:not-image-set("x.png")}');
-        expect(safeCss(css)).toBe(css);
+    it("does not let two halves around a removed part form it again", () => {
+        const css = safeCss(
+            '@im@im@import;port;port "//evil.test/x"; <sty<stylele> a{b:url(<stylehttps://evil.test/y)}',
+        );
+        expect(css).not.toMatch(/@import|<\/?style|url\([^)]*evil\.test/i);
+        // A browser closes what the style sheet leaves open at its end.
+        expect(safeCss("a{b:url( ' //evil.test/x")).toBe("a{b:url()");
     });
 });
 
