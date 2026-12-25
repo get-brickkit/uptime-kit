@@ -52,6 +52,7 @@ export const SearchMessage = defineMessageUnion({
     Settled: {},
     Backed: {},
     Finished: {
+        act: Schema.Literals(["check", "pause", "resume"]),
         monitorId: Schema.String,
         /** Who asked, so that nobody else reads the answer. */
         who: Schema.String,

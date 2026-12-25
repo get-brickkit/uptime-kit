@@ -55,10 +55,56 @@ describeDatabase("signed out", () => {
             401,
         );
         await expectStatus(await x.send("/api/uptime/public-status?slug=nope", "GET"), 404);
+        // The page tells an ended session by this code, and other refusals have their own.
+        for (const path of [
+            "update-user",
+            "organization/invite-member",
+            "organization/remove-member",
+            "api-key/delete",
+            "passkey/delete-passkey",
+        ]) {
+            const body = {
+                name: "n",
+                id: "x",
+                keyId: "x",
+                memberIdOrEmail: "x",
+                email: "a@b.test",
+                role: "member",
+            };
+            const response = await x.send(`/api/auth/${path}`, "POST", body);
+            expect([path, response.status, ((await response.json()) as any).code]).toEqual([
+                path,
+                401,
+                "UNAUTHORIZED",
+            ]);
+        }
     });
 });
 
 describeDatabase("signed in", () => {
+    it("answers 400, not 500, to an update that only sets a field to null", async () => {
+        const { x, a, monitor, channel, page, window } = await twoAccounts();
+        const post = await a.call<{ id: string }>("/api/uptime/status-post", {
+            pageId: page.id,
+            title: "a-post",
+        });
+        for (const [resource, id, data] of [
+            ["channel", channel.id, { config: null }],
+            ["monitor", monitor.id, { headers: null }],
+            ["status-page", page.id, { title: null }],
+            ["status-post", post.id, { title: null }],
+            ["maintenance", window.id, { title: null }],
+        ] as const)
+            await expectStatus(await crudOf(a, resource).update(id, data), 400);
+        // This one may be empty.
+        await expectStatus(
+            await crudOf(a, "maintenance").update(window.id, { activeFrom: null }),
+            200,
+        );
+        const [row] = await x.rows(monitors);
+        expect(row.name).toBe("a-site");
+    });
+
     it("holds when another better-auth app's cookie arrives first", async () => {
         const x = await open();
         const { cookie } = await x.signUp();

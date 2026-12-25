@@ -554,6 +554,151 @@ describe("failed requests", () => {
     });
 });
 
+describe("a session that ended", () => {
+    const refused = (scope: string, change?: boolean) =>
+        Message.FailedRequest({ scope, error: "Unauthorized", unauthorized: true, change });
+    const said = (m: ModelType) => m.errors["form:signin"];
+
+    it("says on the sign-in page that a change was not saved", () => {
+        const m = signedIn({ route: AppRoute.Notifications(), busy: ["form:settings"] });
+        const out = update(m, refused("form:settings", true));
+        expect(out.model.session).toBe(SESSION.SignedOut);
+        expect(screenOf(out.model)).toBe("signIn");
+        expect(names(out)).toEqual([]);
+        expect(said(out.model)).toContain("your last change was not saved");
+        expect(said(update(m, refused("overview")).model)).toBeUndefined();
+
+        const back = update(
+            out.model,
+            Message.SucceededAuth({ user: { id: "u1", email: "ada@example.com", name: "ada" } }),
+        );
+        expect(said(back.model)).toBeUndefined();
+    });
+
+    it("says it whichever request finds out first", () => {
+        for (const order of [
+            [refused("overview"), refused("form:settings", true)],
+            [refused("form:settings", true), refused("overview")],
+        ]) {
+            const m = order.reduce((at, message) => update(at, message).model, signedIn());
+            expect(said(m)).toContain("not saved");
+        }
+    });
+
+    it("tells an ended session from the other refusals of the sign-in library", () => {
+        const answered = (status: number, code: string) =>
+            explain({ cause: Object.assign(new Error("No"), { status, code }) });
+        expect(answered(401, "UNAUTHORIZED").unauthorized).toBe(true);
+        expect(answered(401, "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_MEMBER")).toEqual({
+            error: "No",
+            unauthorized: false,
+        });
+        expect(answered(401, "INVALID_EMAIL_OR_PASSWORD").unauthorized).toBe(false);
+    });
+
+    it("goes to the sign-in page from an address that would show the landing page", () => {
+        const at = (edition: "cloud" | "self-hosted") =>
+            update(
+                signedIn({ instance: { edition } as ModelType["instance"] }),
+                refused("form:monitor", true),
+            ).commands?.map((c) => c.args);
+        expect(at("cloud")).toEqual([{ href: "/signin" }]);
+        expect(at("self-hosted")).toEqual([]);
+    });
+});
+
+describe("a form opened right after a save", () => {
+    const answer = {
+        id: "a",
+        name: "New name",
+        type: "http",
+        url: "https://a.test/new",
+        headers: [{ name: "X-New", value: "" }],
+        intervalSec: 300,
+        channelIds: ["c1"],
+        pushToken: null,
+        badgeToken: null,
+    };
+    const m = () => signedIn({ monitors: [monitor("a"), monitor("b")], monitorsLoaded: true });
+    const open = (at: ModelType, id = "a") => update(at, Message.ClickedEditMonitor({ id })).model;
+    const saved = (at: ModelType, scope = "form:settings") =>
+        update(at, Message.SucceededMutation({ op: "updateMonitor", scope, answer }));
+
+    it("starts with what was saved, before the list has loaded again", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const done = saved(pressed);
+        expect(done.model.editing).toBeNull();
+        expect(names(done)).toContain("LoadMonitors");
+        const again = open(done.model);
+        expect(again.fields).toMatchObject({
+            "set.name": "New name",
+            "set.interval": "300",
+            "set.headers": "X-New: ",
+        });
+        expect(again.picks["set.channels"]).toEqual(["c1"]);
+        expect(again.monitors.map((x) => x.target)).toEqual([
+            "https://a.test/new",
+            "https://b.test/",
+        ]);
+    });
+
+    it("lists the new address of each type at once", () => {
+        const target = (type: string, at: object) =>
+            update(
+                signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, type, url: "", host: "", port: 0, ...at },
+                }),
+            ).model.monitors[0]!.target;
+        expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
+        expect(target("ping", { host: "db.test" })).toBe("db.test");
+        expect(target("push", {})).toBe("old");
+    });
+
+    it("a second group on a status page is added to the first", () => {
+        const page = { id: "p1", title: "t", groups: [] } as unknown as StatusPage;
+        const first = { name: "One", monitorIds: ["a"] };
+        const add = (at: ModelType, name: string) =>
+            update(
+                {
+                    ...at,
+                    fields: { "group.p1.name": name },
+                    picks: { "group.p1.monitors": ["a"] },
+                },
+                Message.SubmittedGroup({ pageId: "p1" }),
+            );
+        const done = update(
+            add(signedIn({ pages: [page] }), "One").model,
+            Message.SucceededMutation({
+                op: "updatePage",
+                scope: "form:group",
+                answer: { ...page, groups: [first] },
+            }),
+        ).model;
+        expect(add(done, "Two").commands?.[0]).toMatchObject({
+            args: { payload: { data: { groups: [first, { name: "Two", monitorIds: ["a"] }] } } },
+        });
+    });
+
+    it("does not open while the form still saves", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const closed = update(pressed, Message.ClickedCancelEdit()).model;
+        expect(open(closed).editing).toBeNull();
+        expect(open(saved(closed).model).editing).toBe("a");
+    });
+
+    it("stays open, with what was typed, when a pause from before is answered", () => {
+        const at = update(
+            open(m(), "b"),
+            Message.UpdatedField({ key: "set.name", value: "typed" }),
+        ).model;
+        const after = saved(at, "form:list").model;
+        expect([after.editing, after.fields["set.name"]]).toEqual(["b", "typed"]);
+    });
+});
+
 describe("refreshing", () => {
     it("reloads the dashboard on each tick, and the public page on its own", () => {
         expect(names(update(signedIn(), Message.Ticked({ now: 9 })))).toEqual(["LoadMonitors"]);
@@ -1711,6 +1856,16 @@ describe("email subscribers in the app", () => {
                 },
             },
         });
+        const late = (pageId: string) =>
+            update(
+                model,
+                Message.LoadedSubscribers({
+                    pageId,
+                    list: { confirmed: 0, pending: 0, items: [] },
+                }),
+            ).model.subscribers;
+        expect(late("p2")).toEqual(model.subscribers);
+        expect(late("p1")?.list.items).toEqual([]);
         const exported = update(model, Message.ClickedExportSubscribers({ pageId: "p1" }));
         expect(exported.commands?.[0]).toMatchObject({
             name: "DownloadCsv",

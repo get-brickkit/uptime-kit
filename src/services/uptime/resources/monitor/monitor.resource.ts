@@ -14,7 +14,7 @@ import { incidents } from "../incident/incidents.table";
 import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
-import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
+import { dropUnset, error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
 
@@ -311,6 +311,7 @@ export const monitor = Brick.crud(uptime, {
                 error.BAD_REQUEST("Unknown notification channel");
         },
         beforeUpdate: function* ({ id, data, tx }) {
+            dropUnset(data);
             const org = (yield* Actor).org.id;
             refuseFraming(data.headers);
             const current = () =>
