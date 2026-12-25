@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { badgeContent, badgeSvg } from "../src/badges";
 import { rssFeed, safeCss, unlockToken, unlocked, xml } from "../src/pages";
 import { DEFAULT_LOOK, DESIGNS, DESIGN_IDS } from "../web/shared/designs";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open as openApp, type Account } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 const open = openApp;
 type Opened = Awaited<ReturnType<typeof open>>;
 
@@ -103,8 +103,8 @@ const pageWith = async (x: Opened, a: Account, extra: Record<string, unknown> = 
 };
 const status = (x: Opened, slug = "acme", token?: string) =>
     x.send(`/api/uptime/public-status?slug=${slug}${token ? `&token=${token}` : ""}`, "GET");
-const unlock = (x: Opened, password: string, slug = "acme") =>
-    x.send("/api/uptime/unlock-page", "POST", { slug, password });
+const unlock = (x: Opened, password: string, slug = "acme", headers: HeadersInit = {}) =>
+    x.send("/api/uptime/unlock-page", "POST", { slug, password }, headers);
 
 suite("status page settings", () => {
     it("takes an https logo, a short footer and a theme, and refuses the rest", async () => {
@@ -304,11 +304,15 @@ suite("page passwords", () => {
         const { page } = await pageWith(x, a);
         await a.call("/api/uptime/set-page-password", { id: page.id, password: "hunter22" });
         const statuses: number[] = [];
-        for (let i = 0; i < 32; i++) statuses.push((await unlock(x, `guess-${i}`)).status);
+        // Each guess has an address of its own, so only the page's limit can stop it.
+        for (let i = 0; i < 32; i++) {
+            const from = { "x-forwarded-for": `198.51.100.${i}` };
+            statuses.push((await unlock(x, `guess-${i}`, "acme", from)).status);
+        }
         expect(statuses.slice(0, 30).every((s) => s === 403)).toBe(true);
         expect(statuses.slice(30)).toEqual([429, 429]);
         await expectStatus(await unlock(x, "hunter22"), 429);
-    }, 30_000);
+    });
 
     it("work on a custom domain's root, and keep the feed closed", async () => {
         const records = new Map<string, string[][]>();

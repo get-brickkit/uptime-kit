@@ -10,7 +10,7 @@ import { normalizeConfig } from "../src/channels";
 import { createMailer, decryptSecret } from "../src/mail";
 import { Mailer, notifierLayer } from "../src/notify";
 import { channels, instanceSettings, monitors } from "../src/schema";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
 
 const OLD = "https://old.example.test";
@@ -184,7 +184,7 @@ const refusal = async (response: Response) => {
     return message;
 };
 
-describe.skipIf(!hasDatabase)("a channel's saved secret stays with its address", () => {
+describeDatabase("a channel's saved secret stays with its address", () => {
     for (const c of KINDS)
         it(`${c.kind}: a new scheme, port or host needs the secret again, and nothing reaches it`, async () => {
             const { channel, make, saved, sends } = await channelApp();
@@ -356,7 +356,7 @@ async function monitorApp(
 
 const blankHeader = [{ name: "Authorization", value: "" }];
 
-describe.skipIf(!hasDatabase)("a monitor's saved header values stay with its server", () => {
+describeDatabase("a monitor's saved header values stay with its server", () => {
     it("a new scheme, port or host needs the values again", async () => {
         const { monitor, id, saved, sent } = await monitorApp();
         for (const moved of Object.values(MOVED))
@@ -434,7 +434,7 @@ const OTHER = "other.example.test";
 const blank = (name: string) => ({ name, value: "" });
 const given = (name: string, value: string) => ({ name, value });
 
-describe.skipIf(!hasDatabase)("a Host header says which site gets a monitor's values", () => {
+describeDatabase("a Host header says which site gets a monitor's values", () => {
     const refused = async (
         saved: { name: string; value: string }[],
         edits: { name: string; value: string }[][],
@@ -582,7 +582,7 @@ describe.skipIf(!hasDatabase)("a Host header says which site gets a monitor's va
     });
 });
 
-describe.skipIf(!hasDatabase)("the headers of a monitor", () => {
+describeDatabase("the headers of a monitor", () => {
     it("a no-break space after a Host value is another host, a space or tab is not", async () => {
         const { monitor, id, saved } = await monitorApp([TOKEN, given("Host", TENANT)]);
         for (const same of [` ${TENANT}\t`, TENANT])
@@ -636,7 +636,7 @@ describe.skipIf(!hasDatabase)("the headers of a monitor", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a login in a server address", () => {
+describeDatabase("a login in a server address", () => {
     const servers = KINDS.filter((c) => c.field !== "url");
     const LOGIN = "https://me:PASSWORD@old.example.test";
 
@@ -734,7 +734,7 @@ async function mailApp() {
     return { save, saved, delivery };
 }
 
-describe.skipIf(!hasDatabase)("the saved mail password stays with its server", () => {
+describeDatabase("the saved mail password stays with its server", () => {
     it("a new host, port or encryption needs it again", async () => {
         const { save, delivery } = await mailApp();
         await expectStatus(await save({ password: SECRET }), 200);
@@ -761,7 +761,7 @@ describe.skipIf(!hasDatabase)("the saved mail password stays with its server", (
     });
 });
 
-describe.skipIf(!hasDatabase)("two updates at once", () => {
+describeDatabase("two updates at once", () => {
     it("a channel never ends up with the old secret at the new address", async () => {
         const { channel, make, saved } = await channelApp();
         const id = await make("gotify", { server: OLD, appToken: SECRET });

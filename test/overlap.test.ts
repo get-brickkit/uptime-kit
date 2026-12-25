@@ -1,8 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Probe, ProbeFailed } from "../src/probe";
 import { incidents, monitors } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, fakeProbe, open, world } from "./helpers";
 
 /** A probe whose answers the test hands out, so two checks of one monitor can overlap. */
@@ -26,7 +26,7 @@ const heldProbe = () => {
     return { waiting, layer, started };
 };
 
-describe.skipIf(!hasDatabase)("two checks of one monitor that overlap", () => {
+describeDatabase("two checks of one monitor that overlap", () => {
     const overlap = async () => {
         const probe = heldProbe();
         const x = await open({ probe: probe.layer });
