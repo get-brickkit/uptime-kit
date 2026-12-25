@@ -3,8 +3,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { badgeContent, badgeSvg } from "../src/badges";
+import { encryptSecret } from "../src/mail";
 import { rssFeed, safeCss, unlockToken, unlocked, xml } from "../src/pages";
-import { hasDatabase } from "./db";
+import { instanceSettings, statusPages } from "../src/schema";
+import { DEFAULT_LOOK, DESIGNS, DESIGN_IDS } from "../web/shared/designs";
+import { hasDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, open as openApp, type Account } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
@@ -141,6 +144,105 @@ suite("status page settings", () => {
             locked: false,
         });
     });
+
+    it("keeps Signal until a page chooses, and refuses a look it does not know, naming the ones it does", async () => {
+        const x = await open();
+        const a = await x.signUp();
+        const pages = crudOf(a, "status-page");
+        const base = { slug: "look", title: "L", groups: [] };
+        const plain = await a.call<{ id: string }>("/api/uptime/status-page", base);
+        expect(((await (await status(x, "look")).json()) as any).look).toEqual(DEFAULT_LOOK);
+        const refused = await pages.update(plain.id, { design: "neon" });
+        await expectStatus(refused.clone(), 400);
+        const said = await refused.text();
+        for (const design of DESIGN_IDS) expect(said).toContain(design);
+        for (const bad of [
+            { brandColor: "orange" },
+            { brandColor: "#fff" },
+            { brandColor: "#123456;}" },
+            { corners: "4px" },
+            { width: "9999px" },
+            { history: "no" },
+            { headerUrl: "http://x.test/a.png" },
+            { headerUrl: "data:image/svg+xml,x" },
+            { headerUrl: 'https://x.test/"onerror=1' },
+        ])
+            await expectStatus(await pages.update(plain.id, bad), 400);
+        const image = await (await pages.update(plain.id, { headerUrl: "http://x.test/a" })).text();
+        expect(image).toContain("an https address of an image");
+        expect(image).not.toContain("^(https");
+        for (const setting of ["design", "theme", "brandColor", "title"]) {
+            const nothing = await pages.update(plain.id, { [setting]: null });
+            await expectStatus(nothing.clone(), 400);
+            expect(await nothing.text()).toContain(`design is one of: ${DESIGN_IDS.join(", ")}.`);
+        }
+        const look = {
+            design: "banner",
+            brandColor: "#7c3aed",
+            brandUp: true,
+            corners: "round",
+            width: "wide",
+            history: "hide",
+            headerUrl: "https://x.test/a.jpg",
+        };
+        await expectStatus(await pages.update(plain.id, look), 200);
+        expect(((await (await status(x, "look")).json()) as any).look).toEqual(look);
+        // The lock screen wears it too.
+        await a.call("/api/uptime/set-page-password", { id: plain.id, password: "hunter22" });
+        const locked = (await (await status(x, "look")).json()) as any;
+        expect(locked).toMatchObject({ locked: true, look });
+    });
+
+    it("previews a team's own page, a locked one too, and no other team's", async () => {
+        const x = await open();
+        const a = await x.signUp();
+        const b = await x.signUp("b@example.com");
+        const { page } = await pageWith(x, a);
+        await a.call("/api/uptime/set-page-password", { id: page.id, password: "hunter22" });
+        const preview = (who: Account | null) =>
+            who
+                ? who.raw(`/api/uptime/preview-status-page?id=${page.id}`)
+                : x.send(`/api/uptime/preview-status-page?id=${page.id}`, "GET");
+        const mine = await preview(a);
+        await expectStatus(mine.clone(), 200);
+        const shown = (await mine.json()) as any;
+        expect(shown.locked).toBe(false);
+        expect(shown.groups[0].monitors[0].name).toBe("Secret Service Name");
+        await expectStatus(await preview(b), 404);
+        await expectStatus(await preview(null), 401);
+    });
+
+    for (const [settings, smtpPasswordEnc] of [
+        ["working", ""],
+        // As after a changed AUTH_SECRET.
+        ["unreadable", encryptSecret("another secret".repeat(3), "hunter2")],
+    ] as const)
+        it(`previews the subscribe form as visitors see it, with ${settings} mail settings`, async () => {
+            const first = await open();
+            const a = await first.signUp();
+            const { page } = await pageWith(first, a);
+            await first.db.update(statusPages).set({ emailUpdates: "all" });
+            await first.db.insert(instanceSettings).values({
+                id: "instance",
+                smtpHost: "mail.test",
+                mailFrom: "status@acme.test",
+                smtpPasswordEnc,
+                updatedAt: Date.now(),
+                updatedBy: "",
+            });
+            const x = await open({
+                edition: "self-hosted",
+                mailer: undefined,
+                databaseUrl: TEST_DATABASE_URL!,
+            });
+            const visitor = await status(x);
+            const path = `/api/uptime/preview-status-page?id=${page.id}`;
+            const preview = await x.send(path, "GET", undefined, { cookie: a.cookie });
+            for (const shown of [visitor, preview]) {
+                await expectStatus(shown.clone(), 200);
+                expect(((await shown.json()) as any).subscribe).toBe(settings === "working");
+            }
+        });
 
     it("cleans custom CSS when it is saved", async () => {
         const x = await open();
@@ -404,6 +506,18 @@ suite("search engines", () => {
         expect(shown.headers.get("x-robots-tag")).toBeNull();
         expect(await shown.text()).not.toContain("robots");
     });
+
+    it("start a page in its theme's colours, so a dark one does not flash light", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "uk-static-"));
+        writeFileSync(join(dir, "index.html"), "<html><head></head><body></body></html>");
+        const x = await open({ staticDir: dir });
+        const a = await x.signUp();
+        await pageWith(x, a, { design: "midnight", theme: "dark" });
+        const html = await (await x.send("/status/acme", "GET")).text();
+        expect(html).toContain(DESIGNS.midnight.dark.bg);
+        expect(html).not.toContain(DESIGNS.midnight.light.bg);
+        expect(await (await x.send("/status/nothing", "GET")).text()).not.toContain("<style>");
+    });
 });
 
 suite("MCP page settings and badges", () => {
@@ -464,6 +578,35 @@ suite("MCP page settings and badges", () => {
             (await rpc(x, key, "update_status_page", { slug: "t", logoUrl: "http://x.test/a.png" }))
                 .isError,
         ).toBe(true);
+
+        // "Make our status page dark and orange."
+        expect(
+            (
+                await rpc(x, key, "update_status_page", {
+                    slug: "t",
+                    theme: "dark",
+                    design: "ribbon",
+                    brandColor: "#ea580c",
+                })
+            ).data.ok,
+        ).toBe(true);
+        expect((await rpc(x, key, "get_status_page", { slug: "t" })).data).toMatchObject({
+            theme: "dark",
+            design: "ribbon",
+            brandColor: "#ea580c",
+            corners: "default",
+        });
+        const unknown = await rpc(x, key, "update_status_page", { slug: "t", design: "neon" });
+        expect(unknown.isError).toBe(true);
+        for (const design of DESIGN_IDS) expect(unknown.data).toContain(design);
+        const none = await rpc(x, key, "update_status_page", { slug: "t", design: null });
+        expect(none.isError).toBe(true);
+        expect(none.data).toContain(DESIGN_IDS.join(", "));
+        const image = await rpc(x, key, "update_status_page", { slug: "t", headerUrl: "http://x" });
+        expect(image.data).toContain("an https address of an image");
+        const colour = await rpc(x, key, "update_status_page", { slug: "t", brandColor: "orange" });
+        expect(colour).toMatchObject({ isError: true });
+        expect(colour.data).toContain("hex");
 
         expect((await rpc(x, key, "get_monitor", { id: m.id })).data.badges).toBeNull();
         const on = await rpc(x, key, "set_monitor_badges", { id: m.id, enabled: true });

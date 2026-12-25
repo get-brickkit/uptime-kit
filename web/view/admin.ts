@@ -11,6 +11,7 @@ import { isActive, type Window as Schedule } from "../shared/maintenance";
 import { SEVERITY_LABEL, WEEKDAY_CHOICES, browserZone, dateTime, describeWindow } from "../domain";
 import { channelMoved, removeKey, removes } from "../forms";
 import type { Channel, StatusPage } from "../schemas";
+import { lookRows, previewPane, segmented, themePicker } from "./page-look";
 import { Message, type Model } from "../model";
 import { KINDS_BY_USE, KIND_NAME, brandIcon } from "./brand-icons";
 import { icon } from "./icons";
@@ -436,11 +437,6 @@ const dnsRecords = (h: H, rows: readonly (readonly [string, string, string])[]):
         ],
     );
 
-const THEMES = [
-    ["auto", "Follow the visitor's system"],
-    ["light", "Light"],
-    ["dark", "Dark"],
-] as const;
 const YES_NO = [
     ["no", "No"],
     ["yes", "Yes"],
@@ -580,19 +576,12 @@ const pageForm = (h: H, model: Model, page: StatusPage): Html => {
                     ],
                 ),
             ]),
-            section(h, { title: "Email updates", level: 2 }, [
-                h.div([h.Class("settings-rows")], [emailRow(h, model, page)]),
-            ]),
             section(h, { title: "Appearance", level: 2 }, [
+                themePicker(h, model, page),
                 h.div(
                     [h.Class("settings-rows")],
                     [
-                        settingsRow(
-                            h,
-                            "Theme",
-                            "Light, dark, or the visitor's own setting.",
-                            rowSelect(h, model, key("theme"), page.theme, "Theme", THEMES),
-                        ),
+                        ...lookRows(h, model, page),
                         settingsRow(
                             h,
                             "Logo",
@@ -641,6 +630,9 @@ const pageForm = (h: H, model: Model, page: StatusPage): Html => {
                     fallback: page.customCss,
                     hint: "Up to 10 KB. @import, remote url(...) and backslash escapes are removed when you save, so it cannot load other sites.",
                 }),
+            ]),
+            section(h, { title: "Email updates", level: 2 }, [
+                h.div([h.Class("settings-rows")], [emailRow(h, model, page)]),
             ]),
         ],
     );
@@ -956,6 +948,7 @@ const postDialog = (h: H, model: Model, page: StatusPage): Html =>
 
 export const statusPageEditor = (h: H, model: Model, id: string): Html => {
     const page = model.pages.find((p) => p.id === id);
+    const step = model.fields["preview.step"] || "settings";
     const crumbs = [
         { label: "Status pages", href: "/status-pages" },
         { label: page?.title ?? "Status page" },
@@ -993,16 +986,40 @@ export const statusPageEditor = (h: H, model: Model, id: string): Html => {
                           [isBusy(model, "form:pageset") ? "Saving…" : "Save"],
                       ),
                   ]),
-                  pageForm(h, model, page),
-                  groupsSection(h, model, page),
-                  accessSection(h, model, page),
-                  domainSection(h, model, page),
-                  updatesSection(h, model, page),
-                  subscribersSection(h, model, page),
+                  // Beside each other on a wide screen; one step each on a narrow one.
+                  segmented(
+                      h,
+                      "Editor step",
+                      "preview.step",
+                      step,
+                      [
+                          ["settings", "Settings"],
+                          ["preview", "Preview"],
+                      ],
+                      "editor-steps",
+                  ),
+                  h.div(
+                      [h.Class("editor-split"), h.DataAttribute("step", step)],
+                      [
+                          h.div(
+                              [h.Class("editor-settings")],
+                              [
+                                  pageForm(h, model, page),
+                                  groupsSection(h, model, page),
+                                  accessSection(h, model, page),
+                                  domainSection(h, model, page),
+                                  updatesSection(h, model, page),
+                                  subscribersSection(h, model, page),
+                              ],
+                          ),
+                          previewPane(h, model, page),
+                      ],
+                  ),
                   groupDialog(h, model, page),
                   postDialog(h, model, page),
               ],
         crumbs,
+        "editor",
     );
 };
 

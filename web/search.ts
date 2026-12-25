@@ -495,19 +495,19 @@ export const shortcut = (e: Key, inTextField: boolean, apple = APPLE): SearchMes
             : SearchMessage.PressedShortcut()
         : null;
 
+export const inTextField = ({ target }: Event): boolean =>
+    target instanceof Element &&
+    target.closest("textarea, input:not(#search-input), [contenteditable]") !== null;
+
 export const shortcutStream = (): Stream.Stream<Message> =>
     Dom.streamFromEventFilterMapPreventDefault({
         target: () => document,
         type: "keydown",
         filterMapEvent: (event) => {
-            const field =
-                event.target instanceof Element &&
-                event.target.closest("textarea, input:not(#search-input), [contenteditable]") !==
-                    null;
             const inMenu = event.target instanceof Element && event.target.id === "search-input";
             const message = event.defaultPrevented
                 ? null
-                : ((inMenu ? enterKey(event) : null) ?? shortcut(event, field));
+                : ((inMenu ? enterKey(event) : null) ?? shortcut(event, inTextField(event)));
             return message ? Option.some(Message.GotSearch({ message })) : Option.none();
         },
     });
