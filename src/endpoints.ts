@@ -3,9 +3,11 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
+import { MAX_WEBHOOK_BYTES, parseWebhook } from "./alertmanager";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
-import { storable } from "./logic";
+import { DAY_MS, storable } from "./logic";
 import { pageLink, rssFeed } from "./pages";
+import { SYNC_PATH } from "./protocol";
 import { firstPaint } from "../web/shared/designs";
 import { createApiRoutes } from "./routes";
 import { readConfirmToken, readUnsubscribeToken, subscriptionPage } from "./subscribers";
@@ -73,6 +75,20 @@ const explained = <E>(cause: E): E =>
         : cause;
 
 const BADGE_TTL_MS = 30_000;
+export const CALLS_PER_MINUTE = 300;
+
+/** The body as text, or null past `max` bytes, without holding more than that. */
+async function readAtMost(request: Request, max: number): Promise<string | null> {
+    if (Number(request.headers.get("content-length")) > max) return null;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of request.body ?? []) {
+        size += chunk.byteLength;
+        if (size > max) return null;
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+}
 const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
 
 export function mountEndpoints(app: Brick.App, options: { staticDir?: string } = {}) {
@@ -133,6 +149,26 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
         }),
     );
 
+    // A worker calls every 2 seconds, or every 200 ms while it is behind. Several may share one address.
+    app.endpoint({
+        method: "POST",
+        path: SYNC_PATH,
+        rateLimit: { per: "ip", max: 1200, windowMs: 60_000 },
+        maxBodyBytes: 512 * 1024,
+        handler: ({ request, body }) =>
+            Effect.gen(function* () {
+                const checks = yield* Checks;
+                const token = /^Bearer\s+(wbw_[A-Za-z0-9_-]{1,100})$/i.exec(
+                    request.headers.get("authorization") ?? "",
+                )?.[1];
+                const answer = yield* checks.rounds.sync(token ?? null, body).pipe(Effect.orDie);
+                return Response.json(answer.body, {
+                    status: answer.status,
+                    headers: { "cache-control": "no-store" },
+                });
+            }),
+    });
+
     const pushedAt = new Map<string, number>();
     mount("/api/push/*", (request) =>
         Effect.gen(function* () {
@@ -167,7 +203,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
                     {
                         ok: !down,
                         status: null,
-                        latencyMs: Number.isFinite(ping) && ping > 0 ? Math.round(ping) : 0,
+                        latencyMs: ping > 0 ? Math.round(Math.min(ping, DAY_MS)) : 0,
                         certDaysLeft: null,
                         error: down
                             ? storable(url.searchParams.get("msg") ?? "").slice(0, 200) ||
@@ -177,6 +213,51 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
                     now,
                 )
                 .pipe(Effect.orDie);
+            return reply(200, { ok: true });
+        }),
+    );
+
+    const calls = new Map<string, { from: number; count: number }>();
+    mount("/api/alertmanager/*", (request) =>
+        Effect.gen(function* () {
+            const db = yield* Db;
+            const checks = yield* Checks;
+            const reply = (status: number, body: unknown, headers?: HeadersInit) =>
+                Response.json(body, { status, headers });
+            if (request.method !== "POST") return reply(405, { ok: false, error: "use POST" });
+            const token = new URL(request.url).pathname.slice("/api/alertmanager/".length);
+            const [found] = (yield* Effect.promise(async () =>
+                !/^[A-Za-z0-9_-]{32}$/.test(token)
+                    ? []
+                    : await db
+                          .select()
+                          .from(monitors)
+                          .where(
+                              and(eq(monitors.pushToken, token), eq(monitors.type, "alertmanager")),
+                          ),
+            )) as (typeof monitors.$inferSelect)[];
+            if (!found) return reply(404, { ok: false, error: "no such monitor" });
+            const now = Date.now();
+            const seen = calls.get(token);
+            const window = seen && now - seen.from < 60_000 ? seen : { from: now, count: 0 };
+            calls.set(token, window);
+            // Many groups can notify at once, so the limit is for a burst, not for a steady beat.
+            if (++window.count > CALLS_PER_MINUTE)
+                return reply(
+                    429,
+                    { ok: false, error: `over ${CALLS_PER_MINUTE} calls a minute` },
+                    { "retry-after": String(Math.ceil((window.from + 60_000 - now) / 1000)) },
+                );
+            if (found.paused) return reply(200, { ok: true, paused: true });
+            const body = yield* Effect.promise(() => readAtMost(request, MAX_WEBHOOK_BYTES));
+            if (body === null) return reply(413, { ok: false, error: "the call is over 2 MB" });
+            const alerts = parseWebhook(body);
+            if (!alerts)
+                return reply(400, {
+                    ok: false,
+                    error: "expected Alertmanager's webhook body, version 4",
+                });
+            yield* checks.heed(found, alerts).pipe(Effect.orDie);
             return reply(200, { ok: true });
         }),
     );

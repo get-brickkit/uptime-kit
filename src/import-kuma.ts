@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
+import { APPRISE_URL } from "./channels";
 import {
     ImportError,
     bool,
@@ -36,6 +37,51 @@ const int = (row: Row, fallback: number, ...names: string[]) =>
 
 const DAY_MS = 86_400_000;
 export const HISTORY_DAYS = 90;
+
+const APPRISE_NEEDS_SERVER =
+    "apprise notifications need an Apprise API server, which Uptime Kuma does not keep. Add an Apprise channel with your server's address and paste the URL from this notification";
+
+// The server address is shown to the whole team, so only a plain host and path may go into it.
+const PLAIN_HOST = /^([\w.-]+|\[[\da-f:.]+\])(:\d+)?$/i;
+const PLAIN_SEGMENT = /^[\w.~-]+$/;
+const PLAIN_TAGS = /^[\w ,+-]*$/;
+
+/** Only an `apprise://` or `apprises://` URL names an Apprise API server and a key on it. */
+function kumaApprise(address: string) {
+    // Kuma hands the whole field to Apprise, which also reads a list; a channel holds one server and key.
+    if (!/^apprises?:/i.test(address) || !APPRISE_URL.test(address) || !URL.canParse(address))
+        return APPRISE_NEEDS_SERVER;
+    const url = new URL(address);
+    const path = url.pathname.split("/").filter(Boolean);
+    const key = url.searchParams.get("token") ?? url.searchParams.get("to") ?? path.pop() ?? "";
+    const tag = url.searchParams.get("tags");
+    if (
+        !key ||
+        !PLAIN_HOST.test(url.host) ||
+        !path.every((part) => PLAIN_SEGMENT.test(part)) ||
+        !PLAIN_TAGS.test(tag ?? "")
+    )
+        return APPRISE_NEEDS_SERVER;
+    const login = url.username || url.password ? `${url.username}:${url.password}` : "";
+    const scheme = url.protocol === "apprises:" ? "https" : "http";
+    return {
+        kind: "apprise" as const,
+        config: {
+            server: [`${scheme}://${url.host}`, ...path].join("/"),
+            key,
+            ...(tag ? { tag } : {}),
+            ...(login ? { login: unescapeLogin(login) } : {}),
+        },
+    };
+}
+
+const unescapeLogin = (login: string) => {
+    try {
+        return decodeURIComponent(login);
+    } catch {
+        return login;
+    }
+};
 
 function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(config.type).toLowerCase();
@@ -101,6 +147,8 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
             return need("mattermost", { url: s("mattermostWebhookUrl") });
         case "rocket.chat":
             return need("rocketchat", { url: s("rocketwebhookURL") });
+        case "apprise":
+            return kumaApprise(s("appriseURL"));
         case "opsgenie":
             return need("opsgenie", {
                 apiKey: s("opsgenieApiKey"),
@@ -161,6 +209,14 @@ function kumaToPlan(plan: Plan, data: KumaData) {
                 plan,
                 `${n.name}: the custom webhook body was not copied. Set a body template on the channel if you need one.`,
             );
+        if (made.kind === "apprise" && str(n.config.title))
+            warn(
+                plan,
+                `${n.name}: the custom title was not copied. Wakebird titles its own alerts.`,
+            );
+        // An apprise:// query key that starts with + is a header for the Apprise server.
+        if (made.kind === "apprise" && /[?&](\+|%2B)/i.test(str(n.config.appriseURL)))
+            warn(plan, `${n.name}: the custom headers in its URL were not copied.`);
         plan.channels.push({
             ref: `n:${n.id}`,
             name: n.name.slice(0, 100) || "Notification",

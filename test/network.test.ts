@@ -17,6 +17,7 @@ import {
     resolveAllowed,
 } from "../src/ssrf";
 import { fakeNet } from "./helpers";
+import { itNeedsPing } from "./ping";
 
 const probe = <A>(
     net: ReturnType<typeof defaultNet>,
@@ -489,30 +490,34 @@ describe("cert probe", () => {
 });
 
 describe("a name with more than one address", () => {
-    it.each(["::1", "192.0.2.1"])(
-        "tcp and ping go on to the next when %s is dead",
-        async (dead) => {
-            const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-            const tcp = await probe(deadFirst(dead), (p) =>
-                p.tcp({ host: "two.test", port: listener.port, timeoutMs: 3000 }),
-            );
-            expect(tcp._tag).toBe("Success");
+    it.each(["::1", "192.0.2.1"])("tcp goes on to the next when %s is dead", async (dead) => {
+        const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        const tcp = await probe(deadFirst(dead), (p) =>
+            p.tcp({ host: "two.test", port: listener.port, timeoutMs: 3000 }),
+        );
+        expect(tcp._tag).toBe("Success");
+        listener.stop(true);
+    });
+
+    for (const dead of ["::1", "192.0.2.1"])
+        itNeedsPing(`ping goes on to the next when ${dead} is dead`, async () => {
             const ping = await probe(deadFirst(dead), (p) =>
                 p.ping({ host: "two.test", timeoutMs: 3000 }),
             );
             expect(ping._tag).toBe("Success");
-            listener.stop(true);
-        },
-    );
+        });
 
     it("sends mail through the next one", async () => {
         const mails: string[] = [];
         const smtp = createServer((socket) => {
             let data = false;
+            let message = "";
             socket.write("220 hi\r\n");
             socket.on("data", (chunk) => {
                 const line = String(chunk);
-                if (data && !line.includes("\r\n.\r\n")) return;
+                // The end of the message may be split over chunks, so it is looked for in all that has come.
+                if (data && !(message += line).includes("\r\n.\r\n")) return;
+                message = "";
                 if (data) mails.push("mail");
                 data = !data && line.startsWith("DATA");
                 socket.write(data ? "354 go\r\n" : "250 ok\r\n");

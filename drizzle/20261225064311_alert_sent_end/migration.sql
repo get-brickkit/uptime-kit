@@ -1,0 +1,1 @@
+ALTER TABLE "monitor_alerts" ADD COLUMN "sent_ends_at" bigint;

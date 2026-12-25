@@ -9,12 +9,14 @@ import {
     pushOverdue,
     reminderDue,
     statusAccepted,
+    utcDay,
 } from "../src/logic";
 import { Probe, probeLayer } from "../src/probe";
-import { incidents, monitors } from "../src/schema";
+import { dailyStats, incidents, monitors } from "../src/schema";
 import { defaultNet } from "../src/ssrf";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeProbe, open, world } from "./helpers";
+import { itNeedsPing } from "./ping";
 
 type Target = Parameters<typeof judge>[0];
 const base: Target = {
@@ -39,6 +41,9 @@ const base: Target = {
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    orgId: "team",
+    components: [],
+    degradedIsDown: false,
     intervalSec: 60,
 };
 const run = (target: Partial<Target>, w = world()) =>
@@ -300,13 +305,13 @@ describe("the real probes", () => {
         );
         expect(JSON.stringify(down)).toContain("no upgrade");
     });
-    it.skipIf(Bun.which("ping") === null)("ping reads the latency of the system ping", async () => {
+    itNeedsPing("ping reads the latency of the system ping", async () => {
         const seen = await probeOf(open_, (p) => p.ping({ host: "127.0.0.1", timeoutMs: 3000 }));
         expect(seen._tag).toBe("Success");
     });
 });
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 suite("monitor options through the service", () => {
     it("keeps header values secret on every read and keeps a saved value when its name is sent empty", async () => {
@@ -401,6 +406,8 @@ suite("failures that quote text Postgres does not take", () => {
         ["an emoji cut in half", `${long}\u{1f525}`, `${long}\ufffd`],
         ["a NUL byte", "disk\0 full", "disk full"],
         ["only a NUL byte", "\0", "reported down"],
+        // Those words are Wakebird's own, for a page that gave no answer. A job that says them is down.
+        ["Wakebird's words", "Cannot read the status page", '"Cannot read the status page"'],
     ] as const)
         it(`takes a push down with ${what} in its message`, async () => {
             const x = await open();
@@ -412,6 +419,7 @@ suite("failures that quote text Postgres does not take", () => {
             await x.settle();
             expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
             expect(await x.rows(incidents)).toMatchObject([{ monitorId: m.id, reason }]);
+            expect(await x.rows(dailyStats)).toMatchObject([{ total: 1, up: 0 }]);
         });
 
     for (const [what, value, quoted] of [
@@ -429,6 +437,21 @@ suite("failures that quote text Postgres does not take", () => {
             expect(await x.rows(incidents)).toMatchObject([
                 { reason: `status is ${quoted}, expected == ok` },
             ]);
+        });
+});
+
+suite("a check that breaks", () => {
+    for (const invert of [false, true])
+        it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
+            const x = await open();
+            const a = await x.signUp();
+            await x.addMonitor(a, { retries: 0, jsonPath: "a", jsonExpected: "ok", invert });
+            const deep = 400_000;
+            x.world.body = `{"a":${"[".repeat(deep)}${"]".repeat(deep)}}`;
+            await x.checkDue();
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect((await x.rows(incidents))[0].reason).toStartWith("the check broke: ");
         });
 });
 
@@ -474,6 +497,26 @@ suite("push monitors", () => {
         expect(overview).toMatchObject({ state: "up", last: { ok: true, latencyMs: 42 } });
         await new Promise((r) => setTimeout(r, 1010));
         expect((await push(x, m.pushToken, "", "POST")).status).toBe(200);
+    });
+
+    it("records a push whose time is far too large, and the next one that day", async () => {
+        const { x, a, m } = await start();
+        const job = await a.call("/api/uptime/monitor", { name: "j2", type: "push", retries: 0 });
+        const down = await push(x, m.pushToken, "?status=down&msg=x&ping=3000000000");
+        expect(down.status).toBe(200);
+        const [failed] = (await crudOf(a, "monitor").list()).filter((r) => r.id === m.id);
+        expect(failed.state).toBe("down");
+        await x.db.insert(dailyStats).values({
+            id: `${job.id}:${utcDay(Date.now())}`,
+            monitorId: job.id,
+            day: utcDay(Date.now()),
+            total: 1,
+            up: 1,
+            latencySum: 2_147_483_000,
+        });
+        expect((await push(x, job.pushToken, "?ping=2147483647")).status).toBe(200);
+        const [day] = (await x.rows(dailyStats)).filter((d: any) => d.monitorId === job.id);
+        expect(day).toMatchObject({ total: 2, up: 2, latencySum: 2_147_483_647 });
     });
 
     it("answers an unknown or malformed token with 404, and a hammering one with 429", async () => {
@@ -549,6 +592,7 @@ suite("resend reminders", () => {
             "site is down: connection refused",
             "site is down: connection refused (still down)",
         ]);
+        expect(x.notifier.sent.map((s) => s.notice.reminder)).toEqual([undefined, true]);
         await x.checkDue(t0 + 60_000 * 9);
         await x.settle();
         expect(x.notifier.sent).toHaveLength(2);

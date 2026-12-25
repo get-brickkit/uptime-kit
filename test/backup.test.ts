@@ -8,6 +8,7 @@ import {
     parseBackupKey,
     pgEnv,
 } from "../src/backup";
+import { describeDatabase } from "./db";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const canDump = Boolean(databaseUrl && Bun.which("pg_dump"));
@@ -108,6 +109,15 @@ describe("backups", () => {
         expect(parseBackupKey(KEY)).toHaveLength(32);
     });
 
+    it.skipIf(!Bun.which("pg_dump"))("upload nothing when the dump fails", async () => {
+        await expect(backupDatabase("postgresql://u:p@localhost:1/nothing", env())).rejects.toThrow(
+            "pg_dump failed",
+        );
+        expect(objects.size).toBe(0);
+    });
+});
+
+describeDatabase("backups of the database", () => {
     it.skipIf(!canDump)("upload a pg_dump and prune old ones", async () => {
         const old = backupName(new Date("2026-01-01T00:00:00Z"), false);
         objects.set(old, new Uint8Array([1]));
@@ -126,12 +136,5 @@ describe("backups", () => {
         const plain = decryptBackup(parseBackupKey(KEY), objects.get(name)!);
         expect(plain.subarray(0, 5).toString()).toBe("PGDMP");
         expect(() => decryptBackup(parseBackupKey("b".repeat(64)), objects.get(name)!)).toThrow();
-    });
-
-    it.skipIf(!Bun.which("pg_dump"))("upload nothing when the dump fails", async () => {
-        await expect(backupDatabase("postgresql://u:p@localhost:1/nothing", env())).rejects.toThrow(
-            "pg_dump failed",
-        );
-        expect(objects.size).toBe(0);
     });
 });

@@ -8,7 +8,7 @@ import { createMailer, decryptSecret, encryptSecret, parseSmtpUrl } from "../src
 import { Mailer } from "../src/notify";
 import { instanceSettings } from "../src/schema";
 import { fakeNet, expectStatus, open, type Account } from "./helpers";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 
 const ADMIN = {
     ADMIN_EMAIL: "Admin@Example.com",
@@ -41,7 +41,7 @@ const smtp = {
     from: "Uptime <alerts@example.com>",
 };
 
-describe.skipIf(!hasDatabase)("editions", () => {
+describeDatabase("editions", () => {
     it("says what it is, and cloud sign-up stays open", async () => {
         const x = await open({ edition: "cloud" });
         const response = await x.send("/api/uptime/instance", "GET");
@@ -115,10 +115,25 @@ describe.skipIf(!hasDatabase)("editions", () => {
             name: "old",
         });
         expect(old.status).toBe(403);
+
+        // Bob invited somebody as an admin, and is no longer in the team.
+        await db.update(member).set({ role: "admin" }).where(eq(member.userId, bob.id));
+        await bob.call("/api/auth/organization/invite-member", {
+            email: "friend@example.com",
+            role: "member",
+            organizationId: admin.orgId,
+        });
+        await db.delete(member).where(eq(member.userId, bob.id));
+        const friend = await x.send("/api/auth/sign-up/email", "POST", {
+            email: "friend@example.com",
+            password: "correct horse battery",
+            name: "friend",
+        });
+        expect(friend.status).toBe(403);
     });
 });
 
-describe.skipIf(!hasDatabase)("mail server settings", () => {
+describeDatabase("mail server settings", () => {
     it("stores the password sealed and never returns it", async () => {
         const { x, db, admin } = await server();
         const empty = await admin.call("/api/uptime/smtp-settings");
@@ -264,10 +279,14 @@ describe("mailer", () => {
         const server = createServer((socket) => {
             const seen: string[] = [];
             let inMessage = false;
+            let unfinished = "";
             socket.on("error", () => {});
             socket.write("220 mail.test\r\n");
             socket.on("data", (data) => {
-                for (const line of data.toString().split("\r\n").filter(Boolean)) {
+                // A line may be split over chunks, so only the finished ones are read.
+                const lines = (unfinished + data).split("\r\n");
+                unfinished = lines.pop()!;
+                for (const line of lines.filter(Boolean)) {
                     seen.push(line);
                     if (inMessage && line !== ".") continue;
                     const verb = line.split(" ")[0]!.toUpperCase();
