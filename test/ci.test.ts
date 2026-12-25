@@ -28,6 +28,21 @@ it("CI runs the Bun that compiles the image", async () => {
     expect(image?.[1]).toBe((await read(".bun-version")).trim());
 });
 
+it("no job of a release runs before the gate has passed", async () => {
+    const file = Bun.file(join(import.meta.dir, "../.github/workflows/release.yml"));
+    const { jobs } = Bun.YAML.parse(await file.text()) as {
+        jobs: Record<string, { needs?: string | string[]; if?: unknown }>;
+    };
+    const waits = (name: string): boolean =>
+        name === "gate" || [jobs[name]!.needs ?? []].flat().some(waits);
+    expect(Object.keys(jobs)).toContain("gate");
+    for (const [name, job] of Object.entries(jobs)) {
+        expect({ name, waits: waits(name) }).toEqual({ name, waits: true });
+        // With one of these, a job also runs after a job it needs has failed.
+        expect(String(job.if ?? "")).not.toMatch(/\b(always|failure|cancelled)\s*\(/);
+    }
+});
+
 describe.concurrent("the release gate", () => {
     const SHA = "a".repeat(40);
     const green = {

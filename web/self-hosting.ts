@@ -89,7 +89,7 @@ On the server, run:
 curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It asks for the address you will open and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image, starts the app with Postgres 17 on a named volume, and prints a setup link. Open it to create your account. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
+It asks for the address you will open and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image, starts the app with Postgres 17 on a named volume, and prints a setup link. Open it to create your account. Run it again to change an answer: it keeps the secrets, so nobody is signed out, and it leaves your own lines in \`.env\` as they are.
 
 Set \`WAKEBIRD_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`BASE_URL\`. A script that needs the account too can set \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`. Put variables before \`sh\`, not before \`curl\`, or the script does not see them:
 

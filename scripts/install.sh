@@ -16,16 +16,54 @@ again="curl -fsSL $SOURCE/install.sh | "
 [ "$SOURCE" = https://wakebird.dev ] || again="${again}WAKEBIRD_URL='$SOURCE' "
 [ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR=$folder "
 
-for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
+# One row for each line of .env: its number, and the name it sets, "-" for none, or "+" when it goes on with the quoted
+# value of a line above. Compose reads names and quotes in the same way.
+env_lines() {
+    LC_ALL=C awk '
+        function closes(text, i, c) {
+            for (i = 1; i <= length(text); i++) {
+                c = substr(text, i, 1)
+                if (c == "\\") i++
+                else if (c == quote) return 1
+            }
+            return 0
+        }
+        quote != "" { print NR, "+"; if (closes($0)) quote = ""; next }
+        !match($0, /^[ \t]*(export[ \t]+)?[A-Za-z0-9_.-]+[ \t]*[=:][ \t]*/) { print NR, "-"; next }
+        {
+            value = substr($0, RLENGTH + 1)
+            name = $0
+            sub(/^[ \t]*(export[ \t]+)?/, "", name)
+            sub(/[ \t]*[=:].*/, "", name)
+            print NR, name
+            line = NR
+            quote = substr(value, 1, 1)
+            if ((quote != "\"" && quote != "\047") || closes(substr(value, 2))) quote = ""
+        }
+        END {
+            if (quote == "") exit 0
+            print "Close the quote in .env: the value of " name " on line " line " has no end." > "/dev/stderr"
+            exit 1
+        }' "$ENV_FILE"
+}
+lines=
+if [ -s "$ENV_FILE" ]; then lines=$(env_lines) || exit 1; fi
+
+KEYS="WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS WAKEBIRD_OFFLINE_AFTER_SEC AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
     BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_ENCRYPTION_KEY \
     BACKUP_KEEP_DAILY BACKUP_KEEP_MONTHLY \
     OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_NAME OIDC_SCOPES OIDC_TRUST_EMAIL \
     GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET \
-    SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
+    SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN"
+for key in $KEYS; do
     eval "env_value=\${$key:-}"
-    if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
-        env_line=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
+    # The last line that sets a name counts.
+    at=$(printf '%s\n' "$lines" | sed -n "s/^\([0-9]*\) $key\$/\1/p" | tail -n 1)
+    eval "at_$key=\$at"
+    unset "saved_$key"
+    if [ -z "$env_value" ] && [ -n "$at" ]; then
+        env_line=$(sed -nE "${at}s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:][[:space:]]*//p" "$ENV_FILE")
         if printf '%s\n' "$env_line" | grep -q "^['\"]" &&
             ! printf '%s\n' "$env_line" | grep -qE "^('(\\\\'|[^'])*'|\"([^\"\\]|\\\\.)*\")"; then
             echo "Write the value of $key in $DIR/$ENV_FILE on one line: its closing quote is missing there." >&2
@@ -45,6 +83,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
         env_value=$(printf '%s\n' "$env_line" |
             sed -E -e "s/^'((\\\\'|[^'])*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
                 -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
+        eval "saved_$key=\$env_value"
     fi
     case $env_value in *"'"* | *\\) echo "Leave out the ' character and a \\ at the end in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"
@@ -56,6 +95,9 @@ if [ -n "$UPTIME_KIT_VERSION" ] && [ -z "$WAKEBIRD_VERSION" ]; then
     echo "  ${again}WAKEBIRD_VERSION=latest sh" >&2
     exit 1
 fi
+
+# Its successor is chosen, so the old pin must not stop the next run.
+UPTIME_KIT_VERSION=
 
 # Piped into sh, stdin is the script itself: the questions are read from the terminal.
 interactive=false
@@ -130,8 +172,37 @@ if [ -z "$POSTGRES_PASSWORD" ] && docker volume ls -q | grep -qx 'uptime-kit_upt
 fi
 [ -n "$POSTGRES_PASSWORD" ] || POSTGRES_PASSWORD=$(secret)
 
-umask 077
-cat >"$ENV_FILE" <<EOF
+setting() { eval "printf \"%s='%s'\\n\" \"\$1\" \"\$$1\""; }
+
+# The file as it is, except for the lines of settings that have another value now.
+changed_env() {
+    changed=' '
+    added=
+    for key in $KEYS; do
+        eval "value=\$$key at=\$at_$key same=\${saved_$key+\"x\$saved_$key\"}"
+        [ "x$value" != "$same" ] || continue
+        if [ -n "$at" ]; then changed="$changed$at "
+        elif [ -n "$value" ]; then added="$added $key"
+        fi
+    done
+    replaced=
+    while read -r number key; do
+        # Without a line break at the end of the file, read fails on the last line, but has read it.
+        IFS= read -r line <&3 || :
+        if [ "$key" = + ] && [ -n "$replaced" ]; then continue; fi
+        replaced=
+        case $changed in
+            *" $number "*) replaced=1; setting "$key" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done 3<"$ENV_FILE" <<EOF
+$lines
+EOF
+    for key in $added; do setting "$key"; done
+}
+
+new_env() {
+    cat <<EOF
 # Written by install.sh. Keep it private: it holds the secrets below.
 # Values are in single quotes so Compose reads a $ as a $.
 # Changing AUTH_SECRET signs everyone out; changing POSTGRES_PASSWORD locks out the existing database.
@@ -174,6 +245,14 @@ BACKUP_KEEP_MONTHLY='$BACKUP_KEEP_MONTHLY'
 # The image version, like 0.1.0. Empty follows the latest release.
 WAKEBIRD_VERSION='$WAKEBIRD_VERSION'
 EOF
+}
+
+umask 077
+rm -f "$ENV_FILE.new"
+if [ -s "$ENV_FILE" ]; then changed_env >"$ENV_FILE.new"; else new_env >"$ENV_FILE.new"; fi
+# Written into the old file, which may be a link and has an owner. When the disk is full, .env.new still has it all.
+cat "$ENV_FILE.new" >"$ENV_FILE"
+rm -f "$ENV_FILE.new"
 echo "Saved $DIR/$ENV_FILE."
 
 curl -fsSL "$SOURCE/compose.yml" -o compose.yml.new
