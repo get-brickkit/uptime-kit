@@ -36,8 +36,12 @@ import {
     TestChannel,
     TestSmtp,
     UnlockPage,
+    Subscribe,
+    LoadSubscribers,
+    DownloadCsv,
     VerifyDomain,
 } from "./commands";
+import { csvOf } from "./shared/csv";
 import {
     apiKeyPayload,
     channelPayload,
@@ -83,6 +87,7 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
     ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
+    ...(model.route._tag === "StatusPage" ? [LoadSubscribers({ pageId: model.route.id })] : []),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -93,6 +98,7 @@ const enter = (model: Model, route: AppRoute) => {
         return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
+    if (route._tag === "StatusPage") return [LoadSubscribers({ pageId: route.id })];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
@@ -134,6 +140,7 @@ const noOrg = {
     pages: [],
     posts: [],
     windows: [],
+    subscribers: null,
     adminLoaded: false,
 };
 
@@ -859,6 +866,63 @@ export const update = (model: Model, message: Message): Result =>
             },
             commands: [LoadPublic({ slug })],
         }),
+        SubmittedSubscribe: ({ slug }) => {
+            const email = (model.fields["subscribe.email"] ?? "").trim();
+            const { subscribe: _sent, ...done } = model.done;
+            return email === ""
+                ? {
+                      model: {
+                          ...model,
+                          done,
+                          errors: withError(model, "subscribe", "Enter your email address"),
+                      },
+                  }
+                : {
+                      model: {
+                          ...model,
+                          done,
+                          busy: [...model.busy, "subscribe"],
+                          errors: withError(model, "subscribe", null),
+                      },
+                      commands: [Subscribe({ slug, email })],
+                  };
+        },
+        Subscribed: () => ({
+            model: {
+                ...model,
+                busy: same(model.busy, "subscribe"),
+                fields: clearPrefix(model.fields, "subscribe."),
+                done: { ...model.done, subscribe: "Check your inbox to confirm." },
+            },
+        }),
+        LoadedSubscribers: ({ pageId, list }) => ({
+            model: {
+                ...model,
+                subscribers: { pageId, list },
+                errors: withError(model, "subscribers", null),
+            },
+        }),
+        ClickedExportSubscribers: ({ pageId }) => {
+            const page = model.pages.find((p) => p.id === pageId);
+            const items =
+                model.subscribers?.pageId === pageId ? model.subscribers.list.items : null;
+            if (!page || !items) return { model };
+            const rows = items.flatMap((s) =>
+                s.confirmedAt === null
+                    ? []
+                    : [[s.email, "confirmed", new Date(s.confirmedAt).toISOString()]],
+            );
+            return {
+                model,
+                commands: [
+                    DownloadCsv({
+                        name: `subscribers-${page.slug}.csv`,
+                        text: csvOf([["email", "status", "since"], ...rows]),
+                    }),
+                ],
+            };
+        },
+        ExportedSubscribers: () => ({ model }),
         ClickedOpenPage: ({ id }) => ({
             model,
             commands: [Navigate({ href: `/status-pages/${id}` })],
