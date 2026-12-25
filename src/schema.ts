@@ -14,6 +14,8 @@ export { CHANNEL_KINDS, type ChannelConfig, type ChannelKind };
 
 export const PAGE_THEMES = ["auto", "light", "dark"] as const;
 export type PageTheme = (typeof PAGE_THEMES)[number];
+export const EMAIL_UPDATES = ["off", "posts", "all"] as const;
+export type EmailUpdates = (typeof EMAIL_UPDATES)[number];
 
 export type Group = { name: string; monitorIds: string[] };
 
@@ -31,6 +33,7 @@ export { channels } from "./services/uptime/resources/channel/channels.table";
 export { notificationLog } from "./services/uptime/tables/notification-log.table";
 export { statusPages } from "./services/uptime/resources/status-page/status-pages.table";
 export { statusPosts } from "./services/uptime/resources/status-post/status-posts.table";
+export { statusSubscribers } from "./services/uptime/tables/status-subscribers.table";
 export { maintenance } from "./services/uptime/resources/maintenance/maintenance.table";
 export { outbox } from "./services/uptime/tables/outbox.table";
 export { schedules } from "./services/uptime/tables/schedules.table";

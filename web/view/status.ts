@@ -3,7 +3,7 @@ import { OVERALL, SEVERITY_LABEL, ago, certNote, dateTime, formatPct } from "../
 import { Message, type Model } from "../model";
 import type { PublicPage } from "../schemas";
 import { LEGEND_DAYS, legend } from "./dither";
-import { dayBars, dot, problem, submitButton, textField, isBusy, type H } from "./ui";
+import { dayBars, dot, problem, saved, submitButton, textField, isBusy, type H } from "./ui";
 
 const STATE_LABEL: Record<string, [string, string]> = {
     up: ["up", "Operational"],
@@ -91,6 +91,29 @@ const lockScreen = (h: H, model: Model, slug: string, page: PublicPage): Html =>
             ],
         ),
     ]);
+
+const subscribeSection = (h: H, model: Model, slug: string): Html =>
+    h.section(
+        [h.Class("pub-section")],
+        [
+            h.h2([], ["Get updates"]),
+            h.form(
+                [h.Class("pub-subscribe"), h.OnSubmit(Message.SubmittedSubscribe({ slug }))],
+                [
+                    textField(h, model, {
+                        key: "subscribe.email",
+                        label: "Email",
+                        type: "email",
+                        autocomplete: "email",
+                        required: true,
+                    }),
+                    submitButton(h, "Subscribe", isBusy(model, "subscribe")),
+                ],
+            ),
+            saved(h, model, "subscribe"),
+            problem(h, model, "subscribe"),
+        ],
+    );
 
 const ready = (h: H, model: Model, slug: string, page: PublicPage, demo = false): Html => {
     const overall = OVERALL[page.overall] ?? OVERALL.unknown!;
@@ -220,6 +243,7 @@ const ready = (h: H, model: Model, slug: string, page: PublicPage, demo = false)
                         ],
                     ),
                 ),
+                page.subscribe ? subscribeSection(h, model, slug) : h.empty,
             ],
         ),
         h.footer(
@@ -299,6 +323,7 @@ export const demoPage = (now: number): PublicPage => {
         customCss: "",
         theme: "auto",
         locked: false,
+        subscribe: false,
         overall: "degraded",
         groups: [
             {

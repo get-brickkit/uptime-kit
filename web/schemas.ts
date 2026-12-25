@@ -16,6 +16,7 @@ export const Workspace = Schema.Struct({
     org: Schema.Struct({ id: Schema.String, name: Schema.String }),
     role: Schema.String,
     orgs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    mail: Schema.Boolean,
 });
 export type Workspace = typeof Workspace.Type;
 
@@ -206,8 +207,26 @@ export const StatusPage = Schema.Struct({
     showCertExpiry: Schema.Boolean,
     noindex: Schema.Boolean,
     locked: Schema.Boolean,
+    emailUpdates: Schema.String,
 });
 export type StatusPage = typeof StatusPage.Type;
+
+export const Subscribers = Schema.Struct({
+    confirmed: Schema.Number,
+    pending: Schema.Number,
+    /** Null for a member, who sees the count only. */
+    items: Schema.NullOr(
+        Schema.Array(
+            Schema.Struct({
+                id: Schema.String,
+                email: Schema.String,
+                createdAt: Schema.Number,
+                confirmedAt: Schema.NullOr(Schema.Number),
+            }),
+        ),
+    ),
+});
+export type Subscribers = typeof Subscribers.Type;
 
 export const Post = Schema.Struct({
     id: Schema.String,
@@ -247,6 +266,7 @@ export const PublicPage = Schema.Struct({
     customCss: Schema.String,
     theme: Schema.String,
     locked: Schema.Boolean,
+    subscribe: Schema.Boolean,
     overall: Schema.String,
     groups: Schema.Array(
         Schema.Struct({

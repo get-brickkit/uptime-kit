@@ -34,10 +34,13 @@ export const ownPage = (id: string, org: string) =>
         });
     });
 
+export const isAdmin = (role: string) =>
+    role.split(",").some((r) => r === "owner" || r === "admin");
+
 export const mailAdmin = Effect.gen(function* () {
     const { edition } = yield* Settings;
     if (edition !== "self-hosted") return yield* new Brick.NotFound({ message: "Not found" });
-    if (!(yield* Actor).org.role.split(",").some((r) => r === "owner" || r === "admin"))
+    if (!isAdmin((yield* Actor).org.role))
         return yield* new Brick.Forbidden({
             message: "Only an owner or admin can change the mail server",
         });

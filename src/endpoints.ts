@@ -5,12 +5,14 @@ import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
 import { MAX_WEBHOOK_BYTES, parseWebhook } from "./alertmanager";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
-import { rssFeed } from "./pages";
+import { pageLink, rssFeed } from "./pages";
 import { createApiRoutes } from "./routes";
+import { readConfirmToken, readUnsubscribeToken, subscriptionPage } from "./subscribers";
 import { Auth, Checks, Db, Queries, Reads, Settings } from "./services/uptime/context";
 import { pageForDomain } from "./services/uptime/helpers";
 import { monitors } from "./services/uptime/resources/monitor/monitors.table";
 import { statusPages } from "./services/uptime/resources/status-page/status-pages.table";
+import { statusSubscribers } from "./services/uptime/tables/status-subscribers.table";
 import { cache, uptime } from "./services/uptime/uptime.service";
 
 function staticHandler(dir: string, noindex: (request: Request) => Promise<boolean>) {
@@ -257,10 +259,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
                     headers: { "cache-control": "no-store" },
                 });
             const { page, items } = found;
-            const link =
-                page.domain && page.domainVerifiedAt
-                    ? `https://${page.domain}`
-                    : `${baseURL}/status/${page.slug}`;
+            const link = pageLink(baseURL, page);
             return new Response(
                 rssFeed({ title: page.title, description: page.description, link }, items),
                 {
@@ -326,6 +325,97 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
             });
         }),
     );
+
+    // The links in a subscriber's mail. GET only shows a button, because mail scanners open links.
+    // POST does the thing, and is also what a mail client's one-click unsubscribe sends.
+    const subscription = (request: Request) =>
+        Effect.gen(function* () {
+            const db = yield* Db;
+            const { secret, baseURL } = yield* Settings;
+            const url = new URL(request.url);
+            const what = url.pathname.replace(/^\/subscription\//, "");
+            const token = url.searchParams.get("token") ?? "";
+            const html = (status: number, view: Parameters<typeof subscriptionPage>[0]) =>
+                new Response(subscriptionPage(view), {
+                    status,
+                    headers: {
+                        "content-type": "text/html; charset=utf-8",
+                        "cache-control": "no-store",
+                        "referrer-policy": "no-referrer",
+                        "x-robots-tag": "noindex",
+                        "content-security-policy":
+                            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                    },
+                });
+            const gone = () =>
+                html(404, {
+                    heading: "This link no longer works",
+                    text: "It has expired or was already used. You can subscribe again on the status page.",
+                });
+            const confirming = what === "confirm";
+            if (!confirming && what !== "unsubscribe") return gone();
+            if (!["GET", "HEAD", "POST"].includes(request.method))
+                return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+            const id = confirming
+                ? readConfirmToken(secret, token)
+                : readUnsubscribeToken(secret, token);
+            if (!id) return gone();
+            const [found] = (yield* Effect.promise(async () =>
+                db
+                    .select({ confirmedAt: statusSubscribers.confirmedAt, page: statusPages })
+                    .from(statusSubscribers)
+                    .innerJoin(statusPages, eq(statusPages.id, statusSubscribers.pageId))
+                    .where(eq(statusSubscribers.id, id)),
+            )) as { confirmedAt: number | null; page: typeof statusPages.$inferSelect }[];
+            const unsubscribed = {
+                heading: "You are unsubscribed",
+                text: "No more mail will come to this address from that page.",
+            };
+            if (!found) return confirming ? gone() : html(200, unsubscribed);
+            const { title } = found.page;
+            const link = pageLink(baseURL, found.page);
+            if (request.method !== "POST")
+                return html(
+                    200,
+                    confirming
+                        ? {
+                              heading: "Confirm your subscription",
+                              text: `Get email updates from ${title}.`,
+                              button: "Confirm",
+                          }
+                        : {
+                              heading: "Unsubscribe",
+                              text: `Stop email updates from ${title}.`,
+                              button: "Unsubscribe",
+                          },
+                );
+            if (!confirming) {
+                yield* Effect.promise(async () =>
+                    db.delete(statusSubscribers).where(eq(statusSubscribers.id, id)),
+                );
+                return html(200, { ...unsubscribed, link });
+            }
+            if (found.confirmedAt === null)
+                yield* Effect.promise(async () =>
+                    db
+                        .update(statusSubscribers)
+                        .set({ confirmedAt: Date.now() })
+                        .where(eq(statusSubscribers.id, id)),
+                );
+            return html(200, {
+                heading: "You are subscribed",
+                text: `Updates from ${title} will come by email. Every mail has a link to unsubscribe.`,
+                link,
+            });
+        });
+    for (const method of Brick.HTTP_METHODS)
+        app.endpoint({
+            method,
+            path: "/subscription/*",
+            maxBodyBytes: 1024,
+            rateLimit: { per: "ip", max: 120, windowMs: 60_000 },
+            handler: ({ request }) => subscription(request),
+        });
 
     // Every other GET. Brick's own 404 holds `/*`, so the catch-all is spelled with a parameter; routes with a fixed segment still win.
     for (const path of ["/", "/:page", "/:page/*"])

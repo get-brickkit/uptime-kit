@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { Option } from "effect";
 import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
+import { describe as explain } from "../web/commands";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
     bucketOf,
@@ -90,6 +91,23 @@ const url = (pathname: string) => ({
     pathname,
     search: Option.none(),
     hash: Option.none(),
+});
+
+describe("a visitor who tries too often", () => {
+    it("reads how many minutes to wait, in plain words", () => {
+        const limited = (retryAfterSeconds: number) =>
+            explain({
+                cause: {
+                    name: "ActionExecutionError",
+                    code: "RATE_LIMITED",
+                    status: 429,
+                    message: `Too many calls to 'subscribe'; retry in ${retryAfterSeconds} s`,
+                    details: { retryAfterSeconds },
+                },
+            }).error;
+        expect(limited(597)).toBe("Too many tries. Try again in 10 minutes.");
+        expect(limited(12)).toBe("Too many tries. Try again in 1 minute.");
+    });
 });
 
 describe("routes and the first screen", () => {
@@ -268,14 +286,26 @@ describe("mail settings", () => {
         const loaded = update(
             model,
             Message.LoadedWorkspace({
-                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "owner", orgs: [] },
+                workspace: {
+                    userId: "u",
+                    org: { id: "o", name: "O" },
+                    role: "owner",
+                    orgs: [],
+                    mail: true,
+                },
             }),
         );
         expect(names(loaded)).toContain("LoadSmtp");
         const member = update(
             model,
             Message.LoadedWorkspace({
-                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "member", orgs: [] },
+                workspace: {
+                    userId: "u",
+                    org: { id: "o", name: "O" },
+                    role: "member",
+                    orgs: [],
+                    mail: true,
+                },
             }),
         );
         expect(names(member)).not.toContain("LoadSmtp");
@@ -501,6 +531,7 @@ describe("failed requests", () => {
             customCss: "",
             theme: "auto",
             locked: false,
+            subscribe: false,
             overall: "operational",
             groups: [],
             incidents: [],
@@ -915,6 +946,7 @@ describe("forms", () => {
                     showCertExpiry: false,
                     noindex: false,
                     locked: false,
+                    emailUpdates: "off",
                     groups: [{ name: "A", monitorIds: ["a"] }],
                 },
             ],
@@ -1135,6 +1167,7 @@ describe("teams", () => {
         org: { id: "o1", name: "ada's team" },
         role: "owner",
         orgs: [{ id: "o1", name: "ada's team" }],
+        mail: true,
     };
     const inTeam = (extra: Partial<ModelType> = {}) =>
         signedIn({ route: AppRoute.Settings({ tab: "team" }), workspace, ...extra });
@@ -1377,6 +1410,7 @@ describe("API keys and agents", () => {
         org: { id: "o1", name: "ada's team" },
         role: "owner",
         orgs: [{ id: "o1", name: "ada's team" }],
+        mail: true,
     };
     const onKeys = (extra: Partial<ModelType> = {}) =>
         signedIn({ route: AppRoute.Settings({ tab: "api-keys" }), workspace, ...extra });
@@ -1504,6 +1538,7 @@ describe("status page settings, passwords and badges", () => {
         showCertExpiry: false,
         noindex: false,
         locked: false,
+        emailUpdates: "off",
     };
 
     it("sends what was typed, keeps what was not, and refuses a logo that is not https", () => {
@@ -1523,6 +1558,7 @@ describe("status page settings, passwords and badges", () => {
                     theme: "dark",
                     showCertExpiry: false,
                     noindex: true,
+                    emailUpdates: "off",
                 },
             },
         });
@@ -1664,5 +1700,68 @@ describe("status page settings, passwords and badges", () => {
         expect(certNote(40)).toBe("Certificate expires in 40 days");
         expect(certNote(-2)).toBe("Certificate expired");
         expect(certNote(null)).toBeNull();
+    });
+});
+
+describe("email subscribers in the app", () => {
+    const at = (route: ModelType["route"], extra: Partial<ModelType> = {}): ModelType => ({
+        ...emptyModel(route, 0),
+        ...extra,
+    });
+
+    it("asks for an address, then says to check the inbox", () => {
+        const empty = update(
+            at(AppRoute.Status({ slug: "x" })),
+            Message.SubmittedSubscribe({ slug: "x" }),
+        );
+        expect(empty.model.errors.subscribe).toBe("Enter your email address");
+        const sent = update(
+            at(AppRoute.Status({ slug: "x" }), { fields: { "subscribe.email": " a@b.com " } }),
+            Message.SubmittedSubscribe({ slug: "x" }),
+        );
+        expect(sent.commands?.[0]).toMatchObject({
+            name: "Subscribe",
+            args: { slug: "x", email: "a@b.com" },
+        });
+        const done = update(sent.model, Message.Subscribed());
+        expect(done.model.done.subscribe).toBe("Check your inbox to confirm.");
+        expect(done.model.fields["subscribe.email"]).toBeUndefined();
+    });
+
+    it("loads a page's subscribers, exports the confirmed ones and removes one", () => {
+        const opened = update(
+            at(AppRoute.Home(), { session: SESSION.SignedIn }),
+            Message.ChangedUrl({ url: url("/status-pages/p1") }),
+        );
+        expect(opened.commands?.[0]).toMatchObject({
+            name: "LoadSubscribers",
+            args: { pageId: "p1" },
+        });
+        const model = at(AppRoute.StatusPage({ id: "p1" }), {
+            pages: [{ id: "p1", slug: "acme" } as ModelType["pages"][number]],
+            subscribers: {
+                pageId: "p1",
+                list: {
+                    confirmed: 1,
+                    pending: 1,
+                    items: [
+                        { id: "s1", email: "a@b.com", createdAt: 0, confirmedAt: 0 },
+                        { id: "s2", email: "c@d.com", createdAt: 0, confirmedAt: null },
+                    ],
+                },
+            },
+        });
+        const exported = update(model, Message.ClickedExportSubscribers({ pageId: "p1" }));
+        expect(exported.commands?.[0]).toMatchObject({
+            name: "DownloadCsv",
+            args: {
+                name: "subscribers-acme.csv",
+                text: "email,status,since\r\na@b.com,confirmed,1970-01-01T00:00:00.000Z\r\n",
+            },
+        });
+        const removed = update(model, Message.ClickedDelete({ kind: "subscriber", id: "s1" }));
+        expect(removed.commands?.[0]).toMatchObject({
+            args: { op: "deleteSubscriber", payload: { id: "s1" } },
+        });
     });
 });
