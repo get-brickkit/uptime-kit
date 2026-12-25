@@ -118,6 +118,25 @@ describeDatabase("the demo data", () => {
         const response = await app.send("/api/uptime/overview", "GET", undefined, { cookie });
         expect(response.status).toBe(200);
         expect((await response.json()).monitors).toHaveLength(8);
+        const checkout = await app.send("/api/uptime/monitor-detail?id=demo-m3", "GET", undefined, {
+            cookie,
+        });
+        const { locations, incidents, timing } = await checkout.json();
+        expect(
+            locations.map((l: { name: string; status: string; last: { ok: boolean } }) => [
+                l.name,
+                l.status,
+                l.last.ok,
+            ]),
+        ).toEqual([
+            ["This server", "online", true],
+            ["Frankfurt", "online", false],
+            ["Mumbai", "online", false],
+        ]);
+        expect(incidents[0].reason).toStartWith(
+            "Down from Frankfurt and Mumbai, up from This server",
+        );
+        expect(timing.waitMs).toBeGreaterThan(0);
         // The sample addresses do not exist, so a sweep must not turn them all red.
         await app.checkDue(Date.now() + 86_400_000);
         expect((await own()).filter((m: { state: string }) => m.state === "up")).toHaveLength(7);
