@@ -22,6 +22,8 @@ type Header = { name: string; value: string };
 const hostsIn = (headers: readonly Header[]) =>
     JSON.stringify(headers.filter((h) => isHost(h.name)).map((h) => h.value.trim().toLowerCase()));
 
+const hasQuery = (url: string) => URL.canParse(url) && new URL(url).search !== "";
+
 type Shape = {
     type: string;
     url: string;
@@ -332,9 +334,12 @@ export const monitor = Brick.crud(uptime, {
             const carried = given
                 ? given.some((h, i) => h.value === "" && headers![i]!.value !== "")
                 : row.headers.some((h) => h.value !== "");
-            if (row.type === "http" && changed && carried)
+            // A saved query is write-only like a header value, and stays in the request while the address does.
+            const query = data.url === undefined && hasQuery(row.url);
+            const again = [carried && "the header values", query && "the address"].filter(Boolean);
+            if (row.type === "http" && changed && again.length > 0)
                 error.BAD_REQUEST(
-                    `Enter the header values again: ${changed}. Remove a header to save without it`,
+                    `Enter ${again.join(" and ")} again: ${changed}.${carried ? " Remove a header to save without it" : ""}`,
                 );
             if (headers) data.headers = headers;
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)

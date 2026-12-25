@@ -61,7 +61,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## HTTP options
 
-- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same. Another path on the same server keeps them.
+- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
 - Ignore TLS errors, for a self-signed certificate.
 - Accepted status codes, as a list and ranges: \`200-299,301\`. The default is \`200-399\`.
 - Follow redirects, on by default, up to 5 hops. Headers and body are dropped on a redirect to another origin, and every hop is checked against the address rules.

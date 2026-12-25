@@ -11,7 +11,7 @@ import {
     summarize,
 } from "../domain";
 import { touchesHost } from "../forms";
-import { isHost, samePlace } from "../shared/address";
+import { samePlace } from "../shared/address";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
@@ -413,7 +413,6 @@ const monitorFields = (
     const movesHost =
         http &&
         saved !== undefined &&
-        saved.headerNames.some((name) => !isHost(name)) &&
         model.fields[f("headers")] !== undefined &&
         touchesHost(saved.headerNames, model.fields[f("headers")]!);
     const basics = [
@@ -561,7 +560,7 @@ const monitorFields = (
             ? [
                   textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ...", {
                       hint: movesHost
-                          ? "Another Host header asks for another site: type the other values again. The saved ones are not sent there."
+                          ? "Another Host header asks for another site: type the other header values again, and the address if it holds a key."
                           : undefined,
                   }),
                   textArea(h, model, f("body"), "Request body", "optional"),
