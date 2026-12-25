@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Clock, Effect, Semaphore } from "effect";
 import { appriseUrls } from "../../../channels";
 import { ALERT_ATTEMPTS, keepLastFailure, setLastFailure, type Part } from "../../../last-failure";
@@ -18,10 +18,11 @@ import { channels } from "../resources/channel/channels.table";
 import { incidents } from "../resources/incident/incidents.table";
 import { monitors } from "../resources/monitor/monitors.table";
 import { notificationLog } from "../tables/notification-log.table";
+import { outbox } from "../tables/outbox.table";
 import { q } from "../shared";
 import { MONITOR_KINDS } from "../../../../web/shared/monitor-types";
 import { isUnreadable } from "../../../../web/shared/status-page";
-import { Db } from "../context";
+import { Db, Pace } from "../context";
 import { uptime } from "../uptime.service";
 
 type Down = {
@@ -70,6 +71,18 @@ export const targets = (
     const from = ((attempt - 1) * APPRISE_AT_ONCE) % all.length;
     return [...all.slice(from), ...all.slice(0, from)];
 };
+
+/**
+ * Brick counts a try when it hands an event out. Given back, an alert that has not begun keeps that try, and the next
+ * server sends it at once.
+ */
+const giveBack = (db: any, deliveryId: string) =>
+    q(() =>
+        db
+            .update(outbox)
+            .set({ status: "pending", claimedAt: null, attempts: sql`${outbox.attempts} - 1` })
+            .where(and(eq(outbox.id, deliveryId), eq(outbox.status, "claimed"))),
+    );
 
 /**
  * Delivery is at least once: each send is logged under `<delivery id>:<channel id>` (plus a hash of each Apprise URL),
@@ -132,8 +145,14 @@ export const notify = uptime.listener({
                       ),
                       replaces: p.replaces,
                   };
-        const notifier = yield* Notifier;
         const recovered = delivery.name === events.monitorUp.name;
+        const told = rows.filter((channel) => !recovered || channel.sendOnRecovery);
+        if (told.length === 0) return;
+        if (!(yield* (yield* Pace).turn)) {
+            yield* giveBack(db, delivery.deliveryId);
+            return yield* Effect.interrupt;
+        }
+        const notifier = yield* Notifier;
 
         const send = (key: string, channel: (typeof rows)[number], deadline: number) =>
             Effect.gen(function* (): Effect.fn.Return<Part["result"], unknown> {
@@ -168,7 +187,7 @@ export const notify = uptime.listener({
         const slots = yield* Semaphore.make(4);
         const about = { monitor: { id: monitor.id, name: p.name }, location: null };
         const problems = yield* Effect.forEach(
-            rows.filter((channel) => !recovered || channel.sendOnRecovery),
+            told,
             (channel) => {
                 const parts = targets(delivery.deliveryId, channel, delivery.attempt);
                 const all = Effect.flatMap(Clock.currentTimeMillis, (now) =>

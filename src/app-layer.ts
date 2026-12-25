@@ -7,6 +7,7 @@ import { defaultTxt, type TxtLookup } from "./domains";
 import { createImporter } from "./import";
 import { createMailer } from "./mail";
 import { Mailer, Notifier, notifierLayer } from "./notify";
+import { makePace } from "./pace";
 import { openDatabase } from "./pg";
 import { Probe, probeLayer } from "./probe";
 import { createQueries } from "./queries";
@@ -20,6 +21,7 @@ import {
     EDITIONS,
     Importer,
     Network,
+    Pace,
     Queries,
     Reads,
     Settings,
@@ -109,6 +111,17 @@ export function appLayer(options: MonitorAppOptions = {}) {
         }),
     );
 
+    const pace = Layer.unwrap(
+        Effect.sync(() => {
+            const made = makePace();
+            return Layer.merge(
+                Layer.succeed(Pace)(made),
+                // Alerts that wait for their turn stay in the outbox, and do not hold up the stop.
+                background("alerts", Effect.never.pipe(Effect.ensuring(Effect.sync(made.stop)))),
+            );
+        }),
+    );
+
     const auth = Layer.effect(Auth)(
         Effect.gen(function* () {
             const mailer = yield* Mailer;
@@ -161,7 +174,7 @@ export function appLayer(options: MonitorAppOptions = {}) {
 
     return reads.pipe(
         Layer.provideMerge(
-            Layer.mergeAll(auth, queries, checks, importer, writes, probe, notifier),
+            Layer.mergeAll(auth, queries, checks, importer, writes, probe, notifier, pace),
         ),
         Layer.provideMerge(mail),
         Layer.provideMerge(Layer.mergeAll(settings, db, network)),

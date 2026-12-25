@@ -99,7 +99,7 @@ export const maintenanceResource = Brick.crud(uptime, {
                 .where(and(eq(maintenance.id, String(id)), eq(maintenance.orgId, org)));
             blankToNull(data);
             if (row) {
-                const problem = windowProblem({ ...row, ...data });
+                const problem = windowProblem({ ...row, ...data } as never);
                 if (problem) error.BAD_REQUEST(problem);
                 if (
                     (data.active === true && !row.active) ||

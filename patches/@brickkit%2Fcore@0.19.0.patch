@@ -1,0 +1,425 @@
+diff --git a/dist/index.js b/dist/index.js
+index 70201ef..0fbdfde 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -14,6 +14,7 @@ import { SqlError, UnknownError } from "effect/sql/SqlError";
+ import { pgTimestampTextFromUtcDate } from "drizzle-orm/pg-core/codecs";
+ import { PgAsyncDatabase, PgAsyncPreparedQuery, PgAsyncSession, PgAsyncTransaction } from "drizzle-orm/pg-core/async";
+ import { SQLiteAsyncDatabase, SQLiteAsyncPreparedQuery, SQLiteAsyncSession, SQLiteAsyncTransaction } from "drizzle-orm/sqlite-core/async";
++import { useFeature } from "./server-8x6l5efq.js";
+ // src/db.ts
+ /** Whether a value is a database handle made by `Brick.Database`. */
+ function isDatabaseHandle(value) {
+@@ -1626,7 +1627,10 @@ function Service(name, options = {}) {
+ 			refuseMade("action", config);
+ 			return keep(createAction(service, config));
+ 		},
+-		webhook: (config) => keep(createWebhook(service, config)),
++		webhook: (config) => {
++			useFeature("webhooks");
++			return typeof BRICK_WITHOUT_WEBHOOKS !== "undefined" ? void 0 : keep(createWebhook(service, config));
++		},
+ 		listener: (config) => attach("listener", listeners, listenerSites, makeListener(config)),
+ 		listListeners: () => [...listeners.values()],
+ 		schedule: (config) => attach("schedule", schedules, scheduleSites, makeSchedule(config)),
+@@ -1634,14 +1638,16 @@ function Service(name, options = {}) {
+ 		getAction: (actionName) => actions.get(actionName),
+ 		listActions: () => [...actions.values()],
+ 		socket(config) {
+-			const socket = defineServiceSocket(name, config, admitSocket("socket", config), !config.public && middleware.length > 0);
++			useFeature("sockets");
++			const socket = typeof BRICK_WITHOUT_SOCKETS !== "undefined" ? void 0 : defineServiceSocket(name, config, admitSocket("socket", config), !config.public && middleware.length > 0);
+ 			sockets.set(config.name, socket);
+ 			touch();
+ 			return socket.handle;
+ 		},
+ 		listSockets: () => [...sockets.values()],
+ 		rawSocket(config) {
+-			const socket = defineRawSocket(name, config, admitSocket("rawSocket", config));
++			useFeature("sockets");
++			const socket = typeof BRICK_WITHOUT_SOCKETS !== "undefined" ? void 0 : defineRawSocket(name, config, admitSocket("rawSocket", config));
+ 			rawSockets.set(config.name, socket);
+ 			touch();
+ 			return socket.handle;
+@@ -1667,7 +1673,10 @@ function Service(name, options = {}) {
+ 		},
+ 		getResource: (resourceName) => resources.get(resourceName),
+ 		listResources: () => [...resources.values()],
+-		use: (plugin) => installPlugin(service, void 0, plugin),
++		use: (plugin) => {
++			useFeature("plugins");
++			return typeof BRICK_WITHOUT_PLUGINS !== "undefined" ? void 0 : installPlugin(service, void 0, plugin);
++		},
+ 		resolveContext,
+ 		resolveRequest
+ 	};
+@@ -3194,6 +3203,7 @@ function requireBrickApp(app) {
+ }
+ // src/files.ts
+ function Files(name, options) {
++	useFeature("files");
+ 	if (typeof name !== "string" || !name) throw new Error("Brick.Files needs a name: Brick.Files(\"receipts\")");
+ 	const driver = options?.driver;
+ 	if (options && driver?.kind !== "file") throw new Error(`Brick.Files("${name}") takes a file driver, such as s3()`);
+diff --git a/dist/server-8x6l5efq.js b/dist/server-8x6l5efq.js
+index 221131e..50a1c6b 100644
+--- a/dist/server-8x6l5efq.js
++++ b/dist/server-8x6l5efq.js
+@@ -15,6 +15,34 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
+ import { existsSync, readFileSync } from "node:fs";
+ import { fileURLToPath } from "node:url";
+ import { Activity, DurableClock, DurableDeferred, Workflow, Workflow as Workflow$1, WorkflowEngine, WorkflowEngine as WorkflowEngine$1 } from "effect/workflow";
++// src/shared.ts
++/**
++* Where copies of Brick in one process keep what they share, by `Symbol.for`
++* names: `globalThis`. An executable holds its values under one plain name, as a
++* computed name on `globalThis` makes the compiler keep every API of Bun.
++*/
++const shared = typeof BRICK_COMPILED === "undefined" ? globalThis : globalThis.__brickkit ??= {};
++// src/features.ts
++/**
++* What an app may do without. `brick build --compile` reads which of them the
++* app used while it loaded, and defines `BRICK_WITHOUT_<FEATURE>` for the rest:
++* the code behind a missing one is then not in the executable.
++*/
++const used = shared[Symbol.for("brickkit.core.features")] ??= /* @__PURE__ */ new Set();
++const without = /* @__PURE__ */ new Set([
++	typeof BRICK_WITHOUT_FILES === "undefined" ? "" : "files",
++	typeof BRICK_WITHOUT_OPENAPI === "undefined" ? "" : "openapi",
++	typeof BRICK_WITHOUT_PLUGINS === "undefined" ? "" : "plugins",
++	typeof BRICK_WITHOUT_SOCKETS === "undefined" ? "" : "sockets",
++	typeof BRICK_WITHOUT_TELEMETRY === "undefined" ? "" : "telemetry",
++	typeof BRICK_WITHOUT_WEBHOOKS === "undefined" ? "" : "webhooks",
++	typeof BRICK_WITHOUT_WORKFLOWS === "undefined" ? "" : "workflows"
++]);
++/** Note that the app uses `feature`. Throws in an executable that was built without it. */
++export function useFeature(feature) {
++	if (without.has(feature)) throw new Error(`Brick: this executable was built without ${feature}. brick build --compile leaves out what the app does not use while it loads, and what build.trim.remove names: take 'brick:${feature}' out of build.trim.remove if it is there, and build it with the same configuration it runs with, or keep it with build.trim.allow: ['brick:${feature}'].`);
++	used.add(feature);
++}
+ // src/dashboard-identity.ts
+ /**
+ * Who the dashboard says the call came from, read with `yield* DashboardIdentity`:
+@@ -28,7 +56,7 @@ const DASHBOARD_IDENTITY_HEADER = "x-brick-dashboard";
+ const DASHBOARD_KEY_ENV = "BRICK_DASHBOARD_KEY";
+ const SIGNATURE_TTL_MS = 6e4;
+ const KEY = Symbol.for(GLOBAL_SYMBOL.dashboardKey);
+-const global = globalThis;
++const global = shared;
+ function hideKeyFromChildProcesses() {
+ 	const handedOver = process.env[DASHBOARD_KEY_ENV];
+ 	if (!handedOver) return;
+@@ -642,7 +670,7 @@ const SQL_SYSTEM = "db.system.name";
+ const SQL_METHOD = "effect.sql.method";
+ const FETCH_INSTRUMENTED = Symbol.for("brickkit.core.telemetry.fetch");
+ /** The span listeners `brick dev` or the Vite plugin registered by name for their dashboard. */
+-const cliListeners = () => globalThis[Symbol.for(GLOBAL_SYMBOL.spanListeners)];
++const cliListeners = () => shared[Symbol.for(GLOBAL_SYMBOL.spanListeners)];
+ /**
+ * The spans of this process, in memory: the finished ones (the newest 10,000)
+ * for whoever reads them, and a feed of start and end records for a dashboard.
+@@ -692,7 +720,7 @@ var SpanStore = class {
+ 	}
+ };
+ /** Shared through `globalThis`, because the CLI and the app may each hold their own copy of Brick. */
+-const spanStore = globalThis[Symbol.for(GLOBAL_SYMBOL.spans)] ??= new SpanStore();
++const spanStore = shared[Symbol.for(GLOBAL_SYMBOL.spans)] ??= new SpanStore();
+ const truncate = (text, limit = MAX_TEXT_LENGTH) => text.length > limit ? `${text.slice(0, limit)}…` : text;
+ const toMs = (nanos) => Number(nanos) / 1e6;
+ const nowNanos = () => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1e6));
+@@ -1077,7 +1105,7 @@ const render = (args) => truncate(formatWithOptions({
+ * `GLOBAL_SYMBOL.logsCapture`).
+ */
+ function recordLog(level, args) {
+-	if (globalThis[Symbol.for(GLOBAL_SYMBOL.logsCapture)] !== true) return false;
++	if (shared[Symbol.for(GLOBAL_SYMBOL.logsCapture)] !== true) return false;
+ 	const span = running.getStore();
+ 	if (!span) return false;
+ 	span.log(level, render(args));
+@@ -1099,8 +1127,8 @@ function logLine(level, recorded, print) {
+ 	}
+ }
+ const LOGS_RECORD = Symbol.for(GLOBAL_SYMBOL.logsRecord);
+-const recordBefore = globalThis[LOGS_RECORD];
+-globalThis[LOGS_RECORD] = (level, args) => !printing && recordLog(level, args) || recordBefore?.(level, args) === true;
++const recordBefore = shared[LOGS_RECORD];
++shared[LOGS_RECORD] = (level, args) => !printing && recordLog(level, args) || recordBefore?.(level, args) === true;
+ // src/context.ts
+ /**
+ * Print `[LEVEL] ...args` to the console. While a dashboard collects logs, a
+@@ -2506,7 +2534,7 @@ function scoped(given, tenant, ids) {
+ 	});
+ }
+ /** The driver behind each handle `fileStorage` made. Global, so a second copy of this package finds them. */
+-const drivers = globalThis[Symbol.for("brickkit.core.storage.files")] ??= /* @__PURE__ */ new WeakMap();
++const drivers = shared[Symbol.for("brickkit.core.storage.files")] ??= /* @__PURE__ */ new WeakMap();
+ /** How `in(tenant, options)` names files. Throws for a tenant or an option that is not valid. */
+ function idsOf(tenant, options) {
+ 	tenantKey(tenant);
+@@ -2519,10 +2547,13 @@ function holdDriver(handle, driver) {
+ 	drivers.set(handle, driver);
+ 	return holdConfigs(handle, configsOf(driver));
+ }
+-const fileStorage = (driver) => holdDriver(Object.freeze({
+-	kind: "file",
+-	in: (tenant, options) => scoped(driver, tenant, idsOf(tenant, options))
+-}), driver);
++const fileStorage = (driver) => {
++	useFeature("files");
++	return typeof BRICK_WITHOUT_FILES !== "undefined" ? void 0 : holdDriver(Object.freeze({
++		kind: "file",
++		in: (tenant, options) => scoped(driver, tenant, idsOf(tenant, options))
++	}), driver);
++};
+ const warned$1 = /* @__PURE__ */ new WeakSet();
+ /**
+ * The directories the app serves signed links from: those of the file storages
+@@ -6365,6 +6396,7 @@ function checkEvent(service, name, payload, encoded = false) {
+ * or `claimTimeout`.
+ */
+ function makeListener(config) {
++	if (config.workflow) useFeature("workflows");
+ 	const items = Array.isArray(config.on) ? config.on : [config.on];
+ 	const on = items.map((item) => isEventRef(item) ? item.name : item);
+ 	validateListener({
+@@ -6610,6 +6642,7 @@ function parseDuration(duration, options = {}) {
+ * zone is invalid, or the schedule has both or neither of `cron` and `every`.
+ */
+ function makeSchedule(config) {
++	if (config.workflow) useFeature("workflows");
+ 	const { name } = config;
+ 	if (typeof name !== "string" || !name) throw new Error("A schedule needs a name");
+ 	if (name.includes(":")) throw new Error(`Schedule name '${name}' must not contain ':'`);
+@@ -7057,6 +7090,21 @@ function defineRawSocket(service, declared, resolve) {
+ 		resolve
+ 	};
+ }
++/** What `mountRawSockets` returns to an app without raw sockets. */
++function noRawSockets() {
++	let draining = false;
++	return {
++		paths: [],
++		drain: async () => {
++			draining = true;
++		},
++		stats: () => ({
++			draining,
++			live: 0,
++			routes: []
++		})
++	};
++}
+ /**
+ * Mounts the raw routes of the services: each answers a plain WebSocket upgrade
+ * (no subprotocol, no `brick.v1`) and hands its callbacks the frames exactly as
+@@ -8252,7 +8300,7 @@ function matchesEvent(pattern, name) {
+ }
+ /** The events of the app, as an Effect service. */
+ var Events = class extends Context.Service()("@brickkit/core/Events") {};
+-const startedHubs = globalThis[Symbol.for(GLOBAL_SYMBOL.eventsStarted)] ??= /* @__PURE__ */ new Set();
++const startedHubs = shared[Symbol.for(GLOBAL_SYMBOL.eventsStarted)] ??= /* @__PURE__ */ new Set();
+ /**
+ * Stop every events hub started in this process, by any copy of Brick, and
+ * wait for their deliveries. A hub that fails to stop does not cut the wait for
+@@ -8340,9 +8388,9 @@ function createEvents(options, services, telemetry = false, role = "all") {
+ 		const starter = (part) => registering.withPermits(1)(Effect.suspend(() => {
+ 			const found = starters.get(part);
+ 			if (found) return Effect.succeed(found);
+-			return Effect.tap(Effect.provideService(registerWorkflow(part, () => context), Scope.Scope, scope), (made) => Effect.sync(() => starters.set(part, made)));
++			return Effect.tap(Effect.provideService(typeof BRICK_WITHOUT_WORKFLOWS !== "undefined" ? Effect.void : registerWorkflow(part, () => context), Scope.Scope, scope), (made) => Effect.sync(() => starters.set(part, made)));
+ 		}));
+-		for (const part of [...byName.values(), ...schedules]) if (part.workflow) yield* dispatch !== false ? starter(part) : requireEngine(part, context);
++		for (const part of [...byName.values(), ...schedules]) if (part.workflow) yield* dispatch !== false ? starter(part) : typeof BRICK_WITHOUT_WORKFLOWS !== "undefined" ? Effect.void : requireEngine(part, context);
+ 		const deliverable = (name) => {
+ 			const listener = byName.get(name);
+ 			if (!listener) return void 0;
+@@ -8358,7 +8406,7 @@ function createEvents(options, services, telemetry = false, role = "all") {
+ 					run: listener.workflow ? ({ attempt: _attempt, ...event }) => Effect.flatMap(starter(listener), (found) => found.start(event)) : (delivery) => {
+ 						const ran = inApp(Effect.suspend(() => run(delivery)));
+ 						const logged = Effect.tapCause(ran, (cause) => Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(`[Brick] Listener '${name}' failed (attempt ${delivery.attempt})`, cause));
+-						return telemetry ? traceListenerDelivery(delivery, logged) : logged;
++						return typeof BRICK_WITHOUT_TELEMETRY === "undefined" && telemetry ? traceListenerDelivery(delivery, logged) : logged;
+ 					}
+ 				};
+ 				deliverables.set(name, found);
+@@ -8422,7 +8470,7 @@ function createEvents(options, services, telemetry = false, role = "all") {
+ 						return Effect.flatMap(starter(schedule), (found) => found.start(started));
+ 					}) : inApp(Effect.suspend(() => schedule.run(run)));
+ 					const logged = Effect.tapCause(ran, (cause) => Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(`[Brick] Schedule '${schedule.name}' failed (attempt ${run.attempt})`, cause));
+-					return telemetry ? traceScheduleRun(run, logged) : logged;
++					return typeof BRICK_WITHOUT_TELEMETRY === "undefined" && telemetry ? traceScheduleRun(run, logged) : logged;
+ 				},
+ 				options: resolveDispatchOptions(dispatch || {}),
+ 				unsynced: new Set(scheduleNames),
+@@ -8491,7 +8539,7 @@ function createEvents(options, services, telemetry = false, role = "all") {
+ 			listDead: (limit = 100) => Effect.gen(function* () {
+ 				const found = [];
+ 				for (const dispatcher of dispatchers) found.push(...yield* dispatcher.listDead(limit));
+-				found.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
++				found.sort((a, b) => (b.occurredAt < a.occurredAt ? -1 : b.occurredAt > a.occurredAt ? 1 : 0));
+ 				return found.slice(0, limit);
+ 			}),
+ 			retryDead: (deliveryId) => Effect.gen(function* () {
+@@ -8820,7 +8868,10 @@ function makeResource(service, config) {
+ 			...config,
+ 			id
+ 		}),
+-		use: (plugin) => installPlugin(service, resource, plugin),
++		use: (plugin) => {
++			useFeature("plugins");
++			return typeof BRICK_WITHOUT_PLUGINS !== "undefined" ? void 0 : installPlugin(service, resource, plugin);
++		},
+ 		action: (actionConfig) => defineResourceAction(service, resource, actionConfig),
+ 		command: (name, commandConfig) => defineCommand(service, resource, name, commandConfig)
+ 	};
+@@ -10370,6 +10421,7 @@ const DAY = 864e5;
+ * Brick.App({ services, layer: Layer.mergeAll(engine, Layer.provide(OrderFlow.toLayer(run), engine)) });
+ */
+ function workflowEngine(database, options = {}) {
++	useFeature("workflows");
+ 	const leaseMs = options.leaseMs ?? 3e4;
+ 	const retention = options.retention === false ? void 0 : {
+ 		doneDays: options.retention?.doneDays ?? 7,
+@@ -10875,7 +10927,7 @@ function workflowRuns(state, run) {
+ 				...result
+ 			};
+ 		}));
+-		found.sort((a, b) => a.completedAt - b.completedAt || a.name.localeCompare(b.name) || a.attempt - b.attempt);
++		found.sort((a, b) => a.completedAt - b.completedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || a.attempt - b.attempt);
+ 		let previous = started;
+ 		return found.map((item) => {
+ 			const completedAt = Math.floor(item.completedAt);
+@@ -10900,7 +10952,7 @@ function workflowRuns(state, run) {
+ 		name: key.slice(`clock/${id}/`.length),
+ 		wakeAt: Number(value)
+ 	})));
+-	const newestFirst = (a, b) => (b.row.startedAt ?? 0) - (a.row.startedAt ?? 0) || a.id.localeCompare(b.id);
++	const newestFirst = (a, b) => (b.row.startedAt ?? 0) - (a.row.startedAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+ 	return {
+ 		list: ({ workflow, status, cursor, limit = DEFAULT_RUN_LIMIT } = {}) => run(Effect.gen(function* () {
+ 			const all = yield* executions;
+@@ -11235,20 +11287,30 @@ function createApp(options, { host, test = false } = {}) {
+ 	const role = resolveRole(options.role);
+ 	const dashboard = normalizeDashboard(options.dashboard);
+ 	const telemetry = Boolean(options.telemetry ?? cliListeners()?.size) || dashboard !== void 0;
+-	if (telemetry) instrumentFetch();
++	if (telemetry) {
++		useFeature("telemetry");
++		typeof BRICK_WITHOUT_TELEMETRY === "undefined" ? instrumentFetch() : void 0;
++	}
+ 	const cors = options.cors ? corsHook(options.cors) : void 0;
+ 	const documentation = normalizeDocumentation(options.documentation);
+ 	for (const service of services) checkRecordAccess(service);
+ 	const described = describeRoutes(services, prefix);
+-	const plugins = setupAppPlugins(services.flatMap((service) => installedPlugins(service)), options.plugins ?? []);
++	if (options.plugins?.length) useFeature("plugins");
++	const plugins = typeof BRICK_WITHOUT_PLUGINS !== "undefined" ? {
++		plugins: [],
++		configs: [],
++		lifecycles: [],
++		middleware: []
++	} : setupAppPlugins(services.flatMap((service) => installedPlugins(service)), options.plugins ?? []);
+ 	const files = /* @__PURE__ */ new Map();
+ 	for (const service of services) for (const named of service.files) {
+ 		const other = files.get(named.name);
+ 		if (other && other !== named) throw new DuplicateNameError(`Brick: two files are named "${named.name}". Give each Brick.Files(name) its own, or share one between the services.`);
+ 		files.set(named.name, named);
+ 	}
++	if (options.files?.length) useFeature("files");
+ 	const placed = [...files.values()].filter(({ driver }) => driver);
+-	const localDirs = localFileDirs([...options.files ?? [], ...placed]);
++	const localDirs = (typeof BRICK_WITHOUT_FILES !== "undefined" ? /* @__PURE__ */ new Set() : localFileDirs([...options.files ?? [], ...placed]));
+ 	const claimed = /* @__PURE__ */ new Map();
+ 	const webhookRoutes = /* @__PURE__ */ new Map();
+ 	const claim = (method, path, plugin = false, webhook) => {
+@@ -11269,6 +11331,7 @@ function createApp(options, { host, test = false } = {}) {
+ 	const reference = options.reference ?? false;
+ 	const referenceOptions = typeof reference === "object" ? reference : {};
+ 	const referencePath = reference === true ? "/reference" : referenceOptions.path;
++	if (docs || referencePath !== void 0) useFeature("openapi");
+ 	if (referencePath !== void 0) builtIn(referencePath);
+ 	if (docs) for (const path of [
+ 		openApiPath,
+@@ -11340,7 +11403,8 @@ function createApp(options, { host, test = false } = {}) {
+ 		return architecture;
+ 	};
+ 	const openApiDocument = () => {
+-		const spec = generateOpenApiSpec({
++		useFeature("openapi");
++		const spec = typeof BRICK_WITHOUT_OPENAPI !== "undefined" ? void 0 : generateOpenApiSpec({
+ 			title,
+ 			version,
+ 			description: options.description,
+@@ -11401,7 +11465,7 @@ function createApp(options, { host, test = false } = {}) {
+ 		...[...storages].map((storage) => storage.layer),
+ 		...options.storage ? [Layer.succeed(AppStorage)(options.storage)] : [],
+ 		...placed.map(({ Driver, driver }) => Layer.succeed(Driver)(driver)),
+-		...telemetry ? [telemetryLayerOf(typeof options.telemetry === "object" ? options.telemetry.otlp : void 0)] : []
++		...typeof BRICK_WITHOUT_TELEMETRY === "undefined" && telemetry ? [telemetryLayerOf(typeof options.telemetry === "object" ? options.telemetry.otlp : void 0)] : []
+ 	];
+ 	const logs = host ? Layer.empty : loggerLayer;
+ 	const infrastructureLayer = Layer.mergeAll(logs, ...infrastructure);
+@@ -11539,7 +11603,7 @@ function createApp(options, { host, test = false } = {}) {
+ 		const web = request.source instanceof Request ? request.source : yield* HttpServerRequest.toWeb(request);
+ 		markDashboardArrival(web);
+ 		const started = Date.now();
+-		const response = trace && telemetry ? yield* inApp(traceRequest(web, trace.method, trace.path, (span) => exchange(web, respond, toAnswer, span))) : yield* exchange(web, respond, toAnswer);
++		const response = typeof BRICK_WITHOUT_TELEMETRY === "undefined" && trace && telemetry ? yield* inApp(traceRequest(web, trace.method, trace.path, (span) => exchange(web, respond, toAnswer, span))) : yield* exchange(web, respond, toAnswer);
+ 		logRequest(web, response.status, started);
+ 		return toHttp(response);
+ 	});
+@@ -11694,8 +11758,8 @@ function createApp(options, { host, test = false } = {}) {
+ 			uptime: process.uptime(),
+ 			timestamp: Date.now()
+ 		})),
+-		...referencePath !== void 0 ? [page(referencePath, scalarDocsHTML(referenceOptions.specUrl ?? openApiPath, referenceOptions.title ?? title))] : [],
+-		...docs ? [
++		...typeof BRICK_WITHOUT_OPENAPI === "undefined" && referencePath !== void 0 ? [page(referencePath, scalarDocsHTML(referenceOptions.specUrl ?? openApiPath, referenceOptions.title ?? title))] : [],
++		...typeof BRICK_WITHOUT_OPENAPI === "undefined" && docs ? [
+ 			get(openApiPath, () => HttpServerResponse.text(specJson(), { contentType: "application/json;charset=utf-8" })),
+ 			page(docsPath, scalarDocsHTML(openApiPath, title)),
+ 			page(swaggerPath, swaggerDocsHTML(openApiPath, title))
+@@ -11707,7 +11771,7 @@ function createApp(options, { host, test = false } = {}) {
+ 			const response = yield* mcpHandlers[caller.write ? 1 : 0](web, { dashboard: caller.user ? { user: caller.user } : {} }).pipe(inApp);
+ 			return HttpServerResponse.fromWeb(response);
+ 		}), identity)),
+-		...localDirs.size ? [HttpRouter.route("GET", LOCAL_FILES_ROUTE, serve((_, web) => Effect.gen(function* () {
++		...typeof BRICK_WITHOUT_FILES === "undefined" && localDirs.size ? [HttpRouter.route("GET", LOCAL_FILES_ROUTE, serve((_, web) => Effect.gen(function* () {
+ 			const now = yield* inApp(Clock.currentTimeMillis);
+ 			return HttpServerResponse.fromWeb(yield* Effect.promise(() => localFilesRoute(localDirs)(web, now)));
+ 		}), identity))] : []
+@@ -11826,7 +11890,7 @@ function createApp(options, { host, test = false } = {}) {
+ 			text: () => bodyText(web, request)
+ 		});
+ 		const toAnswer = answerOf(found.handler);
+-		const answered = telemetry ? traceRequest(web, route.method, route.path, (span) => exchange(web, respond, toAnswer, span)) : exchange(web, respond, toAnswer);
++		const answered = typeof BRICK_WITHOUT_TELEMETRY === "undefined" && telemetry ? traceRequest(web, route.method, route.path, (span) => exchange(web, respond, toAnswer, span)) : exchange(web, respond, toAnswer);
+ 		const fiber = Effect.runForkWith(context)(Effect.flatMap(answered, (answer) => state.preResponseHandler ? state.preResponseHandler(request, toHttp(answer)) : Effect.succeed(answer)));
+ 		const finish = (exit) => {
+ 			let ended = exit;
+@@ -11969,14 +12033,14 @@ function createApp(options, { host, test = false } = {}) {
+ 		return HttpServerResponse.fromWeb(response);
+ 	}).pipe(Effect.catch((error) => HttpServerRespondable.toResponseOrElse(error, HttpServerResponse.empty({ status: 500 }))));
+ 	const run = (effect) => runtime.runPromiseExit(host ? Effect.scoped(effect) : effect);
+-	const raw = mountRawSockets({
++	const raw = typeof BRICK_WITHOUT_SOCKETS !== "undefined" ? noRawSockets() : mountRawSockets({
+ 		services,
+ 		prefix,
+ 		run,
+ 		telemetry,
+ 		drainTimeoutMs: options.drainTimeoutMs ?? 3e4
+ 	});
+-	const sockets = mountSockets({
++	const sockets = typeof BRICK_WITHOUT_SOCKETS !== "undefined" ? void 0 : mountSockets({
+ 		services,
+ 		prefix,
+ 		routes: [...routes, ...endpointDefs],
+@@ -12094,7 +12158,7 @@ function createApp(options, { host, test = false } = {}) {
+ 		openApiDocument,
+ 		architecture: () => JSON.parse(architectureJson()),
+ 		clientContract: () => describeClientContract(services, routes, prefix),
+-		workflowRuns: async () => {
++		workflowRuns: typeof BRICK_WITHOUT_WORKFLOWS !== "undefined" ? async () => void 0 : async () => {
+ 			const state = Option.getOrUndefined(await runtime.runPromise(Effect.serviceOption(WorkflowState)));
+ 			return state && workflowRuns(state, (effect) => runtime.runPromise(effect));
+ 		},

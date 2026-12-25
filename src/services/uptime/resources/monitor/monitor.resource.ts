@@ -29,7 +29,7 @@ import { parseMatchers } from "../../../../alertmanager";
 import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
-import { dropUnset, error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
+import { dropUnset, error, oneOf, HOST, Ids, inOrg, ownIds, type Hook } from "../../shared";
 import { Db, Network } from "../../context";
 import { Probe } from "../../../../probe";
 import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
@@ -446,7 +446,7 @@ export const monitor = Brick.crud(uptime, {
         createdAt: { read: true, sort: true },
     },
     hooks: {
-        beforeCreate: function* ({ data, tx }) {
+        beforeCreate: function* ({ data, tx }: Omit<Hook, "id">) {
             // `null` arrives as undefined. The type decides what the rest means, so it is not guessed.
             if ("type" in data && data.type === undefined)
                 error.BAD_REQUEST("Choose what to check: type cannot be null");
@@ -490,7 +490,7 @@ export const monitor = Brick.crud(uptime, {
             if (!(yield* ownIds(tx, channels, data.channelIds, org)))
                 error.BAD_REQUEST("Unknown notification channel");
         },
-        beforeUpdate: function* ({ id, data, tx }) {
+        beforeUpdate: function* ({ id, data, tx }: Hook) {
             dropUnset(data);
             const org = (yield* Actor).org.id;
             refuseFraming(data.headers);

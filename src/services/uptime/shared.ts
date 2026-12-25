@@ -63,6 +63,9 @@ export const ownIds = (
         return rows.length === list.length;
     });
 
+/** For a hook of `crud()` where a field takes another type than its column holds, and the hook turns one into the other. */
+export type Hook = { id: unknown; data: Record<string, unknown>; tx: any };
+
 /**
  * Brick hands a `null` that a field does not take to the hooks as `undefined`, and an update of nothing else fails in
  * the database. Without the key Brick answers 400 itself.
