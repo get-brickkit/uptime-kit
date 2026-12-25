@@ -146,6 +146,9 @@ describe.concurrent("the review of new dependencies", () => {
         "@a/b": { license: "MIT" },
         runs: { license: "MIT", scripts: { postinstall: "node x.js" } },
         sneaky: { license: "MIT\n::add-mask::x" },
+        "tool-gnu": { license: "MIT", libc: ["glibc"] },
+        "tool-both": { license: "MIT", libc: ["glibc", "musl"] },
+        "tool-none": { license: "MIT", libc: [] },
     };
     const npm = Bun.serve({
         port: 0,
@@ -250,6 +253,26 @@ describe.concurrent("the review of new dependencies", () => {
         });
         expect(moved.text).toContain("old@1.0.0 does not come from the npm registry");
         expect(moved.code).toBe(1);
+    });
+
+    it("fails when bun.lock loses fields, of a package it had or of a new one", async () => {
+        const { code, text } = await review({
+            "old-gnu": ["old-gnu@1.0.0", "", { os: "linux" }, "sha512-c"],
+            ...from("tool-gnu"),
+        });
+        expect(text).toContain("fields of old-gnu@1.0.0, fields of tool-gnu@1.0.0.");
+        expect(text).toContain("git checkout origin/main -- bun.lock && bun install");
+        expect(code).toBe(1);
+        const whole = ["tool-gnu@1.0.0", "", { libc: "glibc" }, "sha512-b"];
+        const open = { ...from("tool-both"), ...from("tool-none") };
+        expect((await review({ "tool-gnu": whole, ...open })).code).toBe(0);
+    });
+
+    it("fails when bun.lock loses trustedDependencies", async () => {
+        const lock = JSON.stringify({ packages: old });
+        const { code, text } = await review({}, {}, { "bun.lock": lock });
+        expect(text).toContain("::error file=bun.lock::bun.lock lost a part");
+        expect(code).toBe(1);
     });
 
     it.each([
