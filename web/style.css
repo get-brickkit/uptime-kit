@@ -1034,13 +1034,6 @@ ui-dialog-backdrop {
 ui-dialog-backdrop:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-    ui-menu-content.menu,
-    ui-dialog-content.dialog,
-    ui-dialog-backdrop {
-        transition: none;
-    }
-}
 ui-menu-group-label {
     display: block;
     padding: var(--s-1-5) var(--s-2);
@@ -1187,6 +1180,14 @@ ui-dialog-content.dialog {
     transition:
         opacity 0.2s var(--ease-out),
         scale 0.2s var(--ease-out);
+}
+/* After the rules above: a media query does not make a rule stronger. */
+@media (prefers-reduced-motion: reduce) {
+    ui-menu-content.menu,
+    ui-dialog-content.dialog,
+    ui-dialog-backdrop {
+        transition: none;
+    }
 }
 ui-dialog-content.dialog.lg {
     width: min(var(--w-dialog-lg), calc(100% - 32px));
@@ -2879,6 +2880,18 @@ ui-menu-item.danger {
 }
 .pub-lock {
     max-width: 360px;
+}
+.pub-subscribe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--s-2);
+}
+.pub-subscribe > :first-child {
+    flex: 1 1 220px;
+}
+.pub-subscribe .btn {
+    height: var(--h-control-md);
 }
 .pub-footer {
     white-space: pre-line;

@@ -18,7 +18,11 @@ import {
 
 export class ProbeFailed extends Data.TaggedError("ProbeFailed")<{
     readonly reason: string;
-}> {}
+}> {
+    override get message() {
+        return this.reason;
+    }
+}
 
 export interface HttpTarget {
     url: string;

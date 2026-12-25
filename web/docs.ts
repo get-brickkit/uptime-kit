@@ -30,6 +30,10 @@ Add a channel under Notifications (email, Slack, Discord, and others), send a te
 
 Under Status pages, make a page, pick the monitors it shows and group them. The page is public at \`/status/<slug>\`. See [Status pages](/docs/status-pages).
 
+## Find anything with the keyboard
+
+Press Ctrl+K, or Cmd+K on a Mac, or use the search button at the top. Type part of a monitor's name, address, tag or group, or the name of a page, and press Enter. The same menu adds a monitor, checks, pauses or resumes one, adds a channel, makes a status page, starts maintenance and signs you out. On a Mac, Ctrl+K inside a text field keeps its usual job; use Cmd+K there.
+
 ## Limits
 
 There is no cap on monitors, channels or status pages. A check runs at most every 20 seconds.
@@ -61,7 +65,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## HTTP options
 
-- Method, request headers and request body. Header values are secrets: they are never shown again, only the names.
+- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
 - Ignore TLS errors, for a self-signed certificate.
 - Accepted status codes, as a list and ranges: \`200-299,301\`. The default is \`200-399\`.
 - Follow redirects, on by default, up to 5 hops. Headers and body are dropped on a redirect to another origin, and every hop is checked against the address rules.
@@ -154,6 +158,8 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 ## Secrets
 
 Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
+
+A saved secret is only sent where it was saved for. A server address takes no \`user:password@\`. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), send the token or key again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
 
 ## Send on recovery
 
@@ -251,6 +257,7 @@ It never shows ids, addresses, hosts, error text, channels or accounts. Only nam
 | Theme | Auto (follows the visitor's system), light or dark |
 | Certificate expiry | Show the days left for certificate monitors on the page |
 | Hide from search engines | See below |
+| Let visitors subscribe by email | Off. See below |
 
 The line "Powered by Wakebird, built on Brick" stays on every page.
 
@@ -312,6 +319,29 @@ A page can have a password. Until a visitor enters it, the page shows its title,
 After the right password the visitor gets a token that lasts 12 hours, works for that page only, and stops working when you change the password. The browser keeps it for the tab (\`sessionStorage\`) and sends it as \`?token=\`. There is no cookie. Wrong tries are limited to 10 a minute per address and 30 a minute per page. A locked page has no feed.
 
 Your own API keys and agents read a locked page like everything else of your team's.
+
+## Email subscribers
+
+Turn on "Let visitors subscribe by email" in the page's editor, or set \`emailUpdates\` with an agent. It needs a mail server: see [Configuration](/docs/configuration). Choose what they get:
+
+| Choice | Mail goes out when |
+| --- | --- |
+| Updates you post (\`posts\`) | A post is published, changed or resolved |
+| Updates and outages (\`all\`) | Also when a monitor on the page goes down, after its retries, and when it is back |
+
+A maintenance window sends no outage mail. A monitor that keeps going up and down sends a mail each time, so give it enough retries.
+
+The public page then shows a "Get updates" form. It always answers the same, so it does not tell who is subscribed.
+
+- Nothing but the confirmation is sent until the address's owner opens the link in it and presses Confirm. The link works for 48 hours.
+- An unconfirmed address gets the confirmation at most once in 10 minutes and 3 times in 48 hours. It is deleted if nobody confirms it.
+- The form takes 5 requests in 10 minutes from one visitor, 50 an hour for one page and 5 an hour for one address.
+- Every mail has an unsubscribe link and the \`List-Unsubscribe\` headers for one-click unsubscribe. Opening the link shows a button, so a mail scanner does not unsubscribe anyone.
+- On a page with a password, the form shows after unlocking, and a mail says only the page's title and that there is an update.
+
+Owners and admins see the addresses in the page's editor, remove one, and export the confirmed ones as CSV. Members and agents see only the count. Deleting the page deletes them.
+
+Mails go out four at a time and never hold up checks or alerts. One address that fails is retried alone, up to 20 times over about an hour, so a mail server that is down for longer loses the mails. An outage mail that is still waiting is dropped if the page no longer sends outages or no longer shows the monitor. When the mail server takes a mail in and never answers, it is not sent again. In rare cases, such as a crash just after sending, a mail can arrive twice.
 
 ## RSS feed
 
@@ -399,7 +429,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed |
 | \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
-| \`GET /api/v1/status-pages\` | Your status pages, with overall status, monitors by group, open incidents, maintenance and posts |`,
+| \`GET /api/v1/status-pages\` | Your status pages, with overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
     },
     {
         slug: "mcp",
@@ -454,7 +484,7 @@ All tools answer JSON text.
 | \`list_monitors\` | none | State, uptime and last check of every monitor. A good first call |
 | \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes |
 | \`list_incidents\` | \`state\` (\`open\` or \`all\`), \`since\` (ISO time) | Incidents, newest first |
-| \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it |
+| \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
 | \`list_channels\` | none | Channels with their settings. Secrets show only as a hint |
 
@@ -467,7 +497,7 @@ All tools answer JSON text.
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
 | \`check_monitor_now\` | Check now and return the result |
 | \`create_channel\`, \`delete_channel\`, \`test_channel\` | Channels of any kind, from \`config\` (or \`target\` for a kind with one setting). \`sign\` makes a webhook's signing secret, returned once |
-| \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\`, \`showCertExpiry\`, \`noindex\` and a write-only \`password\` (empty removes it on update) |
+| \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\`, \`showCertExpiry\`, \`noindex\`, \`emailUpdates\` (\`off\`, \`posts\` or \`all\`) and a write-only \`password\` (empty removes it on update) |
 | \`set_monitor_badges\` | Turn a monitor's badges on or off (\`rotate\` for new addresses) and return their addresses |
 | \`post_status_update\` | A post on a status page: title, body, severity, resolved |
 | \`import_config\` | Move from another tool. \`source\` is \`uptime-kuma\`, \`gatus\` or \`checkmate\`, \`content\` is the export as text (up to 2 MB), and \`dryRun\` shows what would happen without creating anything. See [Importing](/docs/importing) |
@@ -556,7 +586,7 @@ Set variables in the environment of the process. The install script writes them 
 
 Mail (password resets, invitations, email alerts) uses the first of these that exists:
 
-1. On a self-hosted server, the mail server an owner or admin saved under Settings, Mail. Its password is sealed under a key made from \`AUTH_SECRET\`, and nothing returns it. If you change \`AUTH_SECRET\`, enter the password again.
+1. On a self-hosted server, the mail server an owner or admin saved under Settings, Mail. Its password is sealed under a key made from \`AUTH_SECRET\`, and nothing returns it. If you change \`AUTH_SECRET\`, or the server's host, port or encryption, enter the password again.
 2. \`SMTP_URL\` and \`MAIL_FROM\`.
 3. Otherwise the mail is written to the log.
 

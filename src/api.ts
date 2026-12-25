@@ -79,6 +79,8 @@ export function createReadApi(queries: Queries, baseURL = "") {
             slug,
             title: page.title,
             description: page.description,
+            emailUpdates: own!.emailUpdates,
+            subscribers: await run(queries.subscriberCount(own!.id)),
             overall: page.overall,
             groups: page.groups.map((g) => ({
                 name: g.name,

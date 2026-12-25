@@ -8,6 +8,8 @@ export const SELF_HOST_MD = `## Sign in and invite your team
 
 Without a mail server, invitation and reset links are only written to the log. Owners and admins can enter the server under Settings, Mail and send a test email from there. Or set \`SMTP_URL\` and \`MAIL_FROM\` before starting.
 
+Status pages can also let visitors subscribe by email, once a mail server is set. See [Status pages](/docs/status-pages).
+
 A relay on your own network (10.x, 192.168.x) also needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`.
 
 ## Monitor your own network

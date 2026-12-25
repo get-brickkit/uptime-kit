@@ -3,6 +3,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import { AppRoute } from "./route";
+import { Search, SearchMessage } from "./search-model";
 import {
     ApiKey,
     Channel,
@@ -17,6 +18,7 @@ import {
     Instance,
     Smtp,
     StatusPage,
+    Subscribers,
     Team,
     User,
     Window,
@@ -70,6 +72,7 @@ export const Model = Schema.Struct({
     pages: Schema.Array(StatusPage),
     posts: Schema.Array(Post),
     windows: Schema.Array(Window),
+    subscribers: Schema.NullOr(Schema.Struct({ pageId: Schema.String, list: Subscribers })),
     adminLoaded: Schema.Boolean,
     tests: Schema.Record(Schema.String, Schema.String),
 
@@ -78,6 +81,7 @@ export const Model = Schema.Struct({
 
     demo: Schema.Literals(["idle", "down", "recovered"]),
     notice: Schema.NullOr(Schema.String),
+    search: Search,
 });
 export type Model = typeof Model.Type;
 
@@ -185,6 +189,12 @@ export const Message = defineMessageUnion({
     ClickedBadges: { id: Schema.String, enabled: Schema.Boolean, rotate: Schema.Boolean },
     SubmittedUnlock: { slug: Schema.String },
     UnlockedPage: { slug: Schema.String },
+    SubmittedSubscribe: { slug: Schema.String },
+    Subscribed: {},
+    LoadedSubscribers: { pageId: Schema.String, list: Subscribers },
+    ClickedExportSubscribers: { pageId: Schema.String },
+    /** The CSV file was handed to the browser. It changes nothing: a Command needs a Message to report. */
+    ExportedSubscribers: {},
     ClickedRemoveGroup: { pageId: Schema.String, index: Schema.Number },
     SubmittedPost: { pageId: Schema.String },
     ClickedResolvePost: { id: Schema.String, resolved: Schema.Boolean },
@@ -210,5 +220,7 @@ export const Message = defineMessageUnion({
 
     LoadedPublic: { page: PublicPage },
     FailedPublic: { notFound: Schema.Boolean },
+
+    GotSearch: { message: SearchMessage },
 });
 export type Message = typeof Message.Type;

@@ -45,10 +45,22 @@ export const unlocked = (
 ) => {
     const [exp, mac] = (token ?? "").split(".");
     if (!exp || !mac || !(Number(exp) > now)) return false;
-    const want = Buffer.from(sign(secret, page, Number(exp)));
-    const got = Buffer.from(mac);
-    return want.length === got.length && timingSafeEqual(want, got);
+    return sameText(sign(secret, page, Number(exp)), mac);
 };
+
+export const sameText = (a: string, b: string) => {
+    const [x, y] = [Buffer.from(a), Buffer.from(b)];
+    return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** The public address of a status page: its own domain once that is verified. */
+export const pageLink = (
+    baseURL: string,
+    page: { slug: string; domain: string | null; domainVerifiedAt: number | null },
+) =>
+    page.domain && page.domainVerifiedAt
+        ? `https://${page.domain}`
+        : `${baseURL}/status/${page.slug}`;
 
 export const xml = (text: string) =>
     text.replace(
