@@ -50,10 +50,14 @@ async function authRequest(path: string, body?: unknown, headers: Record<string,
     return json;
 }
 
-const oauthQuery = (): string | undefined => {
-    const query = location.search.slice(1);
-    return new URLSearchParams(query).has("sig") ? query : undefined;
+/** An agent's signed request in the address of the sign-in page, without what a failed provider sign-in added. */
+export const signedQuery = (search: string): string | undefined => {
+    const query = new URLSearchParams(search);
+    query.delete("error");
+    query.delete("error_description");
+    return query.has("sig") ? query.toString() : undefined;
 };
+const oauthQuery = () => signedQuery(location.search);
 
 const redirectOf = (json: { redirect?: boolean; url?: unknown } | null): string | null =>
     json?.redirect === true && typeof json.url === "string" ? json.url : null;
@@ -157,6 +161,7 @@ export const SignInWithProvider = Command.define("SignInWithProvider", {
         call(() => {
             const here = location.pathname;
             const setup = here === "/setup";
+            const agent = oauthQuery();
             const back = returnTo ?? (["/signin", "/signup", "/setup"].includes(here) ? "/" : here);
             return authRequest(
                 "sign-in/social",
@@ -165,8 +170,10 @@ export const SignInWithProvider = Command.define("SignInWithProvider", {
                     callbackURL: back,
                     // A self-hosted server takes up a new person's invitation itself: nothing left to accept.
                     newUserCallbackURL: selfHosted ? "/" : back,
-                    errorCallbackURL: here.startsWith("/invite/") ? here : (returnTo ?? "/signin"),
-                    oauth_query: oauthQuery(),
+                    errorCallbackURL: here.startsWith("/invite/")
+                        ? here
+                        : (returnTo ?? (agent ? `/signin?${agent}` : "/signin")),
+                    oauth_query: agent,
                     ...(setup ? { additionalData: { team } } : {}),
                 },
                 setup ? { "x-wakebird-setup": setupToken() } : {},

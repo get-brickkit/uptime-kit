@@ -4,6 +4,7 @@ import { account, invitation, member, organization, user } from "../src/auth-sch
 import { bootstrapAdmin, issueSetupLink, linkDigest } from "../src/bootstrap";
 import { setupLink, verification } from "../src/db-schema";
 import { ssoFromEnv } from "../src/sso";
+import { signedQuery } from "../web/commands";
 import { hasDatabase } from "./db";
 import { expectStatus, open } from "./helpers";
 import { CLIENT_ID, CLIENT_SECRET, oidcProvider } from "./oidc-provider";
@@ -741,10 +742,18 @@ describe.skipIf(!hasDatabase)("an agent connecting after a provider sign-in", ()
         const signInPage = new URL(sent.headers.get("location")!, ORIGIN);
         expect(signInPage.pathname).toBe("/signin");
 
+        // The first try is refused. The page it lands on still has the agent's request, signature and all.
+        const query = signedQuery(signInPage.search)!;
+        const refused = await signIn(
+            s.x,
+            { email: "eve@example.com" },
+            { oauth_query: query, errorCallbackURL: `/signin?${query}` },
+        );
+        expect(refused.error).toBe("invite_required");
         const admin = await signIn(
             s.x,
             { email: "admin@example.com" },
-            { oauth_query: signInPage.search.slice(1) },
+            { oauth_query: signedQuery(refused.location.search) },
         );
         expect(admin.location.pathname).toBe("/oauth/consent");
         expect(admin.location.searchParams.get("client_id")).toBe(client_id);

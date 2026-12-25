@@ -126,7 +126,7 @@ describe("install.sh", () => {
                 `GITHUB_CLIENT_SECRET='"quoted"'`,
                 'GOOGLE_CLIENT_SECRET="a\\"b" # escaped',
                 "BACKUP_S3_REGION=eu-west-1",
-                "BACKUP_KEEP_DAILY=7",
+                "BACKUP_KEEP_DAILY= 7 ",
                 "",
             ].join("\n"),
         );
@@ -143,6 +143,18 @@ describe("install.sh", () => {
             "BACKUP_KEEP_DAILY='7'",
         ])
             expect(again.env.split("\n")).toContain(line);
+    });
+
+    it("stops at a $ that Compose would fill in, and leaves the file alone", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        appendFileSync(file, 'OIDC_CLIENT_SECRET="a$b"\n');
+        const before = readFileSync(file, "utf8");
+        await expect(install({}, dir)).rejects.toThrow("OIDC_CLIENT_SECRET");
+        expect(readFileSync(file, "utf8")).toBe(before);
+        writeFileSync(file, before.replace('"a$b"', "'a$b'"));
+        expect((await install({}, dir)).env).toContain("OIDC_CLIENT_SECRET='a$b'");
     });
 
     it("passes every sign-in setting through to the app", () => {

@@ -25,10 +25,16 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
     SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
     eval "env_value=\${$key:-}"
     if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
+        env_line=$(sed -n "s/^$key=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
+        # Compose fills in a $ outside single quotes. The file written below has only single quotes.
+        case $env_line in
+            "'"*) ;;
+            *'$'*) echo "Put the value of $key in $DIR/$ENV_FILE in single quotes: it has a \$ in it." >&2; exit 1 ;;
+        esac
         # A line added by hand may have double quotes, or none and a comment, which Compose leaves out.
-        env_value=$(sed -n "s/^$key=//p" "$ENV_FILE" | tail -n 1 |
+        env_value=$(printf '%s\n' "$env_line" |
             sed -E -e "s/^'([^']*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
-                -e 's/[[:space:]]+#.*//' -e b -e ':unescape' -e 's/\\(["\\$])/\1/g')
+                -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
     fi
     case $env_value in *"'"*) echo "Leave out the ' character in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"

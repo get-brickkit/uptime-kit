@@ -383,7 +383,7 @@ Wakebird uses the email address from a provider only when the provider says it i
 
 Some providers do not say. Then nobody new can sign in, and you have two ways out: make the provider send \`email_verified\`, or set \`OIDC_TRUST_EMAIL=1\`. Set it only when people cannot choose or change their own address at the provider. It does not override a provider that says an address is not verified.
 
-If an account was made with your address but never joined a team, Wakebird does not link your provider to it, because it cannot know who made it. Sign in with its password, or reset the password, then link the provider under Settings, Profile.
+If an account was made with your address but never joined a team, Wakebird does not link your provider to it, because it cannot know who made it. Sign in with its password, or reset the password, then link the provider under Settings, Profile. If passwords are turned off on the server, turn them on until that is done.
 
 ## Your sign-in methods
 
