@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { ApiError } from "./api";
+import { normalizeConfig } from "./channels";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
 import { parseGatusConfig } from "./import-gatus";
 import { isSqlite, parseKumaBackup, parseKumaDb } from "./import-kuma";
@@ -40,7 +41,18 @@ export interface ImportInput {
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 
+/** A channel whose settings cannot be saved is skipped with the reason, so the preview says what the import does. */
 export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
+    const plan = await readPlan(input, net);
+    const channels = plan.channels.filter(({ name, kind, config }) => {
+        const { problem } = normalizeConfig(kind, config);
+        if (problem !== null) plan.skipped.push({ kind: "channel", name, reason: problem });
+        return problem === null;
+    });
+    return { ...plan, channels };
+}
+
+async function readPlan(input: ImportInput, net: Net): Promise<Plan> {
     const { source } = input;
     if (source === "checkmate" && input.login) return pullCheckmate(net, input.login);
     const size = input.bytes?.byteLength ?? Buffer.byteLength(input.text ?? "");
