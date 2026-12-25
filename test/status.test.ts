@@ -104,7 +104,8 @@ suite("the public status page", () => {
             "owner@example.com",
             "private-host",
             "api-host",
-            "8443",
+            // With the colon: the digits alone turn up in timestamps and ids.
+            ":8443",
             "SECRET",
             "user",
             "pw",

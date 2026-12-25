@@ -316,7 +316,7 @@ suite("notifications", () => {
         expect(x.notifier.sent.map((s) => s.target).sort()).toEqual(
             ["https://hooks.test/hook", ...dead.flat()].sort(),
         );
-    }, 40_000);
+    });
 
     it("sends an Apprise URL once when the list is edited between tries", async () => {
         const { x, a, m } = await start({ retries: 0 }, { dispatch: { timer: false } });
