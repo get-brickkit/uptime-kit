@@ -42,7 +42,8 @@ describeDatabase("the demo data", () => {
     const removeLeftovers = async () => {
         const rows = await query(
             "postgres",
-            "SELECT datname FROM pg_database WHERE datname ~ '^wakebird_guard_[0-9]{10}_'",
+            // Only names that guardName makes: others may start the same way.
+            "SELECT datname FROM pg_database WHERE datname ~ '^wakebird_guard_[0-9]{10}_[0-9a-f]{8}_(demo|prod)$'",
         );
         const old = rows.filter(
             (row) => Number(row.datname.split("_")[2]) < Date.now() / 1000 - 3600,
@@ -66,11 +67,19 @@ describeDatabase("the demo data", () => {
         const left = guardName("demo", 1_000_000_000);
         await query("postgres", `CREATE DATABASE ${left}`);
         const recent = await fresh("demo");
+        // Someone else's database that only starts the same way.
+        const theirs = `wakebird_guard_1000000000_mine_${randomBytes(4).toString("hex")}_keep`;
+        made.push(query("postgres", `CREATE DATABASE ${theirs}`).then(() => theirs));
+        await made.at(-1);
         await removeLeftovers();
         const names = (await query("postgres", "SELECT datname FROM pg_database")).map(
             (row) => row.datname,
         );
-        expect([names.includes(left), names.includes(recent)]).toEqual([false, true]);
+        expect([left, recent, theirs].map((name) => names.includes(name))).toEqual([
+            false,
+            true,
+            true,
+        ]);
     });
     // All at once: each drop waits for a checkpoint of the server, and drops that wait together share one.
     afterAll(async () => {
