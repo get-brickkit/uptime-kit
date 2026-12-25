@@ -91,13 +91,18 @@ export function cutText(text: string, length: number): string {
         .concat("…");
 }
 
-/** Plain text on one line: no markup, no control or direction characters, no half emoji, no mention of a whole channel. */
+/**
+ * Plain text on one line: no control or direction characters, no half emoji, no mention of a whole channel. Each `<`
+ * and `>` becomes a sign that looks the same and starts no tag. Tags are not cut out: what is left can be a new one,
+ * and "from < 5 s to > 9 s" would lose its middle.
+ */
 export const plain = (text: string, length = MAX_NAME): string =>
     cutText(
         text
             .slice(0, 4096)
-            .replace(/<[^<>]*>/g, "")
-            .replace(/[<>\p{Surrogate}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
+            .replaceAll("<", "‹")
+            .replaceAll(">", "›")
+            .replace(/[\p{Surrogate}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
             .replace(/[\p{Cc}\s]+/gu, " ")
             .replace(/@+(?=(?:everyone|here|channel|all)\b)/gi, "")
             .trim(),

@@ -186,12 +186,29 @@ describe("reading a status page", () => {
 });
 
 describe("the text of another company's page", () => {
-    it("is one plain line, without markup, control characters or a channel mention", () => {
-        expect(plain("<b>API</b>\u0000 is\n\tdown <script>alert(1)</script>")).toBe(
-            "API is down alert(1)",
-        );
+    it("has no tag in it, nested, unclosed or whole, and keeps what is written with < and >", () => {
+        for (const tag of [
+            "<script>alert(1)</script>",
+            "<scr<b>ipt>alert(1)</scr</b>ipt>",
+            "<<script>script>alert(1)",
+            "<scr\u0000ipt>",
+            "<scr\u200bipt>",
+            "<script",
+            "<img src=x onerror=alert(1)",
+            "</b",
+            "<!--",
+            "<!channel>",
+            "<https://evil.test|Status>",
+        ])
+            expect(plain(tag), tag).not.toMatch(/[<>]/);
+        expect(plain("<scr<b>ipt>")).toBe("‹scr‹b›ipt›");
+        expect(plain("latency from < 5 s to > 9 s")).toBe("latency from ‹ 5 s to › 9 s");
+    });
+
+    it("is one plain line, without control characters or a channel mention", () => {
+        expect(plain("API\u0000 is\n\tdown")).toBe("API is down");
         expect(plain("a\u202eb\u2066c\u200bd\ufeff")).toBe("abcd");
-        expect(plain("<!channel> @everyone look @@@here")).toBe("everyone look here");
+        expect(plain("@everyone look @@@here")).toBe("everyone look here");
         expect(plain("lone \ud83d half")).toBe("lone half");
     });
 
