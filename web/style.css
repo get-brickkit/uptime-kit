@@ -1393,6 +1393,7 @@ ui-dialog-content.dialog.lg {
 }
 .seg {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--line);
@@ -1792,8 +1793,22 @@ ui-dialog-content.dialog.lg {
     visibility: hidden;
     pointer-events: none;
 }
-.chart-col:hover > * {
+.chart-col:hover > *,
+.chart-keys:focus + .chart-plot .chart-col.at > * {
     visibility: visible;
+}
+/* Seen only by the keyboard and screen readers: the plot shows where it is. */
+input.chart-keys {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.chart-keys:focus + .chart-plot {
+    outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    outline-offset: var(--s-1);
+    border-radius: var(--radius-sm);
 }
 .chart-cross {
     top: 0;

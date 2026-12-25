@@ -338,7 +338,7 @@ export const upNotice = (
 
 export const testNotice = (at: number): Notice => ({
     event: "test",
-    title: "[TEST] Brick uptime",
+    title: "[TEST] Wakebird",
     text: "This is a test notification. If you can read it, the channel works.",
     at,
 });

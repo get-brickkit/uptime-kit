@@ -102,6 +102,16 @@ bun run db:migrate
 bun run dev            # API on :4000, page on :5179
 ```
 
+To run it as a server does, without Vite: `bun run build`, then `bun run start` (API and page on one port, and it applies `drizzle/` first).
+
+Sample data for screenshots and local work, with a signed-in session for Playwright in `.data/demo-session.json`:
+
+```sh
+bun scripts/demo.ts
+```
+
+It prints a sign-in for `demo@acme.example`. Its monitors point at addresses that do not exist and are never checked. It refuses a database with monitors or users of your own. `--reset` empties the database first, and needs `demo`, `dev` or `test` as a word in its name, as in `uptime_dev`.
+
 Tests use a database of their own, which they empty before each test:
 
 ```sh
@@ -109,6 +119,8 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 ```
 
 Also: `bun run typecheck`, `lint`, `format`, `build`, `db:generate`.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, the layout, and how to add an alert channel or a monitor type.
 
 ## License
 
