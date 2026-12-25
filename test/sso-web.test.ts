@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import { Effect } from "effect";
 import { Html } from "foldkit";
 import { SESSION, emptyModel, screenOf, update, view, Message, type ModelType } from "../web/app";
+import { LinkProvider } from "../web/commands";
 import { AppRoute } from "../web/route";
 import { ssoError } from "../web/view/sso";
 
@@ -183,13 +185,58 @@ describe("an account that a provider sign-in took over", () => {
     });
 });
 
+describe("a session that ended", () => {
+    const user = { id: "u", email: "a@example.com", name: "A" };
+
+    it("is told next to the provider buttons, with passwords or without", () => {
+        for (const passwordSignIn of [true, false]) {
+            const model = at(
+                AppRoute.Settings({ tab: "profile" }),
+                { passwordSignIn },
+                { session: SESSION.SignedIn, user },
+            );
+            const refused = Message.FailedRequest({
+                scope: "methods:list",
+                error: "Unauthorized",
+                unauthorized: true,
+                change: true,
+            });
+            const text = textOf(update(model, refused).model);
+            expect(text).toContain("Continue with Acme ID");
+            expect(text.match(/your last change was not saved/g)).toHaveLength(1);
+        }
+    });
+
+    it("says that a provider was not linked", async () => {
+        const real = globalThis.fetch;
+        globalThis.fetch = (async () =>
+            Response.json(
+                { code: "UNAUTHORIZED", message: "Unauthorized" },
+                { status: 401 },
+            )) as unknown as typeof fetch;
+        try {
+            expect(
+                await Effect.runPromise(LinkProvider({ provider: "oidc" }).effect),
+            ).toMatchObject({ unauthorized: true, change: true });
+        } finally {
+            globalThis.fetch = real;
+        }
+    });
+});
+
 describe("the invite dialog", () => {
     it("says who joins at once, where that is so", () => {
         const signedIn = {
             session: SESSION.SignedIn,
             user: { id: "u", email: "a@example.com", name: "A" },
             creating: "invite" as const,
-            workspace: { userId: "u", org: { id: "o", name: "O" }, role: "owner", orgs: [] },
+            workspace: {
+                userId: "u",
+                org: { id: "o", name: "O" },
+                role: "owner",
+                orgs: [],
+                mail: false,
+            },
         };
         const says = (instance: Parameters<typeof at>[1]) =>
             textOf(at(AppRoute.Settings({ tab: "team" }), instance, signedIn));

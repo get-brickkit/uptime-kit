@@ -1,9 +1,10 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { connect, isIP, type Socket } from "node:net";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
+import { timingOf, type Timing } from "../web/shared/timing";
 
 const V4_REFUSED = [
     "0.0.0.0/8",
@@ -138,6 +139,76 @@ export async function resolveAllowed(net: Net, host: string): Promise<string[]> 
     return addresses;
 }
 
+const NEXT_ADDRESS_MS = 250;
+// shortcut: only the first 8, so that one name cannot make one check open hundreds of connections.
+const MAX_ADDRESSES = 8;
+
+/** Takes the two IP families in turn: resolvers often list every IPv6 address before the first IPv4 one. */
+const alternateFamilies = (addresses: string[]) => {
+    const family = isIP(addresses[0]!);
+    const same = addresses.filter((address) => isIP(address) === family);
+    const other = addresses.filter((address) => isIP(address) !== family);
+    return addresses.flatMap((_, i) => [...same.slice(i, i + 1), ...other.slice(i, i + 1)]);
+};
+
+/**
+ * Runs `attempt` on the checked addresses of a host until one succeeds. The next starts when the one before fails or is
+ * slow. A slow one is not given up, as `net.connect`'s own address selection would do. All have started by half of
+ * `limitMs`, so that the last one has time to answer.
+ */
+export async function firstAddress<A>(
+    net: Net,
+    host: string,
+    limitMs: number,
+    signal: AbortSignal,
+    attempt: (address: string, signal: AbortSignal) => Promise<A>,
+): Promise<A> {
+    const addresses = alternateFamilies(await resolveAllowed(net, host)).slice(0, MAX_ADDRESSES);
+    const step = Math.min(NEXT_ADDRESS_MS, limitMs / 2 / addresses.length);
+    signal.throwIfAborted();
+    const stops = addresses.map(() => new AbortController());
+    const stop = (winner?: number) =>
+        stops.forEach((s, i) => i !== winner && s.abort(signal.reason));
+    const expired = () => stop();
+    signal.addEventListener("abort", expired);
+    let turn: Promise<unknown> = Promise.resolve();
+    const attempts = addresses.map((address, i) => {
+        const mine = turn.then(() => {
+            stops[i]!.signal.throwIfAborted();
+            return attempt(address, stops[i]!.signal);
+        });
+        turn = turn.then(() => Promise.race([mine.catch(() => {}), Bun.sleep(step)]));
+        return mine.then((value) => ({ value, i }));
+    });
+    try {
+        const won = await Promise.any(attempts);
+        stop(won.i);
+        return won.value;
+    } catch (error) {
+        throw (error as AggregateError).errors[0];
+    } finally {
+        signal.removeEventListener("abort", expired);
+    }
+}
+
+/** A TCP connection to the first address that accepts one, and how long that address took. */
+export const openSocket = (
+    net: Net,
+    host: string,
+    port: number,
+    limitMs: number,
+    signal: AbortSignal,
+) =>
+    firstAddress(net, host, limitMs, signal, (address, stopped) => {
+        const started = performance.now();
+        const socket = connect({ host: address, port });
+        stopped.addEventListener("abort", () => socket.destroy(stopped.reason));
+        return new Promise<{ socket: Socket; ms: number }>((resolve, reject) => {
+            socket.once("connect", () => resolve({ socket, ms: performance.now() - started }));
+            socket.on("error", reject);
+        });
+    });
+
 export async function refuseTarget(
     net: Net,
     host: string,
@@ -178,6 +249,7 @@ export interface Answer {
     status: number;
     body: string;
     latencyMs: number;
+    timing: Timing | null;
 }
 
 export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
@@ -195,11 +267,19 @@ export const lookupVia = (net: Net) => (host: string, a: any, b?: any) => {
     );
 };
 
-function once(net: Net, url: URL, options: RequestOptions) {
+type Spend = (part: keyof Timing, ms: number) => void;
+
+function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
     return new Promise<{ status: number; body: string; location?: string }>((resolve, reject) => {
         const lib = url.protocol === "https:" ? https : http;
         const cap = options.maxBody ?? MAX_BODY;
         const guardedLookup = lookupVia(net);
+        let mark = performance.now();
+        const lap = (part: keyof Timing) => {
+            const now = performance.now();
+            spend(part, now - mark);
+            mark = now;
+        };
         const request = lib.request(
             {
                 hostname: bare(url.hostname),
@@ -215,10 +295,15 @@ function once(net: Net, url: URL, options: RequestOptions) {
                     ...options.headers,
                 },
                 lookup: guardedLookup as never,
+                // A pooled socket would skip the lookup and the handshake, and hide them when they fail.
+                agent: false,
+                // The "ignore TLS errors" option of a monitor.
+                // codeql[js/disabling-certificate-validation]
                 ...(options.ignoreTls ? { rejectUnauthorized: false } : {}),
                 signal: options.signal,
             },
             (response) => {
+                lap("waitMs");
                 const status = response.statusCode ?? 0;
                 const location = response.headers.location;
                 if (REDIRECTS.has(status) && location) {
@@ -245,12 +330,12 @@ function once(net: Net, url: URL, options: RequestOptions) {
                     done = true;
                     response.destroy();
                     stream.destroy();
-                    if (error) reject(error);
-                    else
-                        resolve({
-                            status,
-                            body: Buffer.concat(chunks).subarray(0, cap).toString("utf8"),
-                        });
+                    if (error) return reject(error);
+                    lap("downloadMs");
+                    resolve({
+                        status,
+                        body: Buffer.concat(chunks).subarray(0, cap).toString("utf8"),
+                    });
                 };
                 stream.on("data", (chunk: Buffer) => {
                     chunks.push(chunk);
@@ -261,6 +346,11 @@ function once(net: Net, url: URL, options: RequestOptions) {
                 stream.on("error", (error) => finish(error));
             },
         );
+        request.on("socket", (socket) => {
+            socket.once("lookup", () => lap("dnsMs"));
+            socket.once("connect", () => lap("connectMs"));
+            socket.once("secureConnect", () => lap("tlsMs"));
+        });
         request.on("error", reject);
         request.end(options.body);
     });
@@ -274,27 +364,30 @@ export async function guardedRequest(
     const started = performance.now();
     let url = new URL(target);
     const limit = options.redirects ?? 0;
+    // Summed over every redirect hop.
+    const spent: Partial<Record<keyof Timing, number>> = {};
+    const spend: Spend = (part, ms) => (spent[part] = (spent[part] ?? 0) + ms);
+    const answer = (status: number, body: string): Answer => ({
+        status,
+        body,
+        latencyMs: Math.round(performance.now() - started),
+        timing: timingOf((part) => spent[part]),
+    });
     for (let hop = 0; ; hop++) {
         if (url.protocol !== "http:" && url.protocol !== "https:")
             throw new TargetRefused("only http and https addresses can be monitored");
         // Checked before connecting too, so an address literal is refused without a socket.
+        const asked = performance.now();
         await resolveAllowed(net, url.hostname);
-        const answer = await once(net, url, options);
-        if (answer.location === undefined)
-            return {
-                status: answer.status,
-                body: answer.body,
-                latencyMs: Math.round(performance.now() - started),
-            };
+        // This lookup warms the cache for the socket's own, so both count as DNS.
+        if (!isIP(bare(url.hostname))) spend("dnsMs", performance.now() - asked);
+        const seen = await once(net, url, options, spend);
+        if (seen.location === undefined) return answer(seen.status, seen.body);
         if (hop >= limit) {
             if (limit > 0) throw new Error("too many redirects");
-            return {
-                status: answer.status,
-                body: "",
-                latencyMs: Math.round(performance.now() - started),
-            };
+            return answer(seen.status, "");
         }
-        const next = new URL(answer.location, url);
+        const next = new URL(seen.location, url);
         if (next.origin !== url.origin)
             options = { ...options, headers: undefined, body: undefined };
         url = next;

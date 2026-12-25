@@ -78,8 +78,10 @@ const WORDS: Record<string, string> = {
     window: "maintenance window",
     monitor: "monitor",
     post: "update",
+    subscriber: "subscriber",
     group: "group",
     passkey: "passkey",
+    location: "location",
 };
 
 export const YOUR_PASSWORD = "your password";
@@ -94,7 +96,10 @@ const asked = (model: Model) => {
             body: "You will need to sign in again to see your monitors.",
         };
     const verb =
-        c.kind === "member" || c.kind === "account"
+        c.kind === "member" ||
+        c.kind === "subscriber" ||
+        c.kind === "location" ||
+        c.kind === "account"
             ? "Remove"
             : c.kind === "key"
               ? "Revoke"
@@ -103,18 +108,22 @@ const asked = (model: Model) => {
         c.kind === "key"
             ? "Anything using this key stops working at once."
             : c.kind === "member"
-              ? "They lose access to this team's monitors, channels and status pages."
+              ? "They lose access to this team's monitors, channels and status pages. Invitations they sent and nobody accepted yet end too."
               : c.kind === "invitation"
                 ? "The invitation link stops working."
                 : c.kind === "monitor"
                   ? "Its history and incidents go with it."
-                  : c.kind === "account"
-                    ? c.name === YOUR_PASSWORD
-                        ? model.instance?.passwordSignIn === false
-                            ? "Passwords are turned off on this server, so you cannot set a new one."
-                            : "A password reset by email sets a new one."
-                        : "Signing in with it again can link it back. To block it for good, block your account at the provider."
-                    : "This cannot be undone.";
+                  : c.kind === "subscriber"
+                    ? "Their address is deleted and no more updates go to it."
+                    : c.kind === "location"
+                      ? "Its token stops working at once. A monitor checked only from it is checked from the server again, or paused if it names a private address the server may not reach."
+                      : c.kind === "account"
+                        ? c.name === YOUR_PASSWORD
+                            ? model.instance?.passwordSignIn === false
+                                ? "Passwords are turned off on this server, so you cannot set a new one."
+                                : "A password reset by email sets a new one."
+                            : "Signing in with it again can link it back. To block it for good, block your account at the provider."
+                        : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }
         : { title: `${verb} ${c.name || (WORDS[c.kind] ?? c.kind)}?`, verb, body };

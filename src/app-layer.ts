@@ -1,3 +1,4 @@
+import { background } from "@brickkit/core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { Effect, Layer, Redacted } from "effect";
 import postgres from "postgres";
@@ -92,7 +93,11 @@ export function appLayer(options: MonitorAppOptions = {}) {
             if (options.mailer)
                 return Layer.merge(
                     options.mailer,
-                    Layer.succeed(Smtp)({ configured: async () => true, invalidate: () => {} }),
+                    Layer.succeed(Smtp)({
+                        configured: async () => true,
+                        ready: async () => true,
+                        invalidate: () => {},
+                    }),
                 );
             const { net } = yield* Network;
             const { secret, edition } = yield* Settings;
@@ -102,9 +107,11 @@ export function appLayer(options: MonitorAppOptions = {}) {
                 net,
                 selfHosted: edition === "self-hosted",
             });
-            return Layer.merge(
+            return Layer.mergeAll(
                 smtp.layer,
-                Layer.succeed(Smtp)({ configured: smtp.configured, invalidate: smtp.invalidate }),
+                Layer.succeed(Smtp)(smtp),
+                // Brick ends background work before it waits for the deliveries in flight.
+                background("mail", Effect.never.pipe(Effect.ensuring(Effect.sync(smtp.stop)))),
             );
         }),
     );

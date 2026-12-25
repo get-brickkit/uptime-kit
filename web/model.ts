@@ -3,6 +3,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import { AppRoute } from "./route";
+import { Search, SearchMessage } from "./search-model";
 import {
     ApiKey,
     Channel,
@@ -10,14 +11,17 @@ import {
     ImportPreview,
     ImportReport,
     MonitorView,
+    PageView,
     Passkey,
     Post,
     PublicPage,
     InviteInfo,
     Instance,
     LinkedAccount,
+    Location,
     Smtp,
     StatusPage,
+    Subscribers,
     Team,
     User,
     Window,
@@ -72,19 +76,36 @@ export const Model = Schema.Struct({
     importPreview: Schema.NullOr(ImportPreview),
     importReport: Schema.NullOr(ImportReport),
     editing: Schema.NullOr(Schema.String),
+    /** The provider's status page typed in the open form, and what came of looking at it: nothing yet, a page or an error. */
+    look: Schema.NullOr(
+        Schema.Struct({
+            url: Schema.String,
+            page: Schema.NullOr(PageView),
+            error: Schema.NullOr(Schema.String),
+        }),
+    ),
 
     channels: Schema.Array(Channel),
     pages: Schema.Array(StatusPage),
     posts: Schema.Array(Post),
     windows: Schema.Array(Window),
+    subscribers: Schema.NullOr(Schema.Struct({ pageId: Schema.String, list: Subscribers })),
+    locations: Schema.NullOr(Schema.Array(Location)),
+    /** The command of the location just added. It holds the token, so it is not loaded again. */
+    newLocation: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
     adminLoaded: Schema.Boolean,
     tests: Schema.Record(Schema.String, Schema.String),
 
     publicState: Schema.String,
     publicPage: Schema.NullOr(PublicPage),
+    /** The editor's page as a visitor would see it, as saved. */
+    pagePreview: Schema.NullOr(Schema.Struct({ pageId: Schema.String, page: PublicPage })),
+    /** Inside the preview frame: the page the editor sent. */
+    framed: Schema.NullOr(PublicPage),
 
     demo: Schema.Literals(["idle", "down", "recovered"]),
     notice: Schema.NullOr(Schema.String),
+    search: Search,
 });
 export type Model = typeof Model.Type;
 
@@ -94,6 +115,9 @@ export const Message = defineMessageUnion({
     CompletedNavigate: {},
     /** The dithered background is running. It changes nothing: Mount needs a Message to report. */
     CompletedMountBackdrop: {},
+    CompletedMountPreview: {},
+    LoadedPagePreview: { pageId: Schema.String, page: PublicPage },
+    ReceivedPreview: { page: PublicPage, now: Schema.Number },
     ClickedDemo: {},
     Ticked: { now: Schema.Number },
 
@@ -117,6 +141,12 @@ export const Message = defineMessageUnion({
         verified: Schema.Boolean,
         error: Schema.NullOr(Schema.String),
     },
+    LoadedLocations: { locations: Schema.Array(Location) },
+    SubmittedLocation: {},
+    CreatedLocation: { name: Schema.String, command: Schema.String },
+    DismissedNewLocation: {},
+    ClickedEditLocation: { id: Schema.String },
+    SubmittedLocationSettings: { id: Schema.String },
     LoadedPasskeys: { passkeys: Schema.Array(Passkey) },
     LoadedApiKeys: { apiKeys: Schema.Array(ApiKey) },
     SubmittedApiKey: {},
@@ -167,11 +197,14 @@ export const Message = defineMessageUnion({
         pages: Schema.Array(StatusPage),
         posts: Schema.Array(Post),
         windows: Schema.Array(Window),
+        locations: Schema.Array(Location),
     },
     FailedRequest: {
         scope: Schema.String,
         error: Schema.String,
         unauthorized: Schema.Boolean,
+        /** Something the person asked to change, and not only to see. */
+        change: Schema.optional(Schema.Boolean),
     },
 
     ClickedCheck: { id: Schema.String },
@@ -186,8 +219,14 @@ export const Message = defineMessageUnion({
         error: Schema.NullOr(Schema.String),
     },
 
+    /** Half a second went by since this address was typed. */
+    PausedTyping: { url: Schema.String },
+    LookedAtPage: { url: Schema.String, page: PageView },
+    FailedLook: { url: Schema.String, error: Schema.String, unauthorized: Schema.Boolean },
     ClickedEditMonitor: { id: Schema.String },
     ClickedCancelEdit: {},
+    ClickedEditChannel: { id: Schema.String },
+    SubmittedChannelSettings: { id: Schema.String, test: Schema.Boolean },
     SubmittedNewMonitor: {},
     SubmittedSettings: { id: Schema.String },
     ClickedPause: { id: Schema.String, paused: Schema.Boolean },
@@ -201,6 +240,12 @@ export const Message = defineMessageUnion({
     ClickedBadges: { id: Schema.String, enabled: Schema.Boolean, rotate: Schema.Boolean },
     SubmittedUnlock: { slug: Schema.String },
     UnlockedPage: { slug: Schema.String },
+    SubmittedSubscribe: { slug: Schema.String },
+    Subscribed: {},
+    LoadedSubscribers: { pageId: Schema.String, list: Subscribers },
+    ClickedExportSubscribers: { pageId: Schema.String },
+    /** The CSV file was handed to the browser. It changes nothing: a Command needs a Message to report. */
+    ExportedSubscribers: {},
     ClickedRemoveGroup: { pageId: Schema.String, index: Schema.Number },
     SubmittedPost: { pageId: Schema.String },
     ClickedResolvePost: { id: Schema.String, resolved: Schema.Boolean },
@@ -222,9 +267,16 @@ export const Message = defineMessageUnion({
     ClickedAcceptInvite: { id: Schema.String },
     ClickedDeclineInvite: { id: Schema.String },
     ChangedOrg: { id: Schema.String },
-    SucceededMutation: { op: Schema.String, scope: Schema.String },
+    SucceededMutation: {
+        op: Schema.String,
+        scope: Schema.String,
+        /** What the server answered: the row as it is now. */
+        answer: Schema.optional(Schema.Unknown),
+    },
 
     LoadedPublic: { page: PublicPage },
     FailedPublic: { notFound: Schema.Boolean },
+
+    GotSearch: { message: SearchMessage },
 });
 export type Message = typeof Message.Type;

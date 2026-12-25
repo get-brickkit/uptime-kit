@@ -37,7 +37,13 @@ export class Network extends Context.Service<
 
 export class Smtp extends Context.Service<
     Smtp,
-    { readonly configured: () => Promise<boolean>; readonly invalidate: () => void }
+    {
+        /** A mail server is set, maybe with a mistake that sending will name. */
+        readonly configured: () => Promise<boolean>;
+        /** Nothing is missing from the settings, so mail can be offered. */
+        readonly ready: () => Promise<boolean>;
+        readonly invalidate: () => void;
+    }
 >()("uptime/Smtp") {}
 
 export class Queries extends Context.Service<Queries, ReturnType<typeof createQueries>>()(

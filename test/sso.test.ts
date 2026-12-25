@@ -20,7 +20,7 @@ import { setupLink, verification } from "../src/db-schema";
 import { Mailer } from "../src/notify";
 import { checkProvider, join as joinTeam, NO_SSO, ssoFromEnv } from "../src/sso";
 import { signedQuery } from "../web/commands";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { expectStatus, open } from "./helpers";
 import { CLIENT_ID, CLIENT_SECRET, oidcProvider } from "./oidc-provider";
 
@@ -271,7 +271,7 @@ describe("sign-in settings", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
+describeDatabase("sign-in with a provider", () => {
     it("tells the page which providers there are, and no secrets", async () => {
         const { x } = await server({
             OIDC_NAME: "Acme ID",
@@ -420,6 +420,44 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         expect(await s.db.select().from(invitation).where(eq(invitation.id, id))).toMatchObject([
             { status: "canceled" },
         ]);
+    });
+
+    it("ends an invitation whose sender could not send it now", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        await s.invite("sender@example.com", "owner");
+        const kim = await signIn(s.x, { email: "sender@example.com" });
+        const from = async (email: string, role: string) => {
+            const id = await s.invite(email, role);
+            await s.db
+                .update(invitation)
+                .set({ inviterId: kim.user!.id })
+                .where(eq(invitation.id, id));
+        };
+        const setRole = (role: string) =>
+            s.db.update(member).set({ role }).where(eq(member.userId, kim.user!.id));
+        const roleOf = async (email: string) => {
+            const { error, user } = await signIn(s.x, { email });
+            return error ?? (await s.teamsOf(user!.id))[0]?.role;
+        };
+
+        await from("a@example.com", "owner");
+        expect(await roleOf("a@example.com")).toBe("owner");
+        // Changed in the database, so that nothing but the sign-in itself can notice.
+        await from("b@example.com", "owner");
+        await from("c@example.com", "member");
+        await setRole("admin");
+        expect(await roleOf("b@example.com")).toBe("invite_required");
+        expect(await roleOf("c@example.com")).toBe("member");
+        await from("d@example.com", "member");
+        await from("e@example.org", "owner");
+        await setRole("member");
+        expect(await roleOf("d@example.com")).toBe("invite_required");
+        // The domain still lets this one in, with the role of the domain.
+        expect(await roleOf("e@example.org")).toBe("member");
+        await from("f@example.com", "admin");
+        await s.db.delete(member).where(eq(member.userId, kim.user!.id));
+        expect(await roleOf("f@example.com")).toBe("invite_required");
+        expect((await s.users()).map((u) => u.email)).not.toContain("f@example.com");
     });
 
     it("does not put a removed person back on the team", async () => {
@@ -629,7 +667,7 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("the first account with a provider", () => {
+describeDatabase("the first account with a provider", () => {
     async function fresh(more: Record<string, string> = {}) {
         const x = await open({ edition: "self-hosted", sso: ssoFromEnv(env(more)) });
         const lines: string[] = [];
@@ -753,7 +791,7 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("with password sign-in off", () => {
+describeDatabase("with password sign-in off", () => {
     it("refuses passwords and resets, and keeps passkeys and API keys", async () => {
         const s = await server({ PASSWORD_SIGN_IN: "off" });
         const body = { email: "admin@example.com", password: PASSWORD, name: "a" };
@@ -815,7 +853,7 @@ describe.skipIf(!hasDatabase)("with password sign-in off", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
+describeDatabase("linked sign-in methods", () => {
     const list = async (x: Server, cookie: string) =>
         (await (await x.send("/api/auth/list-accounts", "GET", undefined, { cookie })).json()) as {
             id: string;
@@ -848,6 +886,13 @@ describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
         await expectStatus(await unlink(s.x, admin.cookie, provider.id), 403);
     });
 
+    it("links nothing for a session that ended, and says that it ended", async () => {
+        const s = await server();
+        const answer = await s.x.send("/api/auth/link-social", "POST", { provider: "oidc" }, ip());
+        await expectStatus(answer, 401);
+        expect(await answer.json()).toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
     it("links only a verified address that is this account's", async () => {
         const s = await server();
         const admin = await s.x.signIn("admin@example.com", PASSWORD);
@@ -861,7 +906,7 @@ describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("the cloud edition with providers", () => {
+describeDatabase("the cloud edition with providers", () => {
     it("keeps sign-up open, with a team of one's own, on verified addresses only", async () => {
         const x = await open({ edition: "cloud", sso: ssoFromEnv(env()) });
         const dee = await signIn(x, { email: "dee@anywhere.test" });
@@ -921,7 +966,7 @@ describe.skipIf(!hasDatabase)("the cloud edition with providers", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("an agent connecting after a provider sign-in", () => {
+describeDatabase("an agent connecting after a provider sign-in", () => {
     it("comes back to the consent page", async () => {
         const s = await server();
         await s.prove(s.owner.id);
@@ -972,7 +1017,7 @@ describe.skipIf(!hasDatabase)("an agent connecting after a provider sign-in", ()
     });
 });
 
-describe.skipIf(!hasDatabase)("GitHub", () => {
+describeDatabase("GitHub", () => {
     it("takes the verified flag of the address from GitHub's list of them", async () => {
         const x = await open({
             edition: "self-hosted",
@@ -992,7 +1037,7 @@ describe.skipIf(!hasDatabase)("GitHub", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a provider that takes the request and never answers", () => {
+describeDatabase("a provider that takes the request and never answers", () => {
     const DISCOVERY = "/.well-known/openid-configuration";
     const within = async <T>(ms: number, run: Promise<T>): Promise<T | "too slow"> =>
         Promise.race([run, new Promise<"too slow">((r) => setTimeout(r, ms, "too slow"))]);
@@ -1067,7 +1112,7 @@ describe.skipIf(!hasDatabase)("a provider that takes the request and never answe
     });
 });
 
-describe.skipIf(!hasDatabase)("two requests at the same time", () => {
+describeDatabase("two requests at the same time", () => {
     it("link one provider once, and both browsers are signed in", async () => {
         const s = await server();
         for (let round = 0; round < 5; round++) {
@@ -1130,7 +1175,7 @@ describe.skipIf(!hasDatabase)("two requests at the same time", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("an account whose address was never proven", () => {
+describeDatabase("an account whose address was never proven", () => {
     /** An admin invites Carol, makes her account with a password of their own, and joins as her. */
     async function carol() {
         const on = await server();
@@ -1348,7 +1393,7 @@ describe.skipIf(!hasDatabase)("an account whose address was never proven", () =>
     });
 });
 
-describe.skipIf(!hasDatabase)("an owner whose provider is gone", () => {
+describeDatabase("an owner whose provider is gone", () => {
     it("gets back in with a password reset, without ever having had a password", async () => {
         const mails: { to: string; text: string }[] = [];
         const x = await open({
@@ -1384,7 +1429,7 @@ describe.skipIf(!hasDatabase)("an owner whose provider is gone", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("the migration to one row for each identity", () => {
+describeDatabase("the migration to one row for each identity", () => {
     const folder = readdirSync(join(import.meta.dir, "../drizzle")).find((name) =>
         name.endsWith("_one_account_per_identity"),
     )!;
@@ -1416,7 +1461,7 @@ describe.skipIf(!hasDatabase)("the migration to one row for each identity", () =
     });
 });
 
-describe.skipIf(!hasDatabase)("a provider identity", () => {
+describeDatabase("a provider identity", () => {
     it("is not added next to another one of the same provider", async () => {
         const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
         const first = await signIn(s.x, { email: "sam@example.org", sub: "old-sam" });

@@ -1,0 +1,9 @@
+[install]
+# A bad release is usually found within days: a new version waits 3 days (in seconds) before it can enter bun.lock.
+minimumReleaseAge = 259200
+# Exact names only. The Brick packages come from the maintainers of Wakebird. To take an urgent fix early, add its
+# package here with the advisory it fixes.
+minimumReleaseAgeExcludes = ["@brickkit/cli", "@brickkit/core"]
+
+[test]
+preload = ["./test/preload.ts"]

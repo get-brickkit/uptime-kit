@@ -2,6 +2,7 @@ import { Option } from "effect";
 import type { Update } from "foldkit";
 import { Message, SESSION, type Model } from "./model";
 import {
+    AddLocation,
     AddPasskey,
     AnswerConsent,
     ApplyImport,
@@ -18,14 +19,18 @@ import {
     LoadDetail,
     LoadHref,
     LoadInvite,
+    LoadLocations,
     LoadSmtp,
     LoadMonitors,
     LoadOAuthClient,
     LoadPasskeys,
     LoadPublic,
+    LoadPagePreview,
     LoadTeam,
     LoadWorkspace,
+    LookAtPage,
     Navigate,
+    scrollToHash,
     PreviewImport,
     Replace,
     SaveSidebar,
@@ -40,10 +45,17 @@ import {
     TestChannel,
     TestSmtp,
     UnlockPage,
+    Subscribe,
+    LoadSubscribers,
+    DownloadCsv,
     VerifyDomain,
+    type SavedMonitor,
+    WaitForTyping,
 } from "./commands";
+import { csvOf } from "./shared/csv";
 import {
     apiKeyPayload,
+    channelFields,
     channelPayload,
     invitePayload,
     monitorPayload,
@@ -58,10 +70,16 @@ import {
     signUpPayload,
     smtpPayload,
     windowPayload,
+    withSaved,
     type Built,
 } from "./forms";
+import { hasSetting, isMonitorType } from "./shared/monitor-types";
+import type { Channel, StatusPage } from "./schemas";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
 import { ssoError } from "./view/sso";
+import { fillList, searchUpdate } from "./search";
+import { emptySearch } from "./search-model";
+import { SERVER_LOCATION } from "./shared/locations";
 
 type Result = Update.Return<Model, Message>;
 const isAuthRoute = (route: AppRoute) =>
@@ -107,6 +125,9 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
     ...tabCommands(model.route),
+    ...(model.route._tag === "StatusPage"
+        ? [LoadSubscribers({ pageId: model.route.id }), LoadPagePreview({ pageId: model.route.id })]
+        : []),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -117,9 +138,16 @@ const enter = (model: Model, route: AppRoute) => {
             : [CheckSetupLink()];
     if (model.session !== SESSION.SignedIn) return [];
     if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
-    if (route._tag === "Settings") return [LoadWorkspace(), ...tabCommands(route)];
+    if (route._tag === "Settings")
+        return [
+            LoadWorkspace(),
+            ...tabCommands(route),
+            ...(settingsTab(route) === "locations" ? [LoadLocations()] : []),
+        ];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
+    if (route._tag === "StatusPage")
+        return [LoadSubscribers({ pageId: route.id }), LoadPagePreview({ pageId: route.id })];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
@@ -140,6 +168,12 @@ const mutate = (model: Model, scope: string, op: string, payload: unknown): Resu
     commands: [RunMutation({ op, scope, payload })],
 });
 
+/** A new monitor starts on the server, whichever way its form is opened. */
+const picksFor = (model: Model, kind: string | null): Model["picks"] =>
+    kind === "monitor"
+        ? { ...model.picks, "monitor.new.locations": [SERVER_LOCATION] }
+        : model.picks;
+
 const noOrg = {
     workspace: null,
     team: null,
@@ -156,13 +190,65 @@ const noOrg = {
     monitorsLoaded: false,
     detail: null,
     editing: null,
+    look: null,
     importPreview: null,
     importReport: null,
     channels: [],
     pages: [],
     posts: [],
     windows: [],
+    subscribers: null,
+    locations: null,
+    newLocation: null,
+    pagePreview: null,
     adminLoaded: false,
+    search: emptySearch,
+};
+
+/** The form whose status page address this field changes, by the start of its field names. */
+const lookForm = (key: string) => /^(monitor\.new|set)\.(?:type|url)$/.exec(key)?.[1];
+
+/** Forgets the look at a status page, and the name it gave the new monitor. A name that was typed stays. */
+const withoutLook = (model: Model): Model => ({
+    ...model,
+    look: null,
+    fields:
+        model.look?.page && model.fields["monitor.new.name"] === model.look.page.name
+            ? withoutKey(model.fields, "monitor.new.name")
+            : model.fields,
+});
+
+/** After a pause in typing, looks at the address of a provider's status page: is it one that can be followed? */
+const lookWhenTyped = (model: Model, key: string): Result => {
+    const form = lookForm(key);
+    if (!form) return { model };
+    const type = model.fields[`${form}.type`] ?? "";
+    const follows = isMonitorType(type) && hasSetting(type, "statusPage");
+    const saved = model.monitors.find((m) => form === "set" && m.id === model.editing);
+    const url = model.fields[`${form}.url`]?.trim() || (saved?.target ?? "");
+    if (follows && model.look?.url === url) return { model };
+    // The name that came from the last page goes with it. One that was typed stays.
+    const name = `${form}.name`;
+    const taken =
+        form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
+    const fields = taken ? withoutKey(model.fields, name) : model.fields;
+    // Each address starts from the saved choice, or from none: what was chosen on another page is not on this one.
+    const picks = {
+        ...model.picks,
+        [`${form}.components`]: saved?.components.map((c) => c.id) ?? [],
+    };
+    // Until there is a dot, as in status.example.com, it is not an address yet.
+    if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
+        return { model: { ...model, fields, picks, look: null } };
+    return {
+        model: {
+            ...model,
+            fields,
+            picks,
+            look: { url, page: null, error: null },
+        },
+        commands: [WaitForTyping({ url })],
+    };
 };
 
 const signedOut = (model: Model): Model => ({
@@ -172,15 +258,42 @@ const signedOut = (model: Model): Model => ({
     ...noOrg,
     tests: {},
     busy: [],
-    // About the server, not the person: the sign-in page waits for the server unless this says it did not answer.
-    errors: model.errors.instance === undefined ? {} : { instance: model.errors.instance },
+    // About the server, not the person: the sign-in page waits for the server unless this says it did not answer,
+    // and the setup link is checked while the session loads.
+    errors: Object.fromEntries(
+        Object.entries(model.errors).filter(([key]) => key === "instance" || key === "form:setup"),
+    ),
     claimed: false,
 });
+
+/** Several requests can find the session gone, in any order. What the first one said must stay. */
+const sessionEnded = (model: Model, change: boolean): Result => {
+    const out = model.session === SESSION.SignedOut ? model : signedOut(model);
+    if (!change) return { model: out };
+    const told = {
+        ...out,
+        errors: withError(
+            out,
+            "form:signin",
+            "Your session ended, so your last change was not saved. Sign in and make it again.",
+        ),
+    };
+    return {
+        model: told,
+        commands: ["signIn", "SignIn"].includes(screenOf(told))
+            ? []
+            : [Navigate({ href: "/signin" })],
+    };
+};
 
 const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
+    addLocation: ["location.new."],
+    saveLocation: ["location.edit."],
     createChannel: ["channel."],
+    updateChannel: ["channelset."],
+    saveAndTestChannel: ["channelset."],
     createPage: ["page."],
     updatePage: ["group.", "pageset."],
     setPagePassword: ["pagepw."],
@@ -199,6 +312,7 @@ const CREATE: Record<string, { scope: string; op: string }> = {
     window: { scope: "form:window", op: "createWindow" },
     key: { scope: "form:apikey", op: "createKey" },
     invite: { scope: "form:team", op: "inviteMember" },
+    location: { scope: "form:location", op: "addLocation" },
     group: { scope: "form:group", op: "updatePage" },
     post: { scope: "form:post", op: "createPost" },
 };
@@ -228,6 +342,23 @@ const confirmed = (c: { kind: string; id: string }): Message => {
 
 const SWITCHES = ["acceptInvite", "switchOrg"];
 
+/**
+ * The lists with the row a save answered with. They load again after it, and a form opened before they arrive must
+ * not start on the old values: saving it would undo the change.
+ */
+const withAnswer = (model: Model, op: string, answer: unknown): Partial<Model> => {
+    if (op === "updateMonitor") {
+        const row = answer as SavedMonitor;
+        return { monitors: model.monitors.map((m) => (m.id === row.id ? withSaved(m, row) : m)) };
+    }
+    if (op === "updatePage") {
+        const row = answer as StatusPage;
+        return { pages: model.pages.map((p) => (p.id === row.id ? { ...p, ...row } : p)) };
+    }
+    const row = answer as Channel;
+    return { channels: model.channels.map((c) => (c.id === row.id ? { ...c, ...row } : c)) };
+};
+
 const DONE: Record<string, string> = {
     updateProfile: "Name saved.",
     changePassword: "Password changed. Other devices are signed out.",
@@ -236,14 +367,18 @@ const DONE: Record<string, string> = {
     updatePage: "Saved.",
 };
 
-const SERVER_PATH = /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$/;
+const SERVER_PATH =
+    /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$|^\/changelog\.xml$/;
 
 export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
         ChangedUrl: ({ url }) => {
             const route = urlToRoute(url);
+            const { opening } = model.search;
             const next: Model = {
-                ...model,
+                ...withoutLook(model),
+                // The same clean slate as ClickedOpenCreate gives a form.
+                errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
                     route._tag === "Invite" && model.session !== SESSION.SignedIn
@@ -258,21 +393,36 @@ export const update = (model: Model, message: Message): Result =>
                         ? model.newKey
                         : null,
                 revoking: null,
-                creating: null,
+                creating: opening,
+                picks: picksFor(model, opening),
                 confirm: null,
+                newLocation:
+                    route._tag === "Settings" && settingsTab(route) === "locations"
+                        ? model.newLocation
+                        : null,
+                search: { ...emptySearch, said: model.search.said },
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
             const redirect = model.session === SESSION.SignedIn && isAuthRoute(route);
+            const opened =
+                opening === "monitor" ? lookWhenTyped(next, "monitor.new.url") : { model: next };
             return {
-                model: next,
-                commands: redirect ? [Navigate({ href: "/" })] : enter(next, route),
+                model: { ...opened.model, picks: next.picks },
+                commands: redirect
+                    ? [Navigate({ href: "/" })]
+                    : [...enter(next, route), ...scrollToHash(url), ...(opened.commands ?? [])],
             };
         },
         ClickedLink: ({ request }) => {
+            // The preview is for looking at: its links would replace it with another screen.
+            if (model.route._tag === "Preview") return { model };
             if (request._tag === "External")
                 return { model, commands: [LoadHref({ href: request.href })] };
-            const href = request.url.pathname + Option.getOrElse(request.url.search, () => "");
+            const href =
+                request.url.pathname +
+                Option.getOrElse(request.url.search, () => "") +
+                Option.match(request.url.hash, { onNone: () => "", onSome: (hash) => `#${hash}` });
             return {
                 model,
                 commands: [
@@ -284,6 +434,19 @@ export const update = (model: Model, message: Message): Result =>
         },
         CompletedNavigate: () => ({ model }),
         CompletedMountBackdrop: () => ({ model }),
+        CompletedMountPreview: () => ({ model }),
+        // A late answer for a page the person has left must not replace the one they are on.
+        LoadedPagePreview: ({ pageId, page }) =>
+            model.route._tag === "StatusPage" && model.route.id === pageId
+                ? {
+                      model: {
+                          ...model,
+                          pagePreview: { pageId, page },
+                          errors: withError(model, `preview:${pageId}`, null),
+                      },
+                  }
+                : { model },
+        ReceivedPreview: ({ page, now }) => ({ model: { ...model, framed: page, now } }),
         ClickedDemo: () => ({
             model: { ...model, demo: model.demo === "down" ? "recovered" : "down" },
         }),
@@ -296,6 +459,13 @@ export const update = (model: Model, message: Message): Result =>
                 model: next,
                 commands: [
                     LoadMonitors(),
+                    // Whether a location is there changes by itself.
+                    ...(model.locations?.some((l) => !l.builtin) &&
+                    (model.route._tag === "Monitor" ||
+                        (model.route._tag === "Settings" &&
+                            settingsTab(model.route) === "locations"))
+                        ? [LoadLocations()]
+                        : []),
                     ...(model.route._tag === "Settings" ? [LoadWorkspace()] : []),
                     ...(model.route._tag === "Monitor" ? [LoadDetail({ id: model.route.id })] : []),
                 ],
@@ -330,7 +500,11 @@ export const update = (model: Model, message: Message): Result =>
             ],
         }),
         LoadedWorkspace: ({ workspace }) => ({
-            model: { ...model, workspace, errors: withError(model, "workspace", null) },
+            model: fillList({
+                ...model,
+                workspace,
+                errors: withError(model, "workspace", null),
+            }).model,
             commands: [
                 ...(settingsTab(model.route) === "team"
                     ? [LoadTeam({ orgId: workspace.org.id })]
@@ -354,13 +528,9 @@ export const update = (model: Model, message: Message): Result =>
                       },
                       commands: [LoadPublic({ slug: instance.domainSlug })],
                   }
-                : {
-                      model: { ...model, instance },
-                      commands:
-                          model.route._tag === "Setup" && !instance.setupNeeded
-                              ? [Replace({ href: "/signin" })]
-                              : [],
-                  },
+                : model.route._tag === "Setup" && !instance.setupNeeded
+                  ? { model: { ...model, instance }, commands: [Replace({ href: "/signin" })] }
+                  : fillList({ ...model, instance }),
         CheckedSetupLink: ({ works }) => ({
             model: {
                 ...model,
@@ -502,6 +672,69 @@ export const update = (model: Model, message: Message): Result =>
             },
             commands: verified ? [LoadAdmin()] : [],
         }),
+        LoadedLocations: ({ locations }) => ({
+            model: { ...model, locations, errors: withError(model, "locations", null) },
+        }),
+        SubmittedLocation: () => {
+            const name = (model.fields["location.new.name"] ?? "").trim();
+            if (name === "")
+                return {
+                    model: {
+                        ...model,
+                        errors: withError(model, "form:location", "Give the location a name"),
+                    },
+                };
+            return {
+                model: {
+                    ...model,
+                    busy: [...model.busy, "form:location"],
+                    errors: withError(model, "form:location", null),
+                },
+                commands: [
+                    AddLocation({
+                        name,
+                        channelId: model.fields["location.new.channel"] || null,
+                    }),
+                ],
+            };
+        },
+        CreatedLocation: ({ name, command }) => ({
+            model: {
+                ...model,
+                busy: same(model.busy, "form:location"),
+                fields: clearPrefix(model.fields, "location.new."),
+                creating: null,
+                newLocation: { name, command },
+            },
+            commands: [LoadLocations()],
+        }),
+        DismissedNewLocation: () => ({ model: { ...model, newLocation: null } }),
+        ClickedEditLocation: ({ id }) => {
+            const l = model.locations?.find((x) => x.id === id);
+            // While the form still saves, the answer would close this one.
+            return l && !model.busy.includes("form:locationEdit")
+                ? {
+                      model: {
+                          ...model,
+                          editing: `location:${id}`,
+                          fields: {
+                              ...clearPrefix(model.fields, "location.edit."),
+                              "location.edit.name": l.name,
+                              "location.edit.channel": l.channelId ?? "",
+                          },
+                          errors: withError(model, "form:locationEdit", null),
+                      },
+                  }
+                : { model };
+        },
+        SubmittedLocationSettings: ({ id }) =>
+            mutate(model, "form:locationEdit", "saveLocation", {
+                id,
+                name: model.fields["location.edit.name"] ?? "",
+                ...(id === SERVER_LOCATION
+                    ? {}
+                    : { channelId: model.fields["location.edit.channel"] || null }),
+            }),
         LoadedSmtp: ({ smtp }) => ({
             model: { ...model, smtp, errors: withError(model, "smtp", null) },
         }),
@@ -546,13 +779,18 @@ export const update = (model: Model, message: Message): Result =>
         DismissedNewKey: () => ({ model: { ...model, newKey: null } }),
         ClickedRevokeKey: ({ id }) => ({ model: { ...model, revoking: id } }),
         ClickedCancelRevoke: () => ({ model: { ...model, revoking: null } }),
-        ClickedOpenCreate: ({ kind }) => ({
-            model: {
+        ClickedOpenCreate: ({ kind }) => {
+            const next = {
                 ...model,
+                picks: picksFor(model, kind),
                 creating: kind,
                 errors: withError(model, CREATE[kind]?.scope ?? "", null),
-            },
-        }),
+            };
+            // An address left in the form from before is looked at again.
+            if (kind !== "monitor") return { model: next };
+            const looked = lookWhenTyped({ ...next, look: null }, "monitor.new.url");
+            return { ...looked, model: { ...looked.model, picks: next.picks } };
+        },
         ClickedAddChannel: ({ kind }) => ({
             model: {
                 ...model,
@@ -561,7 +799,7 @@ export const update = (model: Model, message: Message): Result =>
                 errors: withError(model, CREATE.channel.scope, null),
             },
         }),
-        ClickedCloseCreate: () => ({ model: { ...model, creating: null } }),
+        ClickedCloseCreate: () => ({ model: { ...withoutLook(model), creating: null } }),
         ClickedAskDelete: ({ kind, id, name }) => ({
             model: { ...model, editing: null, confirm: { kind, id, name } },
         }),
@@ -612,9 +850,46 @@ export const update = (model: Model, message: Message): Result =>
             commands: [Navigate({ href: "/" })],
         }),
 
-        UpdatedField: ({ key, value }) => ({
-            model: { ...model, fields: { ...model.fields, [key]: value } },
+        UpdatedField: ({ key, value }) =>
+            lookWhenTyped({ ...model, fields: { ...model.fields, [key]: value } }, key),
+        PausedTyping: ({ url }) => ({
+            model,
+            commands: model.look?.url === url ? [LookAtPage({ url })] : [],
         }),
+        LookedAtPage: ({ url, page }) => {
+            if (model.look?.url !== url) return { model };
+            if (model.editing === null && model.creating !== "monitor") return { model };
+            const form = model.editing === null ? "monitor.new" : "set";
+            const key = `${form}.components`;
+            const listed = new Set(page.components.map((c) => c.id));
+            const saved = model.monitors.find((m) => m.id === model.editing);
+            // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
+            const kept =
+                saved && page.url === saved.target ? saved.components.map((c) => c.id) : [];
+            const name = `${form}.name`;
+            return {
+                model: {
+                    ...model,
+                    look: { url, page, error: null },
+                    picks: {
+                        ...model.picks,
+                        [key]: (model.picks[key] ?? []).filter(
+                            (id) => listed.has(id) || kept.includes(id),
+                        ),
+                    },
+                    fields:
+                        form === "set" || model.fields[name]?.trim()
+                            ? model.fields
+                            : { ...model.fields, [name]: page.name },
+                },
+            };
+        },
+        FailedLook: ({ url, error, unauthorized }) =>
+            unauthorized
+                ? sessionEnded(model, false)
+                : model.look?.url === url
+                  ? { model: { ...model, look: { url, page: null, error } } }
+                  : { model },
         ToggledPick: ({ key, value }) => {
             const chosen = model.picks[key] ?? [];
             return {
@@ -733,14 +1008,13 @@ export const update = (model: Model, message: Message): Result =>
                 : { model: { ...model, errors: withError(model, "form:signup", built.error) } };
         },
 
-        LoadedMonitors: ({ monitors }) => ({
-            model: {
+        LoadedMonitors: ({ monitors }) =>
+            fillList({
                 ...model,
                 monitors,
                 monitorsLoaded: true,
                 errors: withError(model, "overview", null),
-            },
-        }),
+            }),
         LoadedDetail: ({ id, detail }) =>
             model.route._tag === "Monitor" && model.route.id === id
                 ? {
@@ -751,20 +1025,20 @@ export const update = (model: Model, message: Message): Result =>
                       },
                   }
                 : { model },
-        LoadedAdmin: ({ channels, pages, posts, windows }) => ({
-            model: {
+        LoadedAdmin: ({ channels, pages, posts, windows, locations }) =>
+            fillList({
                 ...model,
+                locations,
                 channels,
                 pages,
                 posts,
                 windows,
                 adminLoaded: true,
                 errors: withError(model, "admin", null),
-            },
-        }),
-        FailedRequest: ({ scope, error, unauthorized }) =>
+            }),
+        FailedRequest: ({ scope, error, unauthorized, change }) =>
             unauthorized
-                ? { model: signedOut(model) }
+                ? sessionEnded(model, change === true)
                 : {
                       model: {
                           ...model,
@@ -815,6 +1089,7 @@ export const update = (model: Model, message: Message): Result =>
                 busy: model.busy.filter((b) => !b.startsWith("sign:")),
                 newKey: { name, secret },
             },
+            commands: [LoadAdmin()],
         }),
         ClickedToggleWindow: ({ id, active }) =>
             mutate(model, "form:list", "updateWindow", { id, data: { active } }),
@@ -828,19 +1103,56 @@ export const update = (model: Model, message: Message): Result =>
 
         ClickedEditMonitor: ({ id }) => {
             const m = model.monitors.find((x) => x.id === id);
-            return m
+            // While the form still saves, the list holds the old values, and the answer would close the form.
+            return m && !model.busy.includes("form:settings")
+                ? lookWhenTyped(
+                      {
+                          ...model,
+                          editing: id,
+                          look: null,
+                          fields: { ...clearPrefix(model.fields, "set."), ...settingsFields(m) },
+                          picks: {
+                              ...model.picks,
+                              "set.channels": m.channelIds,
+                              "set.locations":
+                                  m.locationIds.length === 0 ? [SERVER_LOCATION] : m.locationIds,
+                              "set.components": m.components.map((c) => c.id),
+                          },
+                          errors: withError(model, "form:settings", null),
+                      },
+                      "set.url",
+                  )
+                : { model };
+        },
+        ClickedEditChannel: ({ id }) => {
+            const c = model.channels.find((x) => x.id === id);
+            // While it still saves, the list holds the old values, and the answer would close the form.
+            return c && !model.busy.includes(`channelset:${id}`)
                 ? {
                       model: {
                           ...model,
                           editing: id,
-                          fields: { ...clearPrefix(model.fields, "set."), ...settingsFields(m) },
-                          picks: { ...model.picks, "set.channels": m.channelIds },
-                          errors: withError(model, "form:settings", null),
+                          fields: {
+                              ...clearPrefix(model.fields, "channelset."),
+                              ...channelFields(c),
+                          },
+                          errors: withError(model, `channelset:${id}`, null),
                       },
                   }
                 : { model };
         },
-        ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
+        SubmittedChannelSettings: ({ id, test }) => {
+            const c = model.channels.find((x) => x.id === id);
+            return c
+                ? submit(
+                      model,
+                      `channelset:${id}`,
+                      test ? "saveAndTestChannel" : "updateChannel",
+                      channelPayload(model.fields, c),
+                  )
+                : { model };
+        },
+        ClickedCancelEdit: () => ({ model: { ...model, editing: null, look: null } }),
         SubmittedNewMonitor: () =>
             submit(
                 model,
@@ -917,6 +1229,66 @@ export const update = (model: Model, message: Message): Result =>
             },
             commands: [LoadPublic({ slug })],
         }),
+        SubmittedSubscribe: ({ slug }) => {
+            const email = (model.fields["subscribe.email"] ?? "").trim();
+            const { subscribe: _sent, ...done } = model.done;
+            return email === ""
+                ? {
+                      model: {
+                          ...model,
+                          done,
+                          errors: withError(model, "subscribe", "Enter your email address"),
+                      },
+                  }
+                : {
+                      model: {
+                          ...model,
+                          done,
+                          busy: [...model.busy, "subscribe"],
+                          errors: withError(model, "subscribe", null),
+                      },
+                      commands: [Subscribe({ slug, email })],
+                  };
+        },
+        Subscribed: () => ({
+            model: {
+                ...model,
+                busy: same(model.busy, "subscribe"),
+                fields: clearPrefix(model.fields, "subscribe."),
+                done: { ...model.done, subscribe: "Check your inbox to confirm." },
+            },
+        }),
+        LoadedSubscribers: ({ pageId, list }) =>
+            model.route._tag === "StatusPage" && model.route.id === pageId
+                ? {
+                      model: {
+                          ...model,
+                          subscribers: { pageId, list },
+                          errors: withError(model, "subscribers", null),
+                      },
+                  }
+                : { model },
+        ClickedExportSubscribers: ({ pageId }) => {
+            const page = model.pages.find((p) => p.id === pageId);
+            const items =
+                model.subscribers?.pageId === pageId ? model.subscribers.list.items : null;
+            if (!page || !items) return { model };
+            const rows = items.flatMap((s) =>
+                s.confirmedAt === null
+                    ? []
+                    : [[s.email, "confirmed", new Date(s.confirmedAt).toISOString()]],
+            );
+            return {
+                model,
+                commands: [
+                    DownloadCsv({
+                        name: `subscribers-${page.slug}.csv`,
+                        text: csvOf([["email", "status", "since"], ...rows]),
+                    }),
+                ],
+            };
+        },
+        ExportedSubscribers: () => ({ model }),
         ClickedOpenPage: ({ id }) => ({
             model,
             commands: [Navigate({ href: `/status-pages/${id}` })],
@@ -1020,8 +1392,19 @@ export const update = (model: Model, message: Message): Result =>
             id === model.workspace?.org.id
                 ? { model }
                 : mutate(model, "org:switch", "switchOrg", { id }),
-        SucceededMutation: ({ op, scope }) => {
-            const prefixes = FORM_PREFIX[op] ?? [];
+        SucceededMutation: ({ op, scope, answer }) => {
+            const channelId = scope.startsWith("channelset:") ? scope.slice(11) : null;
+            // Pause is an update too, and the form that sent this may be closed and another one open by now.
+            const onLocation = model.editing?.startsWith("location:") === true;
+            const closes =
+                channelId === null
+                    ? scope === "form:settings" &&
+                      !onLocation &&
+                      !model.channels.some((c) => c.id === model.editing)
+                    : channelId === model.editing;
+            const edits = op === "updateMonitor" || channelId !== null;
+            const answered = edits || op === "updatePage";
+            const prefixes = edits && !closes ? [] : (FORM_PREFIX[op] ?? []);
             const switched = SWITCHES.includes(op);
             const leaves = switched || op === "declineInvite";
             const next: Model = {
@@ -1039,14 +1422,21 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing: op === "updateMonitor" ? null : model.editing,
+                editing: closes || (op === "saveLocation" && onLocation) ? null : model.editing,
+                tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
+                ...(answered && answer !== undefined ? withAnswer(model, op, answer) : {}),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =
                 (leaves && (model.route._tag === "Invite" || model.route._tag === "Monitor")) ||
                 (op === "deleteMonitor" && model.route._tag === "Monitor");
+            // The test route sends through what is saved, so a test waits for the save.
+            const test =
+                op === "saveAndTestChannel" && channelId !== null
+                    ? update(next, Message.ClickedTestChannel({ id: channelId }))
+                    : null;
             return {
-                model: next,
+                model: test?.model ?? next,
                 commands: [
                     ...(op === "declineInvite"
                         ? []
@@ -1058,9 +1448,12 @@ export const update = (model: Model, message: Message): Result =>
                     settingsTab(model.route) === "profile"
                         ? [Replace({ href: "/settings/profile" })]
                         : []),
+                    ...(test?.commands ?? []),
                 ],
             };
         },
+
+        GotSearch: ({ message }) => searchUpdate(model, message, update),
 
         LoadedPublic: ({ page }) => ({
             model: { ...model, publicState: "ready", publicPage: page },
@@ -1098,6 +1491,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     tests: {},
     publicState: route._tag === "Status" ? "loading" : "idle",
     publicPage: null,
+    framed: null,
     demo: "idle",
     notice: null,
 });

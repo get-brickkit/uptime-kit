@@ -2,10 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { Option } from "effect";
 import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
+import { describe as explain } from "../web/commands";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
+    bucketOf,
     chartGeometry,
     formatPct,
+    isLocalUrl,
     stats,
     statusOf,
     summarize,
@@ -19,9 +22,11 @@ import {
     settingsFields,
     smtpPayload,
 } from "../web/forms";
-import { badgeSnippets, certNote } from "../web/domain";
+import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
+import { DEFAULT_LOOK } from "../web/shared/designs";
 import { responseChart } from "../web/view/ui";
+import { home, monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -56,7 +61,16 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    matchers: "",
+    alertExpiryHours: 24,
+    components: [],
+    degradedIsDown: false,
+    alertLastCallAt: null,
     channelIds: [],
+    locationIds: [],
+    locationRule: "most",
+    unchecked: false,
+    undecided: false,
     paused: false,
     state: "up",
     failures: 0,
@@ -97,6 +111,22 @@ const instance = {
     passwordSignIn: true,
     providers: [],
 };
+describe("a visitor who tries too often", () => {
+    it("reads how many minutes to wait, in plain words", () => {
+        const limited = (retryAfterSeconds: number) =>
+            explain({
+                cause: {
+                    name: "ActionExecutionError",
+                    code: "RATE_LIMITED",
+                    status: 429,
+                    message: `Too many calls to 'subscribe'; retry in ${retryAfterSeconds} s`,
+                    details: { retryAfterSeconds },
+                },
+            }).error;
+        expect(limited(597)).toBe("Too many tries. Try again in 10 minutes.");
+        expect(limited(12)).toBe("Too many tries. Try again in 1 minute.");
+    });
+});
 
 describe("routes and the first screen", () => {
     it("parses the app's addresses, and the public status page by slug", () => {
@@ -111,9 +141,9 @@ describe("routes and the first screen", () => {
     });
 
     it("starts by looking up the session, except on a public status page, which needs no account", () => {
-        const home = init(url("/"));
-        expect(names(home)).toEqual(["LoadSession", "LoadInstance"]);
-        expect(home.model.session).toBe(SESSION.Loading);
+        const start = init(url("/"));
+        expect(names(start)).toEqual(["LoadSession", "LoadInstance"]);
+        expect(start.model.session).toBe(SESSION.Loading);
         const status = init(url("/status/acme"));
         expect(names(status)).toEqual(["LoadPublic"]);
         expect(status.model.publicState).toBe("loading");
@@ -286,14 +316,26 @@ describe("mail settings", () => {
         const loaded = update(
             model,
             Message.LoadedWorkspace({
-                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "owner", orgs: [] },
+                workspace: {
+                    userId: "u",
+                    org: { id: "o", name: "O" },
+                    role: "owner",
+                    orgs: [],
+                    mail: true,
+                },
             }),
         );
         expect(names(loaded)).toContain("LoadSmtp");
         const member = update(
             model,
             Message.LoadedWorkspace({
-                workspace: { userId: "u", org: { id: "o", name: "O" }, role: "member", orgs: [] },
+                workspace: {
+                    userId: "u",
+                    org: { id: "o", name: "O" },
+                    role: "member",
+                    orgs: [],
+                    mail: true,
+                },
             }),
         );
         expect(names(member)).not.toContain("LoadSmtp");
@@ -518,7 +560,9 @@ describe("failed requests", () => {
             footer: "",
             customCss: "",
             theme: "auto",
+            look: DEFAULT_LOOK,
             locked: false,
+            subscribe: false,
             overall: "operational",
             groups: [],
             incidents: [],
@@ -539,6 +583,174 @@ describe("failed requests", () => {
                 Message.FailedPublic({ notFound: true }),
             ).model.publicState,
         ).toBe("notFound");
+    });
+});
+
+describe("a session that ended", () => {
+    const refused = (scope: string, change?: boolean) =>
+        Message.FailedRequest({ scope, error: "Unauthorized", unauthorized: true, change });
+    const said = (m: ModelType) => m.errors["form:signin"];
+
+    it("says on the sign-in page that a change was not saved", () => {
+        const m = signedIn({ route: AppRoute.Notifications(), busy: ["form:settings"], instance });
+        const out = update(m, refused("form:settings", true));
+        expect(out.model.session).toBe(SESSION.SignedOut);
+        expect(screenOf(out.model)).toBe("signIn");
+        expect(names(out)).toEqual([]);
+        expect(said(out.model)).toContain("your last change was not saved");
+        expect(said(update(m, refused("overview")).model)).toBeUndefined();
+
+        const back = update(
+            out.model,
+            Message.SucceededAuth({ user: { id: "u1", email: "ada@example.com", name: "ada" } }),
+        );
+        expect(said(back.model)).toBeUndefined();
+    });
+
+    it("says it whichever request finds out first", () => {
+        for (const order of [
+            [refused("overview"), refused("form:settings", true)],
+            [refused("form:settings", true), refused("overview")],
+        ]) {
+            const m = order.reduce((at, message) => update(at, message).model, signedIn());
+            expect(said(m)).toContain("not saved");
+        }
+    });
+
+    it("tells an ended session from the other refusals of the sign-in library", () => {
+        const answered = (status: number, code: string) =>
+            explain({ cause: Object.assign(new Error("No"), { status, code }) });
+        expect(answered(401, "UNAUTHORIZED").unauthorized).toBe(true);
+        expect(answered(401, "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_MEMBER")).toEqual({
+            error: "No",
+            unauthorized: false,
+        });
+        expect(answered(401, "INVALID_EMAIL_OR_PASSWORD").unauthorized).toBe(false);
+    });
+
+    it("goes to the sign-in page from an address that would show the landing page", () => {
+        const at = (edition: "cloud" | "self-hosted") =>
+            update(
+                signedIn({ instance: { edition } as ModelType["instance"] }),
+                refused("form:monitor", true),
+            ).commands?.map((c) => c.args);
+        expect(at("cloud")).toEqual([{ href: "/signin" }]);
+        expect(at("self-hosted")).toEqual([]);
+    });
+});
+
+describe("a form opened right after a save", () => {
+    const answer = {
+        id: "a",
+        name: "New name",
+        type: "http",
+        url: "https://a.test/new",
+        headers: [{ name: "X-New", value: "" }],
+        intervalSec: 300,
+        channelIds: ["c1"],
+        pushToken: null,
+        badgeToken: null,
+    };
+    const m = () => signedIn({ monitors: [monitor("a"), monitor("b")], monitorsLoaded: true });
+    const open = (at: ModelType, id = "a") => update(at, Message.ClickedEditMonitor({ id })).model;
+    const saved = (at: ModelType, scope = "form:settings") =>
+        update(at, Message.SucceededMutation({ op: "updateMonitor", scope, answer }));
+
+    it("starts with what was saved, before the list has loaded again", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const done = saved(pressed);
+        expect(done.model.editing).toBeNull();
+        expect(names(done)).toContain("LoadMonitors");
+        const again = open(done.model);
+        expect(again.fields).toMatchObject({
+            "set.name": "New name",
+            "set.interval": "300",
+            "set.headers": "X-New: ",
+        });
+        expect(again.picks["set.channels"]).toEqual(["c1"]);
+        expect(again.monitors.map((x) => x.target)).toEqual([
+            "https://a.test/new",
+            "https://b.test/",
+        ]);
+    });
+
+    it("lists the new address of each type at once", () => {
+        const target = (type: MonitorView["type"], at: object) =>
+            update(
+                signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, type, url: "", host: "", port: 0, ...at },
+                }),
+            ).model.monitors[0]!.target;
+        expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
+        expect(target("ping", { host: "db.test" })).toBe("db.test");
+        expect(target("push", {})).toBe("old");
+        expect(target("alertmanager", {})).toBe("old");
+    });
+
+    it("lists a followed status page with its new address and components, and opens on them", () => {
+        const url = "https://status.new.test/";
+        const components = [{ id: "7", name: "Payouts" }];
+        const done = update(
+            signedIn({
+                monitors: [
+                    monitor("a", { type: "statuspage", target: "https://status.old.test/" }),
+                ],
+            }),
+            Message.SucceededMutation({
+                op: "updateMonitor",
+                scope: "form:settings",
+                answer: { ...answer, type: "statuspage", url, components, degradedIsDown: true },
+            }),
+        ).model;
+        expect(done.monitors[0]).toMatchObject({ target: url, components, degradedIsDown: true });
+        const again = open(done);
+        expect(again.look?.url).toBe(url);
+        expect(again.picks["set.components"]).toEqual(["7"]);
+        expect(again.fields["set.degradedIsDown"]).toBe("true");
+    });
+
+    it("a second group on a status page is added to the first", () => {
+        const page = { id: "p1", title: "t", groups: [] } as unknown as StatusPage;
+        const first = { name: "One", monitorIds: ["a"] };
+        const add = (at: ModelType, name: string) =>
+            update(
+                {
+                    ...at,
+                    fields: { "group.p1.name": name },
+                    picks: { "group.p1.monitors": ["a"] },
+                },
+                Message.SubmittedGroup({ pageId: "p1" }),
+            );
+        const done = update(
+            add(signedIn({ pages: [page] }), "One").model,
+            Message.SucceededMutation({
+                op: "updatePage",
+                scope: "form:group",
+                answer: { ...page, groups: [first] },
+            }),
+        ).model;
+        expect(add(done, "Two").commands?.[0]).toMatchObject({
+            args: { payload: { data: { groups: [first, { name: "Two", monitorIds: ["a"] }] } } },
+        });
+    });
+
+    it("does not open while the form still saves", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const closed = update(pressed, Message.ClickedCancelEdit()).model;
+        expect(open(closed).editing).toBeNull();
+        expect(open(saved(closed).model).editing).toBe("a");
+    });
+
+    it("stays open, with what was typed, when a pause from before is answered", () => {
+        const at = update(
+            open(m(), "b"),
+            Message.UpdatedField({ key: "set.name", value: "typed" }),
+        ).model;
+        const after = saved(at, "form:list").model;
+        expect([after.editing, after.fields["set.name"]]).toEqual(["b", "typed"]);
     });
 });
 
@@ -578,6 +790,209 @@ describe("forms", () => {
                 "win.monitors"
             ],
         ).toEqual(["b"]);
+    });
+
+    describe("the address of a provider's status page", () => {
+        const PAGE = {
+            kind: "Instatus",
+            name: "Pay",
+            url: "https://status.pay.test/",
+            problem: null,
+            degraded: null,
+            components: [
+                {
+                    id: "1",
+                    name: "API",
+                    group: "",
+                    status: "Degraded performance",
+                    down: "degraded" as const,
+                },
+                { id: "2", name: "Docs", group: "", status: "Major outage", down: "yes" as const },
+            ],
+        };
+        const type = (m: ModelType, key: string, value: string) =>
+            update(m, Message.UpdatedField({ key, value }));
+        const typed = (address: string) =>
+            type(
+                signedIn({
+                    creating: "monitor",
+                    fields: { "monitor.new.type": "statuspage" },
+                }),
+                "monitor.new.url",
+                address,
+            );
+        const drawn = (m: ModelType) => JSON.stringify(home(Html.inertHtml as never, m));
+
+        it("is looked at after a pause in typing, and only the last one", () => {
+            expect(names(typed("status"))).toEqual([]);
+            const first = typed("status.pay.te");
+            expect(names(first)).toEqual(["WaitForTyping"]);
+            const last = type(first.model, "monitor.new.url", "status.pay.test").model;
+            const wake = (url: string) => names(update(last, Message.PausedTyping({ url })));
+            expect(wake("status.pay.te")).toEqual([]);
+            expect(wake("status.pay.test")).toEqual(["LookAtPage"]);
+            const late = Message.LookedAtPage({ url: "status.pay.te", page: PAGE });
+            expect(update(last, late).model.look?.page).toBeNull();
+            expect(drawn(last)).toContain("Looking at the page");
+        });
+
+        it("is not looked at for another type of monitor", () => {
+            const m = signedIn({ creating: "monitor", fields: { "monitor.new.type": "http" } });
+            const other = type(m, "monitor.new.url", "https://status.pay.test");
+            expect(names(other)).toEqual([]);
+            expect(names(type(other.model, "monitor.new.type", "statuspage"))).toEqual([
+                "WaitForTyping",
+            ]);
+        });
+
+        it("fills in the name, lists the components and sends the chosen ones", () => {
+            const url = "status.pay.test";
+            const found = update(typed(url).model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(found.fields["monitor.new.name"]).toBe("Pay");
+            expect(drawn(found)).toContain("Major outage");
+            const chosen = update(
+                found,
+                Message.ToggledPick({ key: "monitor.new.components", value: "2" }),
+            ).model;
+            expect(update(chosen, Message.SubmittedNewMonitor()).commands![0]!.args).toMatchObject({
+                payload: {
+                    type: "statuspage",
+                    name: "Pay",
+                    url,
+                    components: [{ id: "2", name: "" }],
+                    degradedIsDown: false,
+                },
+            });
+            // Another page has another name and other components.
+            const elsewhere = type(chosen, "monitor.new.url", "status.other.test").model;
+            const other = { ...PAGE, name: "Other", components: [PAGE.components[0]!] };
+            const next = update(
+                elsewhere,
+                Message.LookedAtPage({ url: "status.other.test", page: other }),
+            ).model;
+            expect(next.picks["monitor.new.components"]).toEqual([]);
+            expect(next.fields["monitor.new.name"]).toBe("Other");
+            const named = type(found, "monitor.new.name", "Mine").model;
+            const kept = type(named, "monitor.new.url", "status.other.test").model;
+            expect(kept.fields["monitor.new.name"]).toBe("Mine");
+        });
+
+        it("warns before saving when the whole page is in trouble, until components are chosen", () => {
+            const url = "status.pay.test";
+            const warning = "would be down as soon as you save it";
+            const found = (page: typeof PAGE) =>
+                update(typed(url).model, Message.LookedAtPage({ url, page })).model;
+            expect(drawn(found(PAGE))).not.toContain(warning);
+            const bad = found({ ...PAGE, problem: "Major outage: Docs" as never });
+            expect(drawn(bad)).toContain(warning);
+            const slow = found({ ...PAGE, degraded: "Degraded performance: API" as never });
+            expect(drawn(slow)).not.toContain(warning);
+            expect(drawn(type(slow, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
+            const chosen = Message.ToggledPick({ key: "monitor.new.components", value: "1" });
+            const picked = update(bad, chosen).model;
+            expect(drawn(picked)).not.toContain(warning);
+            expect(drawn(type(picked, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
+            const broken = Message.ToggledPick({ key: "monitor.new.components", value: "2" });
+            expect(drawn(update(picked, broken).model)).toContain(warning);
+            // The name that came from the page goes with it, when another address is typed before it answers.
+            const reopened = update(
+                update(bad, Message.ClickedCloseCreate()).model,
+                Message.ClickedOpenCreate({ kind: "monitor" }),
+            ).model;
+            const other = type(reopened, "monitor.new.url", "status.other.test").model;
+            const named = { ...PAGE, name: "Other", url: "https://status.other.test/" };
+            expect(
+                update(other, Message.LookedAtPage({ url: "status.other.test", page: named })).model
+                    .fields["monitor.new.name"],
+            ).toBe("Other");
+            // Closed and opened again: the address is still there, and so is the choice.
+            const closed = update(picked, Message.ClickedCloseCreate()).model;
+            const again = update(closed, Message.ClickedOpenCreate({ kind: "monitor" })).model;
+            expect(again.picks["monitor.new.components"]).toEqual(["1"]);
+        });
+
+        it("says at once when it is not a page that can be followed", () => {
+            const url = "example.com/x";
+            const failed = update(
+                typed(url).model,
+                Message.FailedLook({ url, error: "It reads other pages", unauthorized: false }),
+            ).model;
+            expect(drawn(failed)).toContain("It reads other pages");
+        });
+
+        it("shows the saved components while the page is away", () => {
+            const m = monitor("m", {
+                type: "statuspage",
+                target: "https://status.pay.test/",
+                components: [{ id: "9", name: "Payouts" }],
+            });
+            const opened = update(
+                signedIn({ monitors: [m] }),
+                Message.ClickedEditMonitor({ id: "m" }),
+            );
+            expect(names(opened)).toEqual(["WaitForTyping"]);
+            const url = m.target;
+            const away = Message.FailedLook({ url, error: "timed out", unauthorized: false });
+            const view = JSON.stringify(
+                monitorPage(Html.inertHtml as never, update(opened.model, away).model, "m"),
+            );
+            expect(view).toContain("Payouts");
+            const back = update(opened.model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(back.picks["set.components"]).toEqual(["9"]);
+            const retyped = type(opened.model, "set.url", "status.pay.test").model;
+            const same = Message.LookedAtPage({ url: "status.pay.test", page: PAGE });
+            expect(update(retyped, same).model.picks["set.components"]).toEqual(["9"]);
+            // Another address and back: the saved choice is there again.
+            const tried = update(
+                type(opened.model, "set.url", "status.other.test").model,
+                Message.LookedAtPage({ url: "status.other.test", page: { ...PAGE, url: "x" } }),
+            ).model;
+            expect(tried.picks["set.components"]).toEqual([]);
+            const again = type(tried, "set.url", "").model;
+            expect(again.picks["set.components"]).toEqual(["9"]);
+            // An answer that comes after the form was closed goes nowhere.
+            const closed = update(opened.model, Message.ClickedCancelEdit()).model;
+            const left = { ...opened.model, editing: null };
+            expect(update(left, Message.LookedAtPage({ url, page: PAGE })).model.fields).toEqual(
+                left.fields,
+            );
+            const late = update(closed, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(late.fields["monitor.new.name"]).toBeUndefined();
+        });
+
+        it("is looked at again when the form opens from the search with an address left in it", () => {
+            const left = typed("status.pay.test").model;
+            const away = {
+                ...left,
+                look: null,
+                creating: null,
+                picks: { "monitor.new.components": ["1"] },
+            };
+            const search = { ...away.search, opening: "monitor" };
+            const opened = update(
+                { ...away, search },
+                Message.ChangedUrl({ url: url("/") as never }),
+            );
+            expect(names(opened)).toContain("WaitForTyping");
+            expect(opened.model.picks["monitor.new.components"]).toEqual(["1"]);
+        });
+    });
+
+    it("says no answer, not down, when a status page cannot be read", () => {
+        const at = (error: string) =>
+            statusOf(
+                monitor("m", {
+                    type: "statuspage",
+                    state: "down",
+                    last: { ...monitor("m").last!, ok: false, error },
+                }),
+            ).label;
+        expect(at("Cannot read the status page: timed out after 10s")).toBe("No answer");
+        expect(at("Major outage: API")).toBe("Down");
     });
 
     it("builds a new monitor from the form, converting seconds, and refuses what the server would", () => {
@@ -933,6 +1348,8 @@ describe("forms", () => {
                     showCertExpiry: false,
                     noindex: false,
                     locked: false,
+                    emailUpdates: "off",
+                    ...DEFAULT_LOOK,
                     groups: [{ name: "A", monitorIds: ["a"] }],
                 },
             ],
@@ -1014,6 +1431,29 @@ describe("what the screens say", () => {
         expect(formatPct(null)).toBe("n/a");
     });
 
+    it("counts each monitor once, the same for the cards and the filter", () => {
+        const fresh = { state: "pending", last: null } as const;
+        const all = [
+            monitor("up"),
+            monitor("retrying", { failures: 1 }),
+            monitor("down", { state: "down" }),
+            monitor("new", fresh),
+            monitor("never up", { state: "pending", failures: 1 }),
+            monitor("window", { state: "down", maintenance: true }),
+            monitor("off", { ...fresh, paused: true }),
+        ];
+        expect(all.map(bucketOf)).toEqual([
+            "up",
+            "up",
+            "down",
+            "waiting",
+            "waiting",
+            "maintenance",
+            "paused",
+        ]);
+        expect(stats(all)).toMatchObject({ total: 7, up: 2, down: 1, waiting: 2 });
+    });
+
     it("draws the response chart: a line over the answers, a break at a gap, a mark at an outage", () => {
         const now = 100 * 3_600_000;
         const t = (hoursAgo: number) => now - hoursAgo * 3_600_000;
@@ -1069,6 +1509,38 @@ describe("what the screens say", () => {
         expect(drawn(null)).not.toContain("chart-area");
     });
 
+    it("gives the keyboard one stop on the response chart, and says the sample it is on", () => {
+        const series = [
+            {
+                t: 0,
+                latencyMs: 80,
+                down: false,
+                timing: { dnsMs: 4, connectMs: 12, tlsMs: null, waitMs: 60, downloadMs: 3 },
+            },
+            { t: 600_000, latencyMs: null, down: true },
+            { t: 1_200_000, latencyMs: 95, down: true },
+        ];
+        const drawn = (picked?: number) =>
+            JSON.stringify(
+                responseChart(
+                    Html.inertHtml as never,
+                    series,
+                    1_200_000,
+                    picked === undefined ? {} : { chart: String(picked) },
+                ),
+            );
+        const spoken = (i: number) =>
+            drawn(series[i]!.t).match(/"aria-valuetext":"([^"]*)"/)?.[1] ?? "";
+        expect(drawn().match(/"range"/g)).toHaveLength(1);
+        // The latest sample until one is picked, and the nearest one after a refresh moved them.
+        expect(drawn()).toContain(", some checks failed, 95 ms");
+        expect(spoken(0)).toEndWith(
+            ", 80 ms, DNS 4 ms, Connect 12 ms, Waiting 60 ms, Download 3 ms",
+        );
+        expect(spoken(1)).toEndWith(", Down");
+        expect(drawn(590_000)).toContain(", Down");
+    });
+
     it("scales the response chart to the slowest answer, in round steps", () => {
         const top = (latencyMs: number) =>
             chartGeometry([{ t: 0, latencyMs, down: false }], 1).yTicks.at(-1)!.label;
@@ -1098,6 +1570,7 @@ describe("teams", () => {
         org: { id: "o1", name: "ada's team" },
         role: "owner",
         orgs: [{ id: "o1", name: "ada's team" }],
+        mail: true,
     };
     const inTeam = (extra: Partial<ModelType> = {}) =>
         signedIn({ route: AppRoute.Settings({ tab: "team" }), workspace, ...extra });
@@ -1348,6 +1821,7 @@ describe("API keys and agents", () => {
         org: { id: "o1", name: "ada's team" },
         role: "owner",
         orgs: [{ id: "o1", name: "ada's team" }],
+        mail: true,
     };
     const onKeys = (extra: Partial<ModelType> = {}) =>
         signedIn({ route: AppRoute.Settings({ tab: "api-keys" }), workspace, ...extra });
@@ -1475,6 +1949,8 @@ describe("status page settings, passwords and badges", () => {
         showCertExpiry: false,
         noindex: false,
         locked: false,
+        emailUpdates: "off",
+        ...DEFAULT_LOOK,
     };
 
     it("sends what was typed, keeps what was not, and refuses a logo that is not https", () => {
@@ -1494,6 +1970,8 @@ describe("status page settings, passwords and badges", () => {
                     theme: "dark",
                     showCertExpiry: false,
                     noindex: true,
+                    emailUpdates: "off",
+                    ...DEFAULT_LOOK,
                 },
             },
         });
@@ -1574,8 +2052,81 @@ describe("status page settings, passwords and badges", () => {
             });
     });
 
+    it("gives a monitor's receivers block its own name, and says what to do with a file that has receivers", () => {
+        const id = "1a2b3c4d-0000";
+        const model = signedIn({
+            monitors: [monitor(id, { type: "alertmanager", pushToken: "t" })],
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, id));
+        expect(drawn).toContain("- name: wakebird-1a2b3c4d");
+        expect(drawn).toContain("add only the - name: entry");
+    });
+
+    it("heads the address card of a monitor's page like the sections beside it", () => {
+        const heading = (type: "push" | "alertmanager", title: string) => {
+            const model = signedIn({ monitors: [monitor("m", { type, pushToken: "t" })] });
+            const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+            return drawn.match(
+                new RegExp(`"sel":"(h\\d)","data":\\{\\},"children":\\[\\{"text":"${title}"`),
+            )?.[1];
+        };
+        expect(heading("push", "Push address")).toBe("h2");
+        expect(heading("alertmanager", "Webhook address")).toBe("h2");
+    });
+
+    it("says when an Alertmanager monitor's details could not be loaded, though it has no chart", () => {
+        const model = signedIn({
+            monitors: [monitor("m", { type: "alertmanager" })],
+            errors: { "detail:m": "the server is busy" },
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+        expect(drawn).toContain("the server is busy");
+    });
+
+    it("says before badges are on that response time becomes public, where there is one", () => {
+        expect(badgeInvitation("http")).toContain("status, uptime and response time");
+        expect(badgeInvitation("alertmanager")).toContain("status and uptime");
+        expect(badgeInvitation("alertmanager")).not.toContain("response");
+    });
+
+    it("offers no response time badge for alerts, which are never asked anything", () => {
+        const urls = badgeSnippets("https://up.test", "tok", "am", "alertmanager").map(
+            (b) => b.url,
+        );
+        expect(urls).toHaveLength(4);
+        expect(urls.join()).not.toContain("response-time");
+    });
+
+    it("sends an Alertmanager monitor its matchers and nothing about schedules", () => {
+        const built = monitorPayload(
+            "m",
+            {
+                "m.name": "am",
+                "m.type": "alertmanager",
+                "m.matchers": " severity=critical ",
+                "m.alertExpiry": "48",
+            },
+            {},
+            { creating: true },
+        );
+        expect(built).toEqual({
+            ok: true,
+            value: {
+                type: "alertmanager",
+                name: "am",
+                matchers: "severity=critical",
+                alertExpiryHours: 48,
+                resendMinutes: 0,
+                tags: [],
+                group: "",
+                description: "",
+                channelIds: [],
+            },
+        });
+    });
+
     it("writes badge snippets for each figure, and words certificate days", () => {
-        const snippets = badgeSnippets("https://up.test", "tok", "My <site>");
+        const snippets = badgeSnippets("https://up.test", "tok", "My <site>", "http");
         expect(snippets.map((b) => b.url)).toEqual([
             "https://up.test/badge/tok/status.svg",
             "https://up.test/badge/tok/uptime/24h.svg",
@@ -1625,6 +2176,15 @@ describe("first account setup", () => {
         expect(screenOf(signedOut(AppRoute.Status({ slug: "s" }), true))).toBe("Status");
     });
 
+    it("still says that the link could not be checked when the session answers later", () => {
+        const failed = update(
+            { ...emptyModel(AppRoute.Setup(), 0), instance: server(true) },
+            Message.FailedRequest({ scope: "form:setup", error: "No answer", unauthorized: false }),
+        ).model;
+        const later = update(failed, Message.LoadedSession({ user: null })).model;
+        expect(later.errors["form:setup"]).toBe("No answer");
+    });
+
     it("leaves /setup for sign-in once there is an account", () => {
         const result = update(
             { ...emptyModel(AppRoute.Setup(), 0), session: SESSION.SignedOut },
@@ -1639,5 +2199,243 @@ describe("first account setup", () => {
             Message.SucceededAuth({ user: { id: "u", email: "a@b.co", name: "a" } }),
         );
         expect(model.instance?.setupNeeded).toBe(false);
+    });
+});
+
+describe("email subscribers in the app", () => {
+    const at = (route: ModelType["route"], extra: Partial<ModelType> = {}): ModelType => ({
+        ...emptyModel(route, 0),
+        ...extra,
+    });
+
+    it("asks for an address, then says to check the inbox", () => {
+        const empty = update(
+            at(AppRoute.Status({ slug: "x" })),
+            Message.SubmittedSubscribe({ slug: "x" }),
+        );
+        expect(empty.model.errors.subscribe).toBe("Enter your email address");
+        const sent = update(
+            at(AppRoute.Status({ slug: "x" }), { fields: { "subscribe.email": " a@b.com " } }),
+            Message.SubmittedSubscribe({ slug: "x" }),
+        );
+        expect(sent.commands?.[0]).toMatchObject({
+            name: "Subscribe",
+            args: { slug: "x", email: "a@b.com" },
+        });
+        const done = update(sent.model, Message.Subscribed());
+        expect(done.model.done.subscribe).toBe("Check your inbox to confirm.");
+        expect(done.model.fields["subscribe.email"]).toBeUndefined();
+    });
+
+    it("loads a page's subscribers, exports the confirmed ones and removes one", () => {
+        const opened = update(
+            at(AppRoute.Home(), { session: SESSION.SignedIn }),
+            Message.ChangedUrl({ url: url("/status-pages/p1") }),
+        );
+        expect(opened.commands?.[0]).toMatchObject({
+            name: "LoadSubscribers",
+            args: { pageId: "p1" },
+        });
+        const model = at(AppRoute.StatusPage({ id: "p1" }), {
+            pages: [{ id: "p1", slug: "acme" } as ModelType["pages"][number]],
+            subscribers: {
+                pageId: "p1",
+                list: {
+                    confirmed: 1,
+                    pending: 1,
+                    items: [
+                        { id: "s1", email: "a@b.com", createdAt: 0, confirmedAt: 0 },
+                        { id: "s2", email: "c@d.com", createdAt: 0, confirmedAt: null },
+                    ],
+                },
+            },
+        });
+        const late = (pageId: string) =>
+            update(
+                model,
+                Message.LoadedSubscribers({
+                    pageId,
+                    list: { confirmed: 0, pending: 0, items: [] },
+                }),
+            ).model.subscribers;
+        expect(late("p2")).toEqual(model.subscribers);
+        expect(late("p1")?.list.items).toEqual([]);
+        const exported = update(model, Message.ClickedExportSubscribers({ pageId: "p1" }));
+        expect(exported.commands?.[0]).toMatchObject({
+            name: "DownloadCsv",
+            args: {
+                name: "subscribers-acme.csv",
+                text: "email,status,since\r\na@b.com,confirmed,1970-01-01T00:00:00.000Z\r\n",
+            },
+        });
+        const removed = update(model, Message.ClickedDelete({ kind: "subscriber", id: "s1" }));
+        expect(removed.commands?.[0]).toMatchObject({
+            args: { op: "deleteSubscriber", payload: { id: "s1" } },
+        });
+    });
+});
+
+describe("locations", () => {
+    const places = [
+        { id: "server", name: "This server", builtin: true, status: "online" },
+        { id: "fra", name: "Frankfurt", builtin: false, status: "offline" },
+    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, monitors: 0 }));
+
+    it("starts a new monitor on the server, and saves that as no choice at all", () => {
+        const opened = update(
+            signedIn({ locations: places }),
+            Message.ClickedOpenCreate({ kind: "monitor" }),
+        ).model;
+        expect(opened.picks["monitor.new.locations"]).toEqual(["server"]);
+        // The Ctrl+K menu opens it from another page by going to the list.
+        const away = signedIn({ locations: places });
+        const arrived = update(
+            { ...away, search: { ...away.search, opening: "monitor" } },
+            Message.ChangedUrl({ url: url("/") }),
+        ).model;
+        expect(arrived.creating).toBe("monitor");
+        expect(arrived.picks["monitor.new.locations"]).toEqual(["server"]);
+        const fields = { "monitor.new.name": "a", "monitor.new.url": "https://a.test" };
+        const payload = (locations: string[], type = "http") =>
+            monitorPayload(
+                "monitor.new",
+                { ...fields, "monitor.new.type": type },
+                { "monitor.new.locations": locations },
+                { creating: true },
+            );
+        const alone = payload(["server"]);
+        expect(alone.ok && "locationIds" in alone.value).toBe(false);
+        expect(payload(["server", "fra"])).toMatchObject({
+            ok: true,
+            value: { locationIds: ["server", "fra"], locationRule: "most" },
+        });
+        expect(payload([])).toMatchObject({ ok: false, error: "Choose at least one location" });
+        for (const type of ["push", "alertmanager", "statuspage"]) {
+            // Ticked for another type before this one was chosen.
+            const other = payload(["server", "fra"], type);
+            expect(other).toMatchObject({ ok: true, value: { type } });
+            expect(other.ok && "locationIds" in other.value).toBe(false);
+            expect(payload([], type)).toMatchObject({ ok: true });
+        }
+        const offered = (type: string) =>
+            JSON.stringify(
+                monitorPage(
+                    Html.inertHtml as never,
+                    { ...arrived, fields: { "monitor.new.type": type } },
+                    "none",
+                ),
+            ).includes("Check it from");
+        expect(["http", "ping", "push", "alertmanager", "statuspage"].map(offered)).toEqual([
+            true,
+            true,
+            false,
+            false,
+            false,
+        ]);
+    });
+
+    it("goes back to the server alone when an edit unticks the others", () => {
+        const m = monitor("a", { locationIds: ["server", "fra"], locationRule: "any" });
+        const editing = update(
+            signedIn({ monitors: [m], locations: places }),
+            Message.ClickedEditMonitor({ id: "a" }),
+        ).model;
+        expect(editing.fields["set.locationRule"]).toBe("any");
+        const off = update(
+            editing,
+            Message.ToggledPick({ key: "set.locations", value: "fra" }),
+        ).model;
+        expect(monitorPayload("set", off.fields, off.picks, { creating: false })).toMatchObject({
+            ok: true,
+            value: { locationIds: [] },
+        });
+    });
+
+    it("goes by the saved locations at once, before the list has loaded again", () => {
+        const answered = (locationIds: string[]) => {
+            const old = { locationIds: ["fra"], unchecked: true, undecided: true };
+            const answer = { id: "a", type: "http", url: "https://a.test", headers: [] };
+            const { model } = update(
+                signedIn({ monitors: [monitor("a", old)], locations: places, editing: "a" }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, locationIds, locationRule: "any" },
+                }),
+            );
+            const again = update(model, Message.ClickedEditMonitor({ id: "a" })).model;
+            expect(again.fields["set.locationRule"]).toBe("any");
+            return { row: model.monitors[0], picks: again.picks["set.locations"] };
+        };
+        const kept = answered(["server", "fra"]);
+        expect(kept.picks).toEqual(["server", "fra"]);
+        expect(kept.row).toMatchObject({ unchecked: true, undecided: true });
+        // The server alone waits for no location.
+        const alone = answered([]);
+        expect(alone.picks).toEqual(["server"]);
+        expect(alone.row).toMatchObject({ unchecked: false, undecided: false });
+    });
+
+    it("closes the form of a location when it is saved", () => {
+        const open = update(
+            signedIn({ locations: places }),
+            Message.ClickedEditLocation({ id: "fra" }),
+        ).model;
+        expect(open.editing).toBe("location:fra");
+        const saved = Message.SucceededMutation({ op: "saveLocation", scope: "form:locationEdit" });
+        const { model } = update(open, saved);
+        expect(model.editing).toBeNull();
+        expect(model.fields["location.edit.name"]).toBeUndefined();
+        // Another form may be open by the time of the answer.
+        expect(update({ ...open, editing: "a" }, saved).model.editing).toBe("a");
+        const adding = { ...open, fields: { ...open.fields, "location.new.name": "Mumbai" } };
+        expect(update(adding, saved).model.fields).toEqual({ "location.new.name": "Mumbai" });
+        const made = Message.CreatedLocation({ name: "Mumbai", command: "x" });
+        expect(update(adding, made).model.fields).toEqual(open.fields);
+        const settings = { op: "updateMonitor", scope: "form:settings" };
+        expect(update(open, Message.SucceededMutation(settings)).model.editing).toBe(
+            "location:fra",
+        );
+        const saving = signedIn({ locations: places, busy: ["form:locationEdit"] });
+        expect(update(saving, Message.ClickedEditLocation({ id: "fra" })).model.editing).toBeNull();
+    });
+
+    it("never calls a monitor that nothing checks up", () => {
+        const lost = monitor("a", { unchecked: true });
+        expect(statusOf(lost)).toEqual({ tone: "warn", label: "Not checked" });
+        expect(statusOf({ ...lost, state: "down" }).label).toBe("Down");
+        expect(summarize([lost, monitor("b")])).toEqual({
+            tone: "warn",
+            text: "1 monitor is not checked",
+        });
+        expect(stats([lost, monitor("b")]).up).toBe(1);
+        expect(bucketOf(lost)).toBe("unchecked");
+    });
+
+    it("knows an address that no other machine can call", () => {
+        for (const url of ["http://localhost:8080", "http://127.0.0.1", "http://[::1]:80"])
+            expect(isLocalUrl(url)).toBe(true);
+        for (const url of ["https://uptime.example.com", "http://192.168.1.5:8080", "", "x"])
+            expect(isLocalUrl(url)).toBe(false);
+    });
+
+    it("says when too few locations answered, and does not count the monitor as down", () => {
+        const open = monitor("a", { undecided: true });
+        expect(statusOf(open)).toEqual({ tone: "warn", label: "Too few answers" });
+        expect(statusOf({ ...open, state: "down" }).label).toBe("Down");
+        expect(summarize([open, monitor("b")]).text).toBe(
+            "Too few locations answered for 1 monitor",
+        );
+        expect(stats([open]).down).toBe(0);
+    });
+
+    it("shows the command of a new location once, and forgets it on the way out", () => {
+        const made = update(
+            signedIn({ route: AppRoute.Settings({ tab: "locations" }), creating: "location" }),
+            Message.CreatedLocation({ name: "Frankfurt", command: "docker run" }),
+        ).model;
+        expect(made).toMatchObject({ creating: null, newLocation: { command: "docker run" } });
+        const left = update(made, Message.ChangedUrl({ url: url("/settings/team") })).model;
+        expect(left.newLocation).toBeNull();
     });
 });

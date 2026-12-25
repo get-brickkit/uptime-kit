@@ -10,6 +10,8 @@ Your team can also sign in with the accounts it has: OpenID Connect (Authentik, 
 
 Without a mail server, invitation and reset links are only written to the log. Owners and admins can enter the server under Settings, Mail and send a test email from there. Or set \`SMTP_URL\` and \`MAIL_FROM\` before starting.
 
+Status pages can also let visitors subscribe by email, once a mail server is set. See [Status pages](/docs/status-pages).
+
 A relay on your own network (10.x, 192.168.x) also needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`.
 
 ## Monitor your own network
@@ -34,6 +36,20 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | \`BACKUP_ENCRYPTION_KEY\` | No | Encrypts the backups (\`openssl rand -base64 32\`). Keep a copy: without it they cannot be read. |
 | \`BACKUP_KEEP_DAILY\`, \`BACKUP_KEEP_MONTHLY\` | No | How many daily and monthly backups to keep, 30 and 12 by default. |
 | \`PORT\` | No | The port the app is published on, 8080 by default. |
+| \`WAKEBIRD_OFFLINE_AFTER_SEC\` | No | How many seconds a location may be silent before it counts as offline, 60 by default. |
+
+## Check from other places
+
+Another machine can run checks for your server, so you know whether a site is down for everyone. Add it under Settings, Locations: you get the command to run there. It sets these variables, and no others are needed.
+
+| Variable | What it does |
+| --- | --- |
+| \`WAKEBIRD_ROLE\` | \`worker\` makes the image a location instead of a server. |
+| \`WAKEBIRD_SERVER\` | Your server's address. Use https://: the token and your monitors' request headers go over it. |
+| \`WAKEBIRD_WORKER_TOKEN\` | The token from Settings, Locations. |
+| \`UPTIME_ALLOW_PRIVATE_TARGETS\` | 1 to let this location check addresses on its own network. |
+
+[Locations](/docs/locations) explains the rest. A location keeps no data, so there is nothing to back up there.
 
 ## Backups
 
@@ -124,7 +140,7 @@ Run the install command again. It keeps your answers and secrets, fetches the la
 docker compose pull && docker compose up -d
 \`\`\`
 
-It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [releases](https://github.com/get-brickkit/wakebird/releases) list the versions.
+It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [changelog](https://wakebird.dev/changelog) lists the versions and what to do before you upgrade to each one.
 
 ### From Uptime Kit
 

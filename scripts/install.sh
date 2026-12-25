@@ -17,7 +17,7 @@ again="curl -fsSL $SOURCE/install.sh | "
 [ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR=$folder "
 
 for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
-    UPTIME_ALLOW_PRIVATE_TARGETS AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
+    UPTIME_ALLOW_PRIVATE_TARGETS WAKEBIRD_OFFLINE_AFTER_SEC AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
     BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_ENCRYPTION_KEY \
     BACKUP_KEEP_DAILY BACKUP_KEEP_MONTHLY \
     OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_NAME OIDC_SCOPES OIDC_TRUST_EMAIL \
@@ -160,6 +160,8 @@ GITHUB_CLIENT_SECRET='$GITHUB_CLIENT_SECRET'
 SSO_ALLOWED_DOMAINS='$SSO_ALLOWED_DOMAINS'
 SSO_DEFAULT_ROLE='$SSO_DEFAULT_ROLE'
 PASSWORD_SIGN_IN='$PASSWORD_SIGN_IN'
+# Seconds until a silent location counts as offline. Empty is 60.
+WAKEBIRD_OFFLINE_AFTER_SEC='$WAKEBIRD_OFFLINE_AFTER_SEC'
 # Backups. Without BACKUP_ENCRYPTION_KEY the backups cannot be decrypted: keep a copy of it elsewhere.
 BACKUP_S3_BUCKET='$BACKUP_S3_BUCKET'
 BACKUP_S3_ENDPOINT='$BACKUP_S3_ENDPOINT'
@@ -185,7 +187,12 @@ if $interactive; then
 fi
 case $start in
     y | Y | yes) docker compose pull && docker compose up -d ;;
-    *) echo "Start it later with: cd $folder && docker compose up -d. The setup link is then in: docker compose logs app"; exit 0 ;;
+    *)
+        echo "Start it later with: cd $folder && docker compose up -d"
+        if [ -n "$ADMIN_EMAIL" ]; then echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+        else echo "The setup link is then in: docker compose logs app"
+        fi
+        exit 0 ;;
 esac
 
 echo
@@ -213,7 +220,11 @@ else
         echo "This version has no setup page. To make the first account, run this with your email:"
         echo "  ${again}ADMIN_EMAIL=you@example.com sh"
     fi
-    [ "$PASSWORD_SIGN_IN" != off ] || made_password=
-    [ -z "$ADMIN_EMAIL" ] || echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+    if [ -n "${made_password:-}" ] && ! docker compose logs app 2>/dev/null | grep -q 'Created the first user'; then
+        echo "There is an account already, so ADMIN_EMAIL was not used."
+    elif [ -n "$ADMIN_EMAIL" ]; then
+        [ "$PASSWORD_SIGN_IN" != off ] || made_password=
+        echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+    fi
 fi
 echo "To upgrade, run the install command again."

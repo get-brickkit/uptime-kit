@@ -30,6 +30,7 @@ import {
     verification,
 } from "./auth-schema";
 import { createOwner, hasUser, isEmail } from "./bootstrap";
+import { endInvitations } from "./invitations";
 
 interface Client {
     clientId: string;
@@ -125,16 +126,12 @@ export const providersOf = (
 ];
 
 export async function pendingInvitation(db: any, email: string) {
+    const invited = eq(sql`lower(${invitation.email})`, email.toLowerCase());
+    await endInvitations(db, invited);
     const [row] = await db
         .select()
         .from(invitation)
-        .where(
-            and(
-                eq(sql`lower(${invitation.email})`, email.toLowerCase()),
-                eq(invitation.status, "pending"),
-                gt(invitation.expiresAt, new Date()),
-            ),
-        )
+        .where(and(invited, eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
         .orderBy(desc(invitation.createdAt))
         .limit(1);
     return row as typeof invitation.$inferSelect | undefined;

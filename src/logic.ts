@@ -1,5 +1,9 @@
 import { REGEX_TIMEOUT_MS, testRegex } from "./regex";
+import type { LocationRule } from "../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
+import { meanLatency, meanTiming } from "../web/shared/timing";
+import type { Outcome } from "./check";
+import { MONITOR_KINDS, unhandled, type MonitorType } from "../web/shared/monitor-types";
 import type { MonitorState } from "./schema";
 
 export const DAY_MS = 86_400_000;
@@ -16,15 +20,14 @@ export interface Schedulable {
     lastCheckedAt: number | null;
 }
 
+export const retryWait = (m: { intervalSec: number; retryIntervalSec?: number }): number =>
+    m.retryIntervalSec ? m.retryIntervalSec * 1000 : Math.min(RETRY_MS, m.intervalSec * 1000);
+
 export function isDue(m: Schedulable, now: number): boolean {
     if (m.paused) return false;
     if (m.lastCheckedAt === null) return true;
     const retrying = m.failures > 0 && m.state !== "down";
-    const wait = retrying
-        ? m.retryIntervalSec
-            ? m.retryIntervalSec * 1000
-            : Math.min(RETRY_MS, m.intervalSec * 1000)
-        : m.intervalSec * 1000;
+    const wait = retrying ? retryWait(m) : m.intervalSec * 1000;
     return now - m.lastCheckedAt >= wait;
 }
 
@@ -156,6 +159,62 @@ export function nextState(
     return { state: m.state, failures, transition: null };
 }
 
+const listNames = (all: readonly string[]) => {
+    const names = all.length > 6 ? [...all.slice(0, 5), `${all.length - 5} more`] : all;
+    return names.length < 2
+        ? names.join("")
+        : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
+/** Discord takes 2,000 characters, and a notice adds the monitor's name and more. */
+const MAX_REASON = 1000;
+
+/**
+ * One verdict from what each location saw, or null while the `silent` ones, who have a vote and gave no answer,
+ * could still change it. "Most" is more than half. Figures come from the locations on the verdict's
+ * side, but the certificate's days are the lowest that any location saw.
+ */
+export function combine(
+    rule: LocationRule,
+    reports: readonly { name: string; outcome: Outcome }[],
+    silent: readonly string[] = [],
+): Outcome | null {
+    if (reports.length === 0) return null;
+    const failed = reports.filter((r) => !r.outcome.ok);
+    const passed = reports.filter((r) => r.outcome.ok);
+    const votes = reports.length + silent.length;
+    const isDown = (failures: number) =>
+        rule === "any" ? failures > 0 : rule === "all" ? failures === votes : failures * 2 > votes;
+    const down = isDown(failed.length);
+    if (down !== isDown(failed.length + silent.length)) return null;
+    const side = (down ? failed : passed).map((r) => ({ ...r.outcome, ...r.outcome.timing }));
+    const why = (o: Outcome) => o.error ?? "check failed";
+    const days = reports.flatMap((r) => r.outcome.certDaysLeft ?? []);
+    const errors = [...new Set(failed.map((r) => why(r.outcome)))];
+    const where = [
+        `Down from ${listNames(failed.map((r) => r.name))}`,
+        passed.length > 0 && `up from ${listNames(passed.map((r) => r.name))}`,
+        silent.length > 0 && `no answer from ${listNames(silent)}`,
+    ].filter(Boolean);
+    const reason = `${where.join(", ")}: ${
+        errors.length === 1
+            ? errors[0]
+            : failed.map((r) => `${r.name}: ${why(r.outcome)}`).join("; ")
+    }`;
+    return {
+        ok: !down,
+        status: side[0]?.status ?? null,
+        latencyMs: meanLatency(side),
+        certDaysLeft: days.length === 0 ? null : Math.min(...days),
+        timing: meanTiming(side),
+        error: !down
+            ? null
+            : reason.length > MAX_REASON
+              ? `${reason.slice(0, MAX_REASON - 1)}…`
+              : reason,
+    };
+}
+
 export function uptimePct(up: number, total: number): number | null {
     return total === 0 ? null : Math.round((up / total) * 10_000) / 100;
 }
@@ -181,6 +240,12 @@ export function redactUrl(value: string, hidePath = false): string {
     return url.toString();
 }
 
+/**
+ * Text from outside, as Postgres takes it. It refuses a NUL byte everywhere, and half an emoji, which `slice` can
+ * leave, in JSON.
+ */
+export const storable = (text: string): string => text.replaceAll("\0", "").toWellFormed();
+
 export const errorMessage = (cause: unknown): string => {
     const message = cause instanceof Error ? cause.message : String(cause);
     return message.slice(0, 200);
@@ -193,11 +258,23 @@ export const pickOrg = <M extends { orgId: string }>(
     active: string | null | undefined,
 ): M | undefined => memberships.find((m) => m.orgId === active) ?? memberships[0];
 
-export const targetOf = (m: { type: string; url: string; host: string; port: number }): string =>
-    m.type === "tcp"
-        ? `${m.host}:${m.port}`
-        : m.type === "ping" || m.type === "dns"
-          ? m.host
-          : m.type === "push"
-            ? "push"
-            : redactUrl(m.url);
+export const targetOf = (m: {
+    type: MonitorType;
+    url: string;
+    host: string;
+    port: number;
+}): string => {
+    const { address } = MONITOR_KINDS[m.type];
+    switch (address) {
+        case "url":
+            return redactUrl(m.url);
+        case "host":
+            return m.host;
+        case "hostPort":
+            return `${m.host}:${m.port}`;
+        case "secret":
+            return m.type;
+        default:
+            return unhandled(address);
+    }
+};

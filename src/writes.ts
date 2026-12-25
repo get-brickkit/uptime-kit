@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { ApiError } from "./api";
 import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "../web/shared/channel-kinds";
 import { normalizeConfig } from "./channels";
+import { receiversBlock } from "../web/shared/alertmanager";
+import { MONITOR_KINDS, secretUrl, unhandled, type MonitorType } from "../web/shared/monitor-types";
 import { channels, monitors } from "./schema";
 
 export type Call = (name: string, input?: unknown) => Promise<any>;
@@ -10,7 +12,7 @@ const tcpPort = /^([A-Za-z0-9.-]{1,253}):(\d{1,5})$/;
 
 export type MonitorSpec = {
     url?: string;
-    type?: "http" | "tcp" | "cert" | "ping" | "dns" | "push" | "websocket";
+    type?: MonitorType;
     name?: string;
     intervalSec?: number;
     retries?: number;
@@ -32,21 +34,38 @@ export type MonitorSpec = {
     dnsServer?: string;
     retryIntervalSec?: number;
     resendMinutes?: number;
+    matchers?: string;
+    alertExpiryHours?: number;
+    components?: string[];
+    degradedIsDown?: boolean;
     description?: string;
     tags?: { name: string; color: string }[];
     group?: string;
     certWarnDays?: number;
     channelIds?: string[];
+    locationIds?: string[];
+    locationRule?: "any" | "most" | "all";
 };
+
+/** Agents name components by a string each. The server turns it into the page's own id and name. */
+const withComponents = <T extends { components?: readonly string[] }>({
+    components,
+    ...rest
+}: T) => ({
+    ...rest,
+    ...(components ? { components: components.map((id) => ({ id, name: "" })) } : {}),
+});
 
 const bareHost = /^[A-Za-z0-9.-]{1,253}$/;
 
 export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
-    const { url: raw = "", type, name, ...rest } = spec;
+    const { url: raw = "", type, name, ...rest } = withComponents(spec);
     const text = raw.trim();
-    if (type === "push") return { name: (name ?? "Heartbeat").slice(0, 100), type, ...rest };
+    const kind = type ? MONITOR_KINDS[type] : null;
+    if (kind?.address === "secret")
+        return { name: (name ?? kind.defaultName).slice(0, 100), type, ...rest };
     const ping = /^ping:\/\/(.+)$/i.exec(text)?.[1];
-    if (type === "ping" || type === "dns" || ping) {
+    if (kind?.address === "host" || ping) {
         const host = (ping ?? text.replace(/^dns:\/\//i, "")).replace(/\/$/, "");
         if (!bareHost.test(host))
             throw new ApiError(
@@ -174,6 +193,21 @@ export async function findMonitor(
     return existing;
 }
 
+/** What whoever made a monitor that is called needs, to set up the caller. */
+const howToCall = (type: MonitorType, address: string, monitorId: string) => {
+    const { source } = MONITOR_KINDS[type];
+    switch (source) {
+        case "alerts":
+            return { webhookUrl: address, receivers: receiversBlock(address, monitorId) };
+        case "heartbeat":
+        case "probe":
+        case "page":
+            return { pushUrl: address };
+        default:
+            return unhandled(source);
+    }
+};
+
 const checkPassword = (password: string | undefined) => {
     if (password && password.length < 6)
         throw new ApiError(400, "bad_request", "A page password needs 6 characters or more");
@@ -183,17 +217,17 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
     const monitor = {
         create: async (call: Call, spec: MonitorSpec) => {
             const made = await call("monitor.create", monitorFields(spec));
+            const type = made.type as MonitorType;
+            const address = made.pushToken ? secretUrl(baseURL, type, made.pushToken) : null;
             return {
                 id: made.id as string,
                 name: made.name as string,
-                type: made.type as string,
-                ...(made.pushToken
-                    ? { pushUrl: `${baseURL.replace(/\/$/, "")}/api/push/${made.pushToken}` }
-                    : {}),
+                type: type as string,
+                ...(address ? howToCall(type, address, made.id as string) : {}),
             };
         },
         update: (call: Call, id: string, data: Record<string, unknown>) =>
-            call("monitor.update", { id, data }),
+            call("monitor.update", { id, data: withComponents(data) }),
         remove: (call: Call, id: string) => call("monitor.delete", { id }),
         checkNow: (call: Call, id: string) => call("check", { id }),
     };

@@ -1,10 +1,11 @@
 # Changelog
 
-Write the next release as a new section at the top, then run the release workflow on GitHub (Actions → release →
-Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
-already released is skipped.
+Write the next release as a new section at the top, headed with the version and the day of the release, as
+`## 0.2.0 (2027-01-31)`. Then run the release workflow on GitHub (Actions → release → Run workflow). It builds the
+image, then publishes the release with that section as its notes. A version that is already released is skipped.
+wakebird.dev/changelog is made from this file.
 
-## 0.1.5
+## 0.1.5 (2026-12-25)
 
 **The response time chart went to the optician.**
 
@@ -29,7 +30,7 @@ curtain. Now it hides properly.
 
 Nothing to prepare. Your monitors, history, settings and sign-in all stay.
 
-## 0.1.4
+## 0.1.4 (2026-12-25)
 
 **Uptime Kit is now called Wakebird. Same app, better name.**
 
@@ -50,7 +51,7 @@ Run the install command again and it upgrades the install you have, in the folde
 stops and asks you to choose a new one. If you pinned it on Coolify, Dokploy or Openship, set `WAKEBIRD_VERSION` first:
 `UPTIME_KIT_VERSION` is no longer read. Your accounts, monitors, history, API keys and backups stay, and nobody is signed out.
 
-## 0.1.3
+## 0.1.3 (2026-12-24)
 
 **The tidy-up. We went back for the things 0.1.2 left on the floor.**
 
@@ -77,7 +78,7 @@ them, but you get the fixed version anyway.
 
 Nothing to prepare. The stuck incidents close by themselves the first time the new version starts.
 
-## 0.1.2
+## 0.1.2 (2026-12-24)
 
 **Uptime Kit went on a diet, and learned to count to one.**
 
@@ -107,12 +108,12 @@ An incident that is already stuck open from before stays open. Sorry about that 
 
 Nothing to prepare. Your monitors, history, settings and sign-in all stay.
 
-## 0.1.1
+## 0.1.1 (2026-12-24)
 
 - Sign-in now holds when another app that uses Better Auth runs on a parent domain, such as `example.com` next to
   `uptime.example.com`. Everyone signs in once more after this update.
 
-## 0.1.0
+## 0.1.0 (2026-12-14)
 
 The first self-hosted release.
 

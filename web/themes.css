@@ -1,0 +1,1409 @@
+/*
+ * The choices a status page theme is made of (web/shared/designs.ts). Rules name a choice, not a
+ * theme, so another theme that makes the same choice gets it too. Signal is web/style.css: its
+ * values match no rule here unless the page's owner changes something.
+ */
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/*
+ * Every rule here is as strong as one class and one element, like Signal's own, and no stronger
+ * (test/designs.test.ts counts): the rest is inside :where(), which counts for nothing. So an owner's custom CSS,
+ * which comes last, wins over a theme the way it always won over Signal.
+ */
+
+/* Colours. A theme brings a light and a dark set; the state colours stay the app's. */
+.skin:where([data-skin]) {
+    --bg: var(--l-bg);
+    --pub-bg: var(--l-bg);
+    --surface: var(--l-surface);
+    --surface-2: var(--l-surface2);
+    --ink: var(--l-ink);
+    --muted: var(--l-muted);
+    --line: var(--l-line);
+    --accent: var(--l-accent);
+    --btn-ink: var(--l-ink);
+    --on-ink: var(--l-bg);
+    --line-strong: color-mix(in srgb, var(--l-ink) 22%, var(--l-bg));
+    --on-state: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+    .skin:where([data-skin]) {
+        --bg: var(--d-bg);
+        --pub-bg: var(--d-bg);
+        --surface: var(--d-surface);
+        --surface-2: var(--d-surface2);
+        --ink: var(--d-ink);
+        --muted: var(--d-muted);
+        --line: var(--d-line);
+        --accent: var(--d-accent);
+        --btn-ink: var(--d-ink);
+        --on-ink: var(--d-bg);
+        --line-strong: color-mix(in srgb, var(--d-ink) 22%, var(--d-bg));
+        --on-state: #0b0d10;
+    }
+}
+.skin:where([data-skin][data-theme="light"]) {
+    --bg: var(--l-bg);
+    --pub-bg: var(--l-bg);
+    --surface: var(--l-surface);
+    --surface-2: var(--l-surface2);
+    --ink: var(--l-ink);
+    --muted: var(--l-muted);
+    --line: var(--l-line);
+    --accent: var(--l-accent);
+    --btn-ink: var(--l-ink);
+    --on-ink: var(--l-bg);
+    --line-strong: color-mix(in srgb, var(--l-ink) 22%, var(--l-bg));
+    --on-state: #ffffff;
+}
+.skin:where([data-skin][data-theme="dark"]) {
+    --bg: var(--d-bg);
+    --pub-bg: var(--d-bg);
+    --surface: var(--d-surface);
+    --surface-2: var(--d-surface2);
+    --ink: var(--d-ink);
+    --muted: var(--d-muted);
+    --line: var(--d-line);
+    --accent: var(--d-accent);
+    --btn-ink: var(--d-ink);
+    --on-ink: var(--d-bg);
+    --line-strong: color-mix(in srgb, var(--d-ink) 22%, var(--d-bg));
+    --on-state: #0b0d10;
+}
+.skin:where([data-brand]) {
+    --accent: var(--l-accent);
+    --up: var(--l-up);
+    --on-up: var(--l-on-up);
+    --fill: var(--l-fill);
+    --on-fill: var(--l-on-fill);
+}
+@media (prefers-color-scheme: dark) {
+    .skin:where([data-brand]) {
+        --accent: var(--d-accent);
+        --up: var(--d-up);
+        --on-up: var(--d-on-up);
+        --fill: var(--d-fill);
+        --on-fill: var(--d-on-fill);
+    }
+}
+/* As strong as the rule in style.css that sets the green of a page that is always light or dark. */
+.skin[data-brand][data-theme="light"] {
+    --accent: var(--l-accent);
+    --up: var(--l-up);
+    --on-up: var(--l-on-up);
+    --fill: var(--l-fill);
+    --on-fill: var(--l-on-fill);
+}
+.skin[data-brand][data-theme="dark"] {
+    --accent: var(--d-accent);
+    --up: var(--d-up);
+    --on-up: var(--d-on-up);
+    --fill: var(--d-fill);
+    --on-fill: var(--d-on-fill);
+}
+.skin:where([data-brand]) {
+    --btn-ink: var(--brand);
+    --on-ink: var(--on-brand);
+}
+/* Only when the brand stands for "Operational": the green keeps the tint it has. */
+:where(.skin[data-up]) .tone-up {
+    --cbg: color-mix(in srgb, var(--up) 5%, var(--surface));
+}
+:where(.pub[data-up]) .pub-banner:where(.tone-up) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--up) 30%, transparent);
+}
+.pub:where([data-brand]) {
+    box-shadow: inset 0 3px 0 var(--brand);
+}
+/* An edge, for a brand colour close to the page's. As strong as the button's own rule. */
+.pub:where([data-brand]) .btn:where(.primary) {
+    border-color: color-mix(in srgb, var(--on-brand) 25%, var(--brand));
+}
+
+/* The owner's choices that every theme takes. */
+.pub:where([data-width="narrow"]) {
+    --w: 640px;
+}
+.pub:where([data-width="wide"]) {
+    --w: 1040px;
+}
+.pub:where([data-corners="square"]) {
+    --radius: 0px;
+    --radius-sm: 0px;
+}
+.pub:where([data-corners="round"]) {
+    --radius: 16px;
+    --radius-sm: 8px;
+}
+.pub:where([data-type="system"]) {
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: var(--font);
+    font-family: var(--font);
+}
+.pub:where([data-type="serif"]) {
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: var(--font);
+    font-family: var(--font);
+}
+:where(.pub[data-type="serif"]) :is(h1, h2),
+:where(.pub[data-type="serif"] .pub-summary) strong {
+    font-family: var(--serif);
+}
+
+/* What the themes share. */
+.pub:where([data-skin]) {
+    padding-top: clamp(24px, 5vw, 56px);
+}
+:where(.pub[data-skin]) .tone-up,
+:where(.pub[data-skin]) .tone-down,
+:where(.pub[data-skin]) .tone-warn,
+:where(.pub[data-skin]) .tone-maintenance,
+:where(.pub[data-skin]) .tone-idle {
+    --cbg: color-mix(in srgb, var(--c) 5%, var(--surface));
+}
+/* The app's grey is too weak on a badge's tint. */
+:where(.pub[data-skin]) .tone-idle {
+    --c: var(--muted);
+}
+:where(.pub[data-skin]) .pub-section {
+    margin-bottom: var(--s-8);
+}
+:where(.pub[data-skin]) .pub-section h2 {
+    font-family: var(--font);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.006em;
+    text-transform: none;
+    color: var(--ink);
+}
+:where(.pub[data-type="serif"]) .pub-section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+}
+:where(.pub[data-list="split"]) .pub-section h2 {
+    font-size: 22px;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-skin]) .pub-list {
+    box-shadow: none;
+}
+:where(.pub[data-skin]) .badge {
+    height: 22px;
+    font-family: var(--font);
+    letter-spacing: 0;
+    text-transform: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent);
+}
+:where(.pub[data-skin] .pub-events) .pub-list > li {
+    padding: var(--s-4) var(--s-5);
+}
+/* Boxes, not stripes: a stripe bends badly round a rounded corner. */
+.pub:where([data-skin]) :is(.pub-incident, .pub-post) {
+    box-shadow: none;
+}
+:where(.pub[data-skin]) li.pub-incident {
+    background: color-mix(in srgb, var(--down) 7%, var(--surface));
+}
+:where(.pub[data-skin]) li.pub-incident:where(.maintenance) {
+    background: color-mix(in srgb, var(--maintenance) 7%, var(--surface));
+}
+:where(.pub[data-skin] .pub-events) .pub-list:where(:has(.pub-incident)) {
+    border-color: color-mix(in srgb, var(--down) 35%, var(--line));
+}
+:where(.pub[data-skin] .pub-events) .pub-list:where(:has(.maintenance)) {
+    border-color: color-mix(in srgb, var(--maintenance) 35%, var(--line));
+}
+.pub-group-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--s-3);
+}
+:where(.pub[data-skin]) .pub-incident strong,
+:where(.pub[data-skin]) .pub-post strong {
+    font-weight: 600;
+}
+.pub:where([data-skin]) > footer {
+    margin-top: var(--s-8);
+}
+:where(.pub[data-skin]) .pub-foot {
+    padding-top: var(--s-5);
+    border-top: 1px solid var(--line);
+}
+/* On its own tint like a problem: green text is too weak on some of the page colours. */
+:where(.pub[data-skin] .pub-subscribe) + .done {
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--up) 5%, var(--surface));
+}
+:where(.pub[data-skin]) .pub-lock form {
+    max-width: 420px;
+    padding: var(--s-6);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.pub-none {
+    padding: var(--s-5);
+    border: 1px dashed var(--line);
+    border-radius: var(--radius);
+    text-align: center;
+}
+.pub-cover {
+    display: block;
+    width: 100%;
+    height: 200px;
+    object-fit: cover;
+}
+.pub-mark {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: var(--c);
+}
+.pub-mark-glyph {
+    fill: none;
+    stroke: var(--surface);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.pub-mark-ring {
+    fill: none;
+    stroke: var(--c);
+    stroke-width: 2;
+}
+:where(.legend) .pub-mark {
+    width: 13px;
+    height: 13px;
+}
+.pub-word {
+    color: var(--c);
+    font-weight: 500;
+    white-space: nowrap;
+}
+.pub-uptime {
+    font-size: var(--t-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/*
+ * Flat bars. A day's state is in its shape as well as its colour: a degraded day is short and an
+ * outage is broken in two.
+ */
+:where(.pub[data-skin]) .day,
+:where(.pub[data-skin]) .swatch {
+    background: var(--c);
+    border-radius: min(2px, var(--radius-sm));
+}
+:where(.pub[data-skin]) .flat-warn {
+    clip-path: inset(36% 0 0 0);
+}
+:where(.pub[data-skin]) .flat-down {
+    -webkit-mask: linear-gradient(#000 0 36%, #0000 36% 54%, #000 54%);
+    mask: linear-gradient(#000 0 36%, #0000 36% 54%, #000 54%);
+}
+:where(.pub[data-skin]) .flat-none {
+    background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+:where(.pub[data-skin]) .days {
+    gap: 2px;
+}
+:where(.pub[data-skin]) .swatch {
+    width: 6px;
+    height: 16px;
+}
+
+/* Heading: the logo and the title on one line. */
+.pub:where([data-head="row"]) > .pub-head,
+.pub:where([data-head="large"]) > .pub-head {
+    margin-bottom: var(--s-6);
+}
+.pub-brand {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-3);
+}
+:where(.pub[data-skin]) .pub-brand h1 {
+    min-width: 0;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-type="serif"]) .pub-brand h1 {
+    font-size: clamp(28px, 4vw, 36px);
+    font-weight: 600;
+}
+:where(.pub[data-skin] .pub-brand) .pub-logo {
+    max-height: 32px;
+    margin: 0;
+}
+:where(.pub[data-head="row"]) .pub-head > p,
+:where(.pub[data-head="large"]) .pub-head > p {
+    margin-top: var(--s-1-5);
+}
+:where(.pub[data-head="row"]) .pub-cover {
+    margin-top: var(--s-5);
+    border-radius: var(--radius);
+}
+
+/* Heading: centred. */
+.pub:where([data-head="center"]) > .pub-head {
+    margin-bottom: var(--s-5);
+    text-align: center;
+}
+:where(.pub[data-head="center"]) .pub-brand {
+    flex-direction: column;
+}
+:where(.pub[data-head="center"]) .pub-brand h1 {
+    font-size: clamp(30px, 5vw, 44px);
+    font-weight: 600;
+}
+:where(.pub[data-head="center"]) .pub-head > p {
+    margin-top: var(--s-2);
+}
+
+:where(.pub:is([data-head="center"], [data-head="band"])) .pub-lock form {
+    margin-inline: auto;
+}
+
+/* Heading: very large, at the left. */
+.pub:where([data-head="large"]) > .pub-head {
+    margin-bottom: var(--s-8);
+}
+:where(.pub[data-head="large"]) .pub-brand {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s-4);
+}
+:where(.pub[data-head="large"][data-brand]) .pub-brand::before {
+    content: "";
+    width: 40px;
+    height: 6px;
+    background: var(--brand);
+}
+:where(.pub[data-head="large"]) .pub-brand h1 {
+    font-size: clamp(34px, 7vw, 68px);
+    font-weight: 600;
+    line-height: 1.02;
+    letter-spacing: -0.038em;
+}
+:where(.pub[data-head="large"]) .pub-head > p {
+    margin-top: var(--s-4);
+    max-width: 56ch;
+    font-size: var(--t-md);
+}
+
+/* Heading: a band in the brand colour across the whole page. */
+.pub:where([data-head="band"]) {
+    padding-top: 0;
+}
+.pub:where([data-head="band"]) > .pub-head {
+    position: relative;
+    display: grid;
+    max-width: none;
+    min-height: 232px;
+    margin: 0 calc(-1 * var(--gutter)) var(--s-8);
+    overflow: hidden;
+    background: var(--band);
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--on-band) 15%, transparent);
+    color: var(--on-band);
+    text-align: center;
+}
+:where(.pub[data-head="band"]) .pub-cover {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+}
+/* A scrim between the picture and the words, so the title reads on any picture. */
+:where(.pub[data-head="band"] .pub-cover) ~ .pub-head-in {
+    background: rgb(0 0 0 / 0.55);
+    color: #fff;
+}
+.pub-head-in {
+    position: relative;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: var(--s-3);
+    padding: var(--s-8) var(--gutter);
+}
+:where(.pub[data-head="band"]) .pub-head h1 {
+    max-width: 24ch;
+    font-size: clamp(26px, 4.5vw, 40px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-head="band"]) .pub-logo {
+    max-height: 72px;
+    max-width: 280px;
+    margin: 0;
+}
+:where(.pub[data-head="band"]) .pub-logo + h1 {
+    font-size: 18px;
+    font-weight: 600;
+}
+:where(.pub[data-head="band"] .pub-head) .muted {
+    max-width: 60ch;
+    color: inherit;
+}
+
+/* Summary: a card with a tinted head and one sentence. */
+:where(.pub[data-summary="card"]) .pub-summary {
+    margin-bottom: var(--s-6);
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--c) 40%, var(--line));
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.pub-summary-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+}
+:where(.pub[data-summary="card"]) .pub-summary-head {
+    padding: var(--s-3) var(--s-4);
+    background: color-mix(in srgb, var(--c) 14%, var(--surface));
+    font-size: var(--t-md);
+}
+:where(.pub[data-summary="card"]) .pub-summary p {
+    padding: var(--s-3) var(--s-4);
+}
+.pub-summary strong {
+    font-weight: 600;
+}
+
+/* Summary: one solid bar. */
+:where(.pub[data-summary="bar"]) .pub-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--s-1) var(--s-3);
+    margin-bottom: var(--s-8);
+    padding: var(--s-4) var(--s-5);
+    border-radius: var(--radius);
+    background: var(--c);
+    color: var(--on-state);
+    font-size: 17px;
+}
+:where(.pub[data-summary="bar"]) .pub-summary:where(.tone-up) {
+    color: var(--on-up, var(--on-state));
+}
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark-glyph {
+    stroke: var(--c);
+}
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark-ring {
+    stroke: currentColor;
+}
+.pub-summary-note {
+    /* Its own line, in a bar (a grid) and in a centred line (a flex row). */
+    flex-basis: 100%;
+    grid-column: 2;
+    font-size: var(--t-base);
+}
+/* A theme that fills its bar with the brand colour while all is well. The edge keeps a colour close to the page's in sight. */
+:where(.pub[data-fill]) .pub-summary:where(.tone-up) {
+    background: var(--fill);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-fill) 25%, transparent);
+    color: var(--on-fill);
+}
+:where(.pub[data-fill] .pub-summary.tone-up) .pub-mark-glyph {
+    stroke: var(--fill);
+}
+/* Over a header image the bar sits on the picture's lower edge. */
+.pub:where([data-head="row"][data-summary="bar"])
+    > .pub-head:where(:has(.pub-cover):has(+ main > .pub-summary)) {
+    margin-bottom: 0;
+}
+:where(.pub[data-head="row"][data-summary="bar"] .pub-head:has(.pub-cover) + main) > .pub-summary {
+    position: relative;
+    margin: -28px var(--s-5) var(--s-8);
+    box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.45);
+}
+
+/* Summary: one big shape and a sentence. */
+:where(.pub[data-summary="hero"]) .pub-summary {
+    display: grid;
+    justify-items: center;
+    gap: var(--s-4);
+    padding: var(--s-8) 0 48px;
+    text-align: center;
+}
+:where(.pub[data-summary="hero"] .pub-summary) .pub-mark {
+    width: 72px;
+    height: 72px;
+}
+:where(.pub[data-summary="hero"] .pub-summary) .pub-mark-glyph {
+    stroke-width: 1.6;
+}
+:where(.pub[data-summary="hero"]) .pub-summary h2 {
+    font-size: clamp(24px, 4vw, 34px);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+}
+:where(.pub[data-summary="hero"]) .pub-summary p {
+    max-width: 48ch;
+    color: var(--muted);
+    font-size: var(--t-md);
+}
+
+/* Summary: a soft box with a fine border. */
+:where(.pub[data-summary="soft"]) .pub-summary {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-4);
+    margin-bottom: 48px;
+    padding: var(--s-6);
+    border: 1px solid color-mix(in srgb, var(--c) 55%, var(--line));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--c) 7%, var(--bg));
+}
+:where(.pub[data-summary="soft"] .pub-summary) .pub-mark {
+    width: 24px;
+    height: 24px;
+}
+:where(.pub[data-summary="soft"]) .pub-summary strong {
+    font-size: 22px;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-summary="soft"]) .pub-summary p {
+    margin-top: var(--s-1);
+    color: var(--muted);
+}
+
+/* Summary: a quiet centred line. */
+:where(.pub[data-summary="line"]) .pub-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: var(--s-2) var(--s-3);
+    margin-bottom: 40px;
+    padding: var(--s-4);
+    border-block: 1px solid var(--line);
+    font-size: var(--t-md);
+    text-align: center;
+}
+:where(.pub[data-summary="line"]) .pub-summary-note {
+    padding: 0;
+    color: var(--muted);
+}
+
+/* Summary: a panel with one chart over every service. */
+:where(.pub[data-summary="chart"]) .pub-summary {
+    display: grid;
+    gap: var(--s-4);
+    margin-bottom: 40px;
+    padding: var(--s-6);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+:where(.pub[data-summary="chart"]) .pub-summary-head {
+    font-size: var(--t-lg);
+}
+:where(.pub[data-summary="chart"] .pub-summary-head) .pub-mark {
+    width: 22px;
+    height: 22px;
+}
+/* A wash of the accent behind the top of the page. */
+.pub:where([data-summary="chart"]),
+.pub[data-theme]:where([data-summary="chart"]) {
+    background-image: radial-gradient(
+        90% 420px at 50% 0,
+        color-mix(in srgb, var(--accent) 14%, transparent),
+        transparent
+    );
+}
+.pub-overall {
+    display: grid;
+    gap: var(--s-2);
+}
+.pub-overall p {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--s-1) var(--s-4);
+}
+:where(.pub[data-skin] .pub-overall) .days {
+    height: 40px;
+}
+
+/* Services: a row's parts, the same wherever they are. */
+:where(.pub[data-skin]) .pub-monitor {
+    gap: var(--s-2);
+    align-content: start;
+    min-width: 0;
+}
+:where(.pub[data-skin]) .pub-monitor-head {
+    justify-content: flex-start;
+    gap: var(--s-2);
+}
+.pub-name {
+    min-width: 0;
+}
+.pub-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s-3);
+    margin-left: auto;
+    font-size: var(--t-sm);
+}
+:where(.pub[data-skin]) .pub-monitor-foot {
+    gap: var(--s-3);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Services: all of them in one card, dense. */
+.pub-onecard {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.pub-onecard h3 {
+    padding: var(--s-4) var(--s-4) var(--s-1);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 600;
+}
+:where(.pub-onecard h3) ~ h3 {
+    border-top: 1px solid var(--line);
+}
+:where(.pub[data-list="card"] .pub-onecard) .pub-list {
+    gap: 0;
+    padding-bottom: var(--s-2);
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+:where(.pub[data-list="card"] .pub-onecard) .pub-list > li {
+    padding: var(--s-2) var(--s-4);
+}
+:where(.pub[data-list="card"]) .pub-monitor strong {
+    font-size: var(--t-base);
+}
+:where(.pub[data-list="card"]) .days {
+    height: 16px;
+}
+
+/* Services: two columns with shared borders. */
+:where(.pub[data-list="grid"] .pub-group) .pub-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:where(.pub[data-list="grid"] .pub-group) .pub-list > li {
+    padding: var(--s-4) var(--s-4) var(--s-3);
+}
+:where(.pub[data-list="grid"] .pub-group) .pub-list > li:where(:last-child:nth-child(odd)) {
+    grid-column: 1 / -1;
+}
+:where(.pub[data-list="grid"]) .days {
+    height: 30px;
+}
+:where(.pub[data-list="grid"] .pub-section) .days {
+    gap: 1px;
+}
+
+/* Services: a card each, on the left of a wide page. */
+:where(.pub[data-list="tiles"] .pub-group) .pub-list {
+    gap: var(--s-2);
+    overflow: visible;
+    border: 0;
+    background: none;
+}
+:where(.pub[data-list="tiles"] .pub-group) .pub-list > li {
+    padding: var(--s-4) var(--s-5);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+:where(.pub[data-list="tiles"]) .pub-monitor {
+    gap: var(--s-1);
+}
+:where(.pub[data-list="tiles"] .pub-group) .pub-list > li:where(.is-down) {
+    border-color: color-mix(in srgb, var(--down) 55%, var(--line));
+}
+.pub-under {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--s-3);
+}
+:where(.pub[data-list="tiles"]) .pub-under {
+    padding-left: 24px;
+}
+:where(.pub[data-list="tiles"] .pub-group) .days {
+    height: 22px;
+    margin-top: var(--s-2);
+}
+
+/* Services: no cards, fine lines and tall bars. */
+:where(.pub[data-list="hairlines"] .pub-group) .pub-list {
+    gap: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+:where(.pub[data-list="hairlines"] .pub-group) .pub-list > li {
+    padding: var(--s-5) 0;
+    border-top: 1px solid var(--line);
+    background: none;
+}
+/* A theme without cards has none for its incidents either. */
+:where(.pub[data-list="hairlines"] .pub-events) .pub-list {
+    gap: 0;
+    border-width: 1px 0;
+    border-radius: 0;
+}
+:where(.pub[data-list="hairlines"]) .pub-group h2 {
+    margin-bottom: var(--s-2);
+    font-size: 20px;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-list="hairlines"]) .days {
+    height: 44px;
+}
+
+/* Services: two columns of names with their state in words. */
+:where(.pub[data-list="words"] .pub-group) .pub-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:where(.pub[data-list="words"] .pub-group) .pub-list > li {
+    padding: var(--s-4) var(--s-5);
+}
+:where(.pub[data-list="words"] .pub-group) .pub-list > li:where(:last-child:nth-child(odd)) {
+    grid-column: 1 / -1;
+}
+:where(.pub[data-list="words"]) .pub-monitor {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--s-3);
+}
+:where(.pub[data-list="words"]) .pub-monitor-head {
+    display: contents;
+}
+:where(.pub[data-list="words"]) .pub-name {
+    grid-column: 1;
+    grid-row: 1;
+}
+:where(.pub[data-list="words"]) .pub-end {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+}
+:where(.pub[data-list="words"] .pub-end) .pub-mark {
+    width: 20px;
+    height: 20px;
+}
+:where(.pub[data-list="words"]) .pub-under {
+    grid-column: 1;
+}
+:where(.pub[data-list="words"] .pub-under) .pub-word:where(.tone-up) {
+    color: var(--muted);
+    font-weight: 400;
+}
+:where(.pub[data-list="words"]) :is(.days, .pub-monitor-foot) {
+    grid-column: 1 / -1;
+    height: 16px;
+}
+
+/* Services: dense columns of names, for many of them. */
+:where(.pub[data-list="dense"]) .pub-group h2 {
+    margin-bottom: var(--s-2);
+    padding-bottom: var(--s-2);
+    border-bottom: 2px solid var(--ink);
+}
+:where(.pub[data-list="dense"] .pub-group) .pub-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+    gap: 0 var(--s-6);
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+:where(.pub[data-list="dense"] .pub-group) .pub-list > li {
+    padding: var(--s-2) 0;
+    border-bottom: 1px solid var(--line);
+    background: none;
+}
+:where(.pub[data-list="dense"]) .pub-monitor-head {
+    align-items: flex-start;
+}
+:where(.pub[data-list="dense"]) .pub-mark {
+    margin-top: 2px;
+}
+:where(.pub[data-list="dense"]) .pub-monitor strong {
+    font-weight: 400;
+}
+:where(.pub[data-list="dense"]) .pub-monitor:where(:not(.is-up)) strong {
+    font-weight: 600;
+}
+:where(.pub[data-list="dense"]) .days {
+    height: 14px;
+}
+
+/* Services: a card for each group, with large squares. */
+:where(.pub[data-list="blocks"] .pub-group) .pub-list > li {
+    padding: var(--s-4) var(--s-5);
+}
+:where(.pub[data-list="blocks"]) .pub-uptime {
+    font-weight: 600;
+}
+:where(.pub[data-history="squares"]) .days {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(30, minmax(0, 1fr));
+    gap: 3px;
+    height: auto;
+}
+:where(.pub[data-history="squares"]) .day {
+    aspect-ratio: 1;
+}
+:where(.pub[data-history="squares"]) .swatch {
+    width: 14px;
+    height: 14px;
+}
+
+/* Services: the group's name beside its rows. */
+:where(.pub[data-list="split"]) .pub-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    gap: var(--s-6);
+    margin-bottom: 0;
+    padding: var(--s-6) 0;
+    border-top: 1px solid var(--line);
+}
+:where(.pub[data-list="split"]) .pub-group h2 {
+    padding-top: var(--s-3);
+    font-size: 22px;
+    letter-spacing: -0.02em;
+}
+:where(.pub[data-list="split"] .pub-group) .pub-list {
+    align-content: start;
+    gap: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+:where(.pub[data-list="split"] .pub-group) .pub-list > li {
+    padding: var(--s-3) 0;
+    background: none;
+}
+:where(.pub[data-list="split"]) .days {
+    height: 24px;
+}
+
+/* A second column for what is happening, on a page wide enough for it. */
+:where(.pub[data-events="aside"]) > main {
+    container-type: inline-size;
+    width: 100%;
+}
+.pub-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+    gap: var(--s-8);
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-list {
+    gap: var(--s-2);
+    overflow: visible;
+    border: 0;
+    background: none;
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-list > li {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-list > li:where(.pub-incident) {
+    border-color: color-mix(in srgb, var(--down) 45%, var(--line));
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-list > li:where(.maintenance) {
+    border-color: color-mix(in srgb, var(--maintenance) 45%, var(--line));
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-post-head {
+    flex-wrap: wrap;
+}
+@container (max-width: 719px) {
+    .pub-columns {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+    /* On a bad day what is wrong comes first. */
+    :where(.pub-aside:has(.pub-incident:not(.maintenance))) {
+        order: -1;
+    }
+}
+
+/* The sample page's theme switcher. */
+.pub-try {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--s-1-5);
+    max-width: var(--w);
+    margin: 0 auto var(--s-8);
+}
+.pub-try button {
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink);
+    font: 500 var(--t-sm) / 1.4 var(--font);
+    cursor: pointer;
+}
+.pub-try button[aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--surface);
+}
+
+@media (max-width: 639px) {
+    :where(.pub[data-list="grid"] .pub-group) .pub-list,
+    :where(.pub[data-list="words"] .pub-group) .pub-list {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    :where(.pub[data-list="split"]) .pub-group {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s-1);
+    }
+    :where(.pub[data-skin]) .days {
+        gap: 1px;
+    }
+    :where(.pub[data-history="squares"]) .days {
+        grid-template-columns: repeat(15, minmax(0, 1fr));
+    }
+    :where(.pub[data-summary="soft"]) .pub-summary {
+        padding: var(--s-4);
+    }
+    :where(.pub[data-summary="chart"]) .pub-summary {
+        padding: var(--s-4);
+    }
+}
+
+/* The page editor: settings, and the page itself beside them. */
+.page.editor {
+    --w-page: 1600px;
+}
+.editor-settings {
+    display: grid;
+    align-content: start;
+    gap: var(--s-6);
+    min-width: 0;
+}
+.editor-preview {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: var(--s-3);
+    min-width: 0;
+    height: calc(100dvh - 180px);
+}
+.preview-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+}
+.preview-box {
+    position: relative;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+}
+p.preview-box {
+    display: grid;
+    place-content: center;
+}
+.preview-box iframe {
+    position: absolute;
+    top: 0;
+    border: 0;
+    transform-origin: top left;
+}
+.seg.editor-steps {
+    display: none;
+}
+@media (min-width: 1200px) {
+    .editor-split {
+        display: grid;
+        grid-template-columns: minmax(440px, 5fr) minmax(0, 7fr);
+        align-items: start;
+        gap: var(--s-6);
+    }
+    .editor-preview {
+        position: sticky;
+        top: 72px;
+    }
+}
+@media (min-width: 640px) {
+    .editor-settings .settings-control {
+        width: min(220px, 100%);
+    }
+    .editor-settings .settings-control:has(> .btn, > .inline-form, > .brand-field) {
+        width: auto;
+    }
+    .brand-field input:not(.brand-well) {
+        width: 110px;
+    }
+}
+@media (max-width: 1199px) {
+    .seg.editor-steps {
+        display: inline-flex;
+        justify-self: start;
+    }
+    .editor-split[data-step="settings"] .editor-preview,
+    .editor-split[data-step="preview"] .editor-settings {
+        display: none;
+    }
+    .editor-preview {
+        height: calc(100dvh - 180px);
+        min-height: 420px;
+    }
+}
+
+/* The theme picker. */
+.theme-picker {
+    min-width: 0;
+    margin: 0 0 var(--s-4);
+    padding: 0;
+    border: 0;
+}
+.theme-picker legend {
+    padding: 0;
+}
+.theme-picker > p {
+    min-height: 2.9em;
+    margin: var(--s-1) 0 var(--s-3);
+}
+.theme-cards {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--s-3) var(--s-2);
+}
+.theme-card {
+    position: relative;
+    display: grid;
+    gap: var(--s-1-5);
+    cursor: pointer;
+}
+.theme-card input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+.theme-card .mini {
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+}
+.theme-card:has(input:checked) .mini {
+    border-color: var(--ink);
+    outline: 1px solid var(--ink);
+}
+.theme-card:has(input:focus-visible) .mini {
+    box-shadow: var(--focus);
+    outline: 2px solid var(--accent);
+}
+.theme-name {
+    font-size: var(--t-xs);
+    text-align: center;
+}
+.theme-card:has(input:checked) .theme-name {
+    font-weight: 600;
+}
+
+.brand-field {
+    display: flex;
+    gap: var(--s-2);
+}
+.brand-field input.brand-well {
+    flex: none;
+    width: 40px;
+    padding: 3px;
+    cursor: pointer;
+}
+.brand-notes {
+    color: var(--muted);
+}
+.brand-notes p {
+    padding-bottom: var(--s-2);
+}
+
+/* A theme drawn small: the same choices as the page, as blocks. */
+:where(.mini) {
+    --pub-bg: #f3f5f8;
+}
+.mini {
+    --w: 66%;
+    display: flex;
+    flex-direction: column;
+    height: 96px;
+    overflow: hidden;
+    background: var(--pub-bg);
+    color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+    :where(.mini) {
+        --pub-bg: #0f1216;
+    }
+}
+.mini[data-brand] {
+    border-top: 2px solid var(--brand);
+}
+.mini[data-width="narrow"] {
+    --w: 54%;
+}
+.mini[data-width="wide"] {
+    --w: 84%;
+}
+.mini span {
+    display: block;
+    flex: none;
+}
+.mini .m-head,
+.mini .m-body {
+    width: var(--w);
+    margin: 0 auto;
+}
+.mini .m-head {
+    padding: 8px 0 5px;
+}
+.mini .m-title {
+    width: 34%;
+    height: 4px;
+    background: var(--ink);
+}
+.mini[data-head="plain"]::before {
+    content: "";
+    height: 7px;
+    background: repeating-linear-gradient(90deg, var(--up) 0 1px, transparent 1px 3px);
+    opacity: 0.6;
+}
+.mini[data-head="center"] .m-title {
+    margin: 0 auto;
+}
+.mini[data-head="large"] .m-title {
+    width: 62%;
+    height: 9px;
+}
+.mini[data-head="band"] .m-head {
+    width: 100%;
+    margin-bottom: 5px;
+    padding: 11px 0;
+    background: var(--band);
+}
+.mini[data-head="band"] .m-title {
+    margin: 0 auto;
+    background: var(--on-band);
+}
+.mini .m-sum {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-bottom: 6px;
+    padding: 3px 4px;
+    border-radius: min(var(--radius-sm), 3px);
+}
+.mini .m-sum .m-dot {
+    background: var(--up);
+}
+.mini .m-sum .m-name {
+    width: 44%;
+}
+.mini .m-sum .m-ticks {
+    display: none;
+}
+.mini[data-summary="strip"] .m-sum {
+    background: color-mix(in srgb, var(--up) 16%, var(--pub-bg));
+}
+.mini[data-summary="card"] .m-sum {
+    height: 15px;
+    border: 1px solid color-mix(in srgb, var(--up) 40%, var(--line));
+    background: linear-gradient(
+        color-mix(in srgb, var(--up) 18%, var(--surface)) 55%,
+        var(--surface) 0
+    );
+}
+.mini[data-summary="bar"] .m-sum {
+    background: var(--up);
+}
+.mini[data-summary="bar"] .m-sum :is(.m-dot, .m-name) {
+    background: var(--surface);
+}
+.mini[data-fill] .m-sum {
+    background: var(--fill);
+}
+.mini[data-summary="hero"] .m-sum {
+    flex-direction: column;
+    padding: 2px 0;
+}
+.mini[data-summary="hero"] .m-sum .m-dot {
+    width: 16px;
+    height: 16px;
+}
+.mini[data-summary="soft"] .m-sum {
+    height: 18px;
+    border: 1px solid color-mix(in srgb, var(--up) 55%, var(--line));
+    background: color-mix(in srgb, var(--up) 8%, var(--pub-bg));
+}
+.mini[data-summary="line"] .m-sum {
+    justify-content: center;
+    border-block: 1px solid var(--line);
+    border-radius: 0;
+}
+.mini[data-summary="line"] .m-sum .m-name {
+    width: 30%;
+}
+.mini[data-summary="chart"] .m-sum {
+    flex-wrap: wrap;
+    border: 1px solid var(--line);
+    background: var(--surface);
+}
+.mini[data-summary="chart"] .m-sum .m-ticks {
+    display: block;
+    width: 100%;
+    height: 9px;
+}
+.mini .m-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--up);
+}
+.mini .m-name {
+    width: 30%;
+    height: 2px;
+    background: var(--muted);
+}
+.mini .m-ticks {
+    height: 5px;
+    background: repeating-linear-gradient(90deg, var(--up) 0 2px, transparent 2px 3px);
+}
+.mini .m-cols {
+    display: flex;
+    gap: 4px;
+}
+.mini .m-list,
+.mini .m-aside {
+    display: flex;
+    flex-direction: column;
+    flex: 3;
+    gap: 3px;
+    min-width: 0;
+}
+.mini .m-aside {
+    flex: 2;
+}
+.mini .m-box {
+    height: 16px;
+    border: 1px solid var(--line);
+    border-radius: min(var(--radius-sm), 3px);
+    background: var(--surface);
+}
+.mini .m-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 3px;
+    padding: 3px 4px;
+    border: 1px solid var(--line);
+    border-radius: min(var(--radius-sm), 3px);
+    background: var(--surface);
+}
+.mini .m-row .m-ticks {
+    width: 100%;
+}
+.mini[data-list="card"] .m-list {
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: min(var(--radius-sm), 3px);
+    background: var(--surface);
+}
+.mini[data-list="card"] .m-row {
+    border: 0;
+    padding-block: 2px;
+}
+.mini[data-list="card"] .m-ticks {
+    height: 3px;
+}
+.mini[data-list="grid"] .m-list,
+.mini[data-list="words"] .m-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+}
+.mini[data-list="grid"] .m-row,
+.mini[data-list="words"] .m-row {
+    border: 0;
+    border-radius: 0;
+}
+.mini[data-list="words"] .m-row .m-dot {
+    order: 2;
+    margin-left: auto;
+}
+.mini[data-list="hairlines"] .m-row {
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: none;
+    padding-inline: 0;
+}
+.mini[data-list="hairlines"] .m-dot {
+    display: none;
+}
+.mini[data-list="hairlines"] .m-ticks {
+    height: 9px;
+}
+.mini[data-list="dense"] .m-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0 5px;
+}
+.mini[data-list="dense"] .m-row {
+    flex-wrap: nowrap;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: none;
+    padding: 3px 0;
+}
+.mini[data-list="dense"] .m-name {
+    width: 70%;
+}
+.mini[data-history="squares"] .m-ticks {
+    background: repeating-linear-gradient(90deg, var(--up) 0 5px, transparent 5px 7px);
+}
+.mini[data-list="split"] .m-row {
+    display: grid;
+    grid-template-columns: 1fr 3fr;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: none;
+    padding-inline: 0;
+}
+.mini[data-list="split"] .m-dot {
+    display: none;
+}
+.mini[data-list="split"] .m-name {
+    width: 80%;
+}
+.mini[data-type="serif"] .m-title {
+    height: 6px;
+}

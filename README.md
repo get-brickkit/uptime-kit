@@ -52,11 +52,13 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 
 ## What you get
 
-- **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds.
-- **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 7 more. You get one alert per outage and one when it ends.
-- **Status pages:** your own domain, a password if you want one, incident updates, an RSS feed and 90 days of history.
+- **Checks:** HTTP(S) with keyword and JSON rules, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry, as often as every 20 seconds. Prometheus Alertmanager can send its alerts in, and they become incidents. A monitor can also follow the public status page of a provider (Atlassian Statuspage, Instatus or another Wakebird), to tell "us" from "them".
+- **Locations:** check from several places, and go down only when most of them fail. Each one is the same image on another machine, with no database and no open port.
+- **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 8 more, one of which is [Apprise](https://github.com/caronc/apprise) with its own long list of services. You get one alert per outage and one when it ends.
+- **Status pages:** ten themes with your brand colour, your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
 - **Teams:** invitations, roles, passkeys, API keys, and [single sign-on](https://wakebird.dev/docs/sign-in) with OpenID Connect, Google or GitHub.
+- **Keyboard:** Ctrl+K or Cmd+K finds any monitor or page and runs common actions.
 - **Backups:** every 6 hours to S3 or R2, encrypted when you set a key.
 
 <table>
@@ -74,7 +76,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 
 ## Built on Brick
 
-Wakebird is a [Brick](https://brickkit.dev) app: one Bun process and one Postgres database, with no Redis and no separate worker. When a check fails, the event is saved in the same transaction as the monitor's new state, so a crash cannot lose an alert. This is the listener that opens an incident:
+Wakebird is a [Brick](https://brickkit.dev) app: one Bun process and one Postgres database, with no Redis and no separate worker unless you add a location. When a check fails, the event is saved in the same transaction as the monitor's new state, so a crash cannot lose an alert. This is the listener that opens an incident:
 
 ```ts
 export const openIncident = uptime.listener({
@@ -101,6 +103,16 @@ bun run db:migrate
 bun run dev            # API on :4000, page on :5179
 ```
 
+To run it as a server does, without Vite: `bun run build`, then `bun run start` (API and page on one port, and it applies `drizzle/` first).
+
+Sample data for screenshots and local work, with a signed-in session for Playwright in `.data/demo-session.json`:
+
+```sh
+bun scripts/demo.ts
+```
+
+It prints a sign-in for `demo@acme.example`. Its monitors point at addresses that do not exist and are never checked. It refuses a database with monitors or users of your own. `--reset` empties the database first, and needs `demo`, `dev` or `test` as a word in its name, as in `uptime_dev`.
+
 Tests use a database of their own, which they empty before each test:
 
 ```sh
@@ -108,6 +120,8 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 ```
 
 Also: `bun run typecheck`, `lint`, `format`, `build`, `db:generate`.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, the layout, and how to add an alert channel or a monitor type.
 
 ## License
 

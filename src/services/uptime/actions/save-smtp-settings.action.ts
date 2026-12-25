@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { SETTINGS_ID, encryptSecret } from "../../../mail";
 import { instanceSettings } from "../tables/instance-settings.table";
 import { refuseTarget } from "../../../ssrf";
@@ -14,7 +15,7 @@ const FROM = /^([^<>\r\n]*<)?[^\s<>@,;]+@[^\s<>@,;]+>?$/;
 export const saveSmtpSettings = uptime.action({
     name: "saveSmtpSettings",
     description:
-        "Set the mail server. Leave the password out to keep it; send an empty one to clear it.",
+        "Set the mail server. Leave the password out to keep it; send an empty one to clear it. A new host, port or encryption needs the password again.",
     method: "PUT",
     input: Schema.Struct({
         host: Schema.String.check(
@@ -62,12 +63,32 @@ export const saveSmtpSettings = uptime.action({
                           input.password === "" ? null : encryptSecret(secret, input.password),
                   }),
         };
-        yield* Effect.promise(() =>
+        // The condition is part of the write, so a password saved meanwhile cannot follow this server.
+        const written = yield* Effect.promise((): Promise<unknown[]> =>
             db
                 .insert(instanceSettings)
                 .values({ id: SETTINGS_ID, ...fields })
-                .onConflictDoUpdate({ target: instanceSettings.id, set: fields }),
+                .onConflictDoUpdate({
+                    target: instanceSettings.id,
+                    set: fields,
+                    setWhere:
+                        input.password === undefined
+                            ? or(
+                                  isNull(instanceSettings.smtpPasswordEnc),
+                                  and(
+                                      sql`lower(${instanceSettings.smtpHost}) = ${host.toLowerCase()}`,
+                                      eq(instanceSettings.smtpPort, input.port),
+                                      eq(instanceSettings.smtpSecure, input.secure),
+                                  ),
+                              )
+                            : undefined,
+                })
+                .returning({ id: instanceSettings.id }),
         );
+        if (written.length === 0)
+            return yield* new Brick.BadRequest({
+                message: "Enter the password again: the mail server changed",
+            });
         smtp.invalidate();
         return yield* readSmtp();
     },

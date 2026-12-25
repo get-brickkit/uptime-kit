@@ -1,4 +1,6 @@
 import { boolean, index, integer, jsonb, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import type { LocationRule } from "../../../../../web/shared/locations";
+import type { Votes } from "../../../../votes";
 import { id, ms, org, now } from "../../columns";
 import type {
     MonitorType,
@@ -40,7 +42,17 @@ export const monitors = pgTable(
         jsonExpected: text("json_expected").notNull().default(""),
         dnsType: text("dns_type").$type<(typeof DNS_TYPES)[number]>().notNull().default("A"),
         dnsServer: text("dns_server").notNull().default(""),
+        /** The secret in the address of a monitor that is called, not probed. */
         pushToken: text("push_token"),
+        matchers: text("matchers").notNull().default(""),
+        alertExpiryHours: integer("alert_expiry_hours").notNull().default(24),
+        /** The parts of a followed status page that count. Empty is the whole page. */
+        components: jsonb("components")
+            .$type<{ id: string; name: string }[]>()
+            .notNull()
+            .default([]),
+        degradedIsDown: boolean("degraded_is_down").notNull().default(false),
+        alertLastCallAt: ms("alert_last_call_at"),
         badgeToken: text("badge_token"),
         retryIntervalSec: integer("retry_interval_sec").notNull().default(0),
         resendMinutes: integer("resend_minutes").notNull().default(0),
@@ -66,6 +78,17 @@ export const monitors = pgTable(
         failingSince: ms("failing_since"),
         lastCheckedAt: ms("last_checked_at"),
         createdAt: now("created_at"),
+        /** Empty: the server alone, as before there were locations. */
+        locationIds: jsonb("location_ids").$type<string[]>().notNull().default([]),
+        locationRule: text("location_rule").$type<LocationRule>().notNull().default("most"),
+        /** The round now waiting for its locations, and when it closes without them. */
+        roundAt: ms("round_at"),
+        roundDeadline: ms("round_deadline"),
+        votes: jsonb("votes").$type<Votes>().notNull().default({}),
+        /** The last round, when too few locations answered it to decide. */
+        undecidedAt: ms("undecided_at"),
+        /** How long it has been undecided, since all answered or enough said up. */
+        undecidedMs: integer("undecided_ms").notNull().default(0),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),

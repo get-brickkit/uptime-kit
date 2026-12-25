@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { account, member, organization, user } from "../src/auth-schema";
@@ -10,7 +10,7 @@ import {
     linkOpens,
 } from "../src/bootstrap";
 import { setupLink } from "../src/schema";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { expectStatus, open } from "./helpers";
 
 const BASE = "http://localhost:5179";
@@ -40,7 +40,7 @@ const nothingMade = async (x: Server) => {
         expect(await x.rows(table)).toHaveLength(0);
 };
 
-describe.skipIf(!hasDatabase)("first account setup", () => {
+describeDatabase("first account setup", () => {
     it("prints a link with the token after the #, and stores only its hash", async () => {
         const { x, lines, issue } = await fresh();
         const token = await issue();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { expectStatus, open as openApp, type Account } from "./helpers";
 import { channels } from "../src/schema";
 import { monitorFields, slugOf } from "../src/writes";
@@ -68,7 +68,7 @@ describe("monitorFields", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("MCP write tools", () => {
+describeDatabase("MCP write tools", () => {
     it("gives read-only keys no writes, and only owners and admins write keys", async () => {
         const x = await open();
         {
@@ -432,7 +432,7 @@ describe.skipIf(!hasDatabase)("MCP write tools", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("an HTTP request cannot act as an agent", () => {
+describeDatabase("an HTTP request cannot act as an agent", () => {
     it("gives nothing to a request from outside, whatever it sends", async () => {
         const x = await open();
         const a = await x.signUp("a@example.com");
@@ -542,7 +542,7 @@ async function accessToken(x: Opened, user: Account, scope: string, ip: number) 
     return (await exchange.json()).access_token as string;
 }
 
-describe.skipIf(!hasDatabase)("MCP writes over OAuth", () => {
+describeDatabase("MCP writes over OAuth", () => {
     it("ends an agent's token with the consent behind it, as when an account changes hands", async () => {
         const x = await open();
         const user = await x.signUp("carol@example.com");
@@ -639,7 +639,7 @@ describe("monitorFields for the other types", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("MCP monitors of the new types", () => {
+describeDatabase("MCP monitors of the new types", () => {
     it("creates ping, dns, websocket and push monitors with the new options, and returns the push address", async () => {
         const x = await open();
         const a = await x.signUp("a@example.com");

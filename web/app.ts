@@ -1,6 +1,6 @@
-import { Schema, Stream } from "effect";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
-import type { Document } from "foldkit/html";
+import { createLazy, type Document, type Html } from "foldkit/html";
 import {
     CheckSetupLink,
     LoadInstance,
@@ -9,16 +9,19 @@ import {
     Navigate,
     readClaimed,
     readCollapsed,
+    scrollToHash,
 } from "./commands";
 import { docBySlug } from "./docs";
 import { guideBySlug } from "./guides";
 import { Message, Model, SESSION } from "./model";
 import { AppRoute, urlToRoute } from "./route";
+import { canSearch, inTextField, shortcut, shortcutStream } from "./search";
 import { emptyModel, screenOf, update } from "./update";
 import { maintenance, notifications, statusPageEditor, statusPages } from "./view/admin";
 import { home, monitor } from "./view/dashboard";
 import { settingsPage } from "./view/settings";
 import { builtWith } from "./view/built-with";
+import { changelog } from "./view/changelog";
 import { DEPLOY_PREFIX, SELF_HOST_SLUG, guide, guideIndex } from "./view/guides";
 import { deployBySlug } from "./deploy";
 import { doc, docsIndex } from "./view/docs";
@@ -35,8 +38,12 @@ import {
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
 import { claimedNotice } from "./view/sso";
-import { statusDemo, statusPage } from "./view/status";
+import { statusDemo, statusPage, statusPreview } from "./view/status";
+import { PREVIEW_PAGE, PREVIEW_READY, PREVIEW_SEARCH } from "./view/preview-frame";
+import { PublicPage } from "./schemas";
 import { invite } from "./view/team";
+import { confirmDialog } from "./view/dialog";
+import { commandMenu } from "./view/search";
 import type { H } from "./view/ui";
 
 export { Model, Message, update, emptyModel, screenOf, AppRoute, SESSION };
@@ -47,23 +54,74 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const model = {
         ...emptyModel(route, Date.now(), readCollapsed()),
         claimed: readClaimed(),
+        // On a phone the editor's preview starts at the size of a phone.
+        fields: (globalThis.innerWidth < 640 ? { "preview.device": "phone" } : {}) as Record<
+            string,
+            string
+        >,
     };
-    return route._tag === "Status"
-        ? { model, commands: [LoadPublic({ slug: route.slug })] }
-        : {
-              model,
-              commands: [
-                  LoadSession(),
-                  LoadInstance(),
-                  ...(route._tag === "Setup" ? [CheckSetupLink()] : []),
-              ],
-          };
+    if (route._tag === "Status") return { model, commands: [LoadPublic({ slug: route.slug })] };
+    // The frame draws what the editor sends it and asks the server for nothing.
+    if (route._tag === "Preview") return { model };
+    return {
+        model,
+        commands: [
+            LoadSession(),
+            LoadInstance(),
+            ...(route._tag === "Setup" ? [CheckSetupLink()] : []),
+            ...scrollToHash(url),
+        ],
+    };
 };
 
 export const refreshEvery = (model: Model): number =>
     model.route._tag === "Status" ? 30_000 : model.session === SESSION.SignedIn ? 10_000 : 0;
 
+const decodePreview = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Struct({ page: PublicPage, now: Schema.Number })),
+);
+
+/** Ctrl+K in the preview frame opens the menu of the editor around it. */
+const passShortcut = (event: KeyboardEvent) => {
+    const message = shortcut(event, inTextField(event));
+    if (message === null) return;
+    event.preventDefault();
+    if (message._tag === "PressedShortcut")
+        window.parent.postMessage({ type: PREVIEW_SEARCH }, location.origin);
+};
+
+/** Pages the editor sends to the preview frame. Only the window that framed it, on this origin. */
+const fromEditor = Stream.callback<Message>((queue) =>
+    Effect.acquireRelease(
+        Effect.sync(() => {
+            const listen = (event: MessageEvent) => {
+                if (event.origin !== location.origin || event.source !== window.parent) return;
+                if (event.data?.type !== PREVIEW_PAGE) return;
+                const sent = decodePreview(event.data.data);
+                if (Option.isSome(sent))
+                    Queue.offerUnsafe(queue, Message.ReceivedPreview(sent.value));
+            };
+            window.addEventListener("message", listen);
+            document.addEventListener("keydown", passShortcut);
+            window.parent.postMessage({ type: PREVIEW_READY }, location.origin);
+            return listen;
+        }),
+        (listen) =>
+            Effect.sync(() => {
+                window.removeEventListener("message", listen);
+                document.removeEventListener("keydown", passShortcut);
+            }),
+    ),
+);
+
 export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
+    preview: entry(
+        { framed: Schema.Boolean },
+        {
+            modelToDependencies: (model) => ({ framed: model.route._tag === "Preview" }),
+            dependenciesToStream: ({ framed }) => (framed ? fromEditor : Stream.empty),
+        },
+    ),
     refresh: entry(
         { everyMs: Schema.Number },
         {
@@ -76,6 +134,13 @@ export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
                       ),
         },
     ),
+    searchShortcut: entry(
+        { on: Schema.Boolean },
+        {
+            modelToDependencies: (model) => ({ on: canSearch(model) }),
+            dependenciesToStream: ({ on }) => (on ? shortcutStream() : Stream.empty),
+        },
+    ),
 }));
 
 const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
@@ -84,6 +149,8 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     Landing: null,
     Status: null,
     Demo: "Sample status page",
+    Changelog: "Changelog",
+    Preview: "Preview",
     NotFound: "Page not found",
     Home: "Monitors",
     Monitor: "Monitor",
@@ -105,6 +172,19 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     Setup: "Set up",
     ForgotPassword: "Reset password",
     ResetPassword: "New password",
+};
+
+// Typing in the Ctrl+K menu changes only `model.search`, which no page reads. Without this the page
+// behind it, 500 monitor rows and all, is built again on every key.
+const unchanged = createLazy();
+let drawn: () => Html;
+const draw = (..._pageState: readonly unknown[]) => drawn();
+
+const behindMenu = (model: Model, h: H, screen: ReturnType<typeof screenOf>): Html => {
+    drawn = () => body(model, h, screen);
+    if (!model.search.open) return drawn();
+    const { search: _search, ...pageState } = model;
+    return unchanged(draw, Object.values(pageState));
 };
 
 export const view = (model: Model, h: H): Document => {
@@ -140,13 +220,16 @@ export const view = (model: Model, h: H): Document => {
             [],
             [
                 h.a([h.Href("#main"), h.Class("skip")], ["Skip to content"]),
-                body(model, h, screen),
+                behindMenu(model, h, screen),
+                confirmDialog(h, model),
+                commandMenu(h, model),
                 claimedNotice(h, model),
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||
                 screen === "Docs" ||
                 screen === "Doc" ||
+                screen === "Changelog" ||
                 screen === "Status" ||
                 screen === "Demo" ||
                 (screen === "Home" && model.session !== SESSION.SignedIn)
@@ -177,6 +260,10 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return statusPage(h, model);
         case "Demo":
             return statusDemo(h, model);
+        case "Changelog":
+            return changelog(h, model);
+        case "Preview":
+            return statusPreview(h, model);
         case "Notifications":
             return notifications(h, model);
         case "StatusPages":

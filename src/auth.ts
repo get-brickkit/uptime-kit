@@ -4,11 +4,13 @@ import { dirname } from "node:path";
 import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
+import type { GenericEndpointContext } from "@better-auth/core";
 import { passkey } from "@better-auth/passkey";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { APIError, addOAuthServerContext, createAuthMiddleware } from "better-auth/api";
+import { symmetricDecrypt } from "better-auth/crypto";
 import { betterAuth } from "better-auth/minimal";
-import { jwt, organization } from "better-auth/plugins";
+import { jwt, organization, type Jwk, type JwtOptions } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import {
     adminAc,
@@ -28,6 +30,8 @@ import {
     staysHere,
     type Sso,
 } from "./sso";
+import { invitation } from "./auth-schema";
+import { endInvitations } from "./invitations";
 
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
@@ -45,6 +49,16 @@ const roles = {
     member: ac.newRole({ ...memberAc.statements, apiKey: [] }),
 };
 
+// Better Auth has no hook of its own for a person who leaves.
+const MEMBER_CHANGES = new Set([
+    "/organization/remove-member",
+    "/organization/leave",
+    "/organization/update-member-role",
+]);
+
+const invitedAs = (email: unknown) =>
+    eq(sql`lower(${invitation.email})`, String(email).trim().toLowerCase());
+
 export interface AuthOptions {
     db: unknown;
     secret: string;
@@ -52,6 +66,83 @@ export interface AuthOptions {
     selfHosted?: boolean;
     sso?: Sso;
     sendMail: (mail: { to: string; subject: string; text: string }) => Promise<void>;
+}
+
+// Read on every session, so not without a limit.
+const NEWEST_KEYS = 1000;
+const KEY_MS = 3_000;
+
+/**
+ * The signing keys that this secret opens. Better Auth fails on any other, and then nobody can sign in after the secret
+ * changed. With none left it makes a new one. The old ones stay in the table for the day their secret is put back.
+ */
+function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
+    let told = false;
+    let making: Promise<Jwk> | undefined;
+    const getJwks = async ({ context }: GenericEndpointContext) => {
+        const keys = await context.adapter.findMany<Jwk>({
+            model: "jwks",
+            sortBy: { field: "createdAt", direction: "desc" },
+            limit: NEWEST_KEYS,
+        });
+        const opens = await Promise.all(
+            keys.map(async ({ privateKey }) => {
+                try {
+                    await symmetricDecrypt({
+                        key: context.secretConfig,
+                        data: JSON.parse(privateKey),
+                    });
+                    return true;
+                } catch {
+                    return false;
+                }
+            }),
+        );
+        const usable = keys.filter((_, i) => opens[i]);
+        if (keys.length > 0 && usable.length === 0 && !told) {
+            told = true;
+            console.warn(
+                "[uptime] AUTH_SECRET is not the one this database was used with. Everyone has to sign in again, and a mail password saved in the app has to be entered again. Nothing was deleted: with the old secret back, the old sign-ins work again, and so does a mail password that was not entered again.",
+            );
+        }
+        return usable;
+    };
+    /** The key being stored. A new try stores the same one, so a try that arrives late adds no row. */
+    let mine: Jwk | undefined;
+    const makeKey = async (key: Omit<Jwk, "id">, ctx: GenericEndpointContext) => {
+        // Chosen before the look: an old try that ends after it has stored this very key.
+        const made = (mine ??= { ...key, id: crypto.randomUUID() });
+        const [usable] = await getJwks(ctx);
+        if (!usable)
+            await (db as any).transaction(async (tx: any) => {
+                // Else a try behind a locked table keeps its connection, and the next ones take the rest of them.
+                // And one whose link died before the commit keeps the row, and every next try waits for it.
+                await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${KEY_MS}`));
+                await tx.execute(
+                    sql.raw(`SET LOCAL idle_in_transaction_session_timeout = ${KEY_MS}`),
+                );
+                await tx.insert(schema.jwks).values(made).onConflictDoNothing();
+            });
+        mine = undefined;
+        return usable ?? made;
+    };
+    return {
+        getJwks,
+        // Anyone can make us look for a key, with a made-up token. So a crowd that finds none makes one, not one each.
+        // They all wait for it, so not for ever.
+        createJwk: (key, ctx) => {
+            if (making) return making;
+            const limit = Promise.withResolvers<never>();
+            const timer = setTimeout(
+                () => limit.reject(new Error("the new signing key could not be stored in time")),
+                KEY_MS,
+            );
+            return (making = Promise.race([makeKey(key, ctx), limit.promise]).finally(() => {
+                clearTimeout(timer);
+                making = undefined;
+            }));
+        },
+    };
 }
 
 function buildAuth(options: AuthOptions) {
@@ -101,7 +192,19 @@ function buildAuth(options: AuthOptions) {
                 ac,
                 roles,
                 allowUserToCreateOrganization: false,
-                sendInvitationEmail: async ({ id, email, organization, inviter }) => {
+                sendInvitationEmail: async ({
+                    id,
+                    email,
+                    organization,
+                    inviter,
+                    invitation: sent,
+                }) => {
+                    // Sent again by somebody else, it is theirs now, and does not end with the first sender.
+                    if (sent.inviterId !== inviter.user.id)
+                        await (db as any)
+                            .update(invitation)
+                            .set({ inviterId: inviter.user.id })
+                            .where(eq(invitation.id, id));
                     await sendMail({
                         to: email,
                         subject: `${inviter.user.name} invited you to ${organization.name} on Wakebird`,
@@ -120,7 +223,7 @@ function buildAuth(options: AuthOptions) {
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt(),
+            jwt({ adapter: signingKeys(db) }),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",
@@ -162,10 +265,31 @@ function buildAuth(options: AuthOptions) {
                         );
                     await addOAuthServerContext({ setup: linkDigest(setup) });
                 }
+                // Checked again here: the sender may have lost the right before we ended invitations.
+                if (ctx.path === "/organization/accept-invitation")
+                    await endInvitations(db, eq(invitation.id, String(ctx.body?.invitationId)));
+                if (ctx.path === "/organization/get-invitation")
+                    await endInvitations(db, eq(invitation.id, String(ctx.query?.id)));
+                // One that should have ended would make Better Auth say that the person is already invited.
+                if (ctx.path === "/organization/invite-member")
+                    await endInvitations(db, invitedAs(ctx.body?.email));
                 if (!selfHosted || ctx.path !== "/sign-up/email") return;
                 const email = String(body.email ?? "").trim();
                 if (!(await pendingInvitation(db, email)))
                     throw forbid("Sign-up is by invitation on this server");
+            }),
+            after: createAuthMiddleware(async (ctx) => {
+                if (!MEMBER_CHANGES.has(ctx.path)) return;
+                const changed = ctx.context.returned as any;
+                const { userId, organizationId } = changed?.member ?? changed ?? {};
+                if (userId && organizationId)
+                    await endInvitations(
+                        db,
+                        and(
+                            eq(invitation.inviterId, userId),
+                            eq(invitation.organizationId, organizationId),
+                        ),
+                    );
             }),
         },
         databaseHooks: {

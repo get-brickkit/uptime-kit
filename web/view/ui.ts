@@ -1,3 +1,4 @@
+import { MONITOR_KINDS } from "../shared/monitor-types";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import {
     chartGeometry,
@@ -15,6 +16,7 @@ import type { MonitorView } from "../schemas";
 import { dayCell, tick, type Kind } from "./dither";
 import { icon } from "./icons";
 import { sdk } from "./sdk";
+import { timingWords, tipTiming } from "./timing";
 
 export type H = HtmlBuilder<Message>;
 
@@ -516,7 +518,7 @@ export const heartbeatBar = (h: H, m: MonitorView, slots = 50): Html => {
                 tick(
                     h,
                     b.maintenance ? "maint" : b.ok ? "up" : "down",
-                    `${new Date(b.at).toLocaleTimeString()} · ${b.maintenance ? "maintenance" : b.ok ? `${b.latencyMs} ms` : "failed"}`,
+                    `${new Date(b.at).toLocaleTimeString()} · ${b.maintenance ? "maintenance" : MONITOR_KINDS[m.type].source === "alerts" ? (b.ok ? "no alerts" : "alerts firing") : b.ok ? `${b.latencyMs} ms` : "failed"}`,
                 ),
             ),
         ],
@@ -532,7 +534,11 @@ const DAY_WORD: Record<Kind, string> = {
     none: "no data",
 };
 
-export const dayBars = (h: H, days: readonly { day: string; uptime: number | null }[]): Html => {
+export const dayBars = (
+    h: H,
+    days: readonly { day: string; uptime: number | null }[],
+    flat = false,
+): Html => {
     const kinds = days.map((d): Kind => DAY_KIND[dayTone(d.uptime)] ?? "none");
     const count = (kind: Kind) => kinds.filter((k) => k === kind).length;
     return h.div(
@@ -548,12 +554,19 @@ export const dayBars = (h: H, days: readonly { day: string; uptime: number | nul
                 h,
                 kinds[i]!,
                 `${d.day}: ${DAY_WORD[kinds[i]!]}${d.uptime === null ? "" : `, ${formatPct(d.uptime)}`}`,
+                flat,
             ),
         ),
     );
 };
 
-export const responseChart = (h: H, series: readonly ChartPoint[], now: number): Html => {
+export const responseChart = (
+    h: H,
+    series: readonly ChartPoint[],
+    now: number,
+    fields: Model["fields"] = {},
+    key = "chart",
+): Html => {
     const seen = series.flatMap((p) => (p.latencyMs === null ? [] : [p.latencyMs]));
     if (series.length === 0)
         return h.p([h.Class("muted small")], ["No checks in the last 24 hours."]);
@@ -566,9 +579,28 @@ export const responseChart = (h: H, series: readonly ChartPoint[], now: number):
     ]
         .filter(Boolean)
         .join(" ");
+    // The sample the keyboard is on, kept by its time: a refresh moves every sample a little.
+    const picked = Number(fields[key] ?? Infinity);
+    const distance = (i: number) => Math.abs(series[i]!.t - picked);
+    const at = Number.isFinite(picked)
+        ? series.reduce((best, _, i) => (distance(i) < distance(best) ? i : best), 0)
+        : series.length - 1;
     return h.figure(
         [h.Class("chart")],
         [
+            // A range input is one tab stop with arrows, Home, End and a spoken value.
+            h.input([
+                h.Type("range"),
+                h.Class("chart-keys"),
+                h.Min("0"),
+                h.Max(String(series.length - 1)),
+                h.Value(String(at)),
+                h.AriaLabel("Response time, sample by sample"),
+                h.Attribute("aria-valuetext", spoken(series[at]!)),
+                h.OnInput((i) =>
+                    Message.UpdatedField({ key, value: String(series[Number(i)]?.t ?? "") }),
+                ),
+            ]),
             h.div(
                 [
                     h.Class("chart-plot"),
@@ -608,7 +640,7 @@ export const responseChart = (h: H, series: readonly ChartPoint[], now: number):
                         [h.ViewBox("0 0 100 100"), h.PreserveAspectRatio("none")],
                         [h.path([h.D(g.line), h.Class("line")], [])],
                     ),
-                    ...g.columns.map((c) => chartColumn(h, c)),
+                    ...g.columns.map((c, i) => chartColumn(h, c, i === at)),
                 ],
             ),
             h.figcaption([h.Class("muted small")], [summary]),
@@ -616,12 +648,27 @@ export const responseChart = (h: H, series: readonly ChartPoint[], now: number):
     );
 };
 
+/** A sample in words: what it answered, and when. */
+const reading = ({ latencyMs, down, t }: ChartPoint): [string, string] => [
+    latencyMs === null ? (down ? "Down" : "No answer") : formatMs(latencyMs),
+    `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
+];
+
+/** The same, with its parts, for a screen reader. */
+const spoken = (point: ChartPoint): string => {
+    const [value, when] = reading(point);
+    return [when, value, ...timingWords(point.timing)].join(", ");
+};
+
 /** The strip under the pointer: a line at the sample, a dot on the curve and its numbers. */
-const chartColumn = (h: H, c: ChartGeometry["columns"][number]): Html => {
-    const { latencyMs, down, t } = c.point;
+const chartColumn = (h: H, c: ChartGeometry["columns"][number], picked: boolean): Html => {
+    const [value, when] = reading(c.point);
     const at = `${((c.x - c.left) / (c.width || 1)) * 100}%`;
     return h.div(
-        [h.Class("chart-col"), h.Style({ left: `${c.left}%`, width: `${c.width}%` })],
+        [
+            h.Class(`chart-col${picked ? " at" : ""}`),
+            h.Style({ left: `${c.left}%`, width: `${c.width}%` }),
+        ],
         [
             h.span([h.Class("chart-cross"), h.Style({ left: at })], []),
             c.y === null
@@ -629,18 +676,7 @@ const chartColumn = (h: H, c: ChartGeometry["columns"][number]): Html => {
                 : h.span([h.Class("chart-dot"), h.Style({ left: at, top: `${c.y}%` })], []),
             h.span(
                 [h.Class(`chart-tip${c.x > 50 ? " flip" : ""}`), h.Style({ left: at })],
-                [
-                    h.strong(
-                        [],
-                        [latencyMs === null ? (down ? "Down" : "No answer") : formatMs(latencyMs)],
-                    ),
-                    h.span(
-                        [],
-                        [
-                            `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
-                        ],
-                    ),
-                ],
+                [h.strong([], [value]), h.span([], [when]), ...tipTiming(h, c.point.timing)],
             ),
         ],
     );

@@ -1,10 +1,14 @@
 import * as Brick from "@brickkit/core";
-import { eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, notLike, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { isFraming } from "../web/shared/address";
+import { isLocated } from "../web/shared/locations";
+import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
     DAY_MS,
     PUSH_GRACE_SEC,
+    errorMessage,
     inMaintenance,
     isDue,
     jsonQueryError,
@@ -12,11 +16,39 @@ import {
     pushOverdue,
     reminderDue,
     statusAccepted,
+    storable,
     utcDay,
     type Window,
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
-import { checks, dailyStats, maintenance, monitors, notificationLog } from "./schema";
+import { createRounds, roundDue } from "./rounds";
+import {
+    checks,
+    dailyStats,
+    incidents,
+    maintenance,
+    monitorAlerts,
+    monitors,
+    notificationLog,
+    statusSubscribers,
+} from "./schema";
+import { CONFIRM_TTL_MS } from "./subscribers";
+import { reasonOf, type Alert, type Verdict } from "./alertmanager";
+import {
+    applyCall,
+    dropSilent,
+    droppedNote,
+    firingAlerts,
+    matchCall,
+    MAX_NOTE,
+    openHeld,
+    rematch,
+    storeVerdicts,
+    type Rematched,
+} from "./alerts";
+import { verdict } from "./status-page";
+import { isUnreadable, UNREADABLE } from "../web/shared/status-page";
+import { MONITOR_KINDS, unhandled } from "../web/shared/monitor-types";
 
 export type MonitorRow = typeof monitors.$inferSelect;
 
@@ -26,6 +58,11 @@ export interface Outcome {
     latencyMs: number;
     certDaysLeft: number | null;
     error: string | null;
+    timing?: Timing | null;
+    /** When a status page gave the answer this goes by. Monitors share it, and each counts it once. */
+    askedAt?: number;
+    /** There was no page to read at all, so nothing in it can have ended an outage it reported. */
+    silent?: boolean;
 }
 
 const failed = (error: string): Outcome => ({
@@ -41,7 +78,8 @@ const tlsTarget = (url: string) => {
     return { host: parsed.hostname, port: Number(parsed.port) || 443 };
 };
 
-type Target = Pick<
+/** Everything a check needs. A worker is sent all of it but what only the server uses. */
+export type Target = Pick<
     MonitorRow,
     | "type"
     | "url"
@@ -65,6 +103,9 @@ type Target = Pick<
     | "keywordMode"
     | "certWarnDays"
     | "intervalSec"
+    | "orgId"
+    | "components"
+    | "degradedIsDown"
 >;
 
 const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) => {
@@ -77,7 +118,7 @@ const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) 
 
 const answered = (
     m: Target,
-    seen: { status?: number; latencyMs: number },
+    seen: { status?: number; latencyMs: number; timing?: Timing | null },
     fault: string | null,
 ): Outcome => {
     const error =
@@ -91,6 +132,7 @@ const answered = (
         latencyMs: seen.latencyMs,
         certDaysLeft: null,
         error,
+        timing: seen.timing,
     };
 };
 
@@ -99,7 +141,7 @@ const upsideDown = (o: Outcome): Outcome =>
         ? { ...o, ok: false, error: "up, but the monitor expects it to be down" }
         : { ...o, ok: true, error: null };
 
-const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
+const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Probe> =>
     Effect.gen(function* () {
         const probe = yield* Probe;
         switch (m.type) {
@@ -151,13 +193,40 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
             }
             case "push":
                 return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
-            default: {
+            case "statuspage": {
+                const look = yield* probe.statusPage({
+                    team: m.orgId,
+                    url: m.url,
+                    timeoutMs: m.timeoutMs,
+                    now,
+                });
+                if ("error" in look)
+                    return {
+                        ...failed(`${UNREADABLE}: ${look.error}`),
+                        askedAt: look.at,
+                        silent: true,
+                    };
+                const error = verdict(look.page, m);
+                return {
+                    ...failed(""),
+                    ok: error === null,
+                    latencyMs: look.latencyMs,
+                    error,
+                    askedAt: look.at,
+                };
+            }
+            case "alertmanager":
+                return yield* Effect.die(new Error("An Alertmanager monitor is not probed"));
+            case "http": {
                 const seen = yield* probe.http({
                     url: m.url,
                     timeoutMs: m.timeoutMs,
                     wantBody: m.keyword !== "" || m.jsonPath !== "",
                     method: m.method,
-                    headers: Object.fromEntries(m.headers.map((h) => [h.name, h.value])),
+                    // A monitor saved before these were refused is still checked, without them.
+                    headers: Object.fromEntries(
+                        m.headers.filter((h) => !isFraming(h.name)).map((h) => [h.name, h.value]),
+                    ),
                     body: m.body,
                     ignoreTls: m.ignoreTls,
                     followRedirects: m.followRedirects,
@@ -172,14 +241,59 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
                             )));
                 return answered(m, seen, fault);
             }
+            default:
+                return unhandled(m.type);
         }
     });
 
-export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
-    probeIt(m).pipe(
+export const judge = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
+    probeIt(m, now).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
-        Effect.map((o) => (m.invert && m.type !== "push" ? upsideDown(o) : o)),
+        Effect.map((o) =>
+            m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o,
+        ),
+        // After `invert`: a check that broke says nothing about the monitor, and must not count as up.
+        Effect.catchDefect((defect) =>
+            Effect.succeed(failed(`the check broke: ${errorMessage(defect)}`)),
+        ),
     );
+
+const isCheckDue = (m: MonitorRow, now: number): boolean => {
+    const { source } = MONITOR_KINDS[m.type];
+    switch (source) {
+        case "probe":
+        case "page":
+            return isDue(m, now);
+        case "heartbeat":
+            return pushOverdue(m, now);
+        // Nothing is asked of Alertmanager: what it last said is written down on the usual rhythm. Until it
+        // first calls there is nothing to write, and the monitor waits as a new one does.
+        case "alerts":
+            return m.alertLastCallAt !== null && isDue(m, now);
+        default:
+            return unhandled(source);
+    }
+};
+
+/** "Cannot read the status page" is what Wakebird says of a page. The same words from a job or an alert are quoted. */
+const inTheirWords = (reason: string): string => (isUnreadable(reason) ? `"${reason}"` : reason);
+
+const AS_REPORTED = ", as last reported. ";
+/** How long an outage is taken to go on after the page that reported it can no longer be read. */
+const REPORT_TTL_MS = DAY_MS;
+
+/** Whether the row still follows what the check looked at. An edit in between makes its answer one to another question. */
+const sameFollowed = (a: MonitorRow, b: MonitorRow): boolean =>
+    a.url === b.url &&
+    a.degradedIsDown === b.degradedIsDown &&
+    a.components.map((c) => c.id).join("\n") === b.components.map((c) => c.id).join("\n");
+
+/**
+ * A status page is asked once a minute, and an answer from before the last check is already written down: counted
+ * again, one failed request would use up the retries.
+ */
+const alreadyCounted = (m: MonitorRow, { askedAt }: Outcome): boolean =>
+    askedAt !== undefined && m.lastCheckedAt !== null && askedAt <= m.lastCheckedAt;
 
 export function createChecks(deps: {
     db: any;
@@ -200,73 +314,134 @@ export function createChecks(deps: {
 
     const checkMonitor = (m: MonitorRow, now = Date.now()) =>
         Effect.gen(function* () {
-            return yield* record(m, yield* judge(m), now);
+            const outcome = yield* judge(m, now);
+            if (alreadyCounted(m, outcome)) return outcome;
+            // The answer can be newer than the sweep this check belongs to, when someone looked in between.
+            const at = Math.max(now, outcome.askedAt ?? now);
+            return yield* record(m, yield* asLastReported(m, outcome, at), at);
         });
 
-    const record = (m: MonitorRow, outcome: Outcome, now = Date.now()) =>
+    /** The statements that keep one check: its row, and its day's totals when it says something about them. */
+    const logged = (x: any, m: MonitorRow, outcome: Outcome, quiet: boolean, now: number) => {
+        const day = utcDay(now);
+        const up = outcome.ok ? 1 : 0;
+        const latency = outcome.ok ? outcome.latencyMs : 0;
+        const check = x.insert(checks).values({
+            monitorId: m.id,
+            ok: outcome.ok,
+            status: outcome.status,
+            latencyMs: outcome.latencyMs,
+            ...outcome.timing,
+            certDaysLeft: outcome.certDaysLeft,
+            error: outcome.error,
+            maintenance: quiet,
+            checkedAt: now,
+        });
+        // No answer from a provider's status page says nothing about its uptime.
+        if (quiet || isUnreadable(outcome.error)) return [check];
+        const totals = x
+            .insert(dailyStats)
+            .values({
+                id: `${m.id}:${day}`,
+                monitorId: m.id,
+                day,
+                total: 1,
+                up,
+                latencySum: latency,
+            })
+            .onConflictDoUpdate({
+                target: dailyStats.id,
+                set: {
+                    total: sql`${dailyStats.total} + 1`,
+                    up: sql`${dailyStats.up} + ${up}`,
+                    // The column is 32 bits wide: past that an average is a little low, and no check is lost.
+                    latencySum: sql`least(${dailyStats.latencySum}::bigint + ${latency}, 2147483647)`,
+                },
+            });
+        return [check, totals];
+    };
+
+    const record = (m: MonitorRow, seen: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
+            // The error can quote a push message or an answer. One that is not stored is a failure that is lost.
+            const error = seen.error && storable(seen.error);
+            const ofPage = seen.askedAt !== undefined;
+            const outcome = { ...seen, error: error && !ofPage ? inTheirWords(error) : error };
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
-            yield* q(() =>
-                db.insert(checks).values({
-                    monitorId: m.id,
-                    ok: outcome.ok,
-                    status: outcome.status,
-                    latencyMs: outcome.latencyMs,
-                    certDaysLeft: outcome.certDaysLeft,
-                    error: outcome.error,
-                    maintenance: quiet,
-                    checkedAt: now,
-                }),
-            );
-            if (!quiet) {
-                const day = utcDay(now);
-                const up = outcome.ok ? 1 : 0;
-                const latency = outcome.ok ? outcome.latencyMs : 0;
-                yield* q(() =>
-                    db
-                        .insert(dailyStats)
-                        .values({
-                            id: `${m.id}:${day}`,
-                            monitorId: m.id,
-                            day,
-                            total: 1,
-                            up,
-                            latencySum: latency,
-                        })
-                        .onConflictDoUpdate({
-                            target: dailyStats.id,
-                            set: {
-                                total: sql`${dailyStats.total} + 1`,
-                                up: sql`${dailyStats.up} + ${up}`,
-                                latencySum: sql`${dailyStats.latencySum} + ${latency}`,
-                            },
-                        }),
-                );
-            }
+            // An answer that monitors share is written under the lock, where it is known to be new.
+            if (outcome.askedAt === undefined)
+                for (const statement of logged(db, m, outcome, quiet, now))
+                    yield* q(() => statement);
 
             yield* Brick.runInTransaction(yield* brickDb, (tx) =>
-                decide(tx, m.id, outcome, quiet, now),
+                decide(tx, m, outcome, quiet, now),
             );
             return outcome;
+        });
+
+    /** Why the open incident of a monitor that is down began, or null when there is none. */
+    const openReason = (x: any, m: MonitorRow) =>
+        Effect.map(
+            q(
+                () =>
+                    x
+                        .select({ reason: incidents.reason })
+                        .from(incidents)
+                        .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Promise<
+                        { reason: string }[]
+                    >,
+            ),
+            ([open]) => open?.reason ?? null,
+        );
+
+    /**
+     * A page that goes silent during an outage it reported does not take the outage back, for a day. `lastCheckedAt`
+     * is null after a change of what is followed: the last report was about something else then.
+     */
+    const asLastReported = (m: MonitorRow, outcome: Outcome, now: number) =>
+        Effect.gen(function* () {
+            if (!outcome.silent || m.lastCheckedAt === null) return outcome;
+            const [heard] = yield* q(
+                () =>
+                    db
+                        .select({ error: checks.error, at: checks.checkedAt })
+                        .from(checks)
+                        .where(
+                            and(
+                                eq(checks.monitorId, m.id),
+                                or(isNull(checks.error), notLike(checks.error, `%${AS_REPORTED}%`)),
+                            ),
+                        )
+                        .orderBy(desc(checks.checkedAt))
+                        .limit(1) as Promise<{ error: string | null; at: number }[]>,
+            );
+            return !heard?.error || isUnreadable(heard.error) || now - heard.at >= REPORT_TTL_MS
+                ? outcome
+                : { ...outcome, error: `${heard.error}${AS_REPORTED}${outcome.error}` };
         });
 
     /**
      * A check takes seconds, and "Check now" or a push can overlap the sweep. So the state is read again here,
      * under a lock, and a check that began before the last one recorded changes nothing.
      */
-    const decide = (tx: any, id: string, outcome: Outcome, quiet: boolean, now: number) =>
+    const decide = (tx: any, seen: MonitorRow, outcome: Outcome, quiet: boolean, now: number) =>
         Effect.gen(function* () {
             const [m] = yield* tx
                 .select()
                 .from(monitors)
-                .where(eq(monitors.id, id))
+                .where(eq(monitors.id, seen.id))
                 .for("update") as Effect.Effect<MonitorRow[], Error>;
             if (!m || (m.lastCheckedAt !== null && now < m.lastCheckedAt)) return;
+            if (alreadyCounted(m, outcome)) return;
+            if (outcome.askedAt !== undefined && !sameFollowed(m, seen)) return;
+            if (outcome.askedAt !== undefined)
+                for (const statement of logged(tx, m, outcome, quiet, now))
+                    yield* statement as Effect.Effect<unknown, Error>;
 
             const next = nextState(m, outcome.ok, quiet);
             let alerted: number | null = m.lastAlertAt;
-            const failingSince = quiet
+            let failingSince = quiet
                 ? m.failingSince
                 : outcome.ok
                   ? null
@@ -274,9 +449,44 @@ export function createChecks(deps: {
                     ? now
                     : (m.failingSince ?? now);
 
-            if (next.transition === "down") {
+            // From "no answer" to a reported outage, or back after a day of silence: that is news, though the state
+            // stays "down". What is known from now on gets an incident of its own.
+            const opened =
+                next.state === "down" &&
+                next.transition === null &&
+                !quiet &&
+                outcome.askedAt !== undefined
+                    ? yield* openReason(db, m)
+                    : null;
+            const switched =
+                opened !== null && isUnreadable(opened) !== isUnreadable(outcome.error);
+            if (switched) {
+                yield* tx
+                    .update(incidents)
+                    .set({ resolvedAt: now, durationMs: now - m.failingSince! })
+                    .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Effect.Effect<
+                    unknown,
+                    Error
+                >;
+                failingSince = now;
+            }
+
+            if (next.transition === "down" || switched) {
                 const since = failingSince ?? now;
                 alerted = now;
+                // Written with the state, not when the event arrives: the public page reads here whether "down" is
+                // an outage that was reported.
+                if (outcome.askedAt !== undefined)
+                    yield* tx
+                        .insert(incidents)
+                        .values({
+                            id: `${m.id}-${since}`,
+                            orgId: m.orgId,
+                            monitorId: m.id,
+                            startedAt: since,
+                            reason: outcome.error ?? "check failed",
+                        })
+                        .onConflictDoNothing() as Effect.Effect<unknown, Error>;
                 yield* Brick.emitEvent(events.monitorDown, {
                     orgId: m.orgId,
                     monitorId: m.id,
@@ -285,6 +495,7 @@ export function createChecks(deps: {
                     since,
                     at: now,
                     reason: outcome.error ?? "check failed",
+                    replaces: switched,
                 });
             } else if (
                 next.state === "down" &&
@@ -328,18 +539,121 @@ export function createChecks(deps: {
                 .where(eq(monitors.id, m.id)) as Effect.Effect<unknown, Error>;
         });
 
+    const rounds = createRounds({ db, brickDb, events, judge, record });
+    /**
+     * A call from Alertmanager, or (with none) the regular look at what it last said. A look is always written
+     * down, so uptime is measured over time; a call only when it changes the monitor, however often it repeats.
+     */
+    const heed = (given: MonitorRow, call: readonly Alert[] | null, now?: number) =>
+        Effect.gen(function* () {
+            let m = given;
+            for (;;) {
+                const verdict = yield* q(() => matchCall(m, call ?? []));
+                const stale = yield* q(() => rematch(db, m));
+                const ws = yield* windows(m.orgId);
+                const done = yield* Brick.runInTransaction(yield* brickDb, (tx: any) =>
+                    heedLocked(tx, m, call, { verdict, stale }, ws, now),
+                );
+                if (!("changed" in done)) return done.outcome;
+                m = done.changed;
+            }
+        });
+
+    /** `changed` is the row when its matchers were edited after the verdicts were worked out: nothing is written. */
+    const heedLocked = (
+        tx: any,
+        m: MonitorRow,
+        call: readonly Alert[] | null,
+        { verdict, stale }: { verdict: Verdict; stale: Rematched },
+        ws: Window[],
+        now?: number,
+    ) =>
+        Effect.gen(function* () {
+            const [held] = (yield* tx
+                .select()
+                .from(monitors)
+                .where(eq(monitors.id, m.id))
+                .for("update")) as MonitorRow[];
+            if (!held || held.paused) return { outcome: null };
+            if (held.matchers !== m.matchers) return { changed: held };
+            // Read under the lock, so that the later of two calls also has the later time.
+            const at = now ?? Date.now();
+            yield* storeVerdicts(tx, held, stale);
+            if (call) {
+                yield* applyCall(tx, held, call, verdict, at);
+                yield* tx
+                    .update(monitors)
+                    .set({ alertLastCallAt: at })
+                    .where(eq(monitors.id, m.id));
+            }
+            const ready = yield* openHeld(tx, held, at);
+            const dropped = yield* dropSilent(tx, held, at);
+            const firing = yield* firingAlerts(tx, held);
+            const outcome: Outcome =
+                firing.length === 0
+                    ? { ...failed(""), ok: true, error: null }
+                    : failed(inTheirWords(reasonOf(firing)));
+            const quiet = inMaintenance(ws, m.id, at);
+            const [last] = (yield* tx
+                .select({ id: checks.id, ok: checks.ok, quiet: checks.maintenance })
+                .from(checks)
+                .where(eq(checks.monitorId, m.id))
+                .orderBy(desc(checks.checkedAt))
+                .limit(1)) as { id: string; ok: boolean; quiet: boolean }[];
+            if (!call || !last || last.ok !== outcome.ok || last.quiet !== quiet) {
+                for (const statement of logged(tx, held, outcome, quiet, at))
+                    yield* statement as Effect.Effect<unknown, Error>;
+                yield* decide(tx, held, outcome, quiet, at);
+            } else if (!outcome.ok)
+                // Still down, maybe for other alerts: the newest check says which, and uptime gets
+                // no extra sample. The groups of one outage arrive a call at a time.
+                yield* tx
+                    .update(checks)
+                    .set({ error: outcome.error })
+                    .where(eq(checks.id, last.id));
+            // Due again when the wait is over, not at the next minute. It is in the row, so a restart keeps it.
+            if (ready !== null)
+                yield* tx
+                    .update(monitors)
+                    .set({ lastCheckedAt: ready - held.intervalSec * 1000 })
+                    .where(eq(monitors.id, m.id));
+            if (dropped.length > 0 && held.state === "down" && held.failingSince !== null) {
+                const note = droppedNote(dropped, held.alertExpiryHours);
+                yield* tx
+                    .insert(incidents)
+                    .values({
+                        id: `${held.id}-${held.failingSince}`,
+                        orgId: held.orgId,
+                        monitorId: held.id,
+                        startedAt: held.failingSince,
+                        note,
+                    })
+                    .onConflictDoUpdate({
+                        target: incidents.id,
+                        set: {
+                            // Newest first: what the limit cuts off is the oldest.
+                            note: sql`left(concat_ws('. ', ${note}::text, nullif(${incidents.note}, '')), ${MAX_NOTE}::int)`,
+                        },
+                    });
+            }
+            return { outcome };
+        }) as Effect.Effect<{ outcome: Outcome | null } | { changed: MonitorRow }, Error>;
+
     const checkDue = (now = Date.now()) =>
         Effect.gen(function* () {
             const all = (yield* q(() =>
                 db.select().from(monitors).where(eq(monitors.paused, false)),
             )) as MonitorRow[];
-            const due = all.filter((m) =>
-                m.type === "push" ? pushOverdue(m, now) : isDue(m, now),
-            );
+            const due = all.filter((m) => (isLocated(m) ? roundDue(m, now) : isCheckDue(m, now)));
             yield* Effect.forEach(
                 due,
                 (m) =>
-                    checkMonitor(m, now).pipe(
+                    (MONITOR_KINDS[m.type].source === "alerts"
+                        ? Effect.asVoid(heed(m, null, now))
+                        : isLocated(m)
+                          ? Effect.asVoid(rounds.start(m, now))
+                          : Effect.asVoid(checkMonitor(m, now))
+                    ).pipe(
                         Effect.catchCause((cause) =>
                             Effect.sync(() =>
                                 console.error(`[uptime] check of ${m.name} broke:`, cause),
@@ -361,7 +675,21 @@ export function createChecks(deps: {
             yield* q(() =>
                 db.delete(notificationLog).where(lt(notificationLog.sentAt, now - 30 * DAY_MS)),
             );
+            yield* q(() =>
+                db.delete(monitorAlerts).where(lt(monitorAlerts.resolvedAt, now - DAY_MS)),
+            );
+            // An address nobody confirmed is not kept.
+            yield* q(() =>
+                db
+                    .delete(statusSubscribers)
+                    .where(
+                        and(
+                            isNull(statusSubscribers.confirmedAt),
+                            lt(statusSubscribers.mailedAt, now - CONFIRM_TTL_MS),
+                        ),
+                    ),
+            );
         });
 
-    return { checkMonitor, record, checkDue, prune, windows };
+    return { checkMonitor, record, heed, checkDue, prune, windows, rounds };
 }
