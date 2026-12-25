@@ -85,10 +85,10 @@ describe("matchers", () => {
 
     it("refuses the regexes Alertmanager takes and this engine would match wrongly, and says why", () => {
         for (const [regex, reason] of [
-            ["[[:alpha:]]+", "[[:alpha:]]"],
+            ["[[:alpha:]]+", "not a class such as"],
             ["\\pL+", "\\p{L}"],
             ["\\Aapi\\z", "whole value"],
-            ["\\Qapi\\E", "\\Q"],
+            ["\\Qapi\\E", "without \\Q"],
         ] as const)
             expect(parseMatchers(`a=~"${regex}"`), regex).toContain(reason);
     });
