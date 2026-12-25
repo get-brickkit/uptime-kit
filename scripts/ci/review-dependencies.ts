@@ -56,11 +56,12 @@ const splitId = (id: string) => {
 const idsOf = (lock: Lock) => new Set(Object.values(lock.packages ?? {}).map(([id]) => id));
 
 let failed = false;
-// Text from the registry could hold a line that GitHub reads as a command.
+// Text from the registry, or a file name, could hold a line that GitHub reads as a command.
 const clean = (text: string) => text.replace(/[^\x20-\x7e]/g, " ").replaceAll("%", "%25");
 const report = (level: "error" | "warning", file: string, text: string) => {
     if (level === "error") failed = true;
-    console.log(`::${level} file=${file}::${clean(text)}`);
+    const name = clean(file).replaceAll(":", "%3A").replaceAll(",", "%2C");
+    console.log(`::${level} file=${name}::${clean(text)}`);
 };
 
 /** An SPDX expression fits when one side of an OR does, or every side of an AND. A mix of both needs a person. */
@@ -231,7 +232,7 @@ for (const id of Object.keys(manifest.patchedDependencies ?? {}))
         report("error", "package.json", `The patch for ${id} is not used: ${versionsOf(id)}.`);
 for (const path of (await $`git ls-files -z -- patches`.quiet().text()).split("\0")) {
     if (!path.endsWith(".patch")) continue;
-    const id = decodeURIComponent(path.slice("patches/".length, -".patch".length));
+    const id = path.slice("patches/".length, -".patch".length).replaceAll("%2F", "/");
     if (!patched.includes(path))
         report("error", path, "This patch is not used: patchedDependencies does not name it.");
     else if (/.@\d/.test(id) && !installed.has(id))

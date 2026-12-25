@@ -6,8 +6,8 @@ useDefault = true
 [[allowlists]]
 description = "Made-up values"
 regexes = [
-  # The curl example on the API keys page.
-  '''^YOUR_API_KEY$''',
-  # The PagerDuty channel in the import test.
-  '''^R0UTINGKEY1234567890$''',
+    # The curl example on the API keys page.
+    '''^YOUR_API_KEY$''',
+    # The PagerDuty channel in the import test.
+    '''^R0UTINGKEY1234567890$''',
 ]

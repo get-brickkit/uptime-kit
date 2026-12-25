@@ -320,7 +320,7 @@ describe.concurrent("the review of new dependencies", () => {
         expect(text).toContain(
             "::error file=package.json::The patch for @a/b@0.9.0 is not used: bun.lock has @a/b@1.0.0.",
         );
-        expect(text).toContain("::error file=patches/@a%2Fb@0.9.0.patch::");
+        expect(text).toContain("::error file=patches/@a%252Fb@0.9.0.patch::");
         expect(code).toBe(1);
     });
 
@@ -337,6 +337,13 @@ describe.concurrent("the review of new dependencies", () => {
     it("fails on a patch file that package.json does not name", async () => {
         const { code, text } = await review({}, {}, { "patches/old@1.0.0.patch": "x" });
         expect(text).toContain("patchedDependencies does not name it");
+        expect(code).toBe(1);
+    });
+
+    it("does not let a file name write a workflow command, or stop the review", async () => {
+        const { code, text } = await review({}, {}, { "patches/100%\n::add-mask::x.patch": "x" });
+        expect(text).toContain("Patches changed: 1.");
+        expect(text).not.toMatch(/^::add-mask::/m);
         expect(code).toBe(1);
     });
 
