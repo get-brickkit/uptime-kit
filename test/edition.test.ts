@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { createServer, type AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
@@ -458,5 +458,42 @@ describe("mailer", () => {
         expect(await fails({ code: "EENVELOPE" })).toBe(
             "the sender or the recipient address is not valid",
         );
+    });
+
+    it("says why when no address of the mail server works", async () => {
+        const reason = (addresses: string[], allowed = () => true) =>
+            Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                }).pipe(
+                    Effect.provide(
+                        createMailer({
+                            db: null,
+                            secret: "s".repeat(40),
+                            net: fakeNet({ "mail.test": addresses }, allowed),
+                            selfHosted: false,
+                            env: { SMTP_URL: "smtp://mail.test:1", MAIL_FROM: "a@b.co" },
+                        }).layer,
+                    ),
+                    Effect.flip,
+                ),
+            ).then((e) => e.message);
+        expect(await reason(["127.0.0.1", "::1"])).toBe(
+            "the mail server could not be reached (ECONNREFUSED)",
+        );
+        expect(await reason(["10.0.0.5", "10.0.0.6"], () => false)).toBe(
+            "the mail server's address is private or reserved",
+        );
+        // Every address silent until the limit, without the wait.
+        const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() =>
+            AbortSignal.abort(new DOMException("The operation timed out.", "TimeoutError")),
+        );
+        try {
+            expect(await reason(["127.0.0.1", "::1"])).toBe(
+                "the mail server did not answer in time",
+            );
+        } finally {
+            timeout.mockRestore();
+        }
     });
 });

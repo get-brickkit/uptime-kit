@@ -6,7 +6,15 @@ import { connect as tlsConnect } from "node:tls";
 import { Context, Data, Effect, Layer } from "effect";
 import type { Timing } from "../web/shared/timing";
 import { DAY_MS, errorMessage } from "./logic";
-import { guardedRequest, lookupVia, resolveAllowed, TargetRefused, type Net } from "./ssrf";
+import {
+    firstAddress,
+    guardedRequest,
+    lookupVia,
+    openSocket,
+    resolveAllowed,
+    TargetRefused,
+    type Net,
+} from "./ssrf";
 
 export class ProbeFailed extends Data.TaggedError("ProbeFailed")<{
     readonly reason: string;
@@ -111,36 +119,34 @@ export const probeLayer = (net: Net) =>
             }),
 
         tcp: ({ host, port, timeoutMs }) =>
-            attempt(timeoutMs, async () => {
-                const [address] = await resolveAllowed(net, host);
-                const started = performance.now();
-                const socket = await Bun.connect({
-                    hostname: address!,
-                    port,
-                    socket: { data() {} },
-                });
-                const latencyMs = elapsed(started);
-                socket.end();
-                return { latencyMs };
+            attempt(timeoutMs, async (signal) => {
+                const { socket, ms } = await openSocket(net, host, port, timeoutMs, signal);
+                socket.destroy();
+                return { latencyMs: Math.round(ms) };
             }),
 
         ping: ({ host, timeoutMs }) =>
-            attempt(timeoutMs, async (signal) => {
-                const [address] = await resolveAllowed(net, host);
-                const wait = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
-                const argv =
-                    process.platform === "linux"
-                        ? ["ping", "-c", "1", "-n", "-W", wait, address!]
-                        : ["ping", "-c", "1", "-n", address!];
-                const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore", signal });
-                const [out, code] = await Promise.all([
-                    new Response(proc.stdout).text(),
-                    proc.exited,
-                ]);
-                const time = /time[=<]([\d.]+)\s*ms/.exec(out);
-                if (code !== 0 || !time) throw new Error("no reply to ping");
-                return { latencyMs: Math.round(Number(time[1])) };
-            }),
+            attempt(timeoutMs, (signal) =>
+                firstAddress(net, host, timeoutMs, signal, async (address, stopped) => {
+                    const wait = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
+                    const argv =
+                        process.platform === "linux"
+                            ? ["ping", "-c", "1", "-n", "-W", wait, address]
+                            : ["ping", "-c", "1", "-n", address];
+                    const proc = Bun.spawn(argv, {
+                        stdout: "pipe",
+                        stderr: "ignore",
+                        signal: stopped,
+                    });
+                    const [out, code] = await Promise.all([
+                        new Response(proc.stdout).text(),
+                        proc.exited,
+                    ]);
+                    const time = /time[=<]([\d.]+)\s*ms/.exec(out);
+                    if (code !== 0 || !time) throw new Error("no reply to ping");
+                    return { latencyMs: Math.round(Number(time[1])) };
+                }),
+            ),
 
         dns: ({ host, type, server, timeoutMs }) =>
             attempt(timeoutMs, async () => {
@@ -194,34 +200,35 @@ export const probeLayer = (net: Net) =>
             }),
 
         cert: ({ host, port, timeoutMs }) =>
-            attempt(timeoutMs, async (signal) => {
-                const [address] = await resolveAllowed(net, host);
-                return new Promise<CertObservation>((resolve, reject) => {
-                    const started = performance.now();
-                    const socket = tlsConnect(
-                        {
-                            host: address!,
-                            port,
-                            servername: isIP(bare(host)) ? undefined : host,
-                            rejectUnauthorized: false,
-                        },
-                        () => {
-                            const { valid_to } = socket.getPeerCertificate();
-                            const latencyMs = elapsed(started);
-                            socket.end();
-                            const expires = Date.parse(valid_to ?? "");
-                            if (Number.isNaN(expires))
-                                return reject(new Error("no certificate presented"));
-                            resolve({
-                                daysLeft: Math.floor((expires - Date.now()) / DAY_MS),
-                                latencyMs,
-                            });
-                        },
-                    );
-                    socket.on("error", reject);
-                    signal.addEventListener("abort", () => socket.destroy());
-                });
-            }),
+            attempt(timeoutMs, (signal) =>
+                firstAddress(net, host, timeoutMs, signal, (address, stopped) => {
+                    return new Promise<CertObservation>((resolve, reject) => {
+                        const started = performance.now();
+                        const socket = tlsConnect(
+                            {
+                                host: address,
+                                port,
+                                servername: isIP(bare(host)) ? undefined : host,
+                                rejectUnauthorized: false,
+                            },
+                            () => {
+                                const { valid_to } = socket.getPeerCertificate();
+                                const latencyMs = elapsed(started);
+                                socket.end();
+                                const expires = Date.parse(valid_to ?? "");
+                                if (Number.isNaN(expires))
+                                    return reject(new Error("no certificate presented"));
+                                resolve({
+                                    daysLeft: Math.floor((expires - Date.now()) / DAY_MS),
+                                    latencyMs,
+                                });
+                            },
+                        );
+                        socket.on("error", reject);
+                        stopped.addEventListener("abort", () => socket.destroy(stopped.reason));
+                    });
+                }),
+            ),
     });
 
 const bare = (host: string) => host.replace(/^\[|\]$/g, "");

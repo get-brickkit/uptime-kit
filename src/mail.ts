@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
 import { Mailer, NotifyFailed, type Mail } from "./notify";
 import { instanceSettings } from "./schema";
-import { resolveAllowed, TargetRefused, type Net } from "./ssrf";
+import { openSocket, resolveAllowed, TargetRefused, type Net } from "./ssrf";
 
 export const SETTINGS_ID = "instance";
 
@@ -68,6 +68,7 @@ export interface MailerOptions {
 }
 
 const TTL_MS = 30_000;
+const CONNECT_MS = 10_000;
 
 type Words = Record<string, string>;
 const LATER = "try again later";
@@ -141,13 +142,19 @@ const REPLY = /^(\d{3})(?=[\s-]|$)(?:[ -](\d\.\d{1,3}\.\d{1,3})(?=\s|$))?/;
  * tell whoever chose the recipient that a guess was right. So nothing but its codes is read.
  */
 function failureReason(cause: unknown): string {
-    if (cause instanceof TargetRefused) return cause.message;
+    if (cause instanceof TargetRefused) return "the mail server's address is private or reserved";
     const {
+        name,
         response,
         command = "",
         code,
         originalCode = code,
-    } = cause as { response?: string; command?: string; code?: string; originalCode?: string };
+    } = cause as Error & {
+        response?: string;
+        command?: string;
+        code?: string;
+        originalCode?: string;
+    };
     if (response) {
         const { what, words } = STEPS[command.startsWith("AUTH") ? "AUTH" : command] ?? CONNECTION;
         const [, basic = "", enhanced = ""] = REPLY.exec(response) ?? [];
@@ -156,7 +163,9 @@ function failureReason(cause: unknown): string {
         const detail = [codes, why].filter(Boolean).join(", ");
         return `the mail server refused ${what}${detail && ` (${detail})`}`;
     }
-    if (originalCode === "ETIMEDOUT") return "the mail server did not answer in time";
+    // openSocket's own limit ends in a TimeoutError, whose code is a number.
+    if (name === "TimeoutError" || originalCode === "ETIMEDOUT")
+        return "the mail server did not answer in time";
     if (originalCode === "ECONNECTION") return "the mail server closed the connection";
     if (originalCode === "EAUTH") return "the mail settings have a user but no password";
     if (originalCode === "EENVELOPE") return "the sender or the recipient address is not valid";
@@ -212,7 +221,19 @@ export function createMailer({
             secure: smtp.secure,
             auth: smtp.user ? { user: smtp.user, pass: smtp.password } : undefined,
             tls: { servername: smtp.host },
-            connectionTimeout: 10_000,
+            // Nodemailer gets the socket of whichever address answers; `host` stays a checked address.
+            getSocket: (_options: unknown, done: (error: Error | null, socket?: any) => void) =>
+                void openSocket(
+                    net,
+                    smtp.host,
+                    smtp.port,
+                    CONNECT_MS,
+                    AbortSignal.timeout(CONNECT_MS),
+                ).then(
+                    ({ socket }) => done(null, { connection: socket }),
+                    (error) => done(error),
+                ),
+            connectionTimeout: CONNECT_MS,
             greetingTimeout: 10_000,
             socketTimeout: 20_000,
         });
