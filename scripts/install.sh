@@ -11,6 +11,7 @@ cd "$DIR"
 ENV_FILE=.env
 # Variables for a second run go before sh: in front of curl the script never sees them.
 again="curl -fsSL $SOURCE/install.sh | "
+[ "$SOURCE" = https://wakebird.dev ] || again="${again}WAKEBIRD_URL='$SOURCE' "
 [ "$DIR" = "$DEFAULT_DIR" ] || again="${again}WAKEBIRD_DIR='$PWD' "
 
 for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \

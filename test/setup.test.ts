@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { account, member, organization, user } from "../src/auth-schema";
-import { bootstrapAdmin, issueSetupLink, linkOpens } from "../src/bootstrap";
+import { bootstrapAdmin, createOwner, issueSetupLink, linkOpens } from "../src/bootstrap";
 import { setupLink } from "../src/schema";
 import { hasDatabase, TEST_DATABASE_URL } from "./db";
 import { expectStatus, open } from "./helpers";
@@ -184,20 +183,27 @@ describe.skipIf(!hasDatabase)("first account setup", () => {
     it("leaves nothing behind when it fails half way, and the same link still works", async () => {
         const { x, issue } = await fresh();
         const token = await issue();
-        const db = x.db as any;
-        await db.execute(
-            sql`create function refuse_member() returns trigger language plpgsql as $$ begin raise exception 'crash'; end $$`,
-        );
-        await db.execute(
-            sql`create trigger refuse_member before insert on member for each row execute function refuse_member()`,
-        );
-        try {
-            await expectStatus(await post(x, "setup", { token, ...ADA }), 500);
-            await nothingMade(x);
-            expect(await setupNeeded(x)).toBe(true);
-        } finally {
-            await db.execute(sql`drop function refuse_member() cascade`);
-        }
+        // The crash is in this handle only: a trigger would stay in the database if the test were stopped.
+        const crashing = {
+            transaction: (run: (tx: any) => Promise<unknown>) =>
+                x.db.transaction((tx: any) =>
+                    run(
+                        new Proxy(tx, {
+                            get: (target, key) =>
+                                key === "insert"
+                                    ? (table: unknown) => {
+                                          if (table === member) throw new Error("crash");
+                                          return target.insert(table);
+                                      }
+                                    : Reflect.get(target, key),
+                        }),
+                    ),
+                ),
+        };
+        const input = { ...ADA, name: "Ada", team: "Acme" };
+        await expect(createOwner(x.auth, crashing, input, token)).rejects.toThrow("crash");
+        await nothingMade(x);
+        expect(await setupNeeded(x)).toBe(true);
         await expectStatus(await post(x, "setup", { token, ...ADA }), 200);
     });
 

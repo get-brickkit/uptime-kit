@@ -156,11 +156,8 @@ describe("install.sh", () => {
     it("prints a command that works for an image with no setup page", async () => {
         instance = { edition: "self-hosted" };
         const home = tmp();
-        const url = site();
-        const first = await install({ WAKEBIRD_URL: url, HOME: home }, join(home, "custom"));
-        // The command carries the folder; the URL is the test's own, so it goes in the same way.
-        const env = await printedCommand(first.out.replace("| ", `| WAKEBIRD_URL='${url}' `), home);
-        expect(env).toContain("ADMIN_EMAIL='you@example.com'");
-        expect(env).toBe(readFileSync(join(home, "custom/.env"), "utf8"));
+        const first = await install({ WAKEBIRD_URL: site(), HOME: home }, join(home, "custom"));
+        expect(first.env).toContain("ADMIN_EMAIL=''");
+        expect(await printedCommand(first.out, home)).toContain("ADMIN_EMAIL='you@example.com'");
     });
 });
