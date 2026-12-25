@@ -20,6 +20,9 @@ export const mailSubscriber = uptime.listener({
     concurrency: 4,
     // Waits double up to five minutes, so a mail server has about an hour to come back.
     maxAttempts: 20,
+    errors: [NotifyFailed],
+    // Asking again about a dead address, or sending refused mail again, costs the sender its reputation.
+    retry: (e) => (e._tag === "NotifyFailed" && e.permanent ? "dead" : "retry"),
     // Above the longest send: connecting, then about ten answers of up to two minutes each (src/mail.ts).
     claimTimeout: "30 minutes",
     run: function* ({ payload: { subscriberId, update } }) {
@@ -77,7 +80,7 @@ export const mailSubscriber = uptime.listener({
                     // Retrying would mail a slow server's subscriber again and again.
                     return e.maybeSent
                         ? Effect.logWarning(`Subscriber mail not answered, not resent: ${reason}`)
-                        : Effect.fail(new NotifyFailed({ reason }));
+                        : Effect.fail(new NotifyFailed({ reason, permanent: e.permanent }));
                 }),
             );
     },
