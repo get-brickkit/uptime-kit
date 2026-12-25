@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
+import { maskEmail } from "./channels";
 import { Mailer, NotifyFailed, type Mail } from "./notify";
 import { instanceSettings } from "./schema";
 import { resolveAllowed, type Net } from "./ssrf";
@@ -68,6 +69,25 @@ export interface MailerOptions {
 }
 
 const TTL_MS = 30_000;
+
+// A reply about the connection or the login can repeat the password, so only these are quoted.
+const QUOTED_REPLIES = ["MAIL FROM", "RCPT TO", "DATA"];
+const ADDRESS = /[^\s<>()"',;:]+@[^\s<>()"',;:]+/g;
+
+/** Why a mail was not sent, fit for the log: no password, and addresses masked. */
+function failureReason(cause: unknown): string {
+    if (!(cause instanceof Error)) return "the mail could not be sent";
+    const {
+        response,
+        responseCode,
+        command = "",
+    } = cause as Error & { response?: string; responseCode?: number; command?: string };
+    if (response && !QUOTED_REPLIES.includes(command)) {
+        const what = command.startsWith("AUTH") ? "the login" : "the connection";
+        return `the mail server refused ${what}${responseCode ? ` (${responseCode})` : ""}`;
+    }
+    return cause.message.replace(ADDRESS, maskEmail);
+}
 
 export function createMailer({
     db,
@@ -137,10 +157,7 @@ export function createMailer({
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
                 await deliver(config, mail);
             },
-            catch: (cause) =>
-                new NotifyFailed({
-                    reason: cause instanceof Error ? cause.message : "the mail could not be sent",
-                }),
+            catch: (cause) => new NotifyFailed({ reason: failureReason(cause) }),
         });
     return {
         layer: Layer.succeed(Mailer, { send }),

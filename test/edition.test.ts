@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createServer, type AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { invitation, member, organization, user } from "../src/auth-schema";
@@ -253,5 +254,49 @@ describe("mailer", () => {
         expect(await send(fakeNet({ "mail.example.com": ["10.0.0.5"] }, () => false))).toContain(
             "private",
         );
+    });
+
+    // A real nodemailer against a server that repeats what it was sent.
+    it("says why a mail server turned a mail down, without the password or the address", async () => {
+        const reasonWhen = async (refused: "AUTH" | "RCPT") => {
+            const server = createServer((socket) => {
+                socket.write("220 mail.test\r\n");
+                socket.on("data", (data) => {
+                    for (const line of data.toString().split("\r\n").filter(Boolean)) {
+                        const verb = line.split(" ")[0]!.toUpperCase();
+                        if (verb === "EHLO") socket.write("250-mail.test\r\n250 AUTH PLAIN\r\n");
+                        else if (verb === refused)
+                            socket.write(`${verb === "AUTH" ? 535 : 550} no: ${line}\r\n`);
+                        else socket.write(verb === "AUTH" ? "235 ok\r\n" : "250 ok\r\n");
+                    }
+                });
+            });
+            await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+            const { port } = server.address() as AddressInfo;
+            const mailer = createMailer({
+                db: null,
+                secret: "s".repeat(40),
+                net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
+                selfHosted: false,
+                env: { SMTP_URL: `smtp://user:hunter2@mail.test:${port}`, MAIL_FROM: "a@b.co" },
+            });
+            try {
+                return await Effect.runPromise(
+                    Effect.gen(function* () {
+                        yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                    }).pipe(
+                        Effect.provide(mailer.layer),
+                        Effect.match({ onFailure: (e) => e.message, onSuccess: () => "sent" }),
+                    ),
+                );
+            } finally {
+                server.close();
+            }
+        };
+        // The AUTH line holds the password in base64, and the server repeats it.
+        expect(await reasonWhen("AUTH")).toBe("the mail server refused the login (535)");
+        const refused = await reasonWhen("RCPT");
+        expect(refused).toContain("550 no: RCPT TO:<o***@y.co>");
+        expect(refused).not.toContain("ops@y.co");
     });
 });
