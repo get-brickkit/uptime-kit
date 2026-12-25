@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
-import { getCurrentAdapter } from "@better-auth/core/context";
+import type { GenericEndpointContext } from "@better-auth/core";
 import { passkey } from "@better-auth/passkey";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -45,15 +45,22 @@ export interface AuthOptions {
     sendMail: (mail: { to: string; subject: string; text: string }) => Promise<void>;
 }
 
+// Read on every session, so not without a limit.
+const NEWEST_KEYS = 1000;
+
 /**
  * The signing keys that this secret opens. Better Auth fails on any other, and then nobody can sign in after the secret
  * changed. With none left it makes a new one. The old ones stay in the table for the day their secret is put back.
  */
-function openableKeys(): NonNullable<NonNullable<JwtOptions["adapter"]>["getJwks"]> {
+function signingKeys(): NonNullable<JwtOptions["adapter"]> {
     let told = false;
-    return async ({ context }) => {
-        const adapter = await getCurrentAdapter(context.adapter);
-        const keys = await adapter.findMany<Jwk>({ model: "jwks" });
+    let making: Promise<Jwk> | undefined;
+    const getJwks = async ({ context }: GenericEndpointContext) => {
+        const keys = await context.adapter.findMany<Jwk>({
+            model: "jwks",
+            sortBy: { field: "createdAt", direction: "desc" },
+            limit: NEWEST_KEYS,
+        });
         const opens = await Promise.all(
             keys.map(async ({ privateKey }) => {
                 try {
@@ -75,6 +82,18 @@ function openableKeys(): NonNullable<NonNullable<JwtOptions["adapter"]>["getJwks
             );
         }
         return usable;
+    };
+    return {
+        getJwks,
+        // Anyone can make us look for a key, with a made-up token. So a crowd that finds none makes one, not one each.
+        createJwk: (key, ctx) =>
+            (making ??= (async () => {
+                const [usable] = await getJwks(ctx);
+                return (
+                    usable ??
+                    ctx.context.adapter.create<typeof key, Jwk>({ model: "jwks", data: key })
+                );
+            })().finally(() => (making = undefined))),
     };
 }
 
@@ -125,7 +144,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt({ adapter: { getJwks: openableKeys() } }),
+            jwt({ adapter: signingKeys() }),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",

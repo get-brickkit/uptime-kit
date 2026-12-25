@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { apikey } from "../src/auth-schema";
+import { apikey, jwks } from "../src/auth-schema";
 import { checks, incidents } from "../src/schema";
 import { hasDatabase, TEST_DATABASE_URL } from "./db";
-import { crudOf, expectStatus, open, type Account } from "./helpers";
+import { crudOf, expectStatus, hideKeys, open, type Account } from "./helpers";
 
 type Opened = Awaited<ReturnType<typeof open>>;
 
@@ -711,13 +711,22 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
             401,
         );
 
-        // After the auth secret changed, the agent renews its access without a person.
+        // After the auth secret changed, the agent renews its access without a person, whatever strangers send.
+        await hideKeys(x.db, 150);
+        const before = (await x.rows(jwks)).length;
         const changed = await open({ authSecret: "y".repeat(40), databaseUrl: TEST_DATABASE_URL! });
+        const made = [{ alg: "EdDSA", kid: "made-up" }, { sub: "nobody" }, "signature"]
+            .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+            .join(".");
         const ask = (token: string) =>
             changed.send("/mcp", "POST", message, {
                 accept: "application/json, text/event-stream",
                 authorization: `Bearer ${token}`,
             });
+        const strangers = await Promise.all(Array.from({ length: 200 }, () => ask(made)));
+        expect(new Set(strangers.map((r) => r.status))).toEqual(new Set([401]));
+        expect((await x.rows(jwks)).length).toBe(before + 1);
+        await expectStatus(await changed.send("/api/auth/jwks", "GET"), 200);
         expect((await ask(access_token)).status).toBe(401);
         const renewed = await changed.app.handle(
             new Request("http://localhost/api/auth/oauth2/token", {

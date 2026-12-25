@@ -604,6 +604,8 @@ Set variables in the environment of the process. The install script writes them 
 
 If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
 
+If the secret leaked, first stop every process that still runs with it: it accepts whatever is signed with the old secret. Then set a new one and start again. Change the mail password at your mail provider, and revoke the API keys and make new ones. API keys, push addresses and the sign-in of an agent do not come from the secret, so they outlive the change. The app has no button to sign an agent out yet, and signing yourself out does not do it. To sign out all of them, run \`DELETE FROM oauth_refresh_token;\` in the database.
+
 ## Edition and first account
 
 | Variable | Default | Meaning |
