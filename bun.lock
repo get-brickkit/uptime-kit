@@ -26,6 +26,7 @@
         "nodemailer": "10.6.3",
         "postgres": "^4.1.1",
         "reflect-metadata": "0.2.2",
+        "zod": "^4.5.4",
       },
       "devDependencies": {
         "@tailwindcss/typography": "0.5.20",

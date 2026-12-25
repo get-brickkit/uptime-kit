@@ -44,7 +44,6 @@ export interface AuthOptions {
 }
 
 function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOptions) {
-    let signUpOpen = false;
     const auth = betterAuth({
         baseURL,
         secret,
@@ -108,7 +107,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
         session: { expiresIn: 60 * 60 * 24 * 7 },
         hooks: {
             before: createAuthMiddleware(async (ctx) => {
-                if (!selfHosted || signUpOpen || ctx.path !== "/sign-up/email") return;
+                if (!selfHosted || ctx.path !== "/sign-up/email") return;
                 const email = String((ctx.body as { email?: unknown } | undefined)?.email ?? "")
                     .trim()
                     .toLowerCase();
@@ -176,16 +175,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
             },
         },
     });
-    return Object.assign(auth, {
-        bootstrapping: async <T>(fn: () => Promise<T>) => {
-            signUpOpen = true;
-            try {
-                return await fn();
-            } finally {
-                signUpOpen = false;
-            }
-        },
-    });
+    return auth;
 }
 
 /**
@@ -199,14 +189,16 @@ export function createAuth(options: AuthOptions): Auth {
     });
 }
 
-export async function createTeam(auth: { api: any }, name: string, userId: string) {
+export function teamSlug(name: string) {
     const base = name
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
-    return auth.api.createOrganization({
-        body: { name, slug: `${base || "team"}-${randomBytes(4).toString("hex")}`, userId },
-    });
+    return `${base || "team"}-${randomBytes(4).toString("hex")}`;
+}
+
+export async function createTeam(auth: { api: any }, name: string, userId: string) {
+    return auth.api.createOrganization({ body: { name, slug: teamSlug(name), userId } });
 }
 
 export type Auth = ReturnType<typeof buildAuth>;

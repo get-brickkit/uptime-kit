@@ -1,7 +1,14 @@
 import { Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
 import type { Document } from "foldkit/html";
-import { LoadInstance, LoadPublic, LoadSession, Navigate, readCollapsed } from "./commands";
+import {
+    CheckSetupLink,
+    LoadInstance,
+    LoadPublic,
+    LoadSession,
+    Navigate,
+    readCollapsed,
+} from "./commands";
 import { docBySlug } from "./docs";
 import { guideBySlug } from "./guides";
 import { Message, Model, SESSION } from "./model";
@@ -21,6 +28,7 @@ import {
     loading,
     notFound,
     resetPassword,
+    setup,
     signIn,
     signUp,
 } from "./view/site";
@@ -37,7 +45,14 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const model = emptyModel(route, Date.now(), readCollapsed());
     return route._tag === "Status"
         ? { model, commands: [LoadPublic({ slug: route.slug })] }
-        : { model, commands: [LoadSession(), LoadInstance()] };
+        : {
+              model,
+              commands: [
+                  LoadSession(),
+                  LoadInstance(),
+                  ...(route._tag === "Setup" ? [CheckSetupLink()] : []),
+              ],
+          };
 };
 
 export const refreshEvery = (model: Model): number =>
@@ -82,6 +97,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     OAuthConsent: "Allow access",
     SignIn: "Sign in",
     SignUp: "Create account",
+    Setup: "Set up",
     ForgotPassword: "Reset password",
     ResetPassword: "New password",
 };
@@ -145,6 +161,8 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return signIn(h, model);
         case "SignUp":
             return signUp(h, model);
+        case "Setup":
+            return setup(h, model);
         case "ForgotPassword":
             return forgotPassword(h, model);
         case "ResetPassword":

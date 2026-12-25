@@ -20,6 +20,7 @@ export type Workspace = typeof Workspace.Type;
 export const Instance = Schema.Struct({
     edition: Schema.String,
     signUpOpen: Schema.Boolean,
+    setupNeeded: Schema.Boolean,
     appUrl: Schema.String,
     domainSlug: Schema.NullOr(Schema.String),
 });

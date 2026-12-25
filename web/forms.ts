@@ -332,6 +332,22 @@ export function signUpPayload(
     return { ok: true, value: { name, email, password } };
 }
 
+export function setupPayload(
+    fields: Fields,
+): Built<{ name: string; email: string; password: string; team: string }> {
+    const account = signUpPayload({
+        "signup.name": fields["setup.name"] ?? "",
+        "signup.email": fields["setup.email"] ?? "",
+        "signup.password": fields["setup.password"] ?? "",
+    });
+    return account.ok
+        ? {
+              ok: true,
+              value: { ...account.value, team: (fields["setup.team"] ?? "").trim() },
+          }
+        : account;
+}
+
 export function signInPayload(fields: Fields): Built<{ email: string; password: string }> {
     const email = (fields["signin.email"] ?? "").trim();
     const password = fields["signin.password"] ?? "";

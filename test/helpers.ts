@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
+import { clientIp } from "../src/client-ip";
 import { member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
@@ -139,6 +140,7 @@ export async function open(
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
+        clientIp,
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,

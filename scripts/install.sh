@@ -60,23 +60,16 @@ case $BASE_URL in
     http://* | https://*) ;;
     *) echo "The address starts with http:// or https://" >&2; exit 1 ;;
 esac
-ask ADMIN_EMAIL "Your email (the first account)" ""
-[ -n "$ADMIN_EMAIL" ] || { echo "An email is needed for the first account." >&2; exit 1; }
-ask ADMIN_ORG_NAME "Team name" "My team"
-
-if [ -z "$ADMIN_PASSWORD" ] && $interactive; then
-    printf 'Password, 8 or more characters (Enter makes one): '
-    stty -echo </dev/tty 2>/dev/null || true
-    read -r ADMIN_PASSWORD </dev/tty
-    stty echo </dev/tty 2>/dev/null || true
-    echo
-fi
-if [ -z "$ADMIN_PASSWORD" ]; then
+# The first account is made in the browser. A script can set ADMIN_EMAIL and ADMIN_PASSWORD instead.
+case "$ADMIN_EMAIL$ADMIN_PASSWORD$ADMIN_ORG_NAME" in *"'"*) echo "Leave out the ' character." >&2; exit 1 ;; esac
+if [ -n "$ADMIN_EMAIL" ] && [ -z "$ADMIN_PASSWORD" ]; then
     ADMIN_PASSWORD=$(secret | cut -c1-20)
     made_password=$ADMIN_PASSWORD
 fi
-case $ADMIN_PASSWORD in *"'"*) echo "Leave out the ' character." >&2; exit 1 ;; esac
-[ ${#ADMIN_PASSWORD} -ge 8 ] || { echo "The password needs 8 or more characters." >&2; exit 1; }
+if [ -n "$ADMIN_PASSWORD" ] && [ ${#ADMIN_PASSWORD} -lt 8 ]; then
+    echo "The password needs 8 or more characters." >&2
+    exit 1
+fi
 
 ask SMTP_URL "Mail server, like smtps://user:pass@smtp.example.com:465 (Enter to skip, or set it in the app)" ""
 host=${BASE_URL#*://}
@@ -138,10 +131,32 @@ if $interactive; then
 fi
 case $start in
     y | Y | yes) docker compose pull && docker compose up -d ;;
-    *) echo "Start it later with: cd $DIR && docker compose up -d"; exit 0 ;;
+    *) echo "Start it later with: cd $DIR && docker compose up -d. The setup link is then in: docker compose logs app"; exit 0 ;;
 esac
 
 echo
-echo "Wakebird is starting at $BASE_URL"
-echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+echo "Waiting for Wakebird to start..."
+tries=0
+until curl -fsS "http://127.0.0.1:$PORT/_health" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 90 ]; then
+        echo "It did not answer on port $PORT. See what happened: cd $DIR && docker compose logs app" >&2
+        exit 1
+    fi
+    sleep 1
+done
+
+# A container that was not restarted still has the link of its first start in the log: ask the app whether it counts.
+instance=$(curl -fsS "http://127.0.0.1:$PORT/api/uptime/instance" || true)
+if [ "${instance#*'"setupNeeded":true'}" != "$instance" ]; then
+    link=$(docker compose logs app 2>/dev/null | grep -o 'https\{0,1\}://[^ ]*/setup#[A-Za-z0-9_-]*' | tail -n 1)
+    echo "Wakebird is running. Create your account at:"
+    echo "${link:-the link in: cd $DIR && docker compose logs app}"
+else
+    echo "Wakebird is running at $BASE_URL"
+    if [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
+        echo "This version has no setup page. To make the first account, run this again with ADMIN_EMAIL=you@example.com."
+    fi
+    [ -z "$ADMIN_EMAIL" ] || echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+fi
 echo "To upgrade, run the install command again."

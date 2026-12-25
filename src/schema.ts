@@ -33,3 +33,4 @@ export { maintenance } from "./services/uptime/resources/maintenance/maintenance
 export { outbox } from "./services/uptime/tables/outbox.table";
 export { schedules } from "./services/uptime/tables/schedules.table";
 export { instanceSettings } from "./services/uptime/tables/instance-settings.table";
+export { setupLink } from "./services/uptime/tables/setup-link.table";

@@ -30,8 +30,6 @@ try {
         DATABASE_URL: "postgresql://postgres:smoke@smoke-db:5432/postgres",
         BASE_URL: origin,
         AUTH_SECRET: crypto.randomUUID(),
-        ADMIN_EMAIL: login.email,
-        ADMIN_PASSWORD: login.password,
         UPTIME_ALLOW_PRIVATE_TARGETS: "1",
     }).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
     await $`docker run -d --name smoke-app --network smoke -p 18080:8080 ${env} ${image}`.quiet();
@@ -48,6 +46,10 @@ try {
         assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
         return response;
     };
+    // A fresh install has no account: the log holds the link that makes one.
+    const link = (await $`docker logs smoke-app`.text()).match(/\/setup#([\w-]+)/);
+    assert.ok(link, "The log has no setup link");
+    await post("/api/uptime/setup", { token: link[1], ...login });
     const signedIn = await post("/api/auth/sign-in/email", login);
     cookie = signedIn.headers
         .getSetCookie()

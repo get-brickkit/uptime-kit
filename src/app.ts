@@ -3,7 +3,7 @@ import * as Brick from "@brickkit/core";
 import { Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer } from "./app-layer";
-import { bootstrapAdmin } from "./bootstrap";
+import { bootstrapAdmin, issueSetupLink } from "./bootstrap";
 import { clientIp } from "./client-ip";
 import { mountEndpoints } from "./endpoints";
 import { migrate } from "./migrate";
@@ -17,14 +17,16 @@ const live = appLayer();
 
 const firstUser = Layer.effectDiscard(
     Effect.gen(function* () {
-        const { edition } = yield* Settings;
+        const { edition, baseURL } = yield* Settings;
         if (edition !== "self-hosted") return;
         const auth = yield* Auth;
         const db = yield* Db;
         yield* Effect.promise(() =>
-            bootstrapAdmin(auth, db).catch((error) =>
-                console.error("[uptime] Could not create the first user:", error),
-            ),
+            bootstrapAdmin(auth, db)
+                .then((made) => (made === "created" ? undefined : issueSetupLink(db, baseURL)))
+                .catch((error) =>
+                    console.error("[uptime] Could not set up the first account:", error),
+                ),
         );
     }),
 );
