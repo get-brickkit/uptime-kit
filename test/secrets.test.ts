@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import postgres from "postgres";
 import { samePlace } from "../web/shared/address";
@@ -395,6 +396,171 @@ describe.skipIf(!hasDatabase)("a monitor's saved header values stay with its ser
         expect(result.content[0].text).toContain("header values again");
         expect((await saved()).url).toBe(`${OLD}/health`);
     });
+});
+
+const TOKEN = { name: "Authorization", value: SECRET };
+const TENANT = "tenant.example.test";
+const OTHER = "other.example.test";
+const blank = (name: string) => ({ name, value: "" });
+const given = (name: string, value: string) => ({ name, value });
+
+describe.skipIf(!hasDatabase)("a Host header says which site gets a monitor's values", () => {
+    const refused = async (
+        saved: { name: string; value: string }[],
+        edits: { name: string; value: string }[][],
+    ) => {
+        const app = await monitorApp(saved);
+        for (const headers of edits)
+            expect([headers, await refusal(await app.monitor.update(app.id, { headers }))]).toEqual(
+                [headers, expect.stringContaining("header values again: the Host header changed")],
+            );
+        expect((await app.saved()).headers).toEqual(saved);
+    };
+
+    it("adding one needs the other values again, in any letter case or spacing", async () => {
+        await refused(
+            [TOKEN],
+            [
+                [blank("Authorization"), given("Host", OTHER)],
+                [blank("Authorization"), given("hOsT", OTHER)],
+                [blank("Authorization"), given("HOST", `  ${OTHER}  `)],
+                [given("host", OTHER), blank("authorization")],
+                [blank("Authorization"), blank("Host")],
+            ],
+        );
+    });
+
+    it("so does changing, removing or repeating the saved one", async () => {
+        await refused(
+            [TOKEN, given("Host", TENANT)],
+            [
+                [blank("Authorization"), given("Host", OTHER)],
+                [blank("Authorization"), given("host", ` ${OTHER} `)],
+                [blank("Authorization")],
+                [blank("Authorization"), blank("Host"), given("host", OTHER)],
+                [blank("Authorization"), given("HOST", OTHER), blank("Host")],
+                [blank("Authorization"), blank("Host"), blank("Host")],
+            ],
+        );
+    });
+
+    it("an unchanged one keeps everything", async () => {
+        for (const saved of [
+            [TOKEN, given("Host", TENANT)],
+            [TOKEN, given("Host", TENANT), given("host", OTHER)],
+        ]) {
+            const { monitor, id, saved: row } = await monitorApp(saved);
+            const blanks = saved.map((h) => blank(h.name));
+            await expectStatus(await monitor.update(id, { headers: blanks }), 200);
+            await expectStatus(await monitor.update(id, { name: "renamed" }), 200);
+            await expectStatus(await monitor.update(id, { url: `${OLD}/ready` }), 200);
+            expect((await row()).headers).toEqual(saved);
+        }
+        const { monitor, id, sent } = await monitorApp([TOKEN, given("Host", TENANT)]);
+        for (const same of [TENANT.toUpperCase(), ` ${TENANT} `])
+            await expectStatus(
+                await monitor.update(id, {
+                    headers: [blank("Authorization"), given("Host", same)],
+                }),
+                200,
+            );
+        expect((await sent()).headers.Authorization).toBe(SECRET);
+    });
+
+    it("values sent again, or removed, go with the new one", async () => {
+        const { monitor, id, sent } = await monitorApp([TOKEN, given("Host", TENANT)]);
+        await expectStatus(
+            await monitor.update(id, {
+                headers: [given("Authorization", "NEW-SECRET"), given("Host", OTHER)],
+            }),
+            200,
+        );
+        expect((await sent()).headers).toEqual({ Authorization: "NEW-SECRET", Host: OTHER });
+        await expectStatus(await monitor.update(id, { headers: [given("Host", TENANT)] }), 200);
+        expect((await sent()).headers).toEqual({ Host: TENANT });
+    });
+
+    it("a name with a space around it is not a header name", async () => {
+        const { monitor, id } = await monitorApp();
+        for (const name of [" Host", "Host ", "Host:"])
+            await expectStatus(
+                await monitor.update(id, { headers: [blank("Authorization"), given(name, OTHER)] }),
+                400,
+            );
+    });
+
+    it("an agent is told why", async () => {
+        const { x, a, id, saved } = await monitorApp();
+        const { key } = await a.call("/api/uptime/create-api-key", {
+            name: "agent",
+            access: "write",
+        });
+        const answer = await x.send(
+            "/mcp",
+            "POST",
+            {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: {
+                    name: "update_monitor",
+                    arguments: { id, headers: [blank("Authorization"), given("Host", OTHER)] },
+                },
+            },
+            { accept: "application/json, text/event-stream", "x-api-key": key },
+        );
+        const { result } = (await answer.json()) as any;
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("the Host header changed");
+        expect((await saved()).headers).toEqual([TOKEN]);
+    });
+});
+
+describe.skipIf(!hasDatabase)("a login in a server address", () => {
+    const servers = KINDS.filter((c) => c.field !== "url");
+    const LOGIN = "https://me:PASSWORD@old.example.test";
+
+    for (const c of servers)
+        it(`${c.kind}: is refused when saved`, async () => {
+            const { a, channel, make, saved } = await channelApp();
+            const config = { ...c.rest, ...c.secret };
+            for (const login of ["me:PASSWORD@", "me@", ":PASSWORD@"]) {
+                const response = await a.raw("/api/uptime/channel", {
+                    name: "c",
+                    kind: c.kind,
+                    config: { ...config, [c.field]: `https://${login}old.example.test` },
+                });
+                expect(await refusal(response)).toContain("without a login");
+            }
+            const id = await make(c.kind, { ...config, [c.field]: OLD });
+            expect(
+                await refusal(await channel.update(id, { config: { [c.field]: LOGIN } })),
+            ).toContain("without a login");
+            expect((await saved(id))[c.field]).toBe(OLD);
+        });
+
+    for (const c of servers)
+        it(`${c.kind}: saved before, it keeps sending and is not shown`, async () => {
+            const { x, a, channel, make, saved, sends } = await channelApp();
+            const id = await make(c.kind, { ...c.rest, ...c.secret, [c.field]: OLD });
+            const legacy = { ...(await saved(id)), [c.field]: LOGIN };
+            await (x.db as any).update(channels).set({ config: legacy }).where(eq(channels.id, id));
+
+            for (const request of await sends(id))
+                expect(JSON.stringify(request)).toContain(SECRET);
+            const shown = JSON.stringify([
+                await (await channel.get(id)).json(),
+                await a.call("/api/uptime/channel/query", {}),
+            ]);
+            expect(shown).not.toContain("PASSWORD");
+            expect(shown).toContain(OLD);
+            await expectStatus(await channel.update(id, { name: "renamed" }), 200);
+            expect(await refusal(await channel.update(id, { config: {} }))).toContain(
+                "without a login",
+            );
+            await expectStatus(await channel.update(id, { config: { [c.field]: OLD } }), 200);
+            expect(await saved(id)).toEqual({ ...legacy, [c.field]: OLD });
+        });
 });
 
 const ADMIN_PASSWORD = "correct horse battery";
