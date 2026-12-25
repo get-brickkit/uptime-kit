@@ -5,7 +5,7 @@ import { join } from "node:path";
 import postgres from "postgres";
 import { DEMO_EMAIL, refusal, seed } from "../scripts/demo";
 import { monitors, user } from "../src/db-schema";
-import { hasDatabase, migrate, TEST_DATABASE_URL } from "./db";
+import { DATABASE_TIMEOUT_MS, describeDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
 
 describe("the demo script", () => {
@@ -22,7 +22,7 @@ describe("the demo script", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("the demo data", () => {
+describeDatabase("the demo data", () => {
     // Databases of its own: the suite's may have any name, and the name is what is tested.
     const made: string[] = [];
     const at = (name: string) =>
@@ -43,7 +43,7 @@ describe.skipIf(!hasDatabase)("the demo data", () => {
     };
     afterAll(async () => {
         for (const name of made) await query("postgres", `DROP DATABASE ${name} WITH (FORCE)`);
-    }, 30_000);
+    }, DATABASE_TIMEOUT_MS);
     const tablesIn = async (database: string) =>
         (await query(database, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(
             (row) => row.tablename,
@@ -80,7 +80,7 @@ describe.skipIf(!hasDatabase)("the demo data", () => {
         expect(await app.db.select().from(monitors)).toHaveLength(8);
         expect((await app.db.select().from(user).where(eq(user.email, DEMO_EMAIL))).length).toBe(1);
         expect(await app.db.select().from(user)).toHaveLength(1);
-    }, 30_000);
+    });
 
     it("goes by the database it is connected to, not the one in the address's path", async () => {
         const [demo, prod] = [await fresh("demo"), await fresh("prod")];
@@ -91,7 +91,7 @@ describe.skipIf(!hasDatabase)("the demo data", () => {
         const users = await query(prod, `SELECT email FROM "user"`);
         expect(users.map((row) => row.email)).toEqual(["real@example.com"]);
         expect(await tablesIn(demo)).toEqual([]);
-    }, 30_000);
+    });
 
     it("puts nothing into another app's database, with or without --reset", async () => {
         const other = await fresh("demo");
@@ -99,5 +99,5 @@ describe.skipIf(!hasDatabase)("the demo data", () => {
         for (const reset of [false, true])
             await expect(run(at(other), reset)).rejects.toThrow("not a Wakebird database");
         expect(await tablesIn(other)).toEqual(["invoices"]);
-    }, 30_000);
+    });
 });

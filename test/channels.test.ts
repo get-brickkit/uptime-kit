@@ -22,7 +22,7 @@ import {
 } from "../src/notify";
 import { createMailer } from "../src/mail";
 import { channels, outbox } from "../src/schema";
-import { hasDatabase, migrate, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { crudOf, fakeNet, open } from "./helpers";
 
 const AT = Date.UTC(2026, 0, 2, 3, 4, 5);
@@ -487,7 +487,7 @@ describe("sending", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("channels in a running app", () => {
+describeDatabase("channels in a running app", () => {
     const setup = async (options: Parameters<typeof open>[0] = {}) => {
         const x = await open(options);
         const a = await x.signUp();
@@ -672,7 +672,7 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a delivery that fails", () => {
+describeDatabase("a delivery that fails", () => {
     it("says why in the outbox and the log for every kind, and gives away no secret", async () => {
         const configs: Record<string, Record<string, string>> = {};
         for (const kind of CHANNEL_KINDS)
@@ -764,7 +764,7 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("migration 0007", () => {
+describeDatabase("migration 0007", () => {
     it("turns each existing channel's target into the config its kind needs, and keeps it sending", async () => {
         const url = new URL(TEST_DATABASE_URL!);
         // Named after this run's database, so that two runs on one server leave each other alone. Postgres cuts a name at 63 bytes.

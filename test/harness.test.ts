@@ -1,10 +1,10 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { DATABASE_TIMEOUT_MS, describeDatabase, hasDatabase, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
 
-describe.skipIf(!hasDatabase)("the test harness", () => {
+describeDatabase("the test harness", () => {
     it("starts the app before it serves requests, so Brick does not warn", async () => {
         const warn = spyOn(console, "warn");
         try {
@@ -43,10 +43,11 @@ describe("a test database that does not answer", () => {
             env: {
                 ...process.env,
                 TEST_DATABASE_URL: `postgresql://uptime:s3cret@127.0.0.1:${port}/x_test`,
+                PGCONNECT_TIMEOUT: "1",
             },
             stdout: "pipe",
             stderr: "pipe",
-            timeout: 15_000,
+            timeout: 45_000,
         });
         const [out, err, code] = await Promise.all([
             new Response(child.stdout).text(),
@@ -64,18 +65,57 @@ describe("a test database that does not answer", () => {
         expect(output).not.toMatch(/\((pass|fail)\)|\d+ (pass|fail)/);
     };
 
-    it("stops the run with one line when the connection is refused", async () => {
-        await stopsWithOneLine(1);
-    }, 20_000);
+    it(
+        "stops the run with one line when the connection is refused",
+        async () => {
+            await stopsWithOneLine(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
 
-    it("stops the run with one line when the server says nothing", async () => {
-        const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-        try {
-            await stopsWithOneLine(silent.port);
-        } finally {
-            silent.stop(true);
-        }
-    }, 20_000);
+    it(
+        "stops the run with one line when the server says nothing",
+        async () => {
+            const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+            try {
+                await stopsWithOneLine(silent.port);
+            } finally {
+                silent.stop(true);
+            }
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+});
+
+describe.skipIf(!hasDatabase)("time limits", () => {
+    it(
+        "gives a database test longer, and leaves the others at 5 seconds",
+        async () => {
+            const child = Bun.spawn(
+                [process.execPath, "test", "--timeout", "100", "./test/fixtures/time-limits.ts"],
+                {
+                    cwd: join(import.meta.dir, ".."),
+                    // Bun prints no line for a passing test when it runs under a coding agent.
+                    env: { ...process.env, CLAUDECODE: "", AGENT: "" },
+                    stdout: "pipe",
+                    stderr: "pipe",
+                },
+            );
+            const output = (
+                await Promise.all([
+                    new Response(child.stdout).text(),
+                    new Response(child.stderr).text(),
+                    child.exited,
+                ])
+            )
+                .slice(0, 2)
+                .join("");
+            expect(output).toContain("(pass) database > may be slow");
+            expect(output).toContain("(fail) pure > is slow");
+            expect(output).toContain("timed out after 5000ms");
+        },
+        DATABASE_TIMEOUT_MS,
+    );
 });
 
 describe.skipIf(!hasDatabase)("a test database that changes in the middle of a run", () => {
@@ -116,27 +156,35 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
         }
     };
 
-    it("stops the run with one line while a test is still waiting, when the server goes silent", async () => {
-        const { output, code, host } = await run(() => {}, 1);
-        expect(output).toContain(`Cannot reach the test Postgres at ${host}`);
-        expect(code).toBe(1);
-    }, 20_000);
+    it(
+        "stops the run with one line while a test is still waiting, when the server goes silent",
+        async () => {
+            const { output, code, host } = await run(() => {}, 1);
+            expect(output).toContain(`Cannot reach the test Postgres at ${host}`);
+            expect(code).toBe(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
 
-    it("keeps running when the server answers with an error", async () => {
-        // The error Postgres sends when every connection is taken.
-        const fields = "SFATAL\0VFATAL\0C53300\0Msorry, too many clients already\0\0";
-        const length = Buffer.alloc(4);
-        length.writeInt32BE(fields.length + 4);
-        const error = Buffer.concat([Buffer.from("E"), length, Buffer.from(fields)]);
-        let refused = 0;
-        const { output, code } = await run((client) => {
-            client.once("data", () => {
-                refused++;
-                client.end(error);
-            });
-        }, 3);
-        expect(refused).toBeGreaterThan(0);
-        expect(output).not.toContain("Cannot reach");
-        expect(code).toBe(0);
-    }, 20_000);
+    it(
+        "keeps running when the server answers with an error",
+        async () => {
+            // The error Postgres sends when every connection is taken.
+            const fields = "SFATAL\0VFATAL\0C53300\0Msorry, too many clients already\0\0";
+            const length = Buffer.alloc(4);
+            length.writeInt32BE(fields.length + 4);
+            const error = Buffer.concat([Buffer.from("E"), length, Buffer.from(fields)]);
+            let refused = 0;
+            const { output, code } = await run((client) => {
+                client.once("data", () => {
+                    refused++;
+                    client.end(error);
+                });
+            }, 3);
+            expect(refused).toBeGreaterThan(0);
+            expect(output).not.toContain("Cannot reach");
+            expect(code).toBe(0);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
 });

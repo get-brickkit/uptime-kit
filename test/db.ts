@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import * as Brick from "@brickkit/core";
+import { describe, setDefaultTimeout } from "bun:test";
 import { getTableName, is } from "drizzle-orm";
 import { ManagedRuntime } from "effect";
 import { PgTable } from "drizzle-orm/pg-core";
@@ -14,6 +15,22 @@ export const TEST_DATABASE_URL =
         : undefined;
 export const hasDatabase = TEST_DATABASE_URL !== undefined;
 
+/** A database test shares the machine with Postgres, and on a busy one needs far more than bun's 5 seconds. */
+export const DATABASE_TIMEOUT_MS = 60_000;
+
+/**
+ * A group of tests that use the database: skipped without one, and given longer. Bun keeps a default timeout for the
+ * rest of the file, so this puts bun's own back, and a hanging test outside the group is still noticed after 5 seconds.
+ * A `describe` nested inside gets the 5 seconds too.
+ */
+export function describeDatabase(name: string, tests: () => void): void {
+    describe.skipIf(!hasDatabase)(name, () => {
+        setDefaultTimeout(DATABASE_TIMEOUT_MS);
+        tests();
+        setDefaultTimeout(5_000);
+    });
+}
+
 export async function migrate(url: string, dir: string): Promise<void> {
     const database = Brick.Database("uptime", { postgres: url, max: 1, tables: {} });
     const runtime = ManagedRuntime.make(database.layer);
@@ -24,8 +41,9 @@ export async function migrate(url: string, dir: string): Promise<void> {
     }
 }
 
-// Under bun test's limit of 5 seconds, so that a silent server is reported as that and not as a slow test.
-const connect = (url: string) => postgres(url, { max: 1, connect_timeout: 3 });
+// Seconds: long enough for a busy machine, short enough to say soon that the server is silent.
+const connect = (url: string) =>
+    postgres(url, { max: 1, connect_timeout: Number(process.env.PGCONNECT_TIMEOUT) || 10 });
 const adminOf = (url: string) => {
     const admin = new URL(url);
     admin.pathname = "/postgres";

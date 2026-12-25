@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { badgeContent, badgeSvg } from "../src/badges";
 import { rssFeed, safeCss, unlockToken, unlocked, xml } from "../src/pages";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open as openApp, type Account } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 const open = openApp;
 type Opened = Awaited<ReturnType<typeof open>>;
 
@@ -244,7 +244,7 @@ suite("page passwords", () => {
         expect(statuses.slice(0, 30).every((s) => s === 403)).toBe(true);
         expect(statuses.slice(30)).toEqual([429, 429]);
         await expectStatus(await unlock(x, "hunter22"), 429);
-    }, 30_000);
+    });
 
     it("work on a custom domain's root, and keep the feed closed", async () => {
         const records = new Map<string, string[][]>();

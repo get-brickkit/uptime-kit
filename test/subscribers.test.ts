@@ -16,10 +16,10 @@ import {
     subscriberMail,
 } from "../src/subscribers";
 import { csvOf } from "../web/shared/csv";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open as openApp, type Account } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 const SECRET = "x".repeat(40);
 
 const SPELLINGS = [
@@ -630,7 +630,7 @@ suite("updates by email", () => {
             } finally {
                 sink.close();
             }
-        }, 30_000);
+        });
 
     it("says why a mail failed or was not answered, without the address or the mail", async () => {
         const sink = await slowSmtp();
@@ -675,7 +675,7 @@ suite("updates by email", () => {
             for (const spy of spies) spy.mockRestore();
             sink.close();
         }
-    }, 30_000);
+    });
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {
         const t = await setup();

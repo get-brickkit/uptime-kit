@@ -13,7 +13,7 @@ import {
 import { Probe, probeLayer } from "../src/probe";
 import { incidents, monitors } from "../src/schema";
 import { defaultNet } from "../src/ssrf";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, fakeProbe, open, world } from "./helpers";
 import { itNeedsPing } from "./ping";
 
@@ -307,7 +307,7 @@ describe("the real probes", () => {
     });
 });
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 suite("monitor options through the service", () => {
     it("keeps header values secret on every read and keeps a saved value when its name is sent empty", async () => {

@@ -1,11 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { DAY_MS } from "../src/logic";
 import { statusPosts } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 const keysOf = (value: unknown): Set<string> => {
     const keys = new Set<string>();
