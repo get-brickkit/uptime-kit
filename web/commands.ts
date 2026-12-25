@@ -6,7 +6,7 @@ import { contract } from "../_brick/contract";
 import { Message } from "./model";
 import { ApiKey, Passkey } from "./schemas";
 
-const api = () => createBrickClient({ baseUrl: location.origin, contract });
+export const api = () => createBrickClient({ baseUrl: location.origin, contract });
 
 export function describe(cause: unknown): { error: string; unauthorized: boolean } {
     const e = ((cause as { cause?: unknown })?.cause ?? cause) as {

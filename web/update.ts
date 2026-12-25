@@ -62,6 +62,8 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { fillList, searchUpdate } from "./search";
+import { emptySearch } from "./search-model";
 import { SERVER_LOCATION } from "./shared/locations";
 
 type Result = Update.Return<Model, Message>;
@@ -126,6 +128,12 @@ const mutate = (model: Model, scope: string, op: string, payload: unknown): Resu
     commands: [RunMutation({ op, scope, payload })],
 });
 
+/** A new monitor starts on the server, whichever way its form is opened. */
+const picksFor = (model: Model, kind: string | null): Model["picks"] =>
+    kind === "monitor"
+        ? { ...model.picks, "monitor.new.locations": [SERVER_LOCATION] }
+        : model.picks;
+
 const noOrg = {
     workspace: null,
     team: null,
@@ -151,6 +159,7 @@ const noOrg = {
     locations: null,
     newLocation: null,
     adminLoaded: false,
+    search: emptySearch,
 };
 
 const signedOut = (model: Model): Model => ({
@@ -230,8 +239,11 @@ export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
         ChangedUrl: ({ url }) => {
             const route = urlToRoute(url);
+            const { opening } = model.search;
             const next: Model = {
                 ...model,
+                // The same clean slate as ClickedOpenCreate gives a form.
+                errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
                     route._tag === "Invite" && model.session !== SESSION.SignedIn
@@ -245,12 +257,14 @@ export const update = (model: Model, message: Message): Result =>
                         ? model.newKey
                         : null,
                 revoking: null,
-                creating: null,
+                creating: opening,
+                picks: picksFor(model, opening),
                 confirm: null,
                 newLocation:
                     route._tag === "Settings" && settingsTab(route) === "locations"
                         ? model.newLocation
                         : null,
+                search: { ...emptySearch, said: model.search.said },
                 publicState: route._tag === "Status" ? "loading" : model.publicState,
                 publicPage: route._tag === "Status" ? null : model.publicPage,
             };
@@ -338,7 +352,11 @@ export const update = (model: Model, message: Message): Result =>
             ],
         }),
         LoadedWorkspace: ({ workspace }) => ({
-            model: { ...model, workspace, errors: withError(model, "workspace", null) },
+            model: fillList({
+                ...model,
+                workspace,
+                errors: withError(model, "workspace", null),
+            }).model,
             commands: [
                 ...(settingsTab(model.route) === "team"
                     ? [LoadTeam({ orgId: workspace.org.id })]
@@ -362,7 +380,7 @@ export const update = (model: Model, message: Message): Result =>
                       },
                       commands: [LoadPublic({ slug: instance.domainSlug })],
                   }
-                : { model: { ...model, instance } },
+                : fillList({ ...model, instance }),
         SubmittedImportPreview: () => {
             const f = model.fields;
             const source = f["import.source"] || "uptime-kuma";
@@ -583,10 +601,7 @@ export const update = (model: Model, message: Message): Result =>
         ClickedOpenCreate: ({ kind }) => ({
             model: {
                 ...model,
-                picks:
-                    kind === "monitor"
-                        ? { ...model.picks, "monitor.new.locations": [SERVER_LOCATION] }
-                        : model.picks,
+                picks: picksFor(model, kind),
                 creating: kind,
                 errors: withError(model, CREATE[kind]?.scope ?? "", null),
             },
@@ -771,14 +786,13 @@ export const update = (model: Model, message: Message): Result =>
                 : { model: { ...model, errors: withError(model, "form:signup", built.error) } };
         },
 
-        LoadedMonitors: ({ monitors }) => ({
-            model: {
+        LoadedMonitors: ({ monitors }) =>
+            fillList({
                 ...model,
                 monitors,
                 monitorsLoaded: true,
                 errors: withError(model, "overview", null),
-            },
-        }),
+            }),
         LoadedDetail: ({ id, detail }) =>
             model.route._tag === "Monitor" && model.route.id === id
                 ? {
@@ -789,8 +803,8 @@ export const update = (model: Model, message: Message): Result =>
                       },
                   }
                 : { model },
-        LoadedAdmin: ({ channels, pages, posts, windows, locations }) => ({
-            model: {
+        LoadedAdmin: ({ channels, pages, posts, windows, locations }) =>
+            fillList({
                 ...model,
                 locations,
                 channels,
@@ -799,8 +813,7 @@ export const update = (model: Model, message: Message): Result =>
                 windows,
                 adminLoaded: true,
                 errors: withError(model, "admin", null),
-            },
-        }),
+            }),
         FailedRequest: ({ scope, error, unauthorized }) =>
             unauthorized
                 ? { model: signedOut(model) }
@@ -1135,6 +1148,8 @@ export const update = (model: Model, message: Message): Result =>
                 ],
             };
         },
+
+        GotSearch: ({ message }) => searchUpdate(model, message, update),
 
         LoadedPublic: ({ page }) => ({
             model: { ...model, publicState: "ready", publicPage: page },

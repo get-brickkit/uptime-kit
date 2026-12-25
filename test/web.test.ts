@@ -1736,6 +1736,14 @@ describe("locations", () => {
             Message.ClickedOpenCreate({ kind: "monitor" }),
         ).model;
         expect(opened.picks["monitor.new.locations"]).toEqual(["server"]);
+        // The Ctrl+K menu opens it from another page by going to the list.
+        const away = signedIn({ locations: places });
+        const arrived = update(
+            { ...away, search: { ...away.search, opening: "monitor" } },
+            Message.ChangedUrl({ url: url("/") }),
+        ).model;
+        expect(arrived.creating).toBe("monitor");
+        expect(arrived.picks["monitor.new.locations"]).toEqual(["server"]);
         const fields = { "monitor.new.name": "a", "monitor.new.url": "https://a.test" };
         const payload = (locations: string[], type = "http") =>
             monitorPayload(
