@@ -71,6 +71,7 @@ const statusPage = (title: string): StatusPage => ({
     showCertExpiry: false,
     noindex: false,
     locked: false,
+    emailUpdates: "off",
 });
 
 const signedIn = (extra: Partial<ModelType> = {}): ModelType => ({
@@ -186,7 +187,7 @@ describe("the Ctrl+K menu", () => {
 
     it("shows an admin page only to someone who may open it", () => {
         const as = (role: string) => ({
-            workspace: { userId: "u", org: { id: "o", name: "O" }, role, orgs: [] },
+            workspace: { userId: "u", org: { id: "o", name: "O" }, role, orgs: [], mail: true },
             instance: {
                 edition: "self-hosted",
                 signUpOpen: false,
@@ -504,7 +505,13 @@ describe("the Ctrl+K menu", () => {
     it("drops the answer of an action asked for by another sign-in or team", () => {
         const as = (userId: string, orgId: string) => ({
             user: { id: userId, email: "", name: "" },
-            workspace: { userId, org: { id: orgId, name: "O" }, role: "owner", orgs: [] },
+            workspace: {
+                userId,
+                org: { id: orgId, name: "O" },
+                role: "owner",
+                orgs: [],
+                mail: true,
+            },
         });
         const answer = SearchMessage.Finished({
             monitorId: "api",
