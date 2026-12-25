@@ -27,7 +27,7 @@ bun run build
 TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun run test
 ```
 
-Up to eight test files run side by side. Each has a database of its own, named after yours (`uptime_kit_test_part1` and so on), which the run makes, **empties before each test** and drops at the end. `TEST_PARTS=2` runs fewer at once, for a busy machine. The end of the run names every test that was skipped. Without `TEST_DATABASE_URL` those are all the database tests, so it only says how many.
+One test file for each core runs at the same time, and at most eight. Each has a database of its own, named after yours (`uptime_kit_test_part1` and so on), which the run makes, **empties before each test** and drops at the end. `TEST_PARTS=2` runs fewer at once, for a busy machine. The end of the run names every test that was skipped. Without `TEST_DATABASE_URL` those are all the database tests, so it only says how many.
 
 You see the output of failed tests only. For one file, `bun run test test/api.test.ts` does the same, and `bun test test/api.test.ts` prints everything. Flags such as `-t` go to `bun test`: `bun run test` takes files and folders only. `bun test` uses the database you name as it is, empties it and keeps it.
 

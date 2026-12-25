@@ -54,8 +54,9 @@ if (files.length === 0) {
     process.exit(1);
 }
 
-// More than one for each core: the long files mostly wait. Eight took 53 s and five 79 s on a machine with 10 cores.
-const wanted = Number(process.env.TEST_PARTS) || Math.min(8, 2 * availableParallelism());
+// One for each core. On a GitHub runner with 4 cores, eight files took 128 s and 82 % of the CPU, and four took 138 s and
+// 48 %. A full CPU is what makes the time limits in the app run out.
+const wanted = Number(process.env.TEST_PARTS) || Math.min(8, availableParallelism());
 const parts = Math.max(1, Math.min(files.length, Math.floor(wanted)));
 
 /** Longer than any file takes, also on a busy machine, and shorter than the CI job. */
