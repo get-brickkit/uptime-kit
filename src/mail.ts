@@ -68,6 +68,7 @@ export interface MailerOptions {
 }
 
 const TTL_MS = 30_000;
+const CONNECT_MS = 10_000;
 
 export function createMailer({
     db,
@@ -119,11 +120,17 @@ export function createMailer({
             tls: { servername: smtp.host },
             // Nodemailer gets the socket of whichever address answers; `host` stays a checked address.
             getSocket: (_options: unknown, done: (error: Error | null, socket?: any) => void) =>
-                void openSocket(net, smtp.host, smtp.port, AbortSignal.timeout(10_000)).then(
+                void openSocket(
+                    net,
+                    smtp.host,
+                    smtp.port,
+                    CONNECT_MS,
+                    AbortSignal.timeout(CONNECT_MS),
+                ).then(
                     ({ socket }) => done(null, { connection: socket }),
                     (error) => done(error),
                 ),
-            connectionTimeout: 10_000,
+            connectionTimeout: CONNECT_MS,
             greetingTimeout: 10_000,
             socketTimeout: 20_000,
         });

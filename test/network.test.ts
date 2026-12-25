@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, createServer, type AddressInfo } from "node:net";
@@ -541,13 +540,49 @@ describe("a name with more than one address", () => {
         list: string[],
         run: (address: string, signal: AbortSignal) => Promise<A>,
         allowed: (address: string) => boolean = () => true,
+        limitMs = 3000,
     ) =>
         firstAddress(
             fakeNet({ "many.test": list }, allowed),
             "many.test",
-            AbortSignal.timeout(3000),
+            limitMs,
+            AbortSignal.timeout(limitMs),
             run,
         );
+
+    const deadV6 = Array.from({ length: 8 }, (_, i) => `2606:4700::${i + 1}`);
+
+    it("reaches the one IPv4 address behind eight dead IPv6 ones", async () => {
+        const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+        const net = fakeNet({ "many.test": [...deadV6, "127.0.0.1"] }, () => true);
+        const tcp = await probe(net, (p) =>
+            p.tcp({ host: "many.test", port: listener.port, timeoutMs: 3000 }),
+        );
+        expect(tcp._tag).toBe("Success");
+        listener.stop(true);
+    });
+
+    it("refuses the whole name for a private address past the ones it would try", async () => {
+        const tried: string[] = [];
+        const refused = attempt(
+            [...deadV6, "2606:4700::9", "fd00::1"],
+            async (address) => tried.push(address),
+            hosted.allowed,
+        );
+        await expect(refused).rejects.toThrow(/private or reserved/);
+        expect(tried).toEqual([]);
+    });
+
+    it("gets to the last address within a one second limit", async () => {
+        const good = deadV6.at(-1)!;
+        const answer = await attempt(
+            deadV6,
+            (address) => (address === good ? Promise.resolve(address) : new Promise(() => {})),
+            () => true,
+            1000,
+        );
+        expect(answer).toBe(good);
+    });
 
     it("keeps a slow address going while it tries a dead one", async () => {
         const answer = await attempt(["192.0.2.1", "192.0.2.2"], async (address) => {

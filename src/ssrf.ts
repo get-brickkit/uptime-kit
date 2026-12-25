@@ -143,17 +143,28 @@ const NEXT_ADDRESS_MS = 250;
 // shortcut: only the first 8, so that one name cannot make one check open hundreds of connections.
 const MAX_ADDRESSES = 8;
 
+/** Takes the two IP families in turn: resolvers often list every IPv6 address before the first IPv4 one. */
+const alternateFamilies = (addresses: string[]) => {
+    const family = isIP(addresses[0]!);
+    const same = addresses.filter((address) => isIP(address) === family);
+    const other = addresses.filter((address) => isIP(address) !== family);
+    return addresses.flatMap((_, i) => [...same.slice(i, i + 1), ...other.slice(i, i + 1)]);
+};
+
 /**
  * Runs `attempt` on the checked addresses of a host until one succeeds. The next starts when the one before fails or is
- * slow. A slow one is not given up, as `net.connect`'s own address selection would do.
+ * slow. A slow one is not given up, as `net.connect`'s own address selection would do. All have started by half of
+ * `limitMs`, so that the last one has time to answer.
  */
 export async function firstAddress<A>(
     net: Net,
     host: string,
+    limitMs: number,
     signal: AbortSignal,
     attempt: (address: string, signal: AbortSignal) => Promise<A>,
 ): Promise<A> {
-    const addresses = (await resolveAllowed(net, host)).slice(0, MAX_ADDRESSES);
+    const addresses = alternateFamilies(await resolveAllowed(net, host)).slice(0, MAX_ADDRESSES);
+    const step = Math.min(NEXT_ADDRESS_MS, limitMs / 2 / addresses.length);
     signal.throwIfAborted();
     const stops = addresses.map(() => new AbortController());
     const stop = (winner?: number) =>
@@ -166,7 +177,7 @@ export async function firstAddress<A>(
             stops[i]!.signal.throwIfAborted();
             return attempt(address, stops[i]!.signal);
         });
-        turn = turn.then(() => Promise.race([mine.catch(() => {}), Bun.sleep(NEXT_ADDRESS_MS)]));
+        turn = turn.then(() => Promise.race([mine.catch(() => {}), Bun.sleep(step)]));
         return mine.then((value) => ({ value, i }));
     });
     try {
@@ -181,8 +192,14 @@ export async function firstAddress<A>(
 }
 
 /** A TCP connection to the first address that accepts one, and how long that address took. */
-export const openSocket = (net: Net, host: string, port: number, signal: AbortSignal) =>
-    firstAddress(net, host, signal, (address, stopped) => {
+export const openSocket = (
+    net: Net,
+    host: string,
+    port: number,
+    limitMs: number,
+    signal: AbortSignal,
+) =>
+    firstAddress(net, host, limitMs, signal, (address, stopped) => {
         const started = performance.now();
         const socket = connect({ host: address, port });
         stopped.addEventListener("abort", () => socket.destroy(stopped.reason));

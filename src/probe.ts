@@ -116,14 +116,14 @@ export const probeLayer = (net: Net) =>
 
         tcp: ({ host, port, timeoutMs }) =>
             attempt(timeoutMs, async (signal) => {
-                const { socket, ms } = await openSocket(net, host, port, signal);
+                const { socket, ms } = await openSocket(net, host, port, timeoutMs, signal);
                 socket.destroy();
                 return { latencyMs: Math.round(ms) };
             }),
 
         ping: ({ host, timeoutMs }) =>
             attempt(timeoutMs, (signal) =>
-                firstAddress(net, host, signal, async (address, stopped) => {
+                firstAddress(net, host, timeoutMs, signal, async (address, stopped) => {
                     const wait = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
                     const argv =
                         process.platform === "linux"
@@ -197,7 +197,7 @@ export const probeLayer = (net: Net) =>
 
         cert: ({ host, port, timeoutMs }) =>
             attempt(timeoutMs, (signal) =>
-                firstAddress(net, host, signal, (address, stopped) => {
+                firstAddress(net, host, timeoutMs, signal, (address, stopped) => {
                     return new Promise<CertObservation>((resolve, reject) => {
                         const started = performance.now();
                         const socket = tlsConnect(
