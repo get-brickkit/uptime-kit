@@ -87,8 +87,7 @@ export const saveSmtpSettings = uptime.action({
         );
         if (written.length === 0)
             return yield* new Brick.BadRequest({
-                message:
-                    "Enter the password again: the mail server changed. Send an empty password to save without one",
+                message: "Enter the password again: the mail server changed",
             });
         smtp.invalidate();
         return yield* readSmtp();
