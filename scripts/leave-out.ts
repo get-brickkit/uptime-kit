@@ -12,6 +12,9 @@ const LEFT_OUT: Record<string, RegExp> = {
     // The database is always Postgres. Brick reads these for apps on SQLite.
     "drizzle-orm for SQLite":
         /\/drizzle-orm\/(sqlite-core\/index|sqlite-core\/effect\/session)\.js$/,
+    // Drizzle names every column type in one object. Our tables have none of these.
+    "drizzle-orm's column type":
+        /\/drizzle-orm\/pg-core\/columns\/((postgis|vector)_extension\/\w+|line|point|cidr|inet|macaddr8?|interval)\.js$/,
     // Brick's `telemetry.otlp`, which the app does not set.
     "OTLP export": /\/effect\/dist\/observability\/(OtlpTracer|OtlpSerialization)\.js$/,
     // better-auth's database for an app that has none.
@@ -115,6 +118,10 @@ const absent = (what: string, source: string) => {
         ),
     ].join("\n");
 };
+
+/** The files this replaces, so a test can tell that an upgrade moved one. */
+export const replaced = [...Object.values(LEFT_OUT), ...INSTEAD.map(([filter]) => filter)];
+export const aliased = ALIAS.map(([, file]) => resolve(modules, file));
 
 export const leaveOut: BunPlugin = {
     name: "wakebird:leave-out",
