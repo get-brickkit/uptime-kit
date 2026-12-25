@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { MONITOR_FIELDS, ids, oneOf, write } from "../../../tools";
 import { message } from "../../../writes";
+import { MONITOR_TYPES } from "../../../schema";
 import { uptime } from "../uptime.service";
 
 export const createMonitorsTool = uptime.tool(
@@ -17,9 +18,7 @@ export const createMonitorsTool = uptime.tool(
                                 "What to watch. Not needed for push. ping://host or a bare host with type ping; a host name with type dns; ws:// or wss:// for websocket",
                         }),
                     ),
-                    type: Schema.optional(
-                        oneOf(["http", "tcp", "cert", "ping", "dns", "push", "websocket"]),
-                    ),
+                    type: Schema.optional(oneOf(MONITOR_TYPES)),
                     ...MONITOR_FIELDS,
                 }),
             ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),

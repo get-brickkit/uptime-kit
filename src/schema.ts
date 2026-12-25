@@ -1,7 +1,8 @@
 import { CHANNEL_KINDS, type ChannelConfig, type ChannelKind } from "../web/shared/channel-kinds";
 
-export const MONITOR_TYPES = ["http", "tcp", "cert", "ping", "dns", "push", "websocket"] as const;
-export type MonitorType = (typeof MONITOR_TYPES)[number];
+import { MONITOR_TYPES, type MonitorType } from "../web/shared/monitor-types";
+
+export { MONITOR_TYPES, type MonitorType };
 export type MonitorState = "pending" | "up" | "down";
 export const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
 export const JSON_OPS = ["==", "!=", "contains", "<", ">", "regex"] as const;

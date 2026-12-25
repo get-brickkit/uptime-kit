@@ -18,6 +18,7 @@ import {
 } from "./logic";
 import { Probe, ProbeFailed } from "./probe";
 import { checks, dailyStats, maintenance, monitors, notificationLog } from "./schema";
+import { MONITOR_KINDS, unhandled } from "../web/shared/monitor-types";
 
 export type MonitorRow = typeof monitors.$inferSelect;
 
@@ -154,7 +155,7 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
             }
             case "push":
                 return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
-            default: {
+            case "http": {
                 const seen = yield* probe.http({
                     url: m.url,
                     timeoutMs: m.timeoutMs,
@@ -175,14 +176,30 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
                             )));
                 return answered(m, seen, fault);
             }
+            default:
+                return unhandled(m.type);
         }
     });
 
 export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
     probeIt(m).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
-        Effect.map((o) => (m.invert && m.type !== "push" ? upsideDown(o) : o)),
+        Effect.map((o) =>
+            m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o,
+        ),
     );
+
+const isCheckDue = (m: MonitorRow, now: number): boolean => {
+    const { source } = MONITOR_KINDS[m.type];
+    switch (source) {
+        case "probe":
+            return isDue(m, now);
+        case "heartbeat":
+            return pushOverdue(m, now);
+        default:
+            return unhandled(source);
+    }
+};
 
 export function createChecks(deps: {
     db: any;
@@ -337,9 +354,7 @@ export function createChecks(deps: {
             const all = (yield* q(() =>
                 db.select().from(monitors).where(eq(monitors.paused, false)),
             )) as MonitorRow[];
-            const due = all.filter((m) =>
-                m.type === "push" ? pushOverdue(m, now) : isDue(m, now),
-            );
+            const due = all.filter((m) => isCheckDue(m, now));
             yield* Effect.forEach(
                 due,
                 (m) =>

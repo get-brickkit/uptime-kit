@@ -6,6 +6,11 @@ import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
+import {
+    MONITOR_KINDS,
+    unhandled,
+    type MonitorType,
+} from "../../../../../web/shared/monitor-types";
 import { channels } from "../channel/channels.table";
 import { checks } from "../../tables/checks.table";
 import { dailyStats } from "../../tables/daily-stats.table";
@@ -18,7 +23,7 @@ import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
 
 type Shape = {
-    type: string;
+    type: MonitorType;
     url: string;
     host: string;
     port: number;
@@ -27,49 +32,53 @@ type Shape = {
     jsonOp?: string;
     jsonExpected?: string;
 };
-const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
-    if (m.type === "push") return null;
-    if (m.type === "tcp")
-        return HOST.test(m.host.trim()) && m.port >= 1 && m.port <= 65535
-            ? refuseTarget(net, m.host.trim())
-            : "A TCP monitor needs a host and a port from 1 to 65535";
-    if (m.type === "ping")
-        return HOST.test(m.host.trim())
-            ? refuseTarget(net, m.host.trim())
-            : "A ping monitor needs a host";
-    if (m.type === "dns") {
-        if (!HOST.test(m.host.trim())) return "A DNS monitor needs a name to resolve";
-        const server = (m.dnsServer ?? "").trim();
-        return server !== "" && (!isIP(server) || !net.allowed(server))
-            ? "The resolver must be a public IP address"
-            : null;
-    }
+
+const urlProblem = (net: Net, url: string, protocols: string[]) => {
     let host = "";
     try {
-        host = new URL(m.url).hostname;
+        host = new URL(url).hostname;
     } catch {}
-    if (m.type === "http") {
-        if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
-            return "Accepted status codes look like 200-299,301";
-        if (m.jsonOp === "regex")
-            try {
-                new RegExp(m.jsonExpected ?? "");
-                if ((m.jsonExpected ?? "").length > MAX_PATTERN)
-                    return `The regular expression is longer than ${MAX_PATTERN} characters`;
-            } catch {
-                return "The expected value is not a valid regular expression";
-            }
+    return refuseTarget(net, host, url, protocols);
+};
+
+const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
+    switch (m.type) {
+        case "push":
+            return null;
+        case "tcp":
+            return HOST.test(m.host.trim()) && m.port >= 1 && m.port <= 65535
+                ? refuseTarget(net, m.host.trim())
+                : "A TCP monitor needs a host and a port from 1 to 65535";
+        case "ping":
+            return HOST.test(m.host.trim())
+                ? refuseTarget(net, m.host.trim())
+                : "A ping monitor needs a host";
+        case "dns": {
+            if (!HOST.test(m.host.trim())) return "A DNS monitor needs a name to resolve";
+            const server = (m.dnsServer ?? "").trim();
+            return server !== "" && (!isIP(server) || !net.allowed(server))
+                ? "The resolver must be a public IP address"
+                : null;
+        }
+        case "cert":
+            return urlProblem(net, m.url, ["https:"]);
+        case "websocket":
+            return urlProblem(net, m.url, ["ws:", "wss:"]);
+        case "http":
+            if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
+                return "Accepted status codes look like 200-299,301";
+            if (m.jsonOp === "regex")
+                try {
+                    new RegExp(m.jsonExpected ?? "");
+                    if ((m.jsonExpected ?? "").length > MAX_PATTERN)
+                        return `The regular expression is longer than ${MAX_PATTERN} characters`;
+                } catch {
+                    return "The expected value is not a valid regular expression";
+                }
+            return urlProblem(net, m.url, ["http:", "https:"]);
+        default:
+            return unhandled(m.type);
     }
-    return refuseTarget(
-        net,
-        host,
-        m.url,
-        m.type === "cert"
-            ? ["https:"]
-            : m.type === "websocket"
-              ? ["ws:", "wss:"]
-              : ["http:", "https:"],
-    );
 };
 
 export const monitor = Brick.crud(uptime, {
@@ -274,7 +283,8 @@ export const monitor = Brick.crud(uptime, {
         beforeCreate: function* ({ data, tx }) {
             const org = (yield* Actor).org.id;
             data.orgId = org;
-            if (data.type === "push")
+            const type = (data.type ?? "http") as MonitorType;
+            if (MONITOR_KINDS[type].address === "secret")
                 data.pushToken = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
                     "base64url",
                 );

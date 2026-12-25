@@ -4,6 +4,7 @@ import { currentOrNext, transitions } from "../web/shared/maintenance";
 import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
+import { MONITOR_TYPES } from "../web/shared/monitor-types";
 import {
     checks,
     dailyStats,
@@ -28,7 +29,7 @@ export const Heartbeat = Schema.Struct({
 export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
-    type: Schema.String,
+    type: Schema.Literals(MONITOR_TYPES),
     target: Schema.String,
     host: Schema.String,
     port: Schema.Number,

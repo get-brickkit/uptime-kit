@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MONITOR_TYPES } from "./shared/monitor-types";
 import { Timing } from "./shared/timing";
 
 const NullNumber = Schema.NullOr(Schema.Number);
@@ -91,7 +92,7 @@ export const Heartbeat = Schema.Struct({
 export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
-    type: Schema.String,
+    type: Schema.Literals(MONITOR_TYPES),
     target: Schema.String,
     host: Schema.String,
     port: Schema.Number,

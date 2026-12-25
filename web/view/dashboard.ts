@@ -15,6 +15,14 @@ import {
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
+import {
+    hasSetting,
+    isMonitorType,
+    MONITOR_KINDS,
+    MONITOR_TYPES,
+    type MonitorSetting,
+    type MonitorType,
+} from "../shared/monitor-types";
 import { legend, loader } from "./dither";
 import { dialog } from "./dialog";
 import { icon } from "./icons";
@@ -281,15 +289,7 @@ const list = (h: H, model: Model): Html => {
     );
 };
 
-const TYPES = [
-    ["http", "Website or API (HTTP)"],
-    ["tcp", "TCP port"],
-    ["cert", "Certificate expiry (HTTPS)"],
-    ["ping", "Ping (ICMP)"],
-    ["dns", "DNS record"],
-    ["websocket", "WebSocket"],
-    ["push", "Heartbeat (push)"],
-] as const;
+const TYPES = MONITOR_TYPES.map((type) => [type, MONITOR_KINDS[type].label] as const);
 
 const YES_NO = [
     ["false", "No"],
@@ -387,7 +387,7 @@ const monitorFields = (
     h: H,
     model: Model,
     prefix: string,
-    type: string,
+    type: MonitorType,
     creating: boolean,
 ): Html => {
     const f = (name: string) => `${prefix}.${name}`;
@@ -395,7 +395,9 @@ const monitorFields = (
         fields.length === 0
             ? h.empty
             : section(h, { title, level: 3 }, [h.div([h.Class("fields")], [...fields])]);
-    const http = type === "http";
+    const kind = MONITOR_KINDS[type];
+    const { address, source } = kind;
+    const has = (setting: MonitorSetting) => hasSetting(type, setting);
     const basics = [
         textField(h, model, {
             key: f("name"),
@@ -413,7 +415,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(["tcp", "ping", "dns"].includes(type)
+        ...(address === "host" || address === "hostPort"
             ? [
                   textField(h, model, {
                       key: f("host"),
@@ -424,7 +426,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "tcp"
+        ...(address === "hostPort"
             ? [
                   textField(h, model, {
                       key: f("port"),
@@ -435,18 +437,13 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(["http", "cert", "websocket"].includes(type)
+        ...(kind.address === "url"
             ? [
                   textField(h, model, {
                       key: f("url"),
                       label: "Address",
                       type: "url",
-                      placeholder:
-                          type === "cert"
-                              ? "https://example.com"
-                              : type === "websocket"
-                                ? "wss://example.com/socket"
-                                : "https://example.com/health",
+                      placeholder: kind.example,
                       required: creating,
                       wide: true,
                       mono: true,
@@ -454,7 +451,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(http
+        ...(has("request")
             ? [
                   selectField(h, model, {
                       key: f("method"),
@@ -471,7 +468,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "dns"
+        ...(has("dnsRecord")
             ? [
                   selectField(h, model, {
                       key: f("dnsType"),
@@ -488,7 +485,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "cert"
+        ...(has("certWarn")
             ? [
                   textField(h, model, {
                       key: f("certWarn"),
@@ -503,12 +500,13 @@ const monitorFields = (
     const schedule = [
         textField(h, model, {
             key: f("interval"),
-            label: type === "push" ? "Expect a push every (seconds)" : "Check every (seconds)",
+            label:
+                source === "heartbeat" ? "Expect a push every (seconds)" : "Check every (seconds)",
             type: "number",
             placeholder: "60",
             hint: `At least ${MIN_INTERVAL_SEC}`,
         }),
-        ...(type === "push"
+        ...(source !== "probe"
             ? []
             : [
                   textField(h, model, {
@@ -533,7 +531,7 @@ const monitorFields = (
         }),
     ];
     const request = [
-        ...(http
+        ...(has("request")
             ? [
                   textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ..."),
                   textArea(h, model, f("body"), "Request body", "optional"),
@@ -548,7 +546,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(http || type === "websocket"
+        ...(has("ignoreTls")
             ? [
                   selectField(h, model, {
                       key: f("ignoreTls"),
@@ -560,7 +558,7 @@ const monitorFields = (
             : []),
     ];
     const responseChecks = [
-        ...(http
+        ...(has("keyword") && has("request")
             ? [
                   textField(h, model, {
                       key: f("keyword"),
@@ -576,6 +574,10 @@ const monitorFields = (
                       ],
                       fallback: "include",
                   }),
+              ]
+            : []),
+        ...(has("json")
+            ? [
                   textField(h, model, {
                       key: f("jsonPath"),
                       label: "JSON path",
@@ -596,7 +598,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "dns"
+        ...(has("keyword") && has("dnsRecord")
             ? [
                   textField(h, model, {
                       key: f("keyword"),
@@ -605,7 +607,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "push" || type === "cert"
+        ...(!has("maxResponse")
             ? []
             : [
                   textField(h, model, {
@@ -616,7 +618,7 @@ const monitorFields = (
                       hint: "0 is off",
                   }),
               ]),
-        ...(type === "push"
+        ...(source !== "probe"
             ? []
             : [
                   selectField(h, model, {
@@ -678,7 +680,8 @@ const monitorFields = (
 };
 
 const addDialog = (h: H, model: Model): Html => {
-    const type = model.fields["monitor.new.type"] || "http";
+    const chosen = model.fields["monitor.new.type"] ?? "";
+    const type = isMonitorType(chosen) ? chosen : "http";
     return dialog(h, {
         open: model.creating === "monitor",
         title: "Add a monitor",
@@ -770,7 +773,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
 const detailActions = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const checking = isBusy(model, `check:${m.id}`);
     return [
-        m.type === "push"
+        MONITOR_KINDS[m.type].source !== "probe"
             ? h.empty
             : button(h, checking ? "Checking" : "Check now", Message.ClickedCheck({ id: m.id }), {
                   variant: "primary",
