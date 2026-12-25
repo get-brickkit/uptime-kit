@@ -974,6 +974,27 @@ suite("a location that stops calling", () => {
         expect(tries.sort()).toEqual(["busy@example.com", "busy@example.com", "gone@example.com"]);
     });
 
+    it("tells each Apprise URL of its channel once, also when another one fails", async () => {
+        const { x, a, fra, bom } = await start();
+        const channel = await a.call("/api/uptime/channel", {
+            name: "ops",
+            kind: "apprise",
+            config: { server: "https://apprise.test", urls: "json://good\njson://bad" },
+        });
+        await a.call("/api/uptime/save-location", {
+            id: fra.id,
+            name: "Frankfurt",
+            channelId: channel.id,
+        });
+        await x.db.delete(locations).where(eq(locations.id, bom.id));
+        x.notifier.failing.add("json://bad");
+        await x.sweep(later());
+        await x.app.events!.drain();
+        x.notifier.failing.clear();
+        await x.settle();
+        expect(x.notifier.sent.map((s) => s.target).sort()).toEqual(["json://bad", "json://good"]);
+    });
+
     it("says in the notice that monitors wait for it for up to 10 minutes", () => {
         const { text } = offlineNotice({ id: "l1", name: "Frankfurt" }, 0, false, 60_000);
         expect(text).toContain("wait for its answer for up to 10 minutes");

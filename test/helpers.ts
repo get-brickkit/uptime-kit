@@ -95,15 +95,18 @@ export interface Sent {
 export const fakeNotifier = () => {
     const sent: Sent[] = [];
     const failing = new Set<string>();
+    /** Targets whose server takes the request and never answers. */
+    const hanging = new Set<string>();
     const layer = Layer.succeed(Notifier, {
         send: (channel, notice) => {
-            const target = channel.config.url ?? channel.config.email ?? "";
+            const target = channel.config.url ?? channel.config.email ?? channel.config.urls ?? "";
+            if (hanging.has(target)) return Effect.never;
             return failing.has(target)
                 ? Effect.fail(new NotifyFailed({ reason: "boom" }))
                 : Effect.sync(() => void sent.push({ ...channel, target, notice }));
         },
     });
-    return { sent, failing, layer };
+    return { sent, failing, hanging, layer };
 };
 
 const opened: { app: Brick.App; test?: string }[] = [];

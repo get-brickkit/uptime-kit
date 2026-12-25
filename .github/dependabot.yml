@@ -1,4 +1,6 @@
-# One pull request a week for each kind. A version waits 7 days before it is offered; a security fix does not wait.
+# One pull request a week for each kind. A version waits 7 days before it is offered. A security fix for a Bun package
+# or a base image waits too, because GitHub has no security updates for those. The audit and the image scan in CI name
+# the hole before that.
 version: 2
 updates:
   - package-ecosystem: bun

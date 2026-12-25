@@ -1,3 +1,5 @@
+import { CHANNEL_KINDS } from "./shared/channel-kinds";
+
 export type Support = "yes" | "partly" | "no";
 
 export interface Guide {
@@ -63,10 +65,19 @@ export const GUIDES: readonly Guide[] = [
             ["Certificate expiry notification", "A certificate monitor, made separately", "partly"],
             [
                 "Notifications: Discord, Slack, webhook, Telegram, email, Teams, PagerDuty, Pushover, ntfy, Gotify, Google Chat, Matrix, Mattermost, Rocket.Chat, Opsgenie",
-                "The same 15 channel kinds",
+                `The same kinds, out of ${CHANNEL_KINDS.length} in all`,
                 "yes",
             ],
-            ["The other 80 notification providers", "Not available", "no"],
+            [
+                "Apprise",
+                "An Apprise channel when the URL is apprise:// or apprises://, otherwise added by hand",
+                "partly",
+            ],
+            [
+                "The other notification providers",
+                "Added by hand as Apprise URLs, if you run an Apprise API server",
+                "partly",
+            ],
             ["Status pages with groups, theme, footer, CSS and domain", "Status pages", "yes"],
             ["Maintenance: manual, one time, daily, weekly, monthly", "Maintenance windows", "yes"],
             ["Maintenance: cron and every N days", "Not available", "no"],

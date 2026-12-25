@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { safeCss, unlocked } from "../../../pages";
 import { PublicPage } from "../../../queries";
+import { lookSettings } from "../../../../web/shared/designs";
 import { SLUG } from "../shared";
 import { Queries, Settings, Smtp } from "../context";
 import { lockRow } from "../helpers";
@@ -36,6 +37,7 @@ export const publicStatus = uptime.action({
                 footer: row.footer,
                 customCss: safeCss(row.customCss),
                 theme: row.theme,
+                look: lookSettings(row),
                 locked: true,
                 subscribe: false,
                 overall: "unknown" as const,

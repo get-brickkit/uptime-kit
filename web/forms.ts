@@ -2,6 +2,7 @@ import { isHost, samePlace } from "./shared/address";
 import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
 import type { Channel, StatusPage } from "./schemas";
 import { hasLocations, SERVER_LOCATION } from "./shared/locations";
+import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { browserZone, fromLocalInput } from "./domain";
 
@@ -282,45 +283,61 @@ export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     };
 }
 
+/** The page as the editor's fields would leave it: what Save sends and what the preview shows. */
+export function draftOf(page: StatusPage, fields: Fields): StatusPage {
+    const get = (name: string, saved: string) => fields[`pageset.${page.id}.${name}`] ?? saved;
+    const yes = (name: string, saved: boolean) => get(name, saved ? "yes" : "no") === "yes";
+    return {
+        ...page,
+        title: get("title", page.title).trim(),
+        slug: get("slug", page.slug).trim().toLowerCase(),
+        description: get("description", page.description).trim(),
+        logoUrl: get("logo", page.logoUrl).trim(),
+        footer: get("footer", page.footer).trim(),
+        customCss: get("css", page.customCss),
+        theme: get("theme", page.theme),
+        design: get("design", page.design),
+        brandColor: get("brand", page.brandColor).trim(),
+        brandUp: yes("brandUp", page.brandUp),
+        corners: get("corners", page.corners),
+        width: get("width", page.width),
+        history: get("history", page.history),
+        headerUrl: get("header", page.headerUrl).trim(),
+        showCertExpiry: yes("cert", page.showCertExpiry),
+        noindex: yes("noindex", page.noindex),
+        emailUpdates: get("email", page.emailUpdates),
+    };
+}
+
 export function pageSettingsPayload(
     page: StatusPage,
     fields: Fields,
 ): Built<Record<string, unknown>> {
-    const get = (name: string, saved: string) => fields[`pageset.${page.id}.${name}`] ?? saved;
-    const title = get("title", page.title).trim();
-    if (title === "") return fail("Give the page a title");
-    const slug = get("slug", page.slug).trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug))
+    const draft = draftOf(page, fields);
+    if (draft.title === "") return fail("Give the page a title");
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(draft.slug))
         return fail(
             "The address uses lowercase letters, digits and dashes, and starts with a letter or digit",
         );
-    const logoUrl = get("logo", page.logoUrl).trim();
-    if (logoUrl !== "" && !/^https:\/\/\S+$/.test(logoUrl))
+    if (draft.logoUrl !== "" && !/^https:\/\/\S+$/.test(draft.logoUrl))
         return fail("The logo address must start with https://");
-    const footer = get("footer", page.footer).trim();
-    if (footer.length > 500) return fail("The footer can be 500 characters at most");
-    const customCss = get("css", page.customCss);
-    if (new TextEncoder().encode(customCss).length > 10 * 1024)
+    if (draft.headerUrl !== "" && !/^https:\/\/\S+$/.test(draft.headerUrl))
+        return fail("The header image address must start with https://");
+    if (!new RegExp(HEX_PATTERN).test(draft.brandColor))
+        return fail("The brand colour is a # and six hex digits, such as #0f766e");
+    if (draft.footer.length > 500) return fail("The footer can be 500 characters at most");
+    if (new TextEncoder().encode(draft.customCss).length > 10 * 1024)
         return fail("Custom CSS can be 10 KB at most");
-    const yes = (name: string, saved: boolean) => get(name, saved ? "yes" : "no") === "yes";
-    return {
-        ok: true,
-        value: {
-            id: page.id,
-            data: {
-                title,
-                slug,
-                description: get("description", page.description).trim(),
-                logoUrl,
-                footer,
-                customCss,
-                theme: get("theme", page.theme),
-                showCertExpiry: yes("cert", page.showCertExpiry),
-                noindex: yes("noindex", page.noindex),
-                emailUpdates: get("email", page.emailUpdates),
-            },
-        },
-    };
+    const {
+        id,
+        groups: _groups,
+        domain: _domain,
+        domainToken: _token,
+        domainVerifiedAt: _verified,
+        locked: _locked,
+        ...data
+    } = draft;
+    return { ok: true, value: { id, data } };
 }
 
 export function postPayload(pageId: string, fields: Fields): Built<Record<string, unknown>> {

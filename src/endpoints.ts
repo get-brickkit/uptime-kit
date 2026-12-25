@@ -7,6 +7,7 @@ import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
 import { storable } from "./logic";
 import { pageLink, rssFeed } from "./pages";
 import { SYNC_PATH } from "./protocol";
+import { firstPaint } from "../web/shared/designs";
 import { createApiRoutes } from "./routes";
 import { readConfirmToken, readUnsubscribeToken, subscriptionPage } from "./subscribers";
 import { Auth, Checks, Db, Queries, Reads, Settings } from "./services/uptime/context";
@@ -16,7 +17,13 @@ import { statusPages } from "./services/uptime/resources/status-page/status-page
 import { statusSubscribers } from "./services/uptime/tables/status-subscribers.table";
 import { cache, uptime } from "./services/uptime/uptime.service";
 
-function staticHandler(dir: string, noindex: (request: Request) => Promise<boolean>) {
+interface PageHead {
+    noindex: boolean;
+    design: string;
+    theme: string;
+}
+
+function staticHandler(dir: string, pageHead: (request: Request) => Promise<PageHead | null>) {
     const root = normalize(join(dir, sep));
     return async (request: Request) => {
         const path = decodeURIComponent(new URL(request.url).pathname);
@@ -29,17 +36,18 @@ function staticHandler(dir: string, noindex: (request: Request) => Promise<boole
                     ? { "cache-control": "public, max-age=31536000, immutable" }
                     : {},
             });
-        if (await noindex(request))
+        const page = await pageHead(request);
+        if (page)
             return new Response(
                 (await Bun.file(join(root, "index.html")).text()).replace(
                     "</head>",
-                    '<meta name="robots" content="noindex" /></head>',
+                    `<style>${firstPaint(page)}</style>${page.noindex ? '<meta name="robots" content="noindex" />' : ""}</head>`,
                 ),
                 {
                     headers: {
                         "content-type": "text/html; charset=utf-8",
                         "cache-control": "no-cache",
-                        "x-robots-tag": "noindex",
+                        ...(page.noindex ? { "x-robots-tag": "noindex" } : {}),
                     },
                 },
             );
@@ -52,6 +60,18 @@ function staticHandler(dir: string, noindex: (request: Request) => Promise<boole
 /** Where the built page is: the setting, else ./dist in a checkout that ran `bun run build`. */
 export const staticDirFromEnv = (): string | undefined =>
     process.env.UPTIME_STATIC_DIR || (existsSync("dist/index.html") ? "dist" : undefined);
+
+/** A refused input, said in full: which value, and what it may be. */
+const explained = <E>(cause: E): E =>
+    cause instanceof Brick.ValidationError && cause.errors.length > 0
+        ? (new Brick.ValidationError({
+              message: cause.errors
+                  .map((e) => `${e.path.replace(/^\//, "")}: ${e.message}`.replace(/^: /, ""))
+                  .join("; "),
+              status: cause.status,
+              errors: cause.errors,
+          }) as E)
+        : cause;
 
 const BADGE_TTL_MS = 30_000;
 const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
@@ -79,8 +99,16 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
         }),
     );
 
+    const tools = Brick.createMcpRegistry({ services: [uptime] });
     const mcpHandler = Brick.createMcpHandler({
-        registry: Brick.createMcpRegistry({ services: [uptime] }),
+        // Brick answers an agent "Validation failed" and keeps to itself which value and why.
+        registry: {
+            ...tools,
+            callTool: (name, args, context) =>
+                tools
+                    .callTool(name, args, context)
+                    .pipe(Effect.mapError((cause) => explained(cause))),
+        },
         serverInfo: { name: "wakebird", version: "1.0.0" },
     });
     const apiRoutes = Effect.gen(function* () {
@@ -184,7 +212,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
         }),
     );
 
-    const hidden = (db: any, appHost: string) => async (request: Request) => {
+    const pageHead = (db: any, appHost: string) => async (request: Request) => {
         const { pathname } = new URL(request.url);
         const slug = /^\/status\/([^/]+)\/?$/.exec(pathname)?.[1];
         const host = hostOf(request);
@@ -193,12 +221,16 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
             : pathname === "/" && host !== appHost
               ? and(eq(statusPages.domain, host), isNotNull(statusPages.domainVerifiedAt))
               : undefined;
-        if (!where) return false;
-        const [row] = await db
-            .select({ noindex: statusPages.noindex })
+        if (!where) return null;
+        const [row] = (await db
+            .select({
+                noindex: statusPages.noindex,
+                design: statusPages.design,
+                theme: statusPages.theme,
+            })
             .from(statusPages)
-            .where(where);
-        return row?.noindex === true;
+            .where(where)) as PageHead[];
+        return row ?? null;
     };
     const staticDir = options.staticDir ?? staticDirFromEnv();
     const serve = (request: Request) =>
@@ -207,7 +239,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
             const db = yield* Db;
             const { appHost } = yield* Settings;
             return yield* Effect.promise(() =>
-                staticHandler(staticDir, hidden(db, appHost))(request),
+                staticHandler(staticDir, pageHead(db, appHost))(request),
             );
         });
 

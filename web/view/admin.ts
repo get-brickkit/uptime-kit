@@ -11,6 +11,7 @@ import { isActive, type Window as Schedule } from "../shared/maintenance";
 import { SEVERITY_LABEL, WEEKDAY_CHOICES, browserZone, dateTime, describeWindow } from "../domain";
 import { channelMoved, removeKey, removes } from "../forms";
 import type { Channel, StatusPage } from "../schemas";
+import { lookRows, previewPane, segmented, themePicker } from "./page-look";
 import { Message, type Model } from "../model";
 import { KINDS_BY_USE, KIND_NAME, brandIcon } from "./brand-icons";
 import { icon } from "./icons";
@@ -85,6 +86,13 @@ const removeBox = (h: H, model: Model, name: string, words: string): Html => {
     );
 };
 
+/** Whether the other one of two ways to send is typed, which drops this saved one. */
+const replaced = (model: Model, c: Channel, f: FieldSpec) =>
+    Boolean(f.oneOf) &&
+    CHANNEL_SPECS[c.kind as ChannelKind].fields.some(
+        (o) => o.oneOf && o !== f && model.fields[`channelset.${o.name}`]?.trim(),
+    );
+
 /** The saved secrets a channel's new address would leave behind, as long as nobody typed or removed them. */
 const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
     channelMoved(model.fields, c)
@@ -94,7 +102,8 @@ const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
                   f.input !== "url" &&
                   c.config[f.name] &&
                   !model.fields[`channelset.${f.name}`]?.trim() &&
-                  !removes(model.fields, f.name),
+                  !removes(model.fields, f.name) &&
+                  !replaced(model, c, f),
           )
         : [];
 
@@ -111,9 +120,9 @@ const editHint = (model: Model, c: Channel, f: FieldSpec): string | undefined =>
     const saved = c.config[f.name];
     if (!saved) return f.hint;
     if (model.fields[`channelset.${f.name}`]?.trim()) return "Replaces the saved one.";
-    if (removes(model.fields, f.name)) return "Removed when you save.";
+    if (removes(model.fields, f.name) || replaced(model, c, f)) return "Removed when you save.";
     if (again.includes(f))
-        return `The ${c.kind === "webhook" ? "address" : "server address"} changed, so enter this again${f.required ? "" : " or remove it"}.`;
+        return `The ${c.kind === "webhook" ? "address" : "server address"} changed, so enter this again${f.required || f.oneOf ? "" : " or remove it"}.`;
     return `Saved${saved === "…" ? "" : ` (${saved})`}. Leave this empty to keep it.${f.input === "textarea" ? " What you type replaces all of it." : ""}`;
 };
 
@@ -146,7 +155,7 @@ const settingField = (h: H, model: Model, f: FieldSpec, saved?: Channel): Html =
         placeholder: kept ? "Saved" : f.placeholder,
         required: f.required && !(saved && kept && !leftBehind(model, saved).includes(f)),
     });
-    return kept && !f.required
+    return kept && !f.required && !f.oneOf
         ? h.div([h.Class("field wide")], [control, removeBox(h, model, f.name, inWords(f))])
         : control;
 };
@@ -436,11 +445,6 @@ const dnsRecords = (h: H, rows: readonly (readonly [string, string, string])[]):
         ],
     );
 
-const THEMES = [
-    ["auto", "Follow the visitor's system"],
-    ["light", "Light"],
-    ["dark", "Dark"],
-] as const;
 const YES_NO = [
     ["no", "No"],
     ["yes", "Yes"],
@@ -580,19 +584,12 @@ const pageForm = (h: H, model: Model, page: StatusPage): Html => {
                     ],
                 ),
             ]),
-            section(h, { title: "Email updates", level: 2 }, [
-                h.div([h.Class("settings-rows")], [emailRow(h, model, page)]),
-            ]),
             section(h, { title: "Appearance", level: 2 }, [
+                themePicker(h, model, page),
                 h.div(
                     [h.Class("settings-rows")],
                     [
-                        settingsRow(
-                            h,
-                            "Theme",
-                            "Light, dark, or the visitor's own setting.",
-                            rowSelect(h, model, key("theme"), page.theme, "Theme", THEMES),
-                        ),
+                        ...lookRows(h, model, page),
                         settingsRow(
                             h,
                             "Logo",
@@ -641,6 +638,9 @@ const pageForm = (h: H, model: Model, page: StatusPage): Html => {
                     fallback: page.customCss,
                     hint: "Up to 10 KB. @import, remote url(...) and backslash escapes are removed when you save, so it cannot load other sites.",
                 }),
+            ]),
+            section(h, { title: "Email updates", level: 2 }, [
+                h.div([h.Class("settings-rows")], [emailRow(h, model, page)]),
             ]),
         ],
     );
@@ -956,6 +956,7 @@ const postDialog = (h: H, model: Model, page: StatusPage): Html =>
 
 export const statusPageEditor = (h: H, model: Model, id: string): Html => {
     const page = model.pages.find((p) => p.id === id);
+    const step = model.fields["preview.step"] || "settings";
     const crumbs = [
         { label: "Status pages", href: "/status-pages" },
         { label: page?.title ?? "Status page" },
@@ -993,16 +994,40 @@ export const statusPageEditor = (h: H, model: Model, id: string): Html => {
                           [isBusy(model, "form:pageset") ? "Saving…" : "Save"],
                       ),
                   ]),
-                  pageForm(h, model, page),
-                  groupsSection(h, model, page),
-                  accessSection(h, model, page),
-                  domainSection(h, model, page),
-                  updatesSection(h, model, page),
-                  subscribersSection(h, model, page),
+                  // Beside each other on a wide screen; one step each on a narrow one.
+                  segmented(
+                      h,
+                      "Editor step",
+                      "preview.step",
+                      step,
+                      [
+                          ["settings", "Settings"],
+                          ["preview", "Preview"],
+                      ],
+                      "editor-steps",
+                  ),
+                  h.div(
+                      [h.Class("editor-split"), h.DataAttribute("step", step)],
+                      [
+                          h.div(
+                              [h.Class("editor-settings")],
+                              [
+                                  pageForm(h, model, page),
+                                  groupsSection(h, model, page),
+                                  accessSection(h, model, page),
+                                  domainSection(h, model, page),
+                                  updatesSection(h, model, page),
+                                  subscribersSection(h, model, page),
+                              ],
+                          ),
+                          previewPane(h, model, page),
+                      ],
+                  ),
                   groupDialog(h, model, page),
                   postDialog(h, model, page),
               ],
         crumbs,
+        "editor",
     );
 };
 

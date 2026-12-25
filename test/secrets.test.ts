@@ -55,6 +55,22 @@ const KINDS = [
         secret: { headers: `Authorization: Bearer ${SECRET}` },
         optional: true,
     },
+    {
+        kind: "apprise",
+        field: "server",
+        address: OLD,
+        rest: {},
+        secret: { key: SECRET },
+        optional: false,
+    },
+    {
+        kind: "apprise",
+        field: "server",
+        address: OLD,
+        rest: {},
+        secret: { urls: `json://sink.test/${SECRET}` },
+        optional: false,
+    },
 ] as const;
 
 describe("the rule", () => {
@@ -130,7 +146,8 @@ async function channelApp() {
             fakeNet({}, () => true),
             async (_net, url, o) => {
                 seen.push({ url, headers: o.headers!, body: o.body! });
-                return { status: 200 };
+                // Apprise is read for more than the status.
+                return { status: 200, body: "{}" };
             },
         ).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void }))),
     });
@@ -241,7 +258,7 @@ describe.skipIf(!hasDatabase)("a channel's saved secret stays with its address",
                 expect(JSON.stringify(request)).not.toContain(SECRET);
         });
 
-    it("ntfy, gotify and matrix keep the secret for another path on the same server", async () => {
+    it("ntfy, gotify, matrix and apprise keep the secret for another path on the same server", async () => {
         const { channel, make, saved } = await channelApp();
         for (const c of KINDS.filter((k) => k.kind !== "webhook")) {
             const id = await make(c.kind, { [c.field]: c.address, ...c.rest, ...c.secret });

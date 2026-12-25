@@ -24,6 +24,7 @@ import {
 } from "../web/forms";
 import { badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
+import { DEFAULT_LOOK } from "../web/shared/designs";
 import { responseChart } from "../web/view/ui";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
@@ -532,6 +533,7 @@ describe("failed requests", () => {
             footer: "",
             customCss: "",
             theme: "auto",
+            look: DEFAULT_LOOK,
             locked: false,
             subscribe: false,
             overall: "operational",
@@ -949,6 +951,7 @@ describe("forms", () => {
                     noindex: false,
                     locked: false,
                     emailUpdates: "off",
+                    ...DEFAULT_LOOK,
                     groups: [{ name: "A", monitorIds: ["a"] }],
                 },
             ],
@@ -1541,6 +1544,7 @@ describe("status page settings, passwords and badges", () => {
         noindex: false,
         locked: false,
         emailUpdates: "off",
+        ...DEFAULT_LOOK,
     };
 
     it("sends what was typed, keeps what was not, and refuses a logo that is not https", () => {
@@ -1561,6 +1565,7 @@ describe("status page settings, passwords and badges", () => {
                     showCertExpiry: false,
                     noindex: true,
                     emailUpdates: "off",
+                    ...DEFAULT_LOOK,
                 },
             },
         });

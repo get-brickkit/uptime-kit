@@ -6,6 +6,7 @@ import { meanLatency, meanTiming, Timing, timingOf } from "../web/shared/timing"
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import { locationsOf, onlineIds, unchecked, type LocationView } from "./rounds";
+import { lookSettings } from "../web/shared/designs";
 import {
     checks,
     dailyStats,
@@ -148,8 +149,19 @@ const PublicMonitor = Schema.Struct({
     name: Schema.String,
     state: Schema.String,
     uptime90d: Num,
+    uptime30d: Num,
     certDaysLeft: Num,
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
+});
+
+const Look = Schema.Struct({
+    design: Schema.String,
+    brandColor: Schema.String,
+    brandUp: Schema.Boolean,
+    corners: Schema.String,
+    width: Schema.String,
+    history: Schema.String,
+    headerUrl: Schema.String,
 });
 
 export const PublicPage = Schema.Struct({
@@ -159,6 +171,7 @@ export const PublicPage = Schema.Struct({
     footer: Schema.String,
     customCss: Schema.String,
     theme: Schema.String,
+    look: Look,
     locked: Schema.Boolean,
     subscribe: Schema.Boolean,
     overall: Schema.String,
@@ -500,7 +513,7 @@ export function createQueries(db: any) {
             };
         });
 
-    const publicPage = (slug: string, now = Date.now()) =>
+    const publicPage = (slug: string, now = Date.now(), options: { certs?: boolean } = {}) =>
         Effect.gen(function* () {
             const [page] = (yield* q(() =>
                 db.select().from(statusPages).where(eq(statusPages.slug, slug)),
@@ -528,8 +541,9 @@ export function createQueries(db: any) {
                             Effect.gen(function* () {
                                 const days = yield* daily(m.id, now, 90);
                                 const total = sum(days);
+                                const month = sum(days.slice(-30));
                                 const [latest] =
-                                    page.showCertExpiry && m.type === "cert"
+                                    (options.certs || page.showCertExpiry) && m.type === "cert"
                                         ? ((yield* q(() =>
                                               db
                                                   .select({ days: checks.certDaysLeft })
@@ -543,6 +557,7 @@ export function createQueries(db: any) {
                                     name: m.name,
                                     state: stateOf(m),
                                     uptime90d: uptimePct(total.up, total.total),
+                                    uptime30d: uptimePct(month.up, month.total),
                                     certDaysLeft: latest?.days ?? null,
                                     days: days.map((d) => ({
                                         day: d.day,
@@ -600,6 +615,7 @@ export function createQueries(db: any) {
                 footer: page.footer,
                 customCss: safeCss(page.customCss),
                 theme: page.theme,
+                look: lookSettings(page),
                 locked: false,
                 subscribe: page.emailUpdates !== "off",
                 overall,

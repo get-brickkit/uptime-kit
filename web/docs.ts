@@ -1,3 +1,6 @@
+import { CHANNEL_KINDS } from "./shared/channel-kinds";
+import { DESIGNS, DESIGN_IDS } from "./shared/designs";
+
 export interface Doc {
     slug: string;
     title: string;
@@ -41,7 +44,7 @@ There is no cap on monitors, channels or status pages. A check runs at most ever
 ## Where to go next
 
 - [Monitors](/docs/monitors): types, options and what each check does.
-- [Alerts and channels](/docs/alerts): the 15 channel kinds, reminders and tests.
+- [Alerts and channels](/docs/alerts): the ${CHANNEL_KINDS.length} channel kinds, reminders and tests.
 - [API keys and REST API](/docs/api) and [MCP for agents](/docs/mcp): set up and read monitoring from scripts and AI agents.
 - [Importing](/docs/importing): move over from Uptime Kuma, Gatus or Checkmate.`,
     },
@@ -196,7 +199,7 @@ A location calls the server every 2 seconds, however many monitors there are. Wi
     {
         slug: "alerts",
         title: "Alerts and channels",
-        summary: "Where alerts go: 15 kinds of channel, reminders, tests and webhooks.",
+        summary: `Where alerts go: ${CHANNEL_KINDS.length} kinds of channel, reminders, tests and webhooks.`,
         md: `## How alerts work
 
 When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
@@ -224,14 +227,34 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 | Rocket.Chat | A webhook URL |
 | Opsgenie or Jira Service Management | An API key and a region (US or EU), for the alert API |
 | Generic webhook | An endpoint URL, optional extra headers and an optional body template |
+| Apprise | Your Apprise API server, and a configuration key or Apprise URLs |
+
+## Apprise
+
+[Apprise](https://github.com/caronc/apprise) sends to more than 100 services. An Apprise channel hands each notice to an [Apprise API](https://github.com/caronc/apprise-api) server that you run.
+
+Enter the server's address, then one of these:
+
+- **A configuration key** saved on that server. Add a tag to notify only the URLs with that tag. Without a tag, only the URLs that have no tag are notified.
+- **Apprise URLs**, one per line, at most 20. They are sent with each notice and are not saved on the Apprise server.
+
+If the server asks for a password, enter the login as \`user:password\`.
+
+A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
+
+A send fails when any service fails, and Wakebird tries a failed alert up to 8 times. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+
+Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
+
+Wakebird checks the address of the Apprise server, not the addresses inside your Apprise URLs: the Apprise server makes those connections.
 
 ## Secrets
 
-Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
+Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL, the last four characters of a key, or the scheme of an Apprise URL. Edit a channel and leave a secret empty to keep the saved one.
 
-To take an optional secret away, tick "Remove the saved ..." under it.
+To take an optional secret away, tick "Remove the saved ..." under it. An Apprise channel always needs its key or its URLs: to swap one for the other, type the new one.
 
-A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), type the token or key again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), type the token, key or URLs again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
 
 A server address takes no login (\`user:password@\`), which was never sent. If an older channel was saved with one, the form shows the address without it, and saving removes it.
 
@@ -261,7 +284,7 @@ To verify requests on your side, choose "New signing secret". It is shown once. 
 
 ## Private servers
 
-Every outgoing call goes through the address check, including ntfy, Gotify and Matrix servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
+Every outgoing call goes through the address check, including ntfy, Gotify, Matrix and Apprise servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
     },
     {
         slug: "incidents",
@@ -310,7 +333,8 @@ Choose the monitors a window covers. A window only silences monitors of your own
     {
         slug: "status-pages",
         title: "Status pages",
-        summary: "Custom domains, passwords, feeds, badges, custom CSS and search settings.",
+        summary:
+            "Themes, custom domains, passwords, feeds, badges, custom CSS and search settings.",
         md: `## What a page shows
 
 A status page is public at \`/status/<slug>\` and needs no account. The slug is unique across the server. A page has:
@@ -330,12 +354,36 @@ It never shows ids, addresses, hosts, error text, channels or accounts. Only nam
 | Logo | An https address. Shown as an image, never as markup |
 | Footer | Plain text, up to 500 characters |
 | Custom CSS | Up to 10 KB. See below |
-| Theme | Auto (follows the visitor's system), light or dark |
+| Theme and its settings | See [Themes](#themes) |
+| Light or dark | Auto (follows the visitor's system), light or dark |
 | Certificate expiry | Show the days left for certificate monitors on the page |
 | Hide from search engines | See below |
 | Let visitors subscribe by email | Off. See below |
 
 The line "Powered by Wakebird, built on Brick" stays on every page.
+
+### Themes
+
+A theme is the whole layout of the page. Pick one in the page's editor and see your own page in it, before anything public changes. The preview can be light or dark, at the size of a desktop or a phone, and on a good day or with a service down. Every theme has a light and a dark version.
+
+| Theme | What it is |
+| --- | --- |
+${DESIGN_IDS.map((id) => `| ${DESIGNS[id].name} | ${DESIGNS[id].about} |`).join("\n")}
+
+A page is on Signal until you choose another. On top of a theme you can set:
+
+| Setting | Notes |
+| --- | --- |
+| Brand colour | Six hex digits, such as \`#0f766e\`. Used for links, buttons and the theme's own accents. The page picks black or white text on it. Where it is too hard to read as text, links keep the theme's colour, and the editor says so |
+| "Operational" colour | Green, or your brand colour. Wakebird keeps green when your colour looks like a warning (red, orange, yellow), is too close to the degraded or outage colours for people with colour blindness, or is hard to read |
+| Corners | Theme default, square, soft or round |
+| Width | Theme default, narrow or wide |
+| Daily history | Theme default, show or hide |
+| Header image | An https address. Only for ${DESIGN_IDS.filter((id) => DESIGNS[id].image)
+            .map((id) => DESIGNS[id].name)
+            .join(" and ")} |
+
+The colours of degraded, outage and maintenance never change. Each state also has its own shape or word, so nobody has to tell them apart by colour. Your custom CSS comes last and wins over the theme.
 
 ### Custom CSS
 
@@ -506,7 +554,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
 | \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
-| \`GET /api/v1/status-pages\` | Your status pages, with overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
+| \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
     },
     {
         slug: "mcp",
@@ -575,7 +623,7 @@ All tools answer JSON text.
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
 | \`check_monitor_now\` | Check now and return the result |
 | \`create_channel\`, \`delete_channel\`, \`test_channel\` | Channels of any kind, from \`config\` (or \`target\` for a kind with one setting). \`sign\` makes a webhook's signing secret, returned once |
-| \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\`, \`showCertExpiry\`, \`noindex\`, \`emailUpdates\` (\`off\`, \`posts\` or \`all\`) and a write-only \`password\` (empty removes it on update) |
+| \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\` (\`auto\`, \`light\` or \`dark\`), \`design\` (the page's theme: ${DESIGN_IDS.map((id) => `\`${id}\``).join(", ")}), \`brandColor\` (\`#rrggbb\`), \`brandUp\`, \`corners\`, \`width\`, \`history\`, \`headerUrl\`, \`showCertExpiry\`, \`noindex\`, \`emailUpdates\` (\`off\`, \`posts\` or \`all\`) and a write-only \`password\` (empty removes it on update) |
 | \`set_monitor_badges\` | Turn a monitor's badges on or off (\`rotate\` for new addresses) and return their addresses |
 | \`post_status_update\` | A post on a status page: title, body, severity, resolved |
 | \`import_config\` | Move from another tool. \`source\` is \`uptime-kuma\`, \`gatus\` or \`checkmate\`, \`content\` is the export as text (up to 2 MB), and \`dryRun\` shows what would happen without creating anything. See [Importing](/docs/importing) |

@@ -1,6 +1,15 @@
 import { and, eq, like } from "drizzle-orm";
-import { Effect } from "effect";
-import { Mailer, Notifier, NotifyFailed, offlineNotice, onlineNotice } from "../../../notify";
+import { Clock, Effect } from "effect";
+import {
+    APPRISE_AT_ONCE,
+    APPRISE_LIMIT_MS,
+    Mailer,
+    Notifier,
+    NotifyFailed,
+    offlineNotice,
+    onlineNotice,
+    within,
+} from "../../../notify";
 import { Db } from "../context";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
@@ -9,6 +18,7 @@ import { member } from "../tables/member.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { user } from "../tables/user.table";
 import { uptime } from "../uptime.service";
+import { targets } from "./notify.listener";
 
 const { events } = uptime;
 
@@ -52,14 +62,13 @@ export const notifyLocation = uptime.listener({
             ? onlineNotice(who, p.at)
             : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
-        /** Sends once per delivery and receiver. */
-        const once = <R>(receiver: string, send: Effect.Effect<void, NotifyFailed, R>) =>
+        /** Sends once per delivery and receiver. Why it failed, or null. */
+        const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
             Effect.gen(function* () {
-                const key = `${delivery.deliveryId}:${receiver}`;
                 const sent = (yield* q(() =>
                     db.select().from(notificationLog).where(eq(notificationLog.id, key)),
                 )) as unknown[];
-                if (sent.length > 0) return;
+                if (sent.length > 0) return null;
                 // An address the mail server refuses for good counts as told, so that no retry asks again.
                 yield* send.pipe(
                     Effect.catchIf(
@@ -78,30 +87,41 @@ export const notifyLocation = uptime.listener({
                         })
                         .onConflictDoNothing(),
                 );
-            });
+                return null;
+            }).pipe(Effect.catchTag("NotifyFailed", (e) => Effect.succeed(e.reason)));
 
-        if (channel) {
-            const notifier = yield* Notifier;
-            return yield* once(channel.id, notifier.send(channel, notice));
-        }
-        const owners = (yield* q(() =>
-            db
-                .select({ id: user.id, email: user.email })
-                .from(member)
-                .innerJoin(user, eq(user.id, member.userId))
-                .where(and(eq(member.organizationId, p.orgId), like(member.role, "%owner%"))),
-        )) as { id: string; email: string }[];
-        const mailer = yield* Mailer;
-        const failed = yield* Effect.forEach(owners, (owner) =>
-            once(
-                owner.id,
-                mailer.send({ to: owner.email, subject: notice.title, text: notice.text }),
-            ).pipe(
-                Effect.as(null),
-                Effect.catchTag("NotifyFailed", (e: NotifyFailed) => Effect.succeed(e.reason)),
-            ),
-        );
-        const reasons = failed.filter((x) => x !== null);
+        const told = Effect.gen(function* () {
+            if (channel) {
+                const notifier = yield* Notifier;
+                const deadline = (yield* Clock.currentTimeMillis) + APPRISE_LIMIT_MS;
+                return yield* Effect.forEach(
+                    targets(delivery.deliveryId, channel, delivery.attempt),
+                    (part) => {
+                        const send = notifier.send(part.channel, notice);
+                        return once(
+                            part.key,
+                            channel.kind === "apprise" ? within(deadline, send) : send,
+                        );
+                    },
+                    { concurrency: APPRISE_AT_ONCE },
+                );
+            }
+            const owners = (yield* q(() =>
+                db
+                    .select({ id: user.id, email: user.email })
+                    .from(member)
+                    .innerJoin(user, eq(user.id, member.userId))
+                    .where(and(eq(member.organizationId, p.orgId), like(member.role, "%owner%"))),
+            )) as { id: string; email: string }[];
+            const mailer = yield* Mailer;
+            return yield* Effect.forEach(owners, (owner) =>
+                once(
+                    `${delivery.deliveryId}:${owner.id}`,
+                    mailer.send({ to: owner.email, subject: notice.title, text: notice.text }),
+                ),
+            );
+        });
+        const reasons = (yield* told).filter((x) => x !== null);
         if (reasons.length > 0)
             return yield* Effect.fail(new NotifyFailed({ reason: reasons.join("; ") }));
     },
