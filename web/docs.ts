@@ -587,7 +587,7 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat.
+Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat. Before you upgrade, read what changed in the [changelog](https://wakebird.dev/changelog).
 
 ## Behind a proxy
 
