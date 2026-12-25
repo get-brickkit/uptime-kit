@@ -154,11 +154,17 @@ export const listCard = (h: H, label: string, rows: readonly Html[], empty: Html
 export const listRow = (
     h: H,
     key: string,
-    row: { title: string | Html; start?: Html; meta?: readonly Html[]; end?: readonly Html[] },
+    row: {
+        id?: string;
+        title: string | Html;
+        start?: Html;
+        meta?: readonly Html[];
+        end?: readonly Html[];
+    },
 ): Html =>
     h.keyed("li")(
         key,
-        [h.Class("list-row")],
+        [h.Class("list-row"), ...(row.id ? [h.Id(row.id)] : [])],
         [
             row.start ?? h.empty,
             h.div(

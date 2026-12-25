@@ -1,12 +1,12 @@
 import type { Html } from "foldkit/html";
 import { dateTime } from "../domain";
 import { smtpMoved } from "../forms";
-import { Message, type Model } from "../model";
+import { isAdmin, Message, type Model } from "../model";
 import { settingsTab, type SettingsTab } from "../route";
 import { apiKeysPanel } from "./api-keys";
 import { YOUR_PASSWORD } from "./dialog";
 import { locationsPanel } from "./locations";
-import { isAdmin, shell, tabLabel } from "./shell";
+import { shell, tabLabel } from "./shell";
 import { passwordsOn, providersOf, ssoProblem } from "./sso";
 import { teamPanel } from "./team";
 import {

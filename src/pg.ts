@@ -36,18 +36,53 @@ const offersTls = (host: string, port: number) =>
         for (const event of ["error", "timeout", "close"]) socket.once(event, () => end(true));
     });
 
+/** Its error does not repeat the address, which holds the password. The driver's own does. */
+function databaseAddress(address: string): URL {
+    if (!URL.canParse(address))
+        throw new Error(
+            "DATABASE_URL is not a valid address: postgresql://user:password@host:5432/name",
+        );
+    return new URL(address);
+}
+
+/** Where the driver connects: `host`, `port`, `user`, `password` and `dbname` after the `?` win over the rest. */
+export function databaseTarget(address: string) {
+    const url = databaseAddress(address);
+    const get = (name: string) => url.searchParams.getAll(name).at(-1);
+    return {
+        host:
+            get("host") ??
+            (decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "") || "localhost"),
+        port: Number(get("port") ?? url.port) || 5432,
+        user:
+            get("user") ??
+            (decodeURIComponent(url.username) || (process.env.USER ?? process.env.USERNAME ?? "")),
+        password: get("password") ?? decodeURIComponent(url.password),
+        database: get("dbname") ?? decodeURIComponent(url.pathname.slice(1)),
+    };
+}
+
+/**
+ * What to log about `database=`, which the driver up to 0.1.5 read and the migrations never did. An install that works
+ * keeps its data where the migrations put it, so nobody may be led to write the other name into the path.
+ */
+export function ignoredDatabase(address: string): string | undefined {
+    const { searchParams } = databaseAddress(address);
+    if (!searchParams.has("database")) return undefined;
+    const { database } = databaseTarget(address);
+    const used = !database
+        ? "the database that has the name of the database user"
+        : `the database ${JSON.stringify(database)} from ${searchParams.has("dbname") ? '"dbname="' : "the path"}`;
+    return `[uptime] "database=" in DATABASE_URL is ignored. Wakebird uses ${used}. Take "database=" out, and change nothing else in the address.`;
+}
+
 /**
  * How to encrypt the connection. The driver reads only `sslmode` in the address, and always verifies. The driver up to
  * 0.1.5 also read `ssl`, `sslrootcert`, `sslcert`, `sslkey`, PGSSLMODE and PGSSL, and verified only for some of them. An
  * install that uses one must neither lose its encryption nor stop starting, so each means here what it meant there.
  */
 export async function databaseTls(address: string, env: Env = process.env): Promise<DatabaseTls> {
-    // The driver's own error repeats the address, and so the password.
-    if (!URL.canParse(address))
-        throw new Error(
-            "DATABASE_URL is not a valid address: postgresql://user:password@host:5432/name",
-        );
-    const url = new URL(address);
+    const url = databaseAddress(address);
     const get = (name: string) => url.searchParams.get(name) || undefined;
     const system = get("sslrootcert") === "system";
     const file = {
@@ -90,8 +125,7 @@ export async function databaseTls(address: string, env: Env = process.env): Prom
     // The driver knows what `sslmode` in the address means, and always verified for it. It does not read the files.
     if (written && !hasFile) return { pgDump: { PGSSLMODE: mode } };
     if (written && !optional) return { ssl: files, pgDump: { PGSSLMODE: mode, ...pgFiles } };
-    const host = get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "");
-    const port = Number(get("port") ?? url.port) || 5432;
+    const { host, port } = databaseTarget(address);
     // A path is a Unix socket, where Postgres never takes TLS.
     if (optional && (host.startsWith("/") || !(await offersTls(host, port))))
         return { ssl: false, pgDump: { PGSSLMODE: mode, ...pgFiles } };

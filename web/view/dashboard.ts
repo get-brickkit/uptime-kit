@@ -19,7 +19,7 @@ import { receiverName, receiversBlock } from "../shared/alertmanager";
 import { samePlace } from "../shared/address";
 import { hasLocations } from "../shared/locations";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
-import { Message, type Model } from "../model";
+import { isAdmin, Message, type Model } from "../model";
 import type { Detail, MonitorView } from "../schemas";
 import { isUnreadable, READABLE_KINDS } from "../shared/status-page";
 import {
@@ -78,6 +78,26 @@ const downBanner = (h: H, model: Model): Html => {
               [h.Class("banner problem"), h.AriaLive("polite")],
               [h.span([], [s.text]), link(h, `/monitors/${first.id}`, `View ${first.name}`)],
           );
+};
+
+const alertsBanner = (h: H, model: Model): Html => {
+    const failed = model.channels.filter((c) => c.lastFailure !== null);
+    const [first] = failed;
+    if (!first || !isAdmin(model)) return h.empty;
+    return h.div(
+        [h.Class("banner problem"), h.Role("status")],
+        [
+            h.span(
+                [],
+                [
+                    failed.length === 1
+                        ? `The channel “${first.name}” could not deliver an alert`
+                        : `${failed.length} channels could not deliver an alert`,
+                ],
+            ),
+            link(h, `/notifications#channel-${first.id}`, "See why"),
+        ],
+    );
 };
 
 const headline = (h: H, model: Model): Html => {
@@ -1384,6 +1404,7 @@ export const home = (h: H, model: Model): Html =>
             ],
         ),
         downBanner(h, model),
+        alertsBanner(h, model),
         headline(h, model),
         list(h, model),
         addDialog(h, model),

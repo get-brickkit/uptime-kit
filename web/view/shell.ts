@@ -1,5 +1,5 @@
 import type { Html } from "foldkit/html";
-import { Message, type Model } from "../model";
+import { isAdmin, Message, type Model } from "../model";
 import { SETTINGS_TABS, settingsTab, type AppRoute, type SettingsTab } from "../route";
 import { icon, type IconName } from "./icons";
 import { searchButton } from "./search";
@@ -38,9 +38,6 @@ const TABS: Record<SettingsTab, readonly [string, IconName]> = {
     locations: ["Locations", "location"],
     mail: ["Mail", "mail"],
 };
-
-export const isAdmin = (model: Model) =>
-    model.workspace?.role === "owner" || model.workspace?.role === "admin";
 
 export const settingsTabsFor = (model: Model): readonly SettingsTab[] =>
     SETTINGS_TABS.filter(

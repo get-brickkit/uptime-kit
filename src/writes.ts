@@ -239,6 +239,10 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
                 kind: c.kind,
                 config: c.config,
                 sendOnRecovery: c.sendOnRecovery,
+                lastFailure: c.lastFailure && {
+                    ...c.lastFailure,
+                    at: new Date(c.lastFailure.at).toISOString(),
+                },
             })),
         create: (
             call: Call,

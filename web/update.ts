@@ -1,6 +1,6 @@
 import { Option } from "effect";
 import type { Update } from "foldkit";
-import { Message, SESSION, type Model } from "./model";
+import { isAdmin, Message, SESSION, type Model } from "./model";
 import {
     AddLocation,
     AddPasskey,
@@ -19,6 +19,7 @@ import {
     LoadDetail,
     LoadHref,
     LoadInvite,
+    LoadChannels,
     LoadLocations,
     LoadSmtp,
     LoadMonitors,
@@ -456,6 +457,12 @@ export const update = (model: Model, message: Message): Result =>
                 model: next,
                 commands: [
                     LoadMonitors(),
+                    // So does whether an alert got through.
+                    ...(model.channels.length > 0 &&
+                    (model.route._tag === "Notifications" ||
+                        (model.route._tag === "Home" && isAdmin(model)))
+                        ? [LoadChannels()]
+                        : []),
                     // Whether a location is there changes by itself.
                     ...(model.locations?.some((l) => !l.builtin) &&
                     (model.route._tag === "Monitor" ||
@@ -668,6 +675,17 @@ export const update = (model: Model, message: Message): Result =>
                 },
             },
             commands: verified ? [LoadAdmin()] : [],
+        }),
+        // Only this: an answer that was on its way during a save would put the old settings back.
+        LoadedChannels: ({ channels }) => ({
+            model: {
+                ...model,
+                channels: model.channels.map((c) => ({
+                    ...c,
+                    lastFailure: channels.find((x) => x.id === c.id)?.lastFailure ?? null,
+                })),
+                errors: withError(model, "channels", null),
+            },
         }),
         LoadedLocations: ({ locations }) => ({
             model: { ...model, locations, errors: withError(model, "locations", null) },
@@ -1098,6 +1116,7 @@ export const update = (model: Model, message: Message): Result =>
                 busy: same(model.busy, `test:${id}`),
                 tests: { ...model.tests, [id]: ok ? "ok" : (error ?? "The channel refused it") },
             },
+            commands: ok && id !== "smtp" ? [LoadChannels()] : [],
         }),
 
         ClickedEditMonitor: ({ id }) => {

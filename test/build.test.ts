@@ -7,7 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { Effect, Exit, Redacted, Scope } from "effect";
 import { aliased, replaced } from "../scripts/leave-out";
 import { user } from "../src/auth-schema";
-import { databaseTls, openDatabase } from "../src/pg";
+import { databaseTls, ignoredDatabase, openDatabase } from "../src/pg";
 import { TEST_DATABASE_URL, hasDatabase, prepareDatabase } from "./db";
 
 describe("what the build leaves out", () => {
@@ -101,6 +101,22 @@ describe("how the database connection is encrypted", () => {
         expect(error.message).toContain("DATABASE_URL is not a valid address");
         expect(Bun.inspect(error)).not.toContain("s3cret");
         expect(String(error.message)).not.toContain("s3cret");
+    });
+});
+
+describe("the warning about `?database=`", () => {
+    it.each([
+        ["/a?database=b", 'the database "a" from the path'],
+        ["/a?database=a&sslmode=disable", 'the database "a" from the path'],
+        ["/a?database=b&dbname=c", 'the database "c" from "dbname="'],
+        ["?database=b", "the database that has the name of the database user"],
+    ])("for %s names the database that is used, and no secret", (rest, used) => {
+        const warning = ignoredDatabase(`postgresql://ann:s3cret@db.internal${rest}`)!;
+        expect(warning).toContain(`is ignored. Wakebird uses ${used}. Take "database=" out`);
+        expect(warning).not.toMatch(/ann|s3cret|db\.internal|"b"/);
+    });
+    it("is not there for an address without it", () => {
+        expect(ignoredDatabase("postgresql://u:p@db/a?dbname=c")).toBeUndefined();
     });
 });
 

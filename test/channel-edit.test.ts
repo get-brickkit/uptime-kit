@@ -47,6 +47,7 @@ const shown = (kind: ChannelKind, config: Record<string, string>): Channel => ({
     kind,
     config: maskConfig(config),
     sendOnRecovery: false,
+    lastFailure: null,
 });
 
 const page = (c: Channel, extra: Partial<ModelType> = {}): ModelType => ({
