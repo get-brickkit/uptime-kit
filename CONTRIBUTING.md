@@ -53,10 +53,10 @@ The example adds Lark, which takes a webhook URL. No database change is needed: 
    The type check fails until this case is there.
 3. **`web/view/brand-icons.ts`**: add the name to `KIND_NAME`, and the kind to `KINDS_BY_USE`. The second is the "Add channel" menu, and **nothing fails if you forget it**. A logo in `MARKS` is optional.
 4. **`src/services/uptime/tools/create-channel.tool.ts`**: if the kind has one required setting, name it in the list in the description. Agents read that text.
-5. **`web/docs.ts`**: add a row to the "Channel kinds" table. A test counts the rows. Then change the number of kinds where it is written: search `web/docs.ts`, `web/guides.ts`, `site/pages.ts` and `README.md`.
+5. **`web/docs.ts`**: add a row to the "Channel kinds" table. A test counts the rows. Then raise the number of kinds in `web/docs.ts` (twice), `site/pages.ts` and `README.md` ("and 7 more"). Leave the number in `web/guides.ts`: it counts the kinds that the Uptime Kuma import maps.
 6. **`test/channels.test.ts`**: test the request you send. If your kind has a field name no other kind has, add a value for it to `sample`.
 
-The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gatus or Checkmate. That can be a later change.
+The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gatus or Checkmate. That can be a later change, and `web/guides.ts` changes with it.
 
 ## Add a monitor type
 
@@ -82,17 +82,36 @@ The type check helps very little here: it fails when `smtp` is added to `Probe` 
                         resolve({ latencyMs: elapsed(started) });
                     else reject(new Error("no SMTP greeting"));
                 });
+                // A server that hangs up without a word. After an answer this does nothing.
+                socket.once("close", () => reject(new Error("closed without a greeting")));
             });
         }),
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.
 4. **`src/check.ts`**: add `case "smtp":` to `probeIt`, like the `"tcp"` case. Without it the monitor is checked as HTTP.
-5. **`src/services/uptime/resources/monitor/monitor.resource.ts`**: add the type to `monitorProblem`, which decides what can be saved. An `smtp` monitor needs what a `tcp` one needs.
+5. **`src/services/uptime/resources/monitor/monitor.resource.ts`**: add the type to `monitorProblem`, which decides what can be saved. An `smtp` monitor needs what a `tcp` one needs, so the two can share that branch. Its message starts with "A TCP monitor needs": make it fit both.
 6. **`src/logic.ts`**: add it to `targetOf`, the address the lists and the API show.
-7. **`src/writes.ts`**: add it to `MonitorSpec`, and teach `monitorFields` to read `smtp://host:port`. MCP tools and importers make monitors through this.
-8. **`src/services/uptime/tools/create-monitors.tool.ts`**: it has its own list of types, and a description that agents read.
+7. **`src/writes.ts`**: add it to `MonitorSpec`, and read its address in `monitorFields`. MCP tools and importers make monitors through this. **Put it near the top, next to `ping`.** The general parsing further down takes any `host:port` for TCP, and refuses it for another type.
+
+    ```ts
+    if (type === "smtp" || /^smtp:\/\//i.test(text)) {
+        const [, host, port = "25"] =
+            /^(?:smtp:\/\/)?([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?\/?$/i.exec(text) ?? [];
+        if (!host)
+            throw new ApiError(400, "bad_request", `${text} is not a mail server: use host:port`);
+        return {
+            name: (name ?? host).slice(0, 100),
+            type: "smtp",
+            host,
+            port: Number(port),
+            ...rest,
+        };
+    }
+    ```
+
+8. **`src/services/uptime/tools/`**: agents only know what these texts tell them. `create-monitors.tool.ts` has its own list of types, and names the address forms in two descriptions. `setup-monitoring.tool.ts` names the address forms too. `update-monitor.tool.ts` says which types use `host` and `port`.
 9. **`web/view/dashboard.ts`**: add it to `TYPES`, and show the Host and Port fields for it in `monitorFields`.
 10. **`web/forms.ts`**: have `monitorPayload` send `host` and `port` for it.
 11. **`web/docs.ts`** (the types table, and `create_monitors` on the MCP page), **`web/view/site.ts`** (it says how many kinds of check there are) and **`README.md`**.
-12. **`test/monitor-options.test.ts`**: test up, down and a refused private address.
+12. **`test/monitor-options.test.ts`**: test the real probe against a small local server with `probeOf(open_, ...)`, up and down. Then test that `probeOf(hosted, ...)` refuses `127.0.0.1`. The fake probe never looks at addresses, so it cannot show that.
