@@ -65,7 +65,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## HTTP options
 
-- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
+- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. Wakebird sets \`Content-Length\` and \`Transfer-Encoding\` itself and refuses them here. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
 - Ignore TLS errors, for a self-signed certificate.
 - Accepted status codes, as a list and ranges: \`200-299,301\`. The default is \`200-399\`.
 - Follow redirects, on by default, up to 5 hops. Headers and body are dropped on a redirect to another origin, and every hop is checked against the address rules.
@@ -199,7 +199,7 @@ A location calls the server every 2 seconds, however many monitors there are. Wi
 
 When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
 
-A channel is a place to send notices. You make channels under Notifications, attach them to monitors, and each has "Send test".
+A channel is a place to send notices. You make channels under Notifications, attach them to monitors, and each has "Send test". To change one, choose Edit in its menu: it stays attached to its monitors. The kind cannot change; for another kind, add a new channel. "Save and test" saves first and then sends the test, because a test always goes through what is saved.
 
 Every kind sends the same four notices: down, still down (a reminder), up and test.
 
@@ -227,7 +227,13 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 
 Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
 
-A saved secret is only sent where it was saved for. A server address takes no \`user:password@\`. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), send the token or key again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
+To take an optional secret away, tick "Remove the saved ..." under it.
+
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), type the token or key again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
+
+A server address takes no login (\`user:password@\`), which was never sent. If an older channel was saved with one, the form shows the address without it, and saving removes it.
+
+Over the API, an empty or missing setting keeps the saved one, and \`null\` removes it or puts its default back. \`""\` also removes an optional secret, but only together with a new address.
 
 ## Send on recovery
 

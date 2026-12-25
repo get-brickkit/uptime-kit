@@ -187,6 +187,8 @@ export const Message = defineMessageUnion({
 
     ClickedEditMonitor: { id: Schema.String },
     ClickedCancelEdit: {},
+    ClickedEditChannel: { id: Schema.String },
+    SubmittedChannelSettings: { id: Schema.String, test: Schema.Boolean },
     SubmittedNewMonitor: {},
     SubmittedSettings: { id: Schema.String },
     ClickedPause: { id: Schema.String, paused: Schema.Boolean },

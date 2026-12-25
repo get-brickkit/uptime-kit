@@ -46,6 +46,7 @@ import {
 import { csvOf } from "./shared/csv";
 import {
     apiKeyPayload,
+    channelFields,
     channelPayload,
     invitePayload,
     monitorPayload,
@@ -178,6 +179,8 @@ const FORM_PREFIX: Record<string, string[]> = {
     addLocation: ["location."],
     saveLocation: ["location."],
     createChannel: ["channel."],
+    updateChannel: ["channelset."],
+    saveAndTestChannel: ["channelset."],
     createPage: ["page."],
     updatePage: ["group.", "pageset."],
     setPagePassword: ["pagepw."],
@@ -867,6 +870,7 @@ export const update = (model: Model, message: Message): Result =>
                 busy: model.busy.filter((b) => !b.startsWith("sign:")),
                 newKey: { name, secret },
             },
+            commands: [LoadAdmin()],
         }),
         ClickedToggleWindow: ({ id, active }) =>
             mutate(model, "form:list", "updateWindow", { id, data: { active } }),
@@ -895,6 +899,34 @@ export const update = (model: Model, message: Message): Result =>
                           errors: withError(model, "form:settings", null),
                       },
                   }
+                : { model };
+        },
+        ClickedEditChannel: ({ id }) => {
+            const c = model.channels.find((x) => x.id === id);
+            // While it still saves, the list holds the old values, and the answer would close the form.
+            return c && !model.busy.includes(`channelset:${id}`)
+                ? {
+                      model: {
+                          ...model,
+                          editing: id,
+                          fields: {
+                              ...clearPrefix(model.fields, "channelset."),
+                              ...channelFields(c),
+                          },
+                          errors: withError(model, `channelset:${id}`, null),
+                      },
+                  }
+                : { model };
+        },
+        SubmittedChannelSettings: ({ id, test }) => {
+            const c = model.channels.find((x) => x.id === id);
+            return c
+                ? submit(
+                      model,
+                      `channelset:${id}`,
+                      test ? "saveAndTestChannel" : "updateChannel",
+                      channelPayload(model.fields, c),
+                  )
                 : { model };
         },
         ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
@@ -1115,7 +1147,10 @@ export const update = (model: Model, message: Message): Result =>
                 ? { model }
                 : mutate(model, "org:switch", "switchOrg", { id }),
         SucceededMutation: ({ op, scope }) => {
-            const prefixes = FORM_PREFIX[op] ?? [];
+            const channelId = scope.startsWith("channelset:") ? scope.slice(11) : null;
+            // Closed while it saved, and another channel may be open by now: its form stays.
+            const elsewhere = channelId !== null && channelId !== model.editing;
+            const prefixes = elsewhere ? [] : (FORM_PREFIX[op] ?? []);
             const switched = SWITCHES.includes(op);
             const leaves = switched || op === "declineInvite";
             const next: Model = {
@@ -1132,19 +1167,32 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing: op === "updateMonitor" || op === "saveLocation" ? null : model.editing,
+                editing:
+                    op === "saveLocation" ||
+                    (op === "updateMonitor" &&
+                        !model.channels.some((c) => c.id === model.editing)) ||
+                    (channelId !== null && !elsewhere)
+                        ? null
+                        : model.editing,
+                tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =
                 (leaves && (model.route._tag === "Invite" || model.route._tag === "Monitor")) ||
                 (op === "deleteMonitor" && model.route._tag === "Monitor");
+            // The test route sends through what is saved, so a test waits for the save.
+            const test =
+                op === "saveAndTestChannel" && channelId !== null
+                    ? update(next, Message.ClickedTestChannel({ id: channelId }))
+                    : null;
             return {
-                model: next,
+                model: test?.model ?? next,
                 commands: [
                     ...(op === "declineInvite"
                         ? []
                         : reload(where ? { ...next, route: AppRoute.Home() } : next)),
                     ...(where ? [Navigate({ href: "/" })] : []),
+                    ...(test?.commands ?? []),
                 ],
             };
         },

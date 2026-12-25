@@ -10,7 +10,7 @@ import {
     SERVER_LOCATION,
 } from "../../../../../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
-import { isHost, samePlace } from "../../../../../web/shared/address";
+import { isFraming, isHost, samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
 import { channels } from "../channel/channels.table";
@@ -61,8 +61,17 @@ const guardFor = (net: Net, locationIds: readonly string[]): Net =>
         : { resolve: net.resolve, allowed: () => true };
 
 type Header = { name: string; value: string };
+/** Only spaces and tabs may surround a header's value. Any other blank, such as a no-break space, is part of it. */
+const trimValue = (value: string) => value.replace(/^[ \t]+|[ \t]+$/g, "");
 const hostsIn = (headers: readonly Header[]) =>
-    JSON.stringify(headers.filter((h) => isHost(h.name)).map((h) => h.value.trim().toLowerCase()));
+    JSON.stringify(
+        headers.filter((h) => isHost(h.name)).map((h) => trimValue(h.value).toLowerCase()),
+    );
+
+const refuseFraming = (headers: unknown) => {
+    const found = ((headers ?? []) as Header[]).find((h) => isFraming(h.name));
+    if (found) error.BAD_REQUEST(`Remove the ${found.name} header: Wakebird sets it itself`);
+};
 
 const hasQuery = (url: string) => URL.canParse(url) && new URL(url).search !== "";
 
@@ -325,6 +334,7 @@ export const monitor = Brick.crud(uptime, {
         beforeCreate: function* ({ data, tx }) {
             const org = (yield* Actor).org.id;
             data.orgId = org;
+            refuseFraming(data.headers);
             if (data.type === "push")
                 data.pushToken = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
                     "base64url",
@@ -351,6 +361,7 @@ export const monitor = Brick.crud(uptime, {
         },
         beforeUpdate: function* ({ id, data, tx }) {
             const org = (yield* Actor).org.id;
+            refuseFraming(data.headers);
             const current = () =>
                 tx
                     .select()
