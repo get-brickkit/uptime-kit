@@ -151,7 +151,7 @@ It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/w
 
 ### Your own compose file
 
-The install command replaces \`compose.yml\` in its folder. Put your own changes in \`compose.override.yml\` next to it: Docker Compose reads both, and the install command leaves that file alone.
+The install command replaces \`compose.yml\` in its folder. Put your own changes in \`compose.override.yml\` next to it: Docker Compose reads both, and the install command leaves that file alone. Write the values for it in that file too, not in \`.env\`.
 
 If you wrote your own compose file, or copied ours to another place, do this at each upgrade:
 

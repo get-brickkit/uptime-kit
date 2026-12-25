@@ -1047,11 +1047,11 @@ Read what changed in the [changelog](https://wakebird.dev/changelog), then run t
 curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It finds your install in \`~/wakebird\` (or \`~/uptime-kit\`, from before it was renamed), and brings the new \`compose.yml\` and the new image. Migrations run on every start and are safe to repeat.
+It finds your install in \`~/wakebird\` (or \`~/uptime-kit\`, from before it was renamed), and brings the new \`compose.yml\` and the new image. If you installed in another folder, put the same \`WAKEBIRD_DIR\` before \`sh\`, such as \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_DIR=/srv/wakebird sh\`. Migrations run on every start and are safe to repeat.
 
 \`docker compose pull\` alone is not enough. It brings the new image but keeps the old \`compose.yml\`, and that file names every setting the app gets. A setting it does not name does nothing, even when it is in \`.env\`.
 
-If you keep your own compose file, see [Your own compose file](/guides/deploy-docker#your-own-compose-file). On a platform, follow the Upgrading part of its guide: [Coolify](/guides/deploy-coolify), [Dokploy](/guides/deploy-dokploy), [Openship](/guides/deploy-openship), [Railway](/guides/deploy-railway) or [Render](/guides/deploy-render).
+If you keep your own compose file, see "Your own compose file" in the [Docker guide](/guides/deploy-docker). On a platform, follow the Upgrading part of its guide: [Coolify](/guides/deploy-coolify), [Dokploy](/guides/deploy-dokploy), [Openship](/guides/deploy-openship), [Railway](/guides/deploy-railway) or [Render](/guides/deploy-render).
 
 ## Behind a proxy
 
