@@ -165,7 +165,11 @@ export const openHeld = (tx: any, m: Held, now: number) =>
     Effect.gen(function* () {
         yield* tx
             .update(monitorAlerts)
-            .set({ endsAt: null })
+            // It starts after the resolved notice already heard, so that a repeat of that one does not end it.
+            .set({
+                startsAt: sql`least(greatest(${monitorAlerts.startsAt}, ${monitorAlerts.endsAt} + 1), ${now}::bigint)`,
+                endsAt: null,
+            })
             .where(and(held(m), lte(monitorAlerts.seenAt, now - HOLD_MS)));
         const [next] = (yield* tx
             .select({ seenAt: monitorAlerts.seenAt })

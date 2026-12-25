@@ -16,6 +16,7 @@ import {
     type Part,
 } from "../src/status-page";
 import { monitorFields } from "../src/writes";
+import { sentence } from "../web/view/status-blocks";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
@@ -520,6 +521,7 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect(page.groups[0].monitors[0].state).toBe("unknown");
         expect(page).toMatchObject({ overall: "unknown", incidents: [] });
         expect(feed).not.toContain("not responding");
+        expect(sentence(page)).toBe("There is no data right now.");
         const image = await x.send(`/badge/${badge.token}/status.svg`, "GET");
         expect(await image.text()).not.toContain(">down<");
         const [day] = await x.db.select().from(dailyStats).where(eq(dailyStats.monitorId, id));

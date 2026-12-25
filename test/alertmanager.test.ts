@@ -102,6 +102,20 @@ describe("matchers", () => {
         expect(await match("[\\-_]+", "-_")).toBe(true);
     });
 
+    it("reads quoted matchers on lines ending the Windows way", () => {
+        expect(read('a="x"\r\nb=~"y"\r\n')).toHaveLength(2);
+    });
+
+    it("measures a regex's length as written, not as handed to the engine", async () => {
+        const written = "web\\-".repeat(70);
+        const matchers = read(`a=~"${written}"`);
+        expect(matchers).toHaveLength(1);
+        expect(await matchLabels(matchers, [{ a: "web-".repeat(70) }])).toEqual({
+            matches: [true],
+            settled: true,
+        });
+    });
+
     it("says what is wrong with bad ones", () => {
         for (const bad of [
             "severity",
@@ -419,6 +433,23 @@ suite("Alertmanager monitors", () => {
         expect(await state()).toBe("down");
         expect(titles()).toEqual(["[DOWN] prod", "[UP] prod", "[DOWN] prod"]);
         expect(await incidentRows()).toHaveLength(2);
+    });
+
+    it("keeps a held alert open when the resolved notice before it is repeated", async () => {
+        const { send, state, sweep } = await start();
+        const startsAt = Date.now() - 60_000;
+        const old = resolved("A", { startsAt, endsAt: startsAt + 1000 });
+        await send(alert("A", { startsAt }));
+        await send(old);
+        await send(alert("A", { startsAt }));
+        // The clock moves on too: a call older than the last check changes nothing.
+        setSystemTime(new Date(Date.now() + HOLD_MS + 1000));
+        await sweep();
+        expect(await state()).toBe("down");
+        await send(old);
+        expect(await state()).toBe("down");
+        await send(resolved("A", { startsAt }));
+        expect(await state()).toBe("up");
     });
 
     it("does not open a held alert that a newer resolved notice follows", async () => {

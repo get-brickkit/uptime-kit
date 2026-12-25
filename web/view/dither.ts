@@ -41,8 +41,11 @@ export const kindClass = (kind: Kind): string => `tone-${KIND_TONE[kind]} k-${ki
 export const tick = (h: H, kind: Kind, title?: string): Html =>
     h.span([h.Class(`tick ${kindClass(kind)}`), ...(title ? [h.Title(title)] : [])], []);
 
-export const dayCell = (h: H, kind: Kind, title: string): Html =>
-    h.span([h.Class(`day ${kindClass(kind)}`), h.Title(title)], []);
+/** The same states without the dither masks, for the themes that draw flat shapes. */
+const flatClass = (kind: Kind): string => `tone-${KIND_TONE[kind]} flat-${kind}`;
+
+export const dayCell = (h: H, kind: Kind, title: string, flat = false): Html =>
+    h.span([h.Class(`day ${flat ? flatClass(kind) : kindClass(kind)}`), h.Title(title)], []);
 
 export const LEGEND_CHECKS = [
     ["up", "Up"],
@@ -58,14 +61,20 @@ export const LEGEND_DAYS = [
     ["none", "No data"],
 ] as const satisfies readonly (readonly [Kind, string])[];
 
-export const legend = (h: H, items: readonly (readonly [Kind, string])[]): Html =>
+export const legend = (h: H, items: readonly (readonly [Kind, string])[], flat = false): Html =>
     h.ul(
         [h.Class("legend muted small"), h.AriaLabel("How to read the bars")],
         items.map(([kind, label]) =>
             h.li(
                 [],
                 [
-                    h.span([h.Class(`swatch ${kindClass(kind)}`), h.AriaHidden(true)], []),
+                    h.span(
+                        [
+                            h.Class(`swatch ${flat ? flatClass(kind) : kindClass(kind)}`),
+                            h.AriaHidden(true),
+                        ],
+                        [],
+                    ),
                     h.span([], [label]),
                 ],
             ),
