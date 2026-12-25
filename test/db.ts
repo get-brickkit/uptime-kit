@@ -42,30 +42,60 @@ export async function migrate(url: string, dir: string): Promise<void> {
 }
 
 // Seconds: long enough for a busy machine, short enough to say soon that the server is silent.
-const connect = (url: string) =>
-    postgres(url, { max: 1, connect_timeout: Number(process.env.PGCONNECT_TIMEOUT) || 10 });
+const options = () => ({ max: 1, connect_timeout: Number(process.env.PGCONNECT_TIMEOUT) || 10 });
+const connect = (url: string) => postgres(url, options());
 const adminOf = (url: string) => {
     const admin = new URL(url);
     admin.pathname = "/postgres";
     return admin.toString();
 };
 
+const theServer = () => `test Postgres at ${new URL(TEST_DATABASE_URL!).host}`;
+function stopRun(why: string): never {
+    console.error(`${why} No test ran past this point.`);
+    process.exit(1);
+}
+const stopFor = (error: Error & { code?: string }) =>
+    stopRun(
+        error.name === "PostgresError"
+            ? `The ${theServer()} refused: ${error.message} (${error.code}).`
+            : `Cannot reach the ${theServer()} (${error.code ?? error.message}).`,
+    );
+
 /** Ends the run with one line when the test Postgres does not answer, so that no test reads as broken code. */
-export async function requireDatabase({ starting = false } = {}): Promise<void> {
+export async function requireDatabase(): Promise<void> {
     if (!TEST_DATABASE_URL) return;
     const sql = connect(adminOf(TEST_DATABASE_URL));
     try {
         await sql`SELECT 1`;
     } catch (error) {
-        const { name, code, message } = error as Error & { code?: string };
-        // Once tests run, an error that the server sent, such as "too many clients", shows that it is there.
-        if (!starting && name === "PostgresError") return sql.end();
-        console.error(
-            `Cannot reach the test Postgres at ${new URL(TEST_DATABASE_URL).host} (${code ?? message}). No test ran past this point.`,
-        );
-        process.exit(1);
+        // An error that the server sent, such as "too many clients", shows that it is there.
+        if ((error as Error).name !== "PostgresError") stopFor(error as Error);
     }
     await sql.end();
+}
+
+/** Checks the test Postgres before the first test and for as long as the run lasts. */
+export async function watchDatabase(): Promise<void> {
+    if (!TEST_DATABASE_URL) return;
+    let ready = false;
+    // Held open: a server that stops or restarts closes it at once, however soon it is back.
+    const held = postgres(adminOf(TEST_DATABASE_URL), {
+        ...options(),
+        max_lifetime: null,
+        onclose: () => {
+            if (ready)
+                stopRun(`The ${theServer()} closed the connection: it stopped or restarted.`);
+        },
+    });
+    await held`SELECT 1`.catch(stopFor);
+    ready = true;
+    setInterval(() => {
+        // Keeps the held connection from being closed as idle.
+        held`SELECT 1`.catch(() => {});
+        // Queries to a server that stops answering wait for good, so it is also asked with a new connection.
+        requireDatabase();
+    }, 2_000).unref();
 }
 
 let migrated = false;

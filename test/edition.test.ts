@@ -279,10 +279,14 @@ describe("mailer", () => {
         const server = createServer((socket) => {
             const seen: string[] = [];
             let inMessage = false;
+            let unfinished = "";
             socket.on("error", () => {});
             socket.write("220 mail.test\r\n");
             socket.on("data", (data) => {
-                for (const line of data.toString().split("\r\n").filter(Boolean)) {
+                // A line may be split over chunks, so only the finished ones are read.
+                const lines = (unfinished + data).split("\r\n");
+                unfinished = lines.pop()!;
+                for (const line of lines.filter(Boolean)) {
                     seen.push(line);
                     if (inMessage && line !== ".") continue;
                     const verb = line.split(" ")[0]!.toUpperCase();
