@@ -3250,6 +3250,78 @@ ui-menu-item.danger {
         border-bottom: 1px solid var(--line);
     }
 }
+.release-follow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2) var(--s-4);
+    margin-top: var(--s-5);
+}
+.release-follow a,
+.release-source {
+    color: var(--muted);
+    text-underline-offset: 3px;
+}
+.release-follow a:hover,
+.release-source:hover {
+    color: var(--ink);
+}
+.release {
+    padding-block: clamp(24px, 4vw, 40px) clamp(40px, 6vw, 64px);
+}
+/* The anchor moves focus to the release: its version lights up, not a box around the whole entry. */
+.release:focus {
+    outline: none;
+}
+.release:focus h2 {
+    color: var(--accent);
+}
+.release-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-3);
+    margin-bottom: var(--s-6);
+    padding: var(--s-3) 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+}
+.release-head h2 {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: var(--t-xl);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+}
+.release-anchor {
+    margin-left: calc(-1 * var(--s-2));
+    padding: 0 var(--s-1);
+    color: var(--muted);
+    text-decoration: none;
+}
+.release-anchor:hover {
+    color: var(--ink);
+}
+.release-source {
+    margin-left: auto;
+}
+/* Where the header takes two lines, the second starts under the version. */
+@media (max-width: 479px) {
+    .release-source {
+        margin-left: 0;
+    }
+}
+.release .guide-prose > p:first-child {
+    font-size: var(--t-lg);
+    line-height: 1.45;
+    text-wrap: balance;
+}
+.release .guide-prose h3 {
+    font-weight: 600;
+}
+
 .built-with {
     position: fixed;
     right: 16px;
