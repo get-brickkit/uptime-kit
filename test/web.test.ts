@@ -922,6 +922,32 @@ describe("forms", () => {
             expect(drawn(failed)).toContain("It reads other pages");
         });
 
+        it("sends the components only when they were changed, so a form opened earlier undoes nothing", () => {
+            const at = (...ids: string[]) =>
+                monitor("m", {
+                    type: "statuspage",
+                    target: "https://status.pay.test/",
+                    components: ids.map((id) => ({ id, name: id })),
+                });
+            const opened = update(
+                signedIn({ monitors: [at("1")] }),
+                Message.ClickedEditMonitor({ id: "m" }),
+            ).model;
+            // Someone else chooses another one, and the list is loaded again.
+            const later = { ...opened, monitors: [at("2")] };
+            const sent = (model: typeof opened) =>
+                (
+                    update(model, Message.SubmittedSettings({ id: "m" })).commands![0]!
+                        .args as unknown as { payload: { data: Record<string, unknown> } }
+                ).payload.data;
+            expect(sent(later)).toMatchObject({ name: "m" });
+            expect(sent(later)).not.toHaveProperty("components");
+            const toggle = (model: typeof opened, value: string) =>
+                update(model, Message.ToggledPick({ key: "set.components", value })).model;
+            expect(sent(toggle(later, "1")).components).toEqual([]);
+            expect(sent(toggle(toggle(later, "1"), "1"))).not.toHaveProperty("components");
+        });
+
         it("shows the saved components while the page is away", () => {
             const m = monitor("m", {
                 type: "statuspage",

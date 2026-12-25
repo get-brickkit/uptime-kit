@@ -190,11 +190,26 @@ describe("reading a status page", () => {
             "Wakebird groups": wakebird("outage", odd),
             "Wakebird monitors": wakebird("outage", [{ name: "G", monitors: odd }]),
             "Instatus components": instatus(odd, []),
-            "Instatus incidents": instatus(readable, odd),
         }))
             expect(errorOf(await look(provider(answers).url)), name).toBe(
                 "none of its entries has a shape Wakebird knows",
             );
+        // Without its incidents an Instatus page still tells of an outage, but not that there is none.
+        const hidden =
+            "Cannot read the status page: none of its incidents has a shape Wakebird knows";
+        const strict = { ...whole, degradedIsDown: true };
+        const state = async (status: string) =>
+            pageOf(await look(provider(instatus([{ ...readable[0], status }], odd)).url));
+        const major = await state("MAJOROUTAGE");
+        expect(verdict(major, whole)).toBe("Major outage: API");
+        expect(verdict(major, only("a"))).toBe("Major outage: API");
+        const degraded = await state("DEGRADEDPERFORMANCE");
+        expect(verdict(degraded, whole)).toBe(hidden);
+        expect(verdict(degraded, strict)).toBe("Degraded performance: API");
+        const fine = await state("OPERATIONAL");
+        expect(verdict(fine, whole)).toBe(hidden);
+        // Instatus never says which component an incident is about, so a chosen one goes by its own state.
+        expect(verdict(fine, only("a"))).toBeNull();
         // Some can be read: then the overall state still tells of an outage among the others.
         const mixed = wakebird("degraded", [
             { name: "G", monitors: odd },
@@ -1057,6 +1072,42 @@ describeDatabase("a monitor that follows a status page", () => {
         await expectStatus(await during({ name: "New" }, "http://one.test/"), 200);
         expect(await row(id)).toMatchObject({ name: "New", url: "http://one.test/" });
         await expectStatus(await during({ components: [] }, "http://two.test/"), 409);
+    });
+
+    it("does not lose a choice of components to a change that was made at the same time", async () => {
+        const pages = summary([component("API"), component("Web")]);
+        const { a, make, row } = await start({ [SUMMARY]: pages });
+        const elsewhere = provider({ [SUMMARY]: pages });
+        // Read already, so what waits for a name below is the save itself.
+        await a.call("/api/uptime/look-at-status-page", { url: elsewhere.url });
+        const crud = crudOf(a, "monitor");
+        const pick = (name: string) => ({ components: [{ id: `id-${name}`, name: "" }] });
+        const { resolve } = net;
+        /** The first is held up between what it read and its write, and the second is saved in that time. */
+        const both = async (first: Record<string, unknown>, second: Record<string, unknown>) => {
+            const { id } = await made(await make());
+            const reading = Promise.withResolvers<void>();
+            const going = Promise.withResolvers<void>();
+            let held = false;
+            net.resolve = async (host) => {
+                if (!held) {
+                    held = true;
+                    reading.resolve();
+                    await going.promise;
+                }
+                return resolve(host);
+            };
+            const saving = crud.update(id, first);
+            await reading.promise;
+            await expectStatus(await crud.update(id, second), 200);
+            going.resolve();
+            const { status } = await saving.finally(() => (net.resolve = resolve));
+            const { components } = await row(id);
+            return [status, components.map((c: { name: string }) => c.name)];
+        };
+        expect(await both({ url: elsewhere.url }, pick("API"))).toEqual([409, ["API"]]);
+        expect(await both(pick("Web"), pick("API"))).toEqual([409, ["API"]]);
+        expect(await both({ name: "New" }, pick("API"))).toEqual([200, ["API"]]);
     });
 
     it("uses a newer answer for a sweep that began before it, and counts it once", async () => {

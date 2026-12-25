@@ -440,6 +440,23 @@ suite("failures that quote text Postgres does not take", () => {
         });
 });
 
+suite("null in a new monitor", () => {
+    it("is refused as the type, and is as good as left out in any other field", async () => {
+        const x = await open();
+        const a = await x.signUp();
+        const create = (fields: Record<string, unknown>) =>
+            a.raw("/api/uptime/monitor", { name: "m", url: "https://site.test/", ...fields });
+        const refused = await create({ type: null });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("Choose what to check");
+        await expectStatus(await create({ type: "tcp", host: null, port: 80 }), 400);
+        await expectStatus(await create({ type: "dns", host: null }), 400);
+        expect(await x.rows(monitors)).toEqual([]);
+        await expectStatus(await create({ intervalSec: null, host: null }), 200);
+        expect(await x.rows(monitors)).toMatchObject([{ type: "http", intervalSec: 60 }]);
+    });
+});
+
 suite("a check that breaks", () => {
     for (const invert of [false, true])
         it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {

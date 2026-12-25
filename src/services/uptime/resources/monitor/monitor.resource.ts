@@ -122,6 +122,12 @@ const pageToFollow = (team: string, url: string, components: readonly Component[
         return { url: look.page.url, components: chosen };
     });
 
+const idsOf = (list: readonly Component[]) =>
+    list
+        .map((c) => c.id)
+        .sort()
+        .join("\n");
+
 type Followed = Pick<typeof monitors.$inferSelect, "type" | "url" | "components">;
 type Following = { url?: unknown; components?: unknown };
 
@@ -439,6 +445,10 @@ export const monitor = Brick.crud(uptime, {
     },
     hooks: {
         beforeCreate: function* ({ data, tx }) {
+            // `null` arrives as undefined. The type decides what the rest means, so it is not guessed.
+            if ("type" in data && data.type === undefined)
+                error.BAD_REQUEST("Choose what to check: type cannot be null");
+            dropUnset(data);
             const org = (yield* Actor).org.id;
             data.orgId = org;
             refuseFraming(data.headers);
@@ -507,16 +517,11 @@ export const monitor = Brick.crud(uptime, {
                     if (data.url !== undefined) data.url = seen.url;
                     if (data.components !== undefined) data.components = kept;
                 }
-                const ids = (list: readonly Component[]) =>
-                    list
-                        .map((c) => c.id)
-                        .sort()
-                        .join("\n");
                 // Looked at again within seconds, so the change shows.
                 if (
                     moved ||
-                    ids((data.components ?? seen.components) as Component[]) !==
-                        ids(seen.components) ||
+                    idsOf((data.components ?? seen.components) as Component[]) !==
+                        idsOf(seen.components) ||
                     (data.degradedIsDown ?? seen.degradedIsDown) !== seen.degradedIsDown
                 )
                     data.lastCheckedAt = null;
@@ -535,9 +540,11 @@ export const monitor = Brick.crud(uptime, {
             if (
                 MONITOR_KINDS[row.type].source === "page" &&
                 (data.url !== undefined || data.components !== undefined) &&
-                row.url !== seen.url
+                (row.url !== seen.url || idsOf(row.components) !== idsOf(seen.components))
             )
-                error.CONFLICT("Someone else changed the address just now. Try again");
+                error.CONFLICT(
+                    "Someone else changed the address or the components just now. Try again",
+                );
             // An empty update stays empty: Brick answers it with 400.
             if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {
                 Object.assign(data, ALERT_MONITOR);

@@ -228,9 +228,11 @@ const lookWhenTyped = (model: Model, key: string): Result => {
         form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
     const fields = taken ? withoutKey(model.fields, name) : model.fields;
     // Each address starts from the saved choice, or from none: what was chosen on another page is not on this one.
+    const components = saved?.components.map((c) => c.id) ?? [];
     const picks = {
         ...model.picks,
-        [`${form}.components`]: saved?.components.map((c) => c.id) ?? [],
+        [`${form}.components`]: components,
+        [`${form}.componentsBefore`]: components,
     };
     // Until there is a dot, as in status.example.com, it is not an address yet.
     if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))

@@ -114,6 +114,9 @@ function parseTags(text: string): Built<{ name: string; color: string }[]> {
 const tagsText = (tags: readonly { name: string; color: string }[]) =>
     tags.map((x) => `${x.name}:${x.color}`).join(", ");
 
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((x) => b.includes(x));
+
 export function monitorPayload(
     prefix: string,
     fields: Fields,
@@ -221,7 +224,9 @@ export function monitorPayload(
         const components = picks[`${prefix}.components`] ?? [];
         if (components.length > MAX_FOLLOWED)
             return fail(`Choose at most ${MAX_FOLLOWED} components, or none for the whole page`);
-        data.components = components.map((id) => ({ id, name: "" }));
+        // An edit sends only a choice that was changed: someone else may have made another since the form opened.
+        if (options.creating || !sameSet(components, picks[`${prefix}.componentsBefore`] ?? []))
+            data.components = components.map((id) => ({ id, name: "" }));
         data.degradedIsDown = f("degradedIsDown") === "true";
     }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
