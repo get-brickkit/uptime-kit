@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import { Html } from "foldkit";
 import type { LastFailure } from "../src/last-failure";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
-import { channels, outbox } from "../src/schema";
+import { channels, notificationLog, outbox } from "../src/schema";
 import { Message, SESSION, emptyModel, update, type ModelType } from "../web/app";
 import { AppRoute } from "../web/route";
 import type { Channel } from "../web/schemas";
@@ -198,6 +198,34 @@ describeDatabase("the last alert a channel did not deliver", () => {
         box.answer = async () => null;
         await x.settle();
         expect(await failureOf(x, id)).toBeNull();
+    });
+
+    it("does not cut off the alert to another channel when it cannot be saved", async () => {
+        const { x, a, box } = await setup();
+        const [bad, slow] = [await hook(a, "bad"), await hook(a, "slow")];
+        let arrived = false;
+        box.answer = async (_, target) => {
+            if (target.endsWith("bad")) return boom(true);
+            await Bun.sleep(200);
+            arrived = true;
+            return null;
+        };
+        const m = await monitorOn(x, a, [bad, slow]);
+        await x.db.execute(
+            "ALTER TABLE channels ADD CONSTRAINT refuse_failures CHECK (last_failure IS NULL)",
+        );
+        try {
+            await m.turn("down");
+            await x.app.events!.drain();
+        } finally {
+            await x.db.execute("ALTER TABLE channels DROP CONSTRAINT refuse_failures");
+        }
+        const told = (await x.rows(notificationLog)) as { channelId: string }[];
+        expect(arrived).toBe(true);
+        expect(told.filter((r) => r.channelId !== "subscribers").map((r) => r.channelId)).toEqual([
+            slow,
+        ]);
+        expect(await failureOf(x, bad)).toBeNull();
     });
 
     it("is kept when the last try is cut off, also for a channel that was still waiting its turn", async () => {

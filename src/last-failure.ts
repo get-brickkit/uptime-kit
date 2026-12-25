@@ -58,26 +58,27 @@ export const keepLastFailure = <P extends Part, E, R>(
     send: Effect.Effect<readonly P[], E, R>,
 ) => {
     const last = attempt >= ALERT_ATTEMPTS;
-    const fail = (reason: string) =>
-        Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            setLastFailure(db, channel, { at, reason, ...about }),
+    // An error here would cut off the alerts that are still on their way to other channels.
+    const keep = (failure: LastFailure | null) =>
+        setLastFailure(db, channel, failure).pipe(
+            Effect.catch(() =>
+                Effect.logWarning(`Could not save how the alert to channel ${channel.id} went`),
+            ),
         );
+    const fail = (reason: string) =>
+        Effect.flatMap(Clock.currentTimeMillis, (at) => keep({ at, reason, ...about }));
     return send.pipe(
         Effect.tap((parts) => {
             const failed = parts.flatMap(({ url, result }) =>
                 typeof result === "string" ? [] : [{ url, result }],
             );
             if (failed.length === 0)
-                return parts.some((p) => p.result === "sent")
-                    ? setLastFailure(db, channel, null)
-                    : Effect.void;
+                return parts.some((p) => p.result === "sent") ? keep(null) : Effect.void;
             return last || failed.some((p) => p.result.permanent)
                 ? fail(reasonOf(failed))
                 : Effect.void;
         }),
         // The dispatcher interrupts a try that takes too long, and gives the delivery up after the last one.
-        Effect.onExit((exit) =>
-            last && Exit.isFailure(exit) ? Effect.ignore(fail(UNFINISHED)) : Effect.void,
-        ),
+        Effect.onExit((exit) => (last && Exit.isFailure(exit) ? fail(UNFINISHED) : Effect.void)),
     );
 };
