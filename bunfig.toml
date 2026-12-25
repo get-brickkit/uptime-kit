@@ -4,3 +4,6 @@ minimumReleaseAge = 259200
 # Exact names only. The Brick packages come from the maintainers of Wakebird. To take an urgent fix early, add its
 # package here with the advisory it fixes.
 minimumReleaseAgeExcludes = ["@brickkit/cli", "@brickkit/core"]
+
+[test]
+preload = ["./test/preload.ts"]

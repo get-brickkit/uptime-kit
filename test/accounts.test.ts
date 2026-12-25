@@ -1,9 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { isRefusedAddress } from "../src/ssrf";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {

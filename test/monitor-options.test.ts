@@ -13,8 +13,9 @@ import {
 import { Probe, probeLayer } from "../src/probe";
 import { incidents, monitors } from "../src/schema";
 import { defaultNet } from "../src/ssrf";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeProbe, open, world } from "./helpers";
+import { itNeedsPing } from "./ping";
 
 type Target = Parameters<typeof judge>[0];
 const base: Target = {
@@ -300,13 +301,13 @@ describe("the real probes", () => {
         );
         expect(JSON.stringify(down)).toContain("no upgrade");
     });
-    it.skipIf(Bun.which("ping") === null)("ping reads the latency of the system ping", async () => {
+    itNeedsPing("ping reads the latency of the system ping", async () => {
         const seen = await probeOf(open_, (p) => p.ping({ host: "127.0.0.1", timeoutMs: 3000 }));
         expect(seen._tag).toBe("Success");
     });
 });
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 suite("monitor options through the service", () => {
     it("keeps header values secret on every read and keeps a saved value when its name is sent empty", async () => {

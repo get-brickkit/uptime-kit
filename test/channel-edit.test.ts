@@ -11,7 +11,7 @@ import { notifications } from "../web/view/admin";
 import { maskConfig, normalizeConfig } from "../src/channels";
 import { Mailer, notifierLayer } from "../src/notify";
 import { channels } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open } from "./helpers";
 
 const SECRET = "OLD-SECRET-VALUE";
@@ -305,7 +305,7 @@ describe("the channel edit form", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("saving the channel edit form", () => {
+describeDatabase("saving the channel edit form", () => {
     async function app() {
         const seen: { url: string; headers: Record<string, string> }[] = [];
         const x = await open({

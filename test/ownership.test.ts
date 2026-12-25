@@ -1,7 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { checks, maintenance, monitors, statusPages } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
 async function twoAccounts() {
@@ -30,7 +30,7 @@ async function twoAccounts() {
     return { x, a, b, ...mine, window };
 }
 
-describe.skipIf(!hasDatabase)("signed out", () => {
+describeDatabase("signed out", () => {
     it("is refused (401) everywhere except the public status page", async () => {
         const x = await open();
         const calls: [string, string, unknown?][] = [
@@ -81,7 +81,7 @@ describe.skipIf(!hasDatabase)("signed out", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("signed in", () => {
+describeDatabase("signed in", () => {
     it("answers 400, not 500, to an update that only sets a field to null", async () => {
         const { x, a, monitor, channel, page, window } = await twoAccounts();
         const post = await a.call<{ id: string }>("/api/uptime/status-post", {
@@ -116,7 +116,7 @@ describe.skipIf(!hasDatabase)("signed in", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("one account never reaches another's data", () => {
+describeDatabase("one account never reaches another's data", () => {
     it("lists only its own rows", async () => {
         const { a, b, x } = await twoAccounts();
         await x.addMonitor(b, { name: "b-site" });
@@ -238,7 +238,7 @@ describe.skipIf(!hasDatabase)("one account never reaches another's data", () => 
     });
 });
 
-describe.skipIf(!hasDatabase)("events and checks stay inside an account", () => {
+describeDatabase("events and checks stay inside an account", () => {
     it("never notifies through a channel of another account, even when an id was planted", async () => {
         const { x, a, b, channel } = await twoAccounts();
         const mine = await x.addMonitor(b, { name: "b-site", retries: 0 });
