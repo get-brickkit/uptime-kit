@@ -72,12 +72,17 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
             !String(input[f.name] ?? "").trim() &&
             (f.required || input[f.name] === undefined),
     );
-    const what = kind === "webhook" ? "address" : "server address";
-    const said = missing.map((f) => {
-        const label = f.label.split(/[,(]/)[0]!.trim();
-        const without = f.required ? "" : ` (or send "${f.name}": "" to save without it)`;
-        return `Enter the ${label[0]!.toLowerCase()}${label.slice(1)} again${without}: the ${what} changed.`;
-    });
+    const said: string[] = [];
+    if (missing.length > 0) {
+        const names = missing.map((f) => {
+            const label = f.label.split(/[,(]/)[0]!.trim();
+            return `the ${label[0]!.toLowerCase()}${label.slice(1)}`;
+        });
+        const what = kind === "webhook" ? "address" : "server address";
+        said.push(`Enter ${names.join(" and ")} again: the ${what} changed.`);
+        const optional = missing.filter((f) => !f.required).map((f) => `"${f.name}": ""`);
+        if (optional.length > 0) said.push(`To save without, send ${optional.join(" and ")}.`);
+    }
     if (kind === "webhook" && keep[SIGNING_FIELD] && input[SIGNING_FIELD] !== "")
         said.push(
             `The signing secret cannot move to another address: send "${SIGNING_FIELD}": "" and make a new one after saving.`,
