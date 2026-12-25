@@ -30,6 +30,7 @@ describe("custom CSS", () => {
         expect(css).not.toMatch(/@import|<\/?style|url\([^)]*evil\.test/i);
         expect(safeCss("a{b:url( ' /\t/evil.test/x")).toBe("a{b:url()");
         expect(safeCss("a{b:url(ht\ntps://evil.test/x)}")).toBe("a{b:url()}");
+        expect(safeCss("/* url( */ a{b:url(https://evil.test/x)}")).toBe("/* url( */ a{b:url()}");
     });
 });
 

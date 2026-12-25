@@ -4,6 +4,13 @@ export const MAX_CSS_BYTES = 10 * 1024;
 export const MAX_FOOTER = 500;
 export const LOGO_PATTERN = "^(https://[^\\s\"'<>\\\\]{1,1980})?$";
 
+// Browsers skip tabs and line breaks inside an address, and close one that is still open at the end.
+const GAP = "[\\0-\\x20]*";
+const REMOTE_URL = new RegExp(
+    `url\\(${GAP}(?:['"]${GAP})?(?:${["h", "t", "t", "p", "s?", ":"].join(GAP)}|/${GAP}/)[^)]*\\)?`,
+    "gi",
+);
+
 // A removed part leaves a space, so that the text on its two sides cannot join into the same thing again.
 export const safeCss = (css: string): string =>
     css
@@ -11,10 +18,7 @@ export const safeCss = (css: string): string =>
         .replaceAll("\\", "")
         .replace(/<\/?\s*style/gi, " ")
         .replace(/@import\b[^;]*;?/gi, " ")
-        // Browsers skip tabs and line breaks inside an address, and close one that is still open at the end.
-        .replace(/url\([^)]*\)?/gi, (url) =>
-            /^url\(['"]?(?:https?:|\/\/)/i.test(url.replace(/[\0-\x20]/g, "")) ? "url()" : url,
-        )
+        .replace(REMOTE_URL, "url()")
         .replace(/(?:-webkit-)?image-set\(/gi, "not-image-set(");
 
 export const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
