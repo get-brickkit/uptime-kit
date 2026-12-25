@@ -116,7 +116,7 @@ const channelDialog = (h: H, model: Model, kind: ChannelKind): Html =>
         open: model.creating === "channel",
         title: "Add a channel",
         description:
-            "Pick a type; the fields follow it. Secrets are stored encrypted and never shown again.",
+            "Pick a type; the fields follow it. Secrets are never shown again after you save.",
         onClose: Message.ClickedCloseCreate(),
         onSubmit: Message.SubmittedChannel(),
         body:
