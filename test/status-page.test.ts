@@ -1093,13 +1093,17 @@ describeDatabase("a monitor that follows a status page", () => {
         const crud = crudOf(a, "monitor");
         const { resolve } = net;
         const during = async (change: Record<string, unknown>, url: string) => {
+            const reading = Promise.withResolvers<void>();
+            const going = Promise.withResolvers<void>();
             net.resolve = async (host) => {
-                await Bun.sleep(150);
+                reading.resolve();
+                await going.promise;
                 return resolve(host);
             };
             const saving = crud.update(id, change);
-            await Bun.sleep(60);
+            await reading.promise;
             await x.db.update(monitors).set({ url }).where(eq(monitors.id, id));
+            going.resolve();
             return saving.finally(() => (net.resolve = resolve));
         };
         await expectStatus(await during({ name: "New" }, "http://one.test/"), 200);
@@ -1167,13 +1171,17 @@ describeDatabase("a monitor that follows a status page", () => {
         const { x, a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
         const { id } = await made(await make({ retries: 0 }));
         const elsewhere = provider({ [SUMMARY]: summary([]) });
+        const asked = Promise.withResolvers<void>();
+        const going = Promise.withResolvers<void>();
         at.answers[SUMMARY] = async () => {
-            await Bun.sleep(300);
+            asked.resolve();
+            await going.promise;
             return Response.json(summary([component("API", "major_outage")]));
         };
         const slow = x.checkDue(Date.now() + 2 * MINUTE);
-        await Bun.sleep(50);
+        await asked.promise;
         await expectStatus(await crudOf(a, "monitor").update(id, { url: elsewhere.url }), 200);
+        going.resolve();
         await slow;
         expect(await row(id)).toMatchObject({ state: "pending", failures: 0, lastCheckedAt: null });
         expect(await x.rows(checks)).toHaveLength(0);
