@@ -76,80 +76,118 @@ export function ago(now: number, then: number | null): string {
 export const dateTime = (ms: number): string =>
     new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+export const clockTime = (ms: number): string =>
+    new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
 export const toLocalInput = (ms: number): string => {
     const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
     return d.toISOString().slice(0, 16);
 };
 export const fromLocalInput = (value: string): number => new Date(value).getTime();
 
-export interface ChartGeometry {
-    width: number;
-    height: number;
-    line: string;
-    area: string;
-    downs: number[];
-    yTicks: { y: number; label: string }[];
-    xTicks: { x: number; label: string }[];
-    max: number;
+export interface ChartPoint {
+    t: number;
+    latencyMs: number | null;
+    down: boolean;
 }
 
-const PAD = { left: 46, right: 10, top: 10, bottom: 22 };
+/** Every position is a percentage of the plot, from its left and top edges, so one drawing fits any width. */
+export interface ChartGeometry {
+    /** An SVG path in a 100 x 100 box. */
+    line: string;
+    /** The area under the line, as the points of a CSS `polygon()`. */
+    area: string;
+    /** One column per sample, wide enough to touch its neighbours. */
+    columns: { x: number; y: number | null; left: number; width: number; point: ChartPoint }[];
+    /** Time with failed checks. Samples in a row are one span. */
+    downs: { left: number; width: number }[];
+    yTicks: { y: number; label: string }[];
+    xTicks: { x: number; label: string }[];
+}
 
-export function chartGeometry(
-    series: readonly { t: number; latencyMs: number | null; down: boolean }[],
-    now: number,
-    width = 640,
-    height = 200,
-): ChartGeometry {
-    const from = now - 24 * 3_600_000;
-    const values = series.flatMap((p) => (p.latencyMs === null ? [] : [p.latencyMs]));
-    const top = Math.max(50, ...values);
-    const max = Math.ceil(top / 50) * 50;
-    const w = width - PAD.left - PAD.right;
-    const h = height - PAD.top - PAD.bottom;
-    const x = (t: number) => PAD.left + ((t - from) / (now - from)) * w;
-    const y = (v: number) => PAD.top + h - (v / max) * h;
-    const round = (n: number) => Math.round(n * 10) / 10;
+const DAY = 24 * 3_600_000;
+/** What one sample covers. It is `BUCKET` in src/queries.ts. */
+const SAMPLE = 10 * 60_000;
 
-    let line = "";
-    let area = "";
-    let run: { x: number; y: number }[] = [];
-    const flush = () => {
-        if (run.length > 0) {
-            line +=
-                run.map((p, i) => `${i === 0 ? "M" : "L"}${round(p.x)} ${round(p.y)}`).join(" ") +
-                " ";
-            const base = PAD.top + h;
-            area +=
-                `M${round(run[0]!.x)} ${base} ` +
-                run.map((p) => `L${round(p.x)} ${round(p.y)}`).join(" ") +
-                ` L${round(run[run.length - 1]!.x)} ${base} Z `;
-        }
-        run = [];
-    };
-    for (const p of series) {
-        if (p.latencyMs === null) flush();
-        else run.push({ x: x(p.t), y: y(p.latencyMs) });
+/** The smallest of 1, 2, 5 or 10 times a power of ten that puts `top` within four steps. */
+const niceStep = (top: number): number => {
+    const power = 10 ** Math.floor(Math.log10(top / 4));
+    return power * ([1, 2, 5].find((m) => m * power * 4 >= top) ?? 10);
+};
+
+export function chartGeometry(series: readonly ChartPoint[], now: number): ChartGeometry {
+    const from = now - DAY;
+    const top = Math.max(4, ...series.map((p) => p.latencyMs ?? 0));
+    const step = niceStep(top);
+    const max = Math.ceil(top / step) * step;
+    const round = (n: number) => Math.round(n * 100) / 100;
+    const x = (t: number) => round(Math.min(100, Math.max(0, ((t - from) / DAY) * 100)));
+    const y = (v: number) => round(100 - (v / max) * 100);
+
+    const columns = series.map((point, i) => {
+        const at = x(point.t);
+        const before = series[i - 1];
+        const after = series[i + 1];
+        const left = before ? (x(before.t) + at) / 2 : at;
+        const right = after ? (x(after.t) + at) / 2 : 100;
+        return {
+            x: at,
+            y: point.latencyMs === null ? null : y(point.latencyMs),
+            left: round(left),
+            width: round(right - left),
+            point,
+        };
+    });
+
+    const runs: { x: number; y: number }[][] = [[]];
+    for (const c of columns) {
+        if (c.y === null) runs.push([]);
+        else runs[runs.length - 1]!.push({ x: c.x, y: c.y });
     }
-    flush();
+    const drawn = runs.filter((run) => run.length > 0);
 
-    const yTicks = [0, 0.5, 1].map((f) => ({
-        y: round(y(max * f)),
-        label: `${Math.round(max * f)}`,
-    }));
-    const xTicks = [0, 6, 12, 18, 24].map((hoursAgo) => ({
-        x: round(x(now - (24 - hoursAgo) * 3_600_000)),
-        label: hoursAgo === 24 ? "now" : `-${24 - hoursAgo}h`,
-    }));
+    const downs: { from: number; to: number }[] = [];
+    for (const [i, p] of series.entries()) {
+        if (!p.down) continue;
+        // The sample before decides, not the time between them: an hourly monitor has an hour between samples.
+        if (series[i - 1]?.down) downs[downs.length - 1]!.to = p.t + SAMPLE;
+        else downs.push({ from: p.t, to: p.t + SAMPLE });
+    }
+
+    const xTicks: { x: number; label: string }[] = [];
+    const hour = new Date(from);
+    hour.setMinutes(0, 0, 0);
+    for (; hour.getTime() < now; hour.setHours(hour.getHours() + 1)) {
+        const at = ((hour.getTime() - from) / DAY) * 100;
+        // Clear of the left edge, and of "now" on the right.
+        if (hour.getHours() % 6 === 0 && at > 5 && at < 88)
+            xTicks.push({ x: round(at), label: clockTime(hour.getTime()) });
+    }
+    xTicks.push({ x: 100, label: "now" });
+
     return {
-        width,
-        height,
-        line: line.trim(),
-        area: area.trim(),
-        downs: series.filter((p) => p.down).map((p) => round(x(p.t))),
-        yTicks,
+        line: drawn
+            .map(
+                (run) =>
+                    run.map((p, i) => `${i === 0 ? "M" : "L"}${p.x} ${p.y}`).join(" ") +
+                    // A path of one point draws nothing without a segment, and the first check is one point.
+                    (run.length === 1 ? " h0" : ""),
+            )
+            .join(" "),
+        area: drawn
+            .flatMap((run) => [
+                `${run[0]!.x}% 100%`,
+                ...run.map((p) => `${p.x}% ${p.y}%`),
+                `${run[run.length - 1]!.x}% 100%`,
+            ])
+            .join(", "),
+        columns,
+        downs: downs.map((d) => ({ left: x(d.from), width: round(x(d.to) - x(d.from)) })),
+        yTicks: Array.from({ length: Math.round(max / step) + 1 }, (_, i) => ({
+            y: y(i * step),
+            label: formatMs(i * step),
+        })),
         xTicks,
-        max,
     };
 }
 

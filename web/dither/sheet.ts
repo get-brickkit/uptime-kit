@@ -73,6 +73,14 @@ export const ditherSheet = (): string => {
         length: 28,
         to: 0,
     });
+    const chartArea = fillStyle("gradient", {
+        cell: BAR,
+        color: "var(--accent)",
+        edge: "top",
+        from: 9 / 16,
+        length: 100,
+        to: 1 / 16,
+    });
     const loaderHead = fillStyle("gradient", {
         cell: BAR,
         color: "var(--accent)",
@@ -85,6 +93,7 @@ export const ditherSheet = (): string => {
         ...Object.entries(KINDS).map(([name, props]) => rule(`.${name}`, props)),
         rule(".pub-band", bandEdge),
         rule(".hero::after", rightEdge),
+        rule(".chart-area", chartArea),
         rule(".loader-bar::after", loaderHead),
         rule(".loader-bar::before", {
             "background-color": "var(--idle)",

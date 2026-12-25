@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Mount } from "foldkit";
 import type { Html } from "foldkit/html";
-import { ditherPath, fillTile, SCENES, startShader } from "../dither";
+import { ditherPath, SCENES, startShader } from "../dither";
 import { Message } from "../model";
 import type { H } from "./ui";
 
@@ -138,22 +138,6 @@ const areaFill = (
         ...near(2),
     ];
 };
-
-const outageFill = (h: H, id: string, cell: number): Html => {
-    const { size, path } = fillTile("hatched");
-    return h.pattern(
-        [
-            h.Id(id),
-            h.Width(String(size * cell)),
-            h.Height(String(size * cell)),
-            h.PatternUnits("userSpaceOnUse"),
-            h.ShapeRendering("crispEdges"),
-        ],
-        [h.path([h.D(path), h.Transform(`scale(${cell})`), h.Class("px-down")], [])],
-    );
-};
-
-export { areaFill, outageFill };
 
 /**
  * A small trend line over a dithered area, with its numbers as text for assistive tech. `uid`
