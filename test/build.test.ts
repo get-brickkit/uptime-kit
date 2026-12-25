@@ -93,7 +93,7 @@ describe("how the database connection is encrypted", () => {
     it("does not repeat a broken address, which holds the password", async () => {
         const error = await databaseTls("postgresql://u:s3cret#x@db:port/app").catch((e) => e);
         expect(error.message).toContain("DATABASE_URL is not a valid address");
-        expect(Bun.inspect(error)).not.toContain("s3cret@");
+        expect(Bun.inspect(error)).not.toContain("s3cret");
         expect(String(error.message)).not.toContain("s3cret");
     });
 });
