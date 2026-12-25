@@ -5,6 +5,7 @@ import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
+import { eq } from "drizzle-orm";
 import {
     APIError,
     addOAuthServerContext,
@@ -172,7 +173,13 @@ function buildAuth(options: AuthOptions) {
                             // A provider has verified the address: its invitation or domain is taken up at once.
                             // Someone who signs up with a password accepts the invitation themselves.
                             if (context?.path === "/callback/:id")
-                                await join(db, sso, user.id, user.email);
+                                await join(db, sso, user.id, user.email).catch(async (error) => {
+                                    // Without this the next sign-in finds an account that is on no team.
+                                    await (db as any)
+                                        .delete(schema.user)
+                                        .where(eq(schema.user.id, user.id));
+                                    throw error;
+                                });
                             return;
                         }
                         await createTeam(

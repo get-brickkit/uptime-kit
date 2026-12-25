@@ -25,7 +25,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
     SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
     eval "env_value=\${$key:-}"
     if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
-        env_line=$(sed -n "s/^$key=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
+        env_line=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
         # Compose fills in a $ outside single quotes. The file written below has only single quotes.
         case $env_line in
             "'"*) ;;

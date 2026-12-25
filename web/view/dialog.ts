@@ -110,7 +110,9 @@ const asked = (model: Model) => {
                   ? "Its history and incidents go with it."
                   : c.kind === "account"
                     ? c.name === YOUR_PASSWORD
-                        ? "A password reset by email sets a new one."
+                        ? model.instance?.passwordSignIn === false
+                            ? "Passwords are turned off on this server, so you cannot set a new one."
+                            : "A password reset by email sets a new one."
                         : "Signing in with it again links it back. To block it for good, block your account at the provider."
                     : "This cannot be undone.";
     return c.kind === "invitation"

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { account, invitation, member, organization, user } from "../src/auth-schema";
 import { bootstrapAdmin, issueSetupLink, linkDigest } from "../src/bootstrap";
 import { setupLink, verification } from "../src/db-schema";
@@ -294,6 +294,31 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         ]);
     });
 
+    it("leaves no account behind when joining the team fails, so the next try works", async () => {
+        const s = await server();
+        await s.invite("bob@example.com");
+        await s.db.execute(
+            sql`create function refuse_member() returns trigger language plpgsql as $$ begin raise exception 'crash'; end $$`,
+        );
+        try {
+            await s.db.execute(
+                sql`create trigger refuse_member before insert on member for each row execute function refuse_member()`,
+            );
+            signedInAs({ email: "bob@example.com" });
+            const { callback, cookie } = await start(s.x);
+            const answer = await s.x.send(callback.pathname + callback.search, "GET", undefined, {
+                ...ip(),
+                cookie,
+            });
+            expect(cookiesOf(answer)).not.toContain("session_token");
+            expect(await s.users()).toHaveLength(1);
+        } finally {
+            await s.db.execute(sql`drop function refuse_member() cascade`);
+        }
+        const bob = await signIn(s.x, { email: "bob@example.com" });
+        expect(await s.teamsOf(bob.user!.id)).toHaveLength(1);
+    });
+
     it("does not put a removed person back on the team", async () => {
         const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
         const dee = await signIn(s.x, { email: "dee@example.org" });
@@ -437,7 +462,9 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
 
         const second = await start(s.x);
         expect((await finish(s.x, second.callback, second.cookie)).user).not.toBeNull();
-        expect((await finish(s.x, second.callback, second.cookie)).user).toBeNull();
+        const replay = await finish(s.x, second.callback, second.cookie);
+        expect(replay.error).toBe("state_mismatch");
+        expect(replay.user).toBeNull();
     });
 
     it("takes no ID token posted straight to it", async () => {
