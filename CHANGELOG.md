@@ -4,6 +4,42 @@ Write the next release as a new section at the top, then run the release workflo
 Run workflow). It builds the image, then publishes the release with that section as its notes. A version that is
 already released is skipped.
 
+## 0.1.6
+
+**Wakebird went through airport security and had to leave a lot of things in the tray.**
+
+### 🪶 A smaller download
+
+The server came with an image editor, a WebAssembly engine, a second Postgres driver and a guide to where words end in
+Thai. It used none of them. They are gone.
+
+- The image you download went from 42.6 MB to 33.4 MB.
+- The program inside went from 75 MB to 59 MB on ARM, and from 74 MB to 57 MB on x64.
+- Every feature is still there. We ran the old and the new one through the same 114 steps and compared the answers.
+
+### 🐘 It asks the database once
+
+To draw the dashboard, Wakebird asked Postgres about each monitor, one by one, like a child on a long drive. With 25
+monitors that was 80 questions. Now it is a handful, and it stays a handful when you add more.
+
+- **The dashboard takes about 80% less processor time**, measured with 25 monitors. Monitor pages and public status pages
+  got the same treatment.
+- **It sits in about 50 MB of memory instead of 74 MB** when nothing is going on.
+- It does not start faster. It took about a tenth of a second before, and it still does.
+
+### 🔒 Encrypted means all of it
+
+If your `DATABASE_URL` ends in `?ssl=true` or `?ssl=require`, only some of the connections to your database were
+encrypted. Now all of them are. `?sslmode=require` was always right and stays the same.
+
+### Before you upgrade
+
+Most people have nothing to prepare. Your monitors, history, settings and sign-in all stay.
+
+Check one thing if your `DATABASE_URL` has `ssl=require`, or you set `PGSSLMODE` or `PGSSL`: Wakebird now checks the
+certificate of your database, and does not start if it cannot trust it. If your database has a self-signed certificate,
+mount that certificate into the container and set `NODE_EXTRA_CA_CERTS` to its path before you upgrade.
+
 ## 0.1.5
 
 **The response time chart went to the optician.**
