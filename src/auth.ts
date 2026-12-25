@@ -104,7 +104,11 @@ function signingKeys(db: unknown): NonNullable<JwtOptions["adapter"]> {
         if (!usable)
             await (db as any).transaction(async (tx: any) => {
                 // Else a try behind a locked table keeps its connection, and the next ones take the rest of them.
+                // And one whose link died before the commit keeps the row, and every next try waits for it.
                 await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${KEY_MS}`));
+                await tx.execute(
+                    sql.raw(`SET LOCAL idle_in_transaction_session_timeout = ${KEY_MS}`),
+                );
                 await tx.insert(schema.jwks).values(made).onConflictDoNothing();
             });
         mine = undefined;

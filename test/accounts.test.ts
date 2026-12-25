@@ -8,26 +8,39 @@ import { crudOf, expectStatus, fakeNet, hideKeys, open } from "./helpers";
 
 const suite = describeDatabase;
 
-/** The way to the test Postgres, on which a new signing key can get stuck and arrive later. */
+/** The way to the test Postgres, on which a statement can get stuck and arrive later, and answers can be slow. */
 const roadToPostgres = async () => {
     const url = new URL(TEST_DATABASE_URL!);
     const { hostname, port } = url;
-    const road = { stuck: false, arrive: [] as (() => void)[], url: "", close: () => {} };
+    const road = {
+        /** Holds back each connection that sends this, from there on. */
+        stuck: "",
+        arrive: [] as (() => void)[],
+        /** Called when a read of the signing keys passes. Its answer takes the milliseconds this returns. */
+        onRead: () => 0,
+        url: "",
+        close: () => {},
+    };
     const server = createServer((app) => {
         const database = connect(Number(port) || 5432, hostname);
         let kept: Buffer[] | undefined;
+        let slow = 0;
         app.on("data", (data: Buffer) => {
-            if (!kept && road.stuck && data.includes('insert into "jwks"')) {
+            if (!kept && road.stuck && data.includes(road.stuck)) {
                 const mine: Buffer[] = (kept = []);
                 road.arrive.push(() => {
                     kept = undefined;
                     database.write(Buffer.concat(mine));
                 });
             }
+            slow = data.includes('from "jwks"') ? road.onRead() : 0;
             if (kept) kept.push(data);
             else database.write(data);
         });
-        database.on("data", (data) => void app.write(data));
+        database.on("data", (data) => {
+            if (slow) setTimeout(() => app.write(data), slow);
+            else app.write(data);
+        });
         app.on("close", () => database.destroy());
         database.on("close", () => app.destroy());
         for (const socket of [app, database]) socket.on("error", () => {});
@@ -128,6 +141,8 @@ suite("accounts", () => {
         }, 30_000);
 
     describe("while a new signing key cannot be stored", () => {
+        // Each person has an address of their own: one address may read its session 100 times a minute.
+        let person = 0;
         const start = async (options: Parameters<typeof open>[0]) => {
             const x = await open();
             await x.signUp("ann@example.com");
@@ -136,10 +151,13 @@ suite("accounts", () => {
             const changed = await open({ authSecret: "y".repeat(40), ...options });
             const { cookie } = await changed.signIn("ann@example.com", "correct horse battery");
             /** What a few people at once are told, or "nothing" when nobody hears back. */
-            const ask = async () => {
+            const ask = async (people = 5) => {
                 const answers = Promise.all(
-                    Array.from({ length: 5 }, () =>
-                        changed.send("/api/auth/get-session", "GET", undefined, { cookie }),
+                    Array.from({ length: people }, () =>
+                        changed.send("/api/auth/get-session", "GET", undefined, {
+                            cookie,
+                            "x-forwarded-for": `10.77.0.${++person}`,
+                        }),
                     ),
                 );
                 const told = await Promise.race([answers, Bun.sleep(8_000)]);
@@ -153,17 +171,55 @@ suite("accounts", () => {
             const road = await roadToPostgres();
             try {
                 const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 4 });
-                road.stuck = true;
+                // At its start: Postgres ends a transaction that goes quiet later.
+                road.stuck = "begin";
                 expect(await ask()).toEqual([500]);
                 expect(await ask()).toEqual([500]);
                 expect(road.arrive).toHaveLength(2);
-                road.stuck = false;
+                road.stuck = "";
                 expect(await ask()).toEqual([200]);
                 expect(await made()).toBe(1);
                 for (const arrive of road.arrive) arrive();
                 await Bun.sleep(500);
                 expect(await made()).toBe(1);
                 expect(await ask()).toEqual([200]);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("works again after the link died before the key was committed", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 2 });
+                road.stuck = "commit";
+                expect(await ask()).toEqual([500]);
+                road.stuck = "";
+                expect(road.arrive).toHaveLength(1);
+                // More than once: the pool must not hand out the connection that Postgres closed.
+                for (let i = 0; i < 5; i++) expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("makes one key when an old try arrives while a new one looks for a key", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 4 });
+                road.stuck = "begin";
+                expect(await ask()).toEqual([500]);
+                road.stuck = "";
+                // Better Auth reads the keys twice, and the third read is the look before a key is stored.
+                let reads = 0;
+                road.onRead = () => {
+                    if (++reads === 3) setTimeout(road.arrive[0]!, 250);
+                    return 800;
+                };
+                expect(await ask(1)).toEqual([200]);
+                expect(reads).toBe(3);
+                expect(await made()).toBe(1);
             } finally {
                 road.close();
             }
