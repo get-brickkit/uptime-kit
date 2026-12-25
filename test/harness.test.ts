@@ -1,8 +1,17 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATABASE_TIMEOUT_MS, describeDatabase, hasDatabase, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
+
+const postgresError = (code: string, message: string) => {
+    const fields = `SFATAL\0VFATAL\0C${code}\0M${message}\0\0`;
+    const length = Buffer.alloc(4);
+    length.writeInt32BE(Buffer.byteLength(fields) + 4);
+    return Buffer.concat([Buffer.from("E"), length, Buffer.from(fields)]);
+};
 
 describeDatabase("the test harness", () => {
     it("starts the app before it serves requests, so Brick does not warn", async () => {
@@ -116,20 +125,45 @@ describe.skipIf(!hasDatabase)("time limits", () => {
         },
         DATABASE_TIMEOUT_MS,
     );
+
+    it(
+        "gives a file that set a limit of its own that limit back",
+        async () => {
+            const child = Bun.spawn([process.execPath, "test", "./test/fixtures/own-limit.ts"], {
+                cwd: join(import.meta.dir, ".."),
+                env: { ...process.env, CLAUDECODE: "", AGENT: "" },
+                stdout: "ignore",
+                stderr: "pipe",
+            });
+            const output = await new Response(child.stderr).text();
+            expect(output).toContain("(pass) database > may be slow");
+            expect(output).toContain("(fail) pure > keeps the file's limit");
+            expect(output).toContain("timed out after 300ms");
+        },
+        DATABASE_TIMEOUT_MS,
+    );
 });
 
 describe.skipIf(!hasDatabase)("a test database that changes in the middle of a run", () => {
-    // Lets the first connection through to the real server, which is the check before the tests. `later` takes the rest.
-    const run = async (later: (client: Socket) => void, timeoutSec: number) => {
+    // Lets the first connection through to the real server, the one held for the whole run. `later` takes the rest.
+    const run = async (
+        later: (client: Socket, forward: (client: Socket) => void) => void,
+        timeoutSec: number,
+        first_?: (client: Socket) => void,
+    ) => {
         const real = new URL(TEST_DATABASE_URL!);
         let first = true;
-        const proxy = createServer((client) => {
-            client.on("error", () => {});
-            if (!first) return later(client);
-            first = false;
+        const forward = (client: Socket) => {
             const server = connect(Number(real.port || 5432), real.hostname);
             server.on("error", () => client.destroy());
             client.pipe(server).pipe(client);
+        };
+        const proxy = createServer((client) => {
+            client.on("error", () => {});
+            if (!first) return later(client, forward);
+            first = false;
+            forward(client);
+            first_?.(client);
         });
         await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
         const url = new URL(real);
@@ -169,11 +203,8 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
     it(
         "keeps running when the server answers with an error",
         async () => {
-            // The error Postgres sends when every connection is taken.
-            const fields = "SFATAL\0VFATAL\0C53300\0Msorry, too many clients already\0\0";
-            const length = Buffer.alloc(4);
-            length.writeInt32BE(fields.length + 4);
-            const error = Buffer.concat([Buffer.from("E"), length, Buffer.from(fields)]);
+            // What Postgres says when every connection is taken.
+            const error = postgresError("53300", "sorry, too many clients already");
             let refused = 0;
             const { output, code } = await run((client) => {
                 client.once("data", () => {
@@ -184,6 +215,87 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
             expect(refused).toBeGreaterThan(0);
             expect(output).not.toContain("Cannot reach");
             expect(code).toBe(0);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "stops the run with one line when the server restarts, though it is back at once",
+        async () => {
+            const { output, code } = await run(
+                (client, forward) => forward(client),
+                5,
+                (held) => setTimeout(() => held.destroy(), 3000),
+            );
+            expect(output).toContain("closed the connection: it stopped or restarted");
+            expect(code).toBe(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+});
+
+describe("what a run says and leaves behind", () => {
+    const child = async (env: Record<string, string> = {}) => {
+        const run = Bun.spawn([process.execPath, "test", "test/dither.test.ts"], {
+            cwd: join(import.meta.dir, ".."),
+            env: { ...process.env, ...env },
+            stdout: "ignore",
+            stderr: "pipe",
+            timeout: 45_000,
+        });
+        const [output, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
+        return { output, code };
+    };
+
+    it(
+        "says what the server said when it refuses the password",
+        async () => {
+            const error = postgresError(
+                "28P01",
+                'password authentication failed for user "uptime"',
+            );
+            const server = createServer((client) => {
+                client.on("error", () => {});
+                client.once("data", () => client.end(error));
+            });
+            await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const { port } = server.address() as { port: number };
+            try {
+                const { output, code } = await child({
+                    TEST_DATABASE_URL: `postgresql://uptime:s3cret@127.0.0.1:${port}/x_test`,
+                    PGCONNECT_TIMEOUT: "1",
+                });
+                expect(output).toContain(
+                    'password authentication failed for user "uptime" (28P01)',
+                );
+                expect(output).not.toContain("Cannot reach");
+                expect(output).not.toContain("s3cret");
+                expect(code).toBe(1);
+            } finally {
+                server.close();
+            }
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "removes the temporary folder of a run that was killed, and not of one still going",
+        async () => {
+            const killed = join(tmpdir(), "wakebird-test-999999999-killed");
+            const going = join(tmpdir(), `wakebird-test-${process.pid}-going`);
+            // As another user's folder in a shared /tmp: it cannot be removed, and the run goes on.
+            const locked = join(tmpdir(), "wakebird-test-999999999-locked");
+            mkdirSync(killed);
+            mkdirSync(going);
+            mkdirSync(join(locked, "inside"), { recursive: true });
+            chmodSync(locked, 0o500);
+            try {
+                expect((await child()).code).toBe(0);
+                expect([existsSync(killed), existsSync(going)]).toEqual([false, true]);
+            } finally {
+                // Root removes it all the same, and then there is nothing to unlock.
+                if (existsSync(locked)) chmodSync(locked, 0o700);
+            }
         },
         DATABASE_TIMEOUT_MS,
     );
