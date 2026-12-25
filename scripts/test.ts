@@ -131,8 +131,9 @@ const stop = ({ pid }: Bun.Subprocess, signal: NodeJS.Signals) => {
     try {
         process.kill(-pid, signal);
     } catch (error) {
-        // It ended just now.
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        // It ended just now. macOS says EPERM while nobody has taken note of the end yet.
+        const { code } = error as NodeJS.ErrnoException;
+        if (code !== "ESRCH" && code !== "EPERM") throw error;
     }
 };
 
@@ -195,7 +196,7 @@ async function run(file: string, part: number, logs: string) {
 const started = performance.now();
 const dropDatabases = await claimDatabases();
 const logs = mkdtempSync(join(tmpdir(), "wakebird-run-"));
-for (const signal of ["SIGINT", "SIGTERM"] as const)
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.on(signal, () => {
         stopped = true;
         for (const child of running) stop(child, "SIGTERM");
