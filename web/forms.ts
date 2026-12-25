@@ -1,3 +1,4 @@
+import { isHost } from "./shared/address";
 import { CHANNEL_SPECS, type ChannelKind } from "./shared/channel-kinds";
 import type { StatusPage } from "./schemas";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
@@ -82,6 +83,14 @@ function parseHeaders(text: string): Built<{ name: string; value: string }[]> {
         headers.push({ name, value: line.slice(colon + 1).trim() });
     }
     return headers.length > 20 ? fail("Use at most 20 headers") : { ok: true, value: headers };
+}
+
+/** Whether the headers typed may ask for another site: a `Host` line added, removed or given a value. */
+export function touchesHost(savedNames: readonly string[], text: string): boolean {
+    const typed = parseHeaders(text);
+    if (!typed.ok) return false;
+    const hosts = typed.value.filter((h) => isHost(h.name));
+    return hosts.length !== savedNames.filter(isHost).length || hosts.some((h) => h.value !== "");
 }
 
 function parseTags(text: string): Built<{ name: string; color: string }[]> {

@@ -6,7 +6,7 @@ export const updateMonitorTool = uptime.tool(
     write({
         name: "update_monitor",
         description:
-            "Change a monitor's settings. Send only what changes. Use pause_monitor to pause or resume it. Saved header values are not sent to another server: when url changes scheme, host or port, send headers with their values again (ask the person), or [] to drop them.",
+            "Change a monitor's settings. Send only what changes. Use pause_monitor to pause or resume it. Saved header values are not sent to another server: when url changes scheme, host or port, or a Host header is added, changed or removed, send headers with their values again (ask the person), or [] to drop them.",
         input: Schema.Struct({
             id: id("A monitor id from list_monitors"),
             url: Schema.optional(

@@ -38,9 +38,19 @@ export const renderTemplate = (template: string, values: Record<string, string>)
         JSON.stringify(values[key] ?? "").slice(1, -1),
     );
 
+/** A server address without its `user:password@`, which is never sent and must not be shown. */
+function withoutLogin(value: string): string {
+    if (!URL.canParse(value)) return value;
+    const url = new URL(value);
+    if (url.username === "" && url.password === "") return value;
+    url.username = "";
+    url.password = "";
+    return url.toString().replace(/\/+$/, "");
+}
+
 export function maskValue(name: string, value: string): string {
     if (value === "") return "";
-    if (PUBLIC_FIELDS.has(name)) return value;
+    if (PUBLIC_FIELDS.has(name)) return withoutLogin(value);
     if (name === "url") return redactUrl(value, true) || "…";
     if (name === "email") return maskEmail(value) || "…";
     if (name === "headers")
@@ -109,6 +119,12 @@ export function normalizeConfig(
             continue;
         }
         if (value.length > 4000) return { config: null, problem: `${f.label} is too long` };
+        if (f.input === "url" && !f.secret && withoutLogin(value) !== value)
+            return {
+                config: null,
+                problem:
+                    "Give the server address without a login (user:password@): it is never sent",
+            };
         if (f.input === "email" && !EMAIL.test(value))
             return { config: null, problem: "An email channel needs an email address" };
         if (f.input === "select" && !f.choices?.some(([v]) => v === value))

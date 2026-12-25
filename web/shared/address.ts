@@ -11,3 +11,6 @@ export function samePlace(saved: string, next: string, whole = false): boolean {
     };
     return place(saved) === place(next);
 }
+
+/** A `Host` header names the site that gets the request, over HTTPS too, so it is part of where a value is sent. */
+export const isHost = (name: string) => name.trim().toLowerCase() === "host";

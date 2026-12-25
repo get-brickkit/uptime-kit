@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import postgres from "postgres";
 import { samePlace } from "../web/shared/address";
 import { CHANNEL_KINDS, CHANNEL_SPECS } from "../web/shared/channel-kinds";
-import { smtpPayload } from "../web/forms";
+import { smtpPayload, touchesHost } from "../web/forms";
 import { bootstrapAdmin } from "../src/bootstrap";
 import { normalizeConfig } from "../src/channels";
 import { createMailer, decryptSecret } from "../src/mail";
@@ -91,6 +91,19 @@ describe("the rule", () => {
                 expect.stringContaining("again"),
             ]);
         }
+    });
+
+    it("the monitor form notices a Host line added, removed or filled in", () => {
+        const saved = ["Authorization", "Host"];
+        expect(touchesHost(saved, "Authorization: \nHost: ")).toBe(false);
+        expect(touchesHost(saved, "Authorization: \nhost: \n")).toBe(false);
+        for (const text of [
+            "Authorization: ",
+            "Authorization: \nHost: other.test",
+            "Authorization: \nHost: \nHOST: ",
+        ])
+            expect(touchesHost(saved, text)).toBe(true);
+        expect(touchesHost(["Authorization"], "Authorization: \nHost: other.test")).toBe(true);
     });
 
     it("the mail form drops the password for a new server with no login, and only then", () => {

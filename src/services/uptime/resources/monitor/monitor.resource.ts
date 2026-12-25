@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { and, eq } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
-import { samePlace } from "../../../../../web/shared/address";
+import { isHost, samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
 import { channels } from "../channel/channels.table";
@@ -17,6 +17,10 @@ import { Actor } from "../../actor";
 import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
+
+type Header = { name: string; value: string };
+const hostsIn = (headers: readonly Header[]) =>
+    JSON.stringify(headers.filter((h) => isHost(h.name)).map((h) => h.value.trim().toLowerCase()));
 
 type Shape = {
     type: string;
@@ -312,26 +316,27 @@ export const monitor = Brick.crud(uptime, {
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
-            const given = data.headers as { name: string; value: string }[] | undefined;
-            const kept = (name: string) =>
-                row.headers.find((old) => old.name.toLowerCase() === name.toLowerCase())?.value ??
-                "";
-            if (
-                row.type === "http" &&
-                data.url !== undefined &&
-                !samePlace(row.url, String(data.url)) &&
-                (given === undefined
-                    ? row.headers.some((h) => h.value !== "")
-                    : given.some((h) => h.value === "" && kept(h.name) !== ""))
-            )
+            const given = data.headers as Header[] | undefined;
+            // A blank value keeps the saved one. The second of a repeated name keeps the second, and so on.
+            const headers = given?.map((h, i) => {
+                const same = (other: Header) => other.name.toLowerCase() === h.name.toLowerCase();
+                const saved = row.headers.filter(same)[given.slice(0, i).filter(same).length];
+                return { name: h.name, value: h.value || (saved?.value ?? "") };
+            });
+            const changed =
+                data.url !== undefined && !samePlace(row.url, String(data.url))
+                    ? "the server address changed"
+                    : headers && hostsIn(headers) !== hostsIn(row.headers)
+                      ? "the Host header changed"
+                      : null;
+            const carried = given
+                ? given.some((h, i) => h.value === "" && headers![i]!.value !== "")
+                : row.headers.some((h) => h.value !== "");
+            if (row.type === "http" && changed && carried)
                 error.BAD_REQUEST(
-                    "Enter the header values again: the server address changed. Remove a header to save without it",
+                    `Enter the header values again: ${changed}. Remove a header to save without it`,
                 );
-            if (given !== undefined)
-                data.headers = given.map((h) => ({
-                    name: h.name,
-                    value: h.value || kept(h.name),
-                }));
+            if (headers) data.headers = headers;
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (
