@@ -565,6 +565,60 @@ describe.skipIf(!hasDatabase)("a Host header says which site gets a monitor's va
     });
 });
 
+describe.skipIf(!hasDatabase)("the headers of a monitor", () => {
+    it("a no-break space after a Host value is another host, a space or tab is not", async () => {
+        const { monitor, id, saved } = await monitorApp([TOKEN, given("Host", TENANT)]);
+        for (const same of [` ${TENANT}\t`, TENANT])
+            await expectStatus(
+                await monitor.update(id, {
+                    headers: [blank("Authorization"), given("Host", same)],
+                }),
+                200,
+            );
+        for (const other of [`${TENANT}\u00a0`, `\u00a0${TENANT}`])
+            expect(
+                await refusal(
+                    await monitor.update(id, {
+                        headers: [blank("Authorization"), given("Host", other)],
+                    }),
+                ),
+            ).toContain("the Host header changed");
+        expect((await saved()).headers[1]).toEqual(given("Host", TENANT));
+    });
+
+    it("Content-Length and Transfer-Encoding are refused, on a new monitor and on a saved one", async () => {
+        const { x, a, monitor, id, saved } = await monitorApp();
+        for (const name of ["Content-Length", "transfer-encoding", "TRANSFER-ENCODING"]) {
+            const headers = [given(name, "1")];
+            const wanted = `Remove the ${name} header`;
+            expect(await refusal(await monitor.update(id, { headers }))).toContain(wanted);
+            const made = await a.raw("/api/uptime/monitor", {
+                name: "m",
+                type: "http",
+                url: OLD,
+                headers,
+            });
+            expect(await refusal(made)).toContain(wanted);
+        }
+        expect((await saved()).headers).toEqual([TOKEN]);
+        expect(await x.rows(monitors)).toHaveLength(1);
+    });
+
+    it("a monitor that had one from before is checked without it, and can still be changed", async () => {
+        const { x, monitor, id, sent } = await monitorApp();
+        const headers = [
+            TOKEN,
+            given("content-length", "3"),
+            given("Transfer-Encoding", "chunked"),
+        ];
+        await (x.db as any).update(monitors).set({ headers }).where(eq(monitors.id, id));
+        expect((await sent()).headers).toEqual({ Authorization: SECRET });
+        await expectStatus(await monitor.update(id, { name: "renamed" }), 200);
+        await expectStatus(await monitor.update(id, { headers: [blank("Authorization")] }), 200);
+        expect((await sent()).headers).toEqual({ Authorization: SECRET });
+    });
+});
+
 describe.skipIf(!hasDatabase)("a login in a server address", () => {
     const servers = KINDS.filter((c) => c.field !== "url");
     const LOGIN = "https://me:PASSWORD@old.example.test";
