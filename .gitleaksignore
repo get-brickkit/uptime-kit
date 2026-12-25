@@ -1,0 +1,5 @@
+# One line per finding that is not a secret: the fingerprint gitleaks prints. A real key is revoked, not listed here.
+# YOUR_API_KEY in the curl example of the API keys page.
+ff45de09a52907a10af184cac985ed6e17fab04b:web/view/api-keys.ts:curl-auth-header:228
+# The made-up PagerDuty key of the import test.
+ff45de09a52907a10af184cac985ed6e17fab04b:test/import.test.ts:generic-api-key:202
