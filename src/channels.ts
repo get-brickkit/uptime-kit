@@ -5,6 +5,7 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "../web/shared/channel-kinds";
+import { samePlace } from "../web/shared/address";
 import { redactUrl } from "./logic";
 
 export type { ChannelConfig, ChannelKind };
@@ -50,6 +51,40 @@ export function maskValue(name: string, value: string): string {
 export const maskConfig = (config: ChannelConfig): ChannelConfig =>
     Object.fromEntries(Object.entries(config).map(([k, v]) => [k, maskValue(k, String(v))]));
 
+/** Whether the request sends this channel's secrets somewhere they were not saved for. */
+const moved = (kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) =>
+    CHANNEL_SPECS[kind].fields.some((f) => {
+        const saved = keep[f.name] ?? f.fallback;
+        if (f.input !== "url" || saved === undefined) return false;
+        const next = String(input[f.name] ?? "")
+            .trim()
+            .replace(/\/+$/, "");
+        return next !== "" && !samePlace(saved, next, f.secret);
+    });
+
+/** What to say to a request that moves a channel and leaves its saved secrets behind. */
+function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) {
+    const missing = CHANNEL_SPECS[kind].fields.filter(
+        (f) =>
+            f.secret &&
+            f.input !== "url" &&
+            keep[f.name] &&
+            !String(input[f.name] ?? "").trim() &&
+            (f.required || input[f.name] === undefined),
+    );
+    const what = kind === "webhook" ? "address" : "server address";
+    const said = missing.map((f) => {
+        const label = f.label.split(/[,(]/)[0]!.trim();
+        const without = f.required ? "" : ` (or send "${f.name}": "" to save without it)`;
+        return `Enter the ${label[0]!.toLowerCase()}${label.slice(1)} again${without}: the ${what} changed.`;
+    });
+    if (kind === "webhook" && keep[SIGNING_FIELD] && input[SIGNING_FIELD] !== "")
+        said.push(
+            `The signing secret cannot move to another address: send "${SIGNING_FIELD}": "" and make a new one after saving.`,
+        );
+    return said.join(" ");
+}
+
 export function normalizeConfig(
     kind: ChannelKind,
     input: Record<string, unknown>,
@@ -58,7 +93,11 @@ export function normalizeConfig(
     const config: ChannelConfig = {};
     for (const f of CHANNEL_SPECS[kind].fields) {
         let value = String(input[f.name] ?? "").trim();
-        if (value === "") value = keep[f.name] ?? "";
+        if (value === "" && keep[f.name]) {
+            if (!(f.secret && f.input !== "url" && moved(kind, input, keep))) value = keep[f.name]!;
+            else if (f.required || input[f.name] === undefined)
+                return { config: null, problem: bringAgain(kind, input, keep) };
+        }
         if (value === "") value = f.fallback ?? "";
         if (value === "") {
             if (f.required) return { config: null, problem: `${f.label} is required` };
@@ -98,7 +137,11 @@ export function normalizeConfig(
             }
         }
         const signing = keep[SIGNING_FIELD];
-        if (signing) config[SIGNING_FIELD] = signing;
+        if (signing) {
+            if (!moved(kind, input, keep)) config[SIGNING_FIELD] = signing;
+            else if (input[SIGNING_FIELD] !== "")
+                return { config: null, problem: bringAgain(kind, input, keep) };
+        }
     }
     return { config, problem: null };
 }

@@ -61,7 +61,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## HTTP options
 
-- Method, request headers and request body. Header values are secrets: they are never shown again, only the names.
+- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Another path on the same server keeps them.
 - Ignore TLS errors, for a self-signed certificate.
 - Accepted status codes, as a list and ranges: \`200-299,301\`. The default is \`200-399\`.
 - Follow redirects, on by default, up to 5 hops. Headers and body are dropped on a redirect to another origin, and every hop is checked against the address rules.
@@ -137,7 +137,9 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 
 ## Secrets
 
-Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
+Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Change a channel through the API and leave a secret empty to keep the saved one.
+
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), send the token or key again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
 
 ## Send on recovery
 
@@ -540,7 +542,7 @@ Set variables in the environment of the process. The install script writes them 
 
 Mail (password resets, invitations, email alerts) uses the first of these that exists:
 
-1. On a self-hosted server, the mail server an owner or admin saved under Settings, Mail. Its password is sealed under a key made from \`AUTH_SECRET\`, and nothing returns it. If you change \`AUTH_SECRET\`, enter the password again.
+1. On a self-hosted server, the mail server an owner or admin saved under Settings, Mail. Its password is sealed under a key made from \`AUTH_SECRET\`, and nothing returns it. If you change \`AUTH_SECRET\`, or the server's host, port or encryption, enter the password again.
 2. \`SMTP_URL\` and \`MAIL_FROM\`.
 3. Otherwise the mail is written to the log.
 

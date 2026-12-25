@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { and, eq } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
+import { samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
 import { channels } from "../channel/channels.table";
@@ -298,17 +299,29 @@ export const monitor = Brick.crud(uptime, {
             const [row]: (typeof monitors.$inferSelect)[] = yield* tx
                 .select()
                 .from(monitors)
-                .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
+                .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)))
+                // Another update must not change the address or the headers between this read and the write.
+                .for("update");
             if (!row) return;
-            if (data.headers !== undefined)
-                data.headers = (data.headers as { name: string; value: string }[]).map((h) => ({
+            const given = data.headers as { name: string; value: string }[] | undefined;
+            const kept = (name: string) =>
+                row.headers.find((old) => old.name.toLowerCase() === name.toLowerCase())?.value ??
+                "";
+            if (
+                row.type === "http" &&
+                data.url !== undefined &&
+                !samePlace(row.url, String(data.url)) &&
+                (given === undefined
+                    ? row.headers.some((h) => h.value !== "")
+                    : given.some((h) => h.value === "" && kept(h.name) !== ""))
+            )
+                error.BAD_REQUEST(
+                    "Enter the header values again: the server address changed. Remove a header to save without it",
+                );
+            if (given !== undefined)
+                data.headers = given.map((h) => ({
                     name: h.name,
-                    value:
-                        h.value !== ""
-                            ? h.value
-                            : (row.headers.find(
-                                  (old) => old.name.toLowerCase() === h.name.toLowerCase(),
-                              )?.value ?? ""),
+                    value: h.value || kept(h.name),
                 }));
             const { net } = yield* Network;
             const problem = yield* Effect.promise(() =>

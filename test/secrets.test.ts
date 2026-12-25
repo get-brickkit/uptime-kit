@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { Effect, Layer } from "effect";
 import postgres from "postgres";
+import { samePlace } from "../web/shared/address";
+import { CHANNEL_KINDS, CHANNEL_SPECS, SIGNING_FIELD } from "../web/shared/channel-kinds";
+import { smtpPayload } from "../web/forms";
 import { bootstrapAdmin } from "../src/bootstrap";
+import { normalizeConfig } from "../src/channels";
 import { createMailer, decryptSecret } from "../src/mail";
 import { Mailer, notifierLayer } from "../src/notify";
 import { channels, instanceSettings, monitors } from "../src/schema";
@@ -52,6 +56,53 @@ const KINDS = [
     },
 ] as const;
 
+describe("the rule", () => {
+    it("a server is its scheme, host and port; a secret address is all of it", () => {
+        const at = "https://a.test/one";
+        for (const next of ["https://A.TEST:443/two", "https://a.test"])
+            expect(samePlace(at, next)).toBe(true);
+        for (const next of [
+            "http://a.test/one",
+            "https://a.test:8443/one",
+            "https://a.test.evil.test/one",
+            "https://a.test@evil.test/one",
+            "not an address",
+        ])
+            expect(samePlace(at, next)).toBe(false);
+        expect(samePlace(at, "https://a.test/two", true)).toBe(false);
+        expect(samePlace(at, "https://a.test/one?x=1", true)).toBe(false);
+        expect(samePlace(at, "https://A.test/one", true)).toBe(true);
+    });
+
+    it("no kind carries a saved secret to a new address, whatever fields it has", () => {
+        for (const kind of CHANNEL_KINDS) {
+            const { fields } = CHANNEL_SPECS[kind];
+            const addresses = fields.filter((f) => f.input === "url");
+            const secrets = fields.filter((f) => f.secret && f.input !== "url");
+            if (addresses.length === 0) continue;
+            const keep = Object.fromEntries([
+                ...fields.map((f) => [f.name, f.fallback ?? `saved-${f.name}`]),
+                ...addresses.map((f) => [f.name, "https://old.test/a"]),
+                [SIGNING_FIELD, "saved-signing"],
+            ]);
+            const input = Object.fromEntries(addresses.map((f) => [f.name, "https://new.test/a"]));
+            const made = JSON.stringify(normalizeConfig(kind, input, keep).config ?? {});
+            for (const name of [...secrets.map((f) => f.name), "signing"])
+                expect([kind, made]).toEqual([kind, expect.not.stringContaining(`saved-${name}`)]);
+        }
+    });
+
+    it("the mail form drops the password for a new server with no login, and only then", () => {
+        const saved = { host: "a.test", port: 465, secure: true, user: "u", from: "a@b.test" };
+        const sent = (fields: Record<string, string>) =>
+            (smtpPayload(fields, saved) as { value: Record<string, unknown> }).value;
+        expect(sent({ "smtp.host": "b.test", "smtp.user": "" }).password).toBe("");
+        expect("password" in sent({ "smtp.host": "b.test" })).toBe(false);
+        expect("password" in sent({ "smtp.user": "" })).toBe(false);
+        expect("password" in sent({ "smtp.host": "A.test" })).toBe(false);
+    });
+});
+
 interface Request {
     url: string;
     headers: Record<string, string>;
@@ -98,7 +149,8 @@ async function channelApp() {
 
 const refusal = async (response: Response) => {
     await expectStatus(response, 400);
-    return ((await response.json()) as { error: { message: string } }).error.message;
+    const { message } = (await response.json()) as { message: string };
+    return message;
 };
 
 describe.skipIf(!hasDatabase)("a channel's saved secret stays with its address", () => {
@@ -110,8 +162,9 @@ describe.skipIf(!hasDatabase)("a channel's saved secret stays with its address",
             const before = await saved(id);
             for (const moved of Object.values(MOVED)) {
                 const address = c.address.replace(OLD, moved);
-                expect(await refusal(await channel.update(id, { config: { [c.field]: address } })))
-                    .toContain("again");
+                expect(
+                    await refusal(await channel.update(id, { config: { [c.field]: address } })),
+                ).toContain("again");
                 if (!c.optional) {
                     const blank = Object.fromEntries(Object.keys(c.secret).map((k) => [k, ""]));
                     await expectStatus(
@@ -275,9 +328,7 @@ describe.skipIf(!hasDatabase)("a monitor's saved header values stay with its ser
         for (const moved of Object.values(MOVED))
             for (const data of [{}, { headers: blankHeader }])
                 expect(
-                    await refusal(
-                        await monitor.update(id, { url: `${moved}/health`, ...data }),
-                    ),
+                    await refusal(await monitor.update(id, { url: `${moved}/health`, ...data })),
                 ).toContain("header values again");
         expect((await saved()).url).toBe(`${OLD}/health`);
         expect(await sent()).toMatchObject({
@@ -308,9 +359,15 @@ describe.skipIf(!hasDatabase)("a monitor's saved header values stay with its ser
         expect((await sent()).headers).toEqual({});
     });
 
-    it("a header with no saved value does not hold the address", async () => {
-        const { monitor, id } = await monitorApp([{ name: "X-Empty", value: "" }]);
+    it("headers that are never sent, or have no value, do not hold the address", async () => {
+        const { x, a, monitor, id } = await monitorApp([{ name: "X-Empty", value: "" }]);
         await expectStatus(await monitor.update(id, { url: EVIL }), 200);
+        const cert = await x.addMonitor(a, {
+            type: "cert",
+            url: `${OLD}/`,
+            headers: [{ name: "Authorization", value: SECRET }],
+        });
+        await expectStatus(await monitor.update(cert.id, { url: `${EVIL}/` }), 200);
     });
 
     it("an agent gets the same answer", async () => {
@@ -430,11 +487,12 @@ describe.skipIf(!hasDatabase)("two updates at once", () => {
 
     it("a monitor keeping its header values does not hand them to a new address", async () => {
         const { monitor, id, saved } = await monitorApp();
-        await atOnce("monitors", id, [
-            () => monitor.update(id, { url: EVIL, headers: [{ name: "Authorization", value: "" }] }),
-            () => monitor.update(id, { url: EVIL, headers: [{ name: "Authorization", value: "m" }] }),
+        const answers = await atOnce("monitors", id, [
+            () =>
+                monitor.update(id, { url: EVIL, headers: [{ name: "Authorization", value: "m" }] }),
             () => monitor.update(id, { headers: blankHeader }),
         ]);
+        expect(answers.map((r) => r.status)).toEqual([200, 200]);
         const row = await saved();
         expect(row.url).toBe(EVIL);
         expect(JSON.stringify(row.headers)).not.toContain(SECRET);

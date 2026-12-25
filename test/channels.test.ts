@@ -585,10 +585,10 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
         const [row] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
         expect(row.config.secret).toBe(secret);
         await crudOf(a, "channel").update(hook.id, {
-            config: { url: "https://w.test/other", secret: "whsec_mine" },
+            config: { headers: "X-Env: prod", secret: "whsec_mine" },
         });
         const [after] = (await x.rows(channels)).filter((r: any) => r.id === hook.id);
-        expect(after.config).toEqual({ url: "https://w.test/other", secret });
+        expect(after.config).toEqual({ url: "https://w.test/h", headers: "X-Env: prod", secret });
         const slack = await a.call("/api/uptime/channel", {
             name: "s",
             kind: "slack",

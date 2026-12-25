@@ -1,5 +1,6 @@
 import type { Html } from "foldkit/html";
 import { dateTime } from "../domain";
+import { smtpMoved } from "../forms";
 import { Message, type Model } from "../model";
 import { settingsTab, type SettingsTab } from "../route";
 import { apiKeysPanel } from "./api-keys";
@@ -246,9 +247,11 @@ const mail = (h: H, model: Model): Html => {
                                         label: "Password",
                                         type: "password",
                                         autocomplete: "new-password",
-                                        hint: current.hasPassword
-                                            ? "A password is saved. Leave this blank to keep it."
-                                            : "Leave blank if the server needs none.",
+                                        hint: !current.hasPassword
+                                            ? "Leave blank if the server needs none."
+                                            : smtpMoved(model.fields, current)
+                                              ? "The mail server changed, so enter the password again. Clear the username if the new server needs no login."
+                                              : "A password is saved. Leave this blank to keep it.",
                                     }),
                                     textField(h, model, {
                                         key: "smtp.from",

@@ -402,9 +402,17 @@ export function settingsFields(m: {
     };
 }
 
+type SavedSmtp = { host: string; port: number; secure: boolean; user: string; from: string };
+
+/** Whether the form names another mail server, which the saved password is not sent to. */
+export const smtpMoved = (fields: Fields, saved: SavedSmtp) =>
+    (fields["smtp.host"] ?? saved.host).trim().toLowerCase() !== saved.host.toLowerCase() ||
+    Number(fields["smtp.port"] ?? saved.port) !== saved.port ||
+    ((fields["smtp.secure"] ?? (saved.secure ? "tls" : "starttls")) === "tls") !== saved.secure;
+
 export function smtpPayload(
     fields: Fields,
-    saved: { host: string; port: number; secure: boolean; user: string; from: string } | null,
+    saved: SavedSmtp | null,
 ): Built<Record<string, unknown>> {
     const f = (name: string, fallback: string) => (fields[`smtp.${name}`] ?? fallback).trim();
     const host = f("host", saved?.host ?? "");
@@ -414,15 +422,18 @@ export function smtpPayload(
     const from = f("from", saved?.from ?? "");
     if (from === "") return fail("Enter the address mail comes from");
     const password = fields["smtp.password"] ?? "";
+    const user = f("user", saved?.user ?? "");
+    // A new server with no login: say so, or the server asks for the old password again.
+    const noLogin = user === "" && saved !== null && smtpMoved(fields, saved);
     return {
         ok: true,
         value: {
             host,
             port: port.value,
             secure: f("secure", saved?.secure ? "tls" : "starttls") === "tls",
-            user: f("user", saved?.user ?? ""),
+            user,
             from,
-            ...(password === "" ? {} : { password }),
+            ...(password === "" && !noLogin ? {} : { password }),
         },
     };
 }

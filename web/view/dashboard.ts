@@ -10,6 +10,7 @@ import {
     statusOf,
     summarize,
 } from "../domain";
+import { samePlace } from "../shared/address";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
@@ -392,6 +393,7 @@ const monitorFields = (
     prefix: string,
     type: string,
     creating: boolean,
+    saved?: MonitorView,
 ): Html => {
     const f = (name: string) => `${prefix}.${name}`;
     const grid = (title: string, fields: readonly Html[]): Html =>
@@ -399,6 +401,13 @@ const monitorFields = (
             ? h.empty
             : section(h, { title, level: 3 }, [h.div([h.Class("fields")], [...fields])]);
     const http = type === "http";
+    const url = model.fields[f("url")]?.trim() ?? "";
+    const movesHeaders =
+        http &&
+        saved !== undefined &&
+        saved.headerNames.length > 0 &&
+        URL.canParse(url) &&
+        !samePlace(saved.target, url);
     const basics = [
         textField(h, model, {
             key: f("name"),
@@ -453,7 +462,11 @@ const monitorFields = (
                       required: creating,
                       wide: true,
                       mono: true,
-                      hint: creating ? undefined : "Leave empty to keep the current address",
+                      hint: creating
+                          ? undefined
+                          : movesHeaders
+                            ? "Another server: type the header values again under Advanced. The saved ones are not sent there."
+                            : "Leave empty to keep the current address",
                   }),
               ]
             : []),
@@ -753,7 +766,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
             model.editing !== m.id
                 ? []
                 : [
-                      monitorFields(h, model, "set", m.type, false),
+                      monitorFields(h, model, "set", m.type, false, m),
                       badgesCard(h, model, m),
                       problem(h, model, "form:settings"),
                   ],

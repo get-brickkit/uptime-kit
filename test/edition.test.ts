@@ -137,7 +137,7 @@ describe.skipIf(!hasDatabase)("mail server settings", () => {
         expect(row.smtpPasswordEnc).not.toContain("hunter2");
         expect(decryptSecret("x".repeat(40), row.smtpPasswordEnc)).toBe("hunter2-secret");
 
-        await admin.call("/api/uptime/save-smtp-settings", { ...smtp, port: 587 }, "PUT");
+        await admin.call("/api/uptime/save-smtp-settings", { ...smtp, user: "other" }, "PUT");
         expect((await admin.call("/api/uptime/smtp-settings")).hasPassword).toBe(true);
         await admin.call("/api/uptime/save-smtp-settings", { ...smtp, password: "" }, "PUT");
         expect((await admin.call("/api/uptime/smtp-settings")).hasPassword).toBe(false);
