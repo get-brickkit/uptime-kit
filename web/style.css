@@ -1797,7 +1797,7 @@ ui-dialog-content.dialog.lg {
     visibility: visible;
 }
 /* Seen only by the keyboard and screen readers: the plot shows where it is. */
-.chart-keys {
+input.chart-keys {
     position: absolute;
     width: 1px;
     height: 1px;
