@@ -2,10 +2,9 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
-import { maskEmail } from "./channels";
 import { Mailer, NotifyFailed, type Mail } from "./notify";
 import { instanceSettings } from "./schema";
-import { resolveAllowed, type Net } from "./ssrf";
+import { resolveAllowed, TargetRefused, type Net } from "./ssrf";
 
 export const SETTINGS_ID = "instance";
 
@@ -70,55 +69,99 @@ export interface MailerOptions {
 
 const TTL_MS = 30_000;
 
-const REFUSED: Record<string, string> = {
-    "MAIL FROM": "the sender",
-    "RCPT TO": "the recipient",
-    DATA: "the message",
+type Words = Record<string, string>;
+const LATER = "try again later";
+const FULL = "the mailbox is full";
+const TOO_BIG = "the mail is too big";
+const TOO_MANY = "too many mails, try again later";
+const DENIED = "relay or access denied";
+const NOT_ALLOWED = "the address is not allowed";
+const SPAM = "refused as spam or against its rules";
+const NO_LOGIN_MATCH = "wrong user or password";
+const APP_PASSWORD = "it wants an app password";
+
+// By enhanced status code (RFC 3463), with its class or without, then by reply code.
+const COMMON: Words = {
+    "1.1": "no such mailbox",
+    "1.2": "domain not found",
+    "1.3": "the address is not valid",
+    "1.7": "the sender's address is not valid",
+    "1.8": "the sender's domain was not found",
+    "1.10": "the domain takes no mail",
+    "2.1": "the mailbox is switched off",
+    "4.2.1": TOO_MANY,
+    "2.2": FULL,
+    "2.3": TOO_BIG,
+    "3.4": TOO_BIG,
+    "4.5": TOO_MANY,
+    "7.1": DENIED,
+    "4.7.1": LATER,
+    "7.23": "the sender's domain does not allow this mail server",
+    "7.26": "the sender's domain does not allow this mail server",
+    "7.28": TOO_MANY,
+    421: "busy or too many mails, try again later",
+    450: LATER,
+    451: LATER,
+    452: "the mailbox is full or too many mails",
+    530: "it wants a login or a secure connection first",
+    552: "the mailbox is full or the mail is too big",
+    553: NOT_ALLOWED,
+    554: DENIED,
 };
-// It starts only where a word does: a match tried at every letter takes minutes on a very long reply.
-const ADDRESS = /(?<![^\s<>()"',;:])[^\s<>()"',;:]+@[^\s<>()"',;:]+/g;
-const MAX_REASON = 300;
+const STEPS: Record<string, { what: string; words: Words }> = {
+    AUTH: {
+        what: "the login",
+        words: {
+            "7.8": NO_LOGIN_MATCH,
+            "7.9": APP_PASSWORD,
+            "7.139": "this kind of login is switched off",
+            421: LATER,
+            454: LATER,
+            530: "it wants a secure connection first",
+            534: APP_PASSWORD,
+            535: NO_LOGIN_MATCH,
+            538: "it wants a secure connection first",
+        },
+    },
+    "MAIL FROM": { what: "the sender", words: { ...COMMON, 550: NOT_ALLOWED } },
+    "RCPT TO": {
+        what: "the recipient",
+        words: { ...COMMON, 550: "no such mailbox, or relay denied" },
+    },
+    DATA: {
+        what: "the message",
+        words: { ...COMMON, "7.0": SPAM, "7.1": SPAM, 550: SPAM, 554: SPAM },
+    },
+};
+const CONNECTION = { what: "the connection", words: COMMON };
+const REPLY = /^(\d{3})(?=[\s-]|$)(?:[ -](\d\.\d{1,3}\.\d{1,3})(?=\s|$))?/;
 
-const base64 = (text: string) => Buffer.from(text).toString("base64");
-
-/** Whether a mail server's reply holds the password, or four characters of it in a row, as typed or as a login sends it. */
-function repeatsPassword(reply: string, { user, password }: Smtp): boolean {
-    if (!password) return false;
-    const bare = (text: string) => text.replace(/[\s\p{C}]/gu, "").toLowerCase();
-    const said = bare(reply.replace(/^\d{3}[- ]/gm, ""));
-    return [
-        password,
-        // How nodemailer reads a reply that is not all UTF-8.
-        Buffer.from(password).toString("latin1"),
-        base64(password),
-        base64(`\0${user}\0${password}`),
-    ].some((sent) => {
-        const text = bare(sent);
-        for (let i = 0; i === 0 || i + 4 <= text.length; i++)
-            if (said.includes(text.slice(i, i + 4))) return true;
-        return false;
-    });
-}
-
-/** Why a mail was not sent, fit for the log and the database: no password, nothing of the mail, addresses masked. */
-function failureReason(cause: unknown, smtp: Smtp): string {
+/**
+ * Why a mail was not sent, in our words. A reply can repeat the password or the mail, and hiding it only then would
+ * tell whoever chose the recipient that a guess was right. So nothing but its codes is read.
+ */
+function failureReason(cause: unknown): string {
+    if (cause instanceof TargetRefused) return cause.message;
     const {
-        message,
         response,
-        responseCode,
         command = "",
-    } = cause as Error & { response?: string; responseCode?: number; command?: string };
-    // Only these come after the login and before the mail, whose text can hold a reset link.
-    const quotable = command === "MAIL FROM" || command === "RCPT TO";
-    if (response && (!quotable || repeatsPassword(response, smtp))) {
-        const what = command.startsWith("AUTH") ? "the login" : REFUSED[command];
-        return `the mail server refused ${what ?? "the connection"}${responseCode ? ` (${responseCode})` : ""}`;
+        code,
+        originalCode = code,
+    } = cause as { response?: string; command?: string; code?: string; originalCode?: string };
+    if (response) {
+        const { what, words } = STEPS[command.startsWith("AUTH") ? "AUTH" : command] ?? CONNECTION;
+        const [, basic = "", enhanced = ""] = REPLY.exec(response) ?? [];
+        const why = words[enhanced] ?? words[enhanced.slice(2)] ?? words[basic];
+        const codes = [basic, enhanced].filter(Boolean).join(" ");
+        const detail = [codes, why].filter(Boolean).join(", ");
+        return `the mail server refused ${what}${detail && ` (${detail})`}`;
     }
-    // Postgres refuses a NUL.
-    return message
-        .replace(ADDRESS, maskEmail)
-        .replace(/\p{C}+/gu, " ")
-        .slice(0, MAX_REASON);
+    if (originalCode === "ETIMEDOUT") return "the mail server did not answer in time";
+    if (originalCode === "ECONNECTION") return "the mail server closed the connection";
+    if (originalCode === "EAUTH") return "the mail settings have a user but no password";
+    if (originalCode === "EENVELOPE") return "the sender or the recipient address is not valid";
+    const secure = /TLS|SSL|CERT|SIGNATURE|EPROTO$/.test(originalCode ?? "");
+    return `${secure ? "the secure connection to the mail server failed" : "the mail server could not be reached"}${originalCode ? ` (${originalCode})` : ""}`;
 }
 
 export function createMailer({
@@ -188,7 +231,7 @@ export function createMailer({
                 if (!config)
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
                 await deliver(config, mail).catch((cause) => {
-                    throw new Error(failureReason(cause, config));
+                    throw new Error(failureReason(cause));
                 });
             },
             catch: (cause) =>

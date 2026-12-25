@@ -700,9 +700,8 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
             env: { SMTP_URL: "smtp://u:XYZZY@mail.test", MAIL_FROM: "a@b.co" },
             createTransport: (() => ({
                 sendMail: async (m: { to: string }) => {
-                    // Postgres refuses a NUL byte.
-                    throw Object.assign(new Error(`550 no such\0user <${m.to}>`), {
-                        response: `550 no such\0user <${m.to}>`,
+                    throw Object.assign(new Error(`550 5.1.1 no such\0user <${m.to}> XYZZY`), {
+                        response: `550 5.1.1 no such\0user <${m.to}> XYZZY`,
                         command: "RCPT TO",
                     });
                 },
@@ -753,12 +752,13 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
         for (const kind of CHANNEL_KINDS)
             expect(errors[0]).toContain(
                 kind === "email"
-                    ? "to email: 550 no such user <S***@example.com>"
+                    ? "to email: the mail server refused the recipient (550 5.1.1, no such mailbox)"
                     : `to ${kind}: the request failed (ECONNREFUSED)`,
             );
         expect(logged.join("\n")).toContain("to slack: the request failed (ECONNREFUSED)");
         for (const written of [errors[0]!, logged.join("\n")]) {
             expect(written).not.toContain("SECRET");
+            expect(written).not.toContain("XYZZY");
             expect(written).not.toContain(hook.config.secret);
         }
     });
