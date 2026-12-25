@@ -1645,6 +1645,16 @@ describe("status page settings, passwords and badges", () => {
             });
     });
 
+    it("gives a monitor's receivers block its own name, and says what to do with a file that has receivers", () => {
+        const id = "1a2b3c4d-0000";
+        const model = signedIn({
+            monitors: [monitor(id, { type: "alertmanager", pushToken: "t" })],
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, id));
+        expect(drawn).toContain("- name: wakebird-1a2b3c4d");
+        expect(drawn).toContain("add only the - name: entry");
+    });
+
     it("heads the address card of a monitor's page like the sections beside it", () => {
         const heading = (type: "push" | "alertmanager", title: string) => {
             const model = signedIn({ monitors: [monitor("m", { type, pushToken: "t" })] });

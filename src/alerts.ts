@@ -139,6 +139,7 @@ export const applyCall = (
                         startsAt: excluded("starts_at"),
                         endsAt: excluded("ends_at"),
                         resolvedAt: excluded("resolved_at"),
+                        sentEndsAt: excluded("sent_ends_at"),
                         seenAt: excluded("seen_at"),
                     },
                 });

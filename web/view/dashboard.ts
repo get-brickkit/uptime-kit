@@ -14,7 +14,7 @@ import {
     type Bucket,
 } from "../domain";
 import { touchesHost } from "../forms";
-import { receiversBlock } from "../shared/alertmanager";
+import { receiverName, receiversBlock } from "../shared/alertmanager";
 import { samePlace } from "../shared/address";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
@@ -364,8 +364,7 @@ const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html =>
                 {
                     title: "Webhook address",
                     level,
-                    description:
-                        "Add this receiver to alertmanager.yml and send it alerts with a route. The address is a secret.",
+                    description: `Add this to alertmanager.yml and route alerts to ${receiverName(m.id)}. If the file already has receivers:, add only the - name: entry under it, indented like the others. The address is a secret.`,
                 },
                 [
                     copyable(h, model, `hook:${m.id}`, "Webhook URL", url, "Copy the webhook URL"),
@@ -374,7 +373,7 @@ const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html =>
                         model,
                         `receivers:${m.id}`,
                         "alertmanager.yml",
-                        receiversBlock(url),
+                        receiversBlock(url, m.id),
                         "Copy the receivers block",
                     ),
                     h.p(

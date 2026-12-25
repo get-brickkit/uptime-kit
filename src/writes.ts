@@ -181,11 +181,11 @@ export async function findMonitor(
 }
 
 /** What whoever made a monitor that is called needs, to set up the caller. */
-const howToCall = (type: MonitorType, address: string) => {
+const howToCall = (type: MonitorType, address: string, monitorId: string) => {
     const { source } = MONITOR_KINDS[type];
     switch (source) {
         case "alerts":
-            return { webhookUrl: address, receivers: receiversBlock(address) };
+            return { webhookUrl: address, receivers: receiversBlock(address, monitorId) };
         case "heartbeat":
         case "probe":
             return { pushUrl: address };
@@ -209,7 +209,7 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
                 id: made.id as string,
                 name: made.name as string,
                 type: type as string,
-                ...(address ? howToCall(type, address) : {}),
+                ...(address ? howToCall(type, address, made.id as string) : {}),
             };
         },
         update: (call: Call, id: string, data: Record<string, unknown>) =>

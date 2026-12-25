@@ -18,6 +18,7 @@ export const monitorAlerts = pgTable(
         startsAt: ms("starts_at").notNull(),
         endsAt: ms("ends_at"),
         resolvedAt: ms("resolved_at"),
+        sentEndsAt: ms("sent_ends_at"),
         seenAt: ms("seen_at").notNull(),
     },
     (t) => [index("monitor_alerts_by_monitor").on(t.monitorId, t.endsAt)],
