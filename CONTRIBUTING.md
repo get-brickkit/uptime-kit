@@ -29,6 +29,25 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 
 The tests make that database if it is missing, and **empty it before each test**. Without `TEST_DATABASE_URL` the database tests are skipped, so look at the skip count.
 
+### The executable
+
+The tests run the source, and a release is one trimmed executable. A feature that is missing only there passes every test, so CI also uses the image as people do. Do it yourself after a change to the build, to `patches/` or to a dependency:
+
+```sh
+docker build -t wakebird:smoke . && bun scripts/smoke.ts wakebird:smoke
+```
+
+It works without Docker too, with openssl and a Postgres client that is not older than the server. The database is made and deleted, so its name must have "smoke" in it. A second build after the first, such as `ghcr.io/get-brickkit/wakebird:latest`, is started at the end on the same database. That shows what happens to people who go back to the last release: a warning names each monitor or channel that then behaves differently. Each warning belongs in the release notes, with what to do before going back.
+
+CI does this with the last release. If a migration is meant to break the way back, take the second argument out of the `image` job in `.github/workflows/ci.yml`, say so in the release notes, and put it back after the release.
+
+Without Docker, the script does not check encryption to the database, and it does not check the Alpine packages of the image.
+
+```sh
+bun run build && node_modules/.bin/brick build --outdir .tmp-build
+SMOKE_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/wakebird_smoke bun scripts/smoke.ts .tmp-build/server
+```
+
 ## Add or update a package
 
 CI looks at each package version that a pull request adds. It fails when a version:
@@ -37,6 +56,10 @@ CI looks at each package version that a pull request adds. It fails when a versi
 - has a licence that is not on the list in `scripts/ci/review-dependencies.ts`,
 - does not come from the npm registry,
 - has a known hole of high or critical severity (`bun audit --audit-level=high`).
+
+It fails when an entry in `overrides` asks for another version than the dependency of the same name. npm refuses such a `package.json`, and the site build runs npm. Write `"$name"` as the override, so that it follows the dependency.
+
+It fails when `bun.lock` lost a part, such as the `libc` of a package. Dependabot writes such a file, and a plain `bun install` does not repair it. The error names the command that does.
 
 It also fails when a patch in `patches/` is for a version that `bun.lock` does not have, or does not apply. Make the patch again for the new version with `bun patch`.
 

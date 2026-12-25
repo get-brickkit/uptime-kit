@@ -25,8 +25,18 @@ const EXCEPTIONS: { licence: Record<string, string>; installScript: Record<strin
     installScript: {},
 };
 
-type Lock = { packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]> };
-type Manifest = { trustedDependencies?: string[]; patchedDependencies?: Record<string, string> };
+type Lock = {
+    trustedDependencies?: string[];
+    packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]>;
+};
+type Manifest = {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    overrides?: Record<string, string | { "."?: string }>;
+    trustedDependencies?: string[];
+    patchedDependencies?: Record<string, string>;
+};
 type Bunfig = {
     install?: {
         minimumReleaseAge?: number;
@@ -39,7 +49,13 @@ type Published = {
     time: Record<string, string>;
     versions: Record<
         string,
-        { license?: unknown; licenses?: unknown; scripts?: Record<string, string> } | undefined
+        | {
+              license?: unknown;
+              licenses?: unknown;
+              libc?: unknown;
+              scripts?: Record<string, string>;
+          }
+        | undefined
     >;
 };
 
@@ -128,6 +144,16 @@ const newNames = new Set<string>();
 const hashes = new Map(
     Object.values(before.packages ?? {}).map((entry) => [entry[0], entry.at(-1)]),
 );
+/** By these Bun picks the build of a tool. A package has the same ones wherever bun.lock lists it. */
+const PLATFORM = ["os", "cpu", "libc"];
+const fieldsOf = (lock: Lock) =>
+    new Map(Object.values(lock.packages ?? {}).map(([id, , fields]) => [id, Object(fields)]));
+const fieldsBefore = fieldsOf(before);
+const fieldsAfter = fieldsOf(after);
+const incomplete = new Set<string>();
+for (const [id, fields] of fieldsAfter)
+    if (PLATFORM.some((field) => fieldsBefore.get(id)?.[field] && !fields[field]))
+        incomplete.add(id);
 const foreign = new Set<string>();
 for (const [id, source, ...rest] of Object.values(after.packages ?? {})) {
     if (source !== "" || !/^\d+\.\d+\.\d+[\w.+-]*$/.test(splitId(id).version)) {
@@ -151,6 +177,9 @@ await Promise.all(
         if (!release || Number.isNaN(at))
             return report("error", "bun.lock", `${id} is not on the npm registry.`);
 
+        // For a build that runs on both, or names none, Bun writes nothing.
+        const oneLibc = [release.libc ?? []].flat().length === 1;
+        if (oneLibc && !fieldsAfter.get(id).libc) incomplete.add(id);
         const notes: string[] = [];
         const ageSeconds = (Date.now() - at) / 1000;
         const days = (ageSeconds / 86_400).toFixed(1);
@@ -183,6 +212,17 @@ await Promise.all(
     }),
 );
 
+const lost = [
+    ...[...incomplete].sort().map((id) => `fields of ${id}`),
+    ...(manifest.trustedDependencies && !after.trustedDependencies ? ["trustedDependencies"] : []),
+];
+if (lost.length)
+    report(
+        "error",
+        "bun.lock",
+        `bun.lock lost a part, as when Dependabot writes it: ${lost.join(", ")}. A plain install does not bring it all back. Run: git checkout origin/main -- bun.lock && bun install`,
+    );
+
 // One warning for all: GitHub shows ten for each step.
 if (newNames.size)
     report("warning", "bun.lock", `New packages: ${[...newNames].sort().join(", ")}.`);
@@ -199,6 +239,29 @@ for (const name of manifest.trustedDependencies ?? [])
             "package.json",
             `${name} may run its install script. Give the reason in scripts/ci/review-dependencies.ts.`,
         );
+
+// npm refuses such a package.json, and the site build runs npm. Bun installs the version of the override without a word.
+const wanted = {
+    ...manifest.optionalDependencies,
+    ...manifest.devDependencies,
+    ...manifest.dependencies,
+};
+for (const [name, override] of Object.entries(manifest.overrides ?? {})) {
+    const version = typeof override === "string" ? override : override["."];
+    const forced = version?.startsWith("$") ? (wanted[version.slice(1)] ?? "no version") : version;
+    if (forced === "no version")
+        report(
+            "error",
+            "package.json",
+            `overrides sets ${name} to ${version}, which is no dependency.`,
+        );
+    else if (wanted[name] && forced && forced !== "*" && forced !== wanted[name])
+        report(
+            "error",
+            "package.json",
+            `overrides holds ${name} at ${forced}, and the dependency asks for ${wanted[name]}. Write "$${name}" as the override, so that it follows the dependency.`,
+        );
+}
 
 const addedSince = (now: string[] = [], then: string[] = []) =>
     now.filter((name) => !then.includes(name));

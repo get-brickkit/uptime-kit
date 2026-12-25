@@ -76,7 +76,7 @@ import {
 } from "./forms";
 import { hasSetting, isMonitorType } from "./shared/monitor-types";
 import type { Channel, StatusPage } from "./schemas";
-import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { AppRoute, needsAccount, placeOf, settingsTab, urlToRoute } from "./route";
 import { ssoError } from "./view/sso";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
@@ -137,7 +137,6 @@ const enter = (model: Model, route: AppRoute) => {
             ? [Replace({ href: "/signin" })]
             : [CheckSetupLink()];
     if (model.session !== SESSION.SignedIn) return [];
-    if (route._tag === "Team") return [Replace({ href: "/settings/team" })];
     if (route._tag === "Settings")
         return [
             LoadWorkspace(),
@@ -253,6 +252,7 @@ const signedOut = (model: Model): Model => ({
     ...model,
     session: SESSION.SignedOut,
     user: null,
+    returnTo: placeOf(model.route) ?? model.returnTo,
     ...noOrg,
     tests: {},
     busy: [],
@@ -379,9 +379,9 @@ export const update = (model: Model, message: Message): Result =>
                 errors: opening ? withError(model, CREATE[opening]!.scope, null) : model.errors,
                 route,
                 returnTo:
-                    route._tag === "Invite" && model.session !== SESSION.SignedIn
-                        ? `/invite/${route.id}`
-                        : model.returnTo,
+                    model.session === SESSION.SignedIn
+                        ? model.returnTo
+                        : (placeOf(route) ?? model.returnTo),
                 navOpen: false,
                 setupLink: route._tag === "Setup" ? ("checking" as const) : ("none" as const),
                 editing: null,
@@ -480,7 +480,7 @@ export const update = (model: Model, message: Message): Result =>
             user === null
                 ? { model: signedOut(model) }
                 : {
-                      model: { ...model, session: SESSION.SignedIn, user },
+                      model: { ...model, session: SESSION.SignedIn, user, returnTo: null },
                       commands: [
                           ...reload({ ...model, session: SESSION.SignedIn, user }),
                           ...(isAuthRoute(model.route) ? [Navigate({ href: signedInHome() })] : []),
@@ -1500,7 +1500,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     setupLink: route._tag === "Setup" ? "checking" : "none",
     oauthClient: null,
     instance: null,
-    returnTo: route._tag === "Invite" ? `/invite/${route.id}` : null,
+    returnTo: placeOf(route),
     claimed: false,
     fields: {},
     picks: {},
