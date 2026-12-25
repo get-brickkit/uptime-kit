@@ -167,6 +167,8 @@ describe("an account that a provider sign-in took over", () => {
         expect(textOf(claimed)).not.toContain("old password, passkeys, sessions");
         const read = update(told, Message.DismissedClaimed()).model;
         expect(textOf(read)).not.toContain("old password, passkeys, sessions");
+        // Not to the next person who signs in in this tab.
+        expect(update(told, Message.CompletedSignOut()).model.claimed).toBe(false);
     });
 });
 

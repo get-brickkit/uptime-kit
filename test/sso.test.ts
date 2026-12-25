@@ -428,6 +428,7 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
 
     it("never links on an unverified address", async () => {
         const s = await server();
+        await s.prove(s.owner.id);
         for (const email_verified of [false, undefined]) {
             const answer = await signIn(s.x, { email: "admin@example.com", email_verified });
             expect(answer.error).toBe("account_not_linked");
@@ -783,8 +784,10 @@ describe.skipIf(!hasDatabase)("linked sign-in methods", () => {
 
     it("does not count a password that cannot be used", async () => {
         const s = await server({ PASSWORD_SIGN_IN: "off" });
+        await s.prove(s.owner.id);
         const admin = await signIn(s.x, { email: "admin@example.com" });
         const accounts = await list(s.x, admin.cookie);
+        expect(accounts).toHaveLength(2);
         const provider = accounts.find((a) => a.providerId === "oidc")!;
         await expectStatus(await unlink(s.x, admin.cookie, provider.id), 403);
     });

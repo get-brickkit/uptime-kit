@@ -174,6 +174,7 @@ const signedOut = (model: Model): Model => ({
     busy: [],
     // About the server, not the person: the sign-in page waits for the server unless this says it did not answer.
     errors: model.errors.instance === undefined ? {} : { instance: model.errors.instance },
+    claimed: false,
 });
 
 const FORM_PREFIX: Record<string, string[]> = {

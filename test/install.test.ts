@@ -119,7 +119,7 @@ describe("install.sh", () => {
             join(dir, ".env"),
             [
                 "OIDC_ISSUER=https://id.example.com/realms/a",
-                'OIDC_NAME="Acme ID"',
+                'OIDC_NAME="Acme ID" # costs $5',
                 "PASSWORD_SIGN_IN='off'",
                 "export SSO_ALLOWED_DOMAINS = example.com # staff, $5 each",
                 "OIDC_CLIENT_SECRET=a#b",

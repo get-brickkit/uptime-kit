@@ -397,7 +397,16 @@ An account that a provider made needs no linking.
 
 Settings, Profile lists the ways you can sign in. You can link another provider, with the same email address, and remove one. The last one cannot be removed. Signing in with a removed provider can link it back, because the address is still yours. To stop it for good, block the account at the provider. Removing one asks for a sign-in from the last 24 hours.
 
-An account belongs to one person at each provider. If your company gives an old address to a new person, the provider sends a new identity with it, and Wakebird refuses it. Remove the old person from the team. The same happens to you when your account at the provider was deleted and made again: sign in another way and remove the old link first.
+An account belongs to one person at each provider. If your company gives an old address to a new person, the provider sends a new identity with it, and Wakebird refuses it. To pass the address on:
+
+1. Remove the old person from the team, then invite the address again.
+2. The new person chooses **Forgot your password?** and signs in with a new password. This needs passwords turned on.
+3. Under Settings, Profile they remove the old link and add their own. Under Settings, Security they delete passkeys that are not theirs.
+4. They open the invitation and accept it.
+
+The same refusal happens to you when your account at the provider was deleted and made again. Sign in another way, remove the old link, then link again.
+
+When you change \`OIDC_ISSUER\`, links made with the old address stop counting. Each person removes theirs under Settings, Profile and links again.
 
 ## Turn passwords off
 

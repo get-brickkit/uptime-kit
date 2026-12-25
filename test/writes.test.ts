@@ -3,6 +3,7 @@ import { hasDatabase } from "./db";
 import { expectStatus, open as openApp, type Account } from "./helpers";
 import { channels } from "../src/schema";
 import { monitorFields, slugOf } from "../src/writes";
+import { claim } from "../src/sso";
 
 const open = (options: Parameters<typeof openApp>[0] = {}) =>
     openApp({ maxConnections: 1, ...options });
@@ -542,6 +543,30 @@ async function accessToken(x: Opened, user: Account, scope: string, ip: number) 
 }
 
 describe.skipIf(!hasDatabase)("MCP writes over OAuth", () => {
+    it("ends an agent's token with the consent behind it, as when an account changes hands", async () => {
+        const x = await open();
+        const user = await x.signUp("carol@example.com");
+        const other = await x.signUp("dan@example.com");
+        const status = async (token: string) =>
+            (
+                await x.send(
+                    "/mcp",
+                    "POST",
+                    { jsonrpc: "2.0", id: 1, method: "tools/list" },
+                    {
+                        accept: "application/json, text/event-stream",
+                        authorization: `Bearer ${token}`,
+                    },
+                )
+            ).status;
+        const token = await accessToken(x, user, "monitors:read", 50);
+        const others = await accessToken(x, other, "monitors:read", 60);
+        expect(await status(token)).toBe(200);
+        await claim(x.db, user.id);
+        expect(await status(token)).toBe(401);
+        expect(await status(others)).toBe(200);
+    });
+
     it("lets only a token with the monitors:write scope change anything", async () => {
         const x = await open();
         const user = await x.signUp("oauth@example.com");

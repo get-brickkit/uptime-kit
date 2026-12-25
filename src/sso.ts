@@ -207,7 +207,7 @@ const refuse = (
 export const CLAIMED_COOKIE = "wakebird_claimed";
 
 /** Gives an account to the person a provider vouches for: nothing that opened it before does so afterwards. */
-async function claim(db: any, userId: string): Promise<void> {
+export async function claim(db: any, userId: string): Promise<void> {
     await db.transaction(async (tx: any) => {
         await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
         for (const table of [oauthAccessToken, oauthRefreshToken, oauthConsent, passkey, session])
