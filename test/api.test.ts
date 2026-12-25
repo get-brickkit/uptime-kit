@@ -1,9 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { apikey } from "../src/auth-schema";
+import { apikey, jwks } from "../src/auth-schema";
 import { checks, incidents } from "../src/schema";
-import { hasDatabase } from "./db";
-import { crudOf, expectStatus, open, type Account } from "./helpers";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
+import { crudOf, expectStatus, hideKeys, open, type Account } from "./helpers";
 
 type Opened = Awaited<ReturnType<typeof open>>;
 
@@ -62,7 +62,7 @@ async function twoOrgs() {
     return { x, a, b, mine, theirs, keyA: keyA.key, keyB: keyB.key, rowA: keyA };
 }
 
-describe.skipIf(!hasDatabase)("API keys", () => {
+describeDatabase("API keys", () => {
     it("shows the secret once, with a prefix, and lists only what is safe to show", async () => {
         const { a, keyA, rowA } = await twoOrgs();
         expect(keyA).toStartWith("uk_");
@@ -148,7 +148,7 @@ describe.skipIf(!hasDatabase)("API keys", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("REST API", () => {
+describeDatabase("REST API", () => {
     it("answers 401 without a valid key, as JSON", async () => {
         const { x, a, keyA } = await twoOrgs();
         for (const response of [
@@ -377,7 +377,7 @@ describe.skipIf(!hasDatabase)("REST API", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("MCP", () => {
+describeDatabase("MCP", () => {
     it("serves initialize, tools/list and tools/call with an API key", async () => {
         const { x, keyA } = await twoOrgs();
         const init = await rpc(x, keyA, "initialize", {
@@ -404,6 +404,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "list_monitors",
             "pause_monitor",
             "post_status_update",
+            "read_status_page",
             "recent_changes",
             "set_monitor_badges",
             "setup_monitoring",
@@ -417,6 +418,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "list_channels",
             "list_incidents",
             "list_monitors",
+            "read_status_page",
             "recent_changes",
         ];
         for (const t of list.json.result.tools)
@@ -539,7 +541,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
+describeDatabase("OAuth for MCP clients", () => {
     it("serves discovery at the origin root", async () => {
         const x = await open();
         const resource = await (
@@ -635,7 +637,7 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
             response_type: "code",
             client_id: registered.client_id,
             redirect_uri: "http://localhost:33418/callback",
-            scope: "monitors:read",
+            scope: "monitors:read offline_access",
             code_challenge: challenge,
             code_challenge_method: "S256",
             resource: "http://localhost:5179/mcp",
@@ -690,7 +692,7 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
             }),
         );
         expect(exchange.status).toBe(200);
-        const { access_token } = await exchange.json();
+        const { access_token, refresh_token } = await exchange.json();
         const message = {
             jsonrpc: "2.0",
             id: 1,
@@ -710,5 +712,40 @@ describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
             }),
             401,
         );
+
+        // After the auth secret changed, the agent renews its access without a person, whatever strangers send.
+        await hideKeys(x.db, 150);
+        const before = (await x.rows(jwks)).length;
+        const changed = await open({ authSecret: "y".repeat(40), databaseUrl: TEST_DATABASE_URL! });
+        const made = [{ alg: "EdDSA", kid: "made-up" }, { sub: "nobody" }, "signature"]
+            .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+            .join(".");
+        const ask = (token: string) =>
+            changed.send("/mcp", "POST", message, {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${token}`,
+            });
+        const strangers = await Promise.all(Array.from({ length: 200 }, () => ask(made)));
+        expect(new Set(strangers.map((r) => r.status))).toEqual(new Set([401]));
+        expect((await x.rows(jwks)).length).toBe(before + 1);
+        await expectStatus(await changed.send("/api/auth/jwks", "GET"), 200);
+        expect((await ask(access_token)).status).toBe(401);
+        const renewed = await changed.app.handle(
+            new Request("http://localhost/api/auth/oauth2/token", {
+                method: "POST",
+                headers: {
+                    "content-type": "application/x-www-form-urlencoded",
+                    origin: "http://localhost:5179",
+                },
+                body: new URLSearchParams({
+                    grant_type: "refresh_token",
+                    refresh_token,
+                    client_id: registered.client_id,
+                    resource: "http://localhost:5179/mcp",
+                }),
+            }),
+        );
+        expect(renewed.status).toBe(200);
+        expect((await ask((await renewed.json()).access_token)).status).toBe(200);
     });
 });

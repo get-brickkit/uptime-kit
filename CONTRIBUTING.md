@@ -93,9 +93,9 @@ The importers (`src/import-*.ts`) can map the same service from Uptime Kuma, Gat
 
 The example adds `smtp`: the monitor is up when a mail server answers with its `220` greeting. The `host` and `port` columns exist, so no database change is needed.
 
-The type check helps very little here: it fails when `smtp` is added to `Probe` without a real and a fake version, and for nothing else. Do every step, then add such a monitor in the app.
+Start with step 1 and run `bun run typecheck`: it names the other places that have to answer for the new type, such as `probeIt` and `monitorProblem`. It does not name all of them, so do every step, then add such a monitor in the app.
 
-1. **`src/schema.ts`**: add `"smtp"` to `MONITOR_TYPES`. The database type and the API's validation come from it.
+1. **`web/shared/monitor-types.ts`**: add `"smtp"` to `MONITOR_TYPES`, and an entry to `MONITOR_KINDS`: its label, what it is pointed at, where its checks come from and which extra settings it has. For `smtp` it is `smtp: { label: "Mail server (SMTP)", address: "hostPort", source: "probe", settings: ["maxResponse"] }`. The database type, the API's validation, the form's fields and the `create_monitors` tool come from these two.
 2. **`src/probe.ts`**: add `smtp` to the `Probe` service and to `probeLayer`. This is the only code that touches the network. **Connect through `firstAddress`**: it refuses a host in the server's private network, and tries every address of a name until one answers. Connect to the `address` it hands you, never to `host`, and stop when its signal says so: another address won, or the time is up.
 
     ```ts
@@ -122,10 +122,9 @@ The type check helps very little here: it fails when `smtp` is added to `Probe` 
     ```
 
 3. **`test/helpers.ts`**: add `smtp` to `fakeProbe`, so that tests run without a network.
-4. **`src/check.ts`**: add `case "smtp":` to `probeIt`, like the `"tcp"` case. Without it the monitor is checked as HTTP.
+4. **`src/check.ts`**: add `case "smtp":` to `probeIt`, like the `"tcp"` case. The type check fails until it is there.
 5. **`src/services/uptime/resources/monitor/monitor.resource.ts`**: add the type to `monitorProblem`, which decides what can be saved. An `smtp` monitor needs what a `tcp` one needs, so the two can share that branch. Its message starts with "A TCP monitor needs": make it fit both.
-6. **`src/logic.ts`**: add it to `targetOf`, the address the lists and the API show.
-7. **`src/writes.ts`**: add it to `MonitorSpec`, and read its address in `monitorFields`. MCP tools and importers make monitors through this. **Put it near the top, next to `ping`.** The general parsing further down takes any `host:port` for TCP, and refuses it for another type.
+6. **`src/writes.ts`**: read its address in `monitorFields`. MCP tools and importers make monitors through this. **Put it near the top, next to `ping`.** The general parsing further down takes any `host:port` for TCP, and refuses it for another type.
 
     ```ts
     if (type === "smtp" || /^smtp:\/\//i.test(text)) {
@@ -143,8 +142,6 @@ The type check helps very little here: it fails when `smtp` is added to `Probe` 
     }
     ```
 
-8. **`src/services/uptime/tools/`**: agents only know what these texts tell them. `create-monitors.tool.ts` has its own list of types, and names the address forms in two descriptions. `setup-monitoring.tool.ts` names the address forms too. `update-monitor.tool.ts` says which types use `host` and `port`.
-9. **`web/view/dashboard.ts`**: add it to `TYPES`, and show the Host and Port fields for it in `monitorFields`.
-10. **`web/forms.ts`**: have `monitorPayload` send `host` and `port` for it.
-11. **`web/docs.ts`** (the types table, and `create_monitors` on the MCP page), **`web/view/site.ts`** (it says how many kinds of check there are) and **`README.md`**.
-12. **`test/monitor-options.test.ts`**: test the real probe against a small local server with `probeOf(open_, ...)`, up and down. Then test that `probeOf(hosted, ...)` refuses `127.0.0.1`. The fake probe never looks at addresses, so it cannot show that.
+7. **`src/services/uptime/tools/`**: agents only know what these texts tell them. `create-monitors.tool.ts` and `setup-monitoring.tool.ts` name the address forms in their descriptions. `update-monitor.tool.ts` says which types use `host` and `port`.
+8. **`web/docs.ts`** (the types table, and `create_monitors` on the MCP page), **`web/view/site.ts`** (it says how many kinds of check there are) and **`README.md`**.
+9. **`test/monitor-options.test.ts`**: test the real probe against a small local server with `probeOf(open_, ...)`, up and down. Then test that `probeOf(hosted, ...)` refuses `127.0.0.1`. The fake probe never looks at addresses, so it cannot show that.

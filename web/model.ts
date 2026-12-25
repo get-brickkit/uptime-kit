@@ -11,6 +11,7 @@ import {
     ImportPreview,
     ImportReport,
     MonitorView,
+    PageView,
     Passkey,
     Post,
     PublicPage,
@@ -67,6 +68,14 @@ export const Model = Schema.Struct({
     importPreview: Schema.NullOr(ImportPreview),
     importReport: Schema.NullOr(ImportReport),
     editing: Schema.NullOr(Schema.String),
+    /** The provider's status page typed in the open form, and what came of looking at it: nothing yet, a page or an error. */
+    look: Schema.NullOr(
+        Schema.Struct({
+            url: Schema.String,
+            page: Schema.NullOr(PageView),
+            error: Schema.NullOr(Schema.String),
+        }),
+    ),
 
     channels: Schema.Array(Channel),
     pages: Schema.Array(StatusPage),
@@ -167,6 +176,8 @@ export const Message = defineMessageUnion({
         scope: Schema.String,
         error: Schema.String,
         unauthorized: Schema.Boolean,
+        /** Something the person asked to change, and not only to see. */
+        change: Schema.optional(Schema.Boolean),
     },
 
     ClickedCheck: { id: Schema.String },
@@ -181,6 +192,10 @@ export const Message = defineMessageUnion({
         error: Schema.NullOr(Schema.String),
     },
 
+    /** Half a second went by since this address was typed. */
+    PausedTyping: { url: Schema.String },
+    LookedAtPage: { url: Schema.String, page: PageView },
+    FailedLook: { url: Schema.String, error: Schema.String, unauthorized: Schema.Boolean },
     ClickedEditMonitor: { id: Schema.String },
     ClickedCancelEdit: {},
     ClickedEditChannel: { id: Schema.String },
@@ -225,7 +240,12 @@ export const Message = defineMessageUnion({
     ClickedAcceptInvite: { id: Schema.String },
     ClickedDeclineInvite: { id: Schema.String },
     ChangedOrg: { id: Schema.String },
-    SucceededMutation: { op: Schema.String, scope: Schema.String },
+    SucceededMutation: {
+        op: Schema.String,
+        scope: Schema.String,
+        /** What the server answered: the row as it is now. */
+        answer: Schema.optional(Schema.Unknown),
+    },
 
     LoadedPublic: { page: PublicPage },
     FailedPublic: { notFound: Schema.Boolean },

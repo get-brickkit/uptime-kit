@@ -15,6 +15,7 @@ const STATE_LABEL: Record<string, [Tone, string]> = {
     down: ["down", "Outage"],
     pending: ["idle", "Waiting"],
     paused: ["idle", "Paused"],
+    unknown: ["idle", "No data"],
     maintenance: ["maintenance", "Maintenance"],
 };
 
@@ -77,6 +78,7 @@ export const sentence = (page: PublicPage): string => {
         return all.length === 1 ? `${down[0]} is down.` : "Every service is down.";
     if (page.overall === "degraded")
         return `${down.length} of ${all.length} services ${down.length === 1 ? "is" : "are"} down: ${names(down)}.`;
+    if (all.some((m) => m.state === "unknown")) return "There is no data right now.";
     return all.every((m) => m.state === "paused")
         ? "Checks are paused."
         : "No checks have run yet.";

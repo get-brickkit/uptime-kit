@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
+import { MONITOR_KINDS, secretUrl, type MonitorType } from "../web/shared/monitor-types";
 import { ApiError } from "./api";
 import { normalizeConfig } from "./channels";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
@@ -138,7 +139,8 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
             try {
                 const fields = monitorFields(m.spec);
                 const existing = await findMonitor(db, orgId, fields);
-                if (existing && fields.type !== "push") {
+                const type = (fields.type ?? "http") as MonitorType;
+                if (existing && MONITOR_KINDS[type].address !== "secret") {
                     monitorIds.set(m.ref, existing.id);
                     report.skipped.push({
                         kind: "monitor",
@@ -161,11 +163,8 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                 monitorIds.set(m.ref, made.id);
                 fresh.add(m.ref);
                 report.created.monitors++;
-                if (made.pushToken)
-                    report.pushUrls.push({
-                        name,
-                        url: `${baseURL.replace(/\/$/, "")}/api/push/${made.pushToken}`,
-                    });
+                const address = made.pushToken ? secretUrl(baseURL, type, made.pushToken) : null;
+                if (address) report.pushUrls.push({ name, url: address });
             } catch (cause) {
                 fail("monitor", name, cause);
             }

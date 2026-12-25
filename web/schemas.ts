@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MONITOR_TYPES } from "./shared/monitor-types";
 import { Timing } from "./shared/timing";
 
 const NullNumber = Schema.NullOr(Schema.Number);
@@ -89,10 +90,29 @@ export const Heartbeat = Schema.Struct({
     maintenance: Schema.Boolean,
 });
 
+/** A provider's status page, as `lookAtStatusPage` describes it. */
+export const PageView = Schema.Struct({
+    kind: Schema.String,
+    name: Schema.String,
+    url: Schema.String,
+    problem: Schema.NullOr(Schema.String),
+    degraded: Schema.NullOr(Schema.String),
+    components: Schema.Array(
+        Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            group: Schema.String,
+            status: Schema.String,
+            down: Schema.Literals(["yes", "degraded", "no"]),
+        }),
+    ),
+});
+export type PageView = typeof PageView.Type;
+
 export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
-    type: Schema.String,
+    type: Schema.Literals(MONITOR_TYPES),
     target: Schema.String,
     host: Schema.String,
     port: Schema.Number,
@@ -112,6 +132,11 @@ export const MonitorView = Schema.Struct({
     dnsType: Schema.String,
     dnsServer: Schema.String,
     pushToken: Schema.String,
+    matchers: Schema.String,
+    alertExpiryHours: Schema.Number,
+    components: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    degradedIsDown: Schema.Boolean,
+    alertLastCallAt: NullNumber,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -166,6 +191,7 @@ export const Detail = Schema.Struct({
             resolvedAt: NullNumber,
             durationMs: NullNumber,
             reason: Schema.String,
+            note: Schema.String,
         }),
     ),
 });

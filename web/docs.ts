@@ -1,3 +1,4 @@
+import { CHANNEL_KINDS } from "./shared/channel-kinds";
 import { DESIGNS, DESIGN_IDS } from "./shared/designs";
 
 export interface Doc {
@@ -43,7 +44,7 @@ There is no cap on monitors, channels or status pages. A check runs at most ever
 ## Where to go next
 
 - [Monitors](/docs/monitors): types, options and what each check does.
-- [Alerts and channels](/docs/alerts): the 15 channel kinds, reminders and tests.
+- [Alerts and channels](/docs/alerts): the ${CHANNEL_KINDS.length} channel kinds, reminders and tests.
 - [API keys and REST API](/docs/api) and [MCP for agents](/docs/mcp): set up and read monitoring from scripts and AI agents.
 - [Importing](/docs/importing): move over from Uptime Kuma, Gatus or Checkmate.`,
     },
@@ -53,7 +54,7 @@ There is no cap on monitors, channels or status pages. A check runs at most ever
         summary: "The types of check, their options, timing and retries.",
         md: `## Types
 
-Each monitor has one type. All of them record a result, a response time and the heartbeat bar (the last 50 checks).
+Each monitor has one type. All of them record a result and the heartbeat bar (the last 50 checks), and all but Alertmanager a response time.
 
 | Type | Up when | Notes |
 | --- | --- | --- |
@@ -64,6 +65,8 @@ Each monitor has one type. All of them record a result, a response time and the 
 | WebSocket | The \`ws://\` or \`wss://\` upgrade succeeds | |
 | Certificate | The TLS certificate of an HTTPS address has more than a set number of days left | Goes down under your warning threshold (14 days by default) |
 | Push (heartbeat) | A call arrives on time | The job calls Wakebird instead of the reverse: see below |
+| Prometheus Alertmanager | No alert that counts is firing | Alertmanager calls Wakebird: see below |
+| Status page of a provider | The provider's own status page reports no outage | Atlassian Statuspage, Instatus and Wakebird pages: see below |
 
 ## HTTP options
 
@@ -77,9 +80,74 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## Push monitors
 
-A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took. The address accepts one call a second at most.
+A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took, a day at most. The address accepts one call a second at most.
 
 The monitor goes down when no call arrives within its interval plus 10 seconds. Incidents and alerts are the same as for any other monitor.
+
+## Prometheus Alertmanager
+
+An Alertmanager monitor has a secret address, \`POST /api/alertmanager/<token>\`, that takes Alertmanager's webhook (version 4). Until Alertmanager first calls, the monitor waits, as a new monitor does. After that it is down while at least one alert that counts is firing, and up when none is. An incident, its alerts and the status page follow as for any other monitor. The reason names the alerts, such as \`HighErrorRate, DiskFull and 3 more\`.
+
+The monitor's page shows the address and this block. Each monitor's receiver has a name of its own, \`wakebird-\` and the start of the monitor's id. Add the block to \`alertmanager.yml\` and send alerts to the receiver with a route:
+
+\`\`\`yaml
+receivers:
+  - name: wakebird-1a2b3c4d
+    webhook_configs:
+      - url: https://your-wakebird/api/alertmanager/<token>
+        send_resolved: true
+route:
+  receiver: wakebird-1a2b3c4d
+\`\`\`
+
+**If your file already has a \`receivers:\` key,** add only the \`- name:\` entry under it, indented like the others. A second \`receivers:\` key, like a name used twice, stops Alertmanager from loading the file: on a reload it keeps the old one, and after a restart it does not start. \`amtool check-config alertmanager.yml\` tells you first.
+
+If you already have a route, keep it. Add a first child route with your Wakebird receiver and \`continue: true\`, and a last child route that names your existing receiver: once a child route matches, Alertmanager no longer uses the parent's receiver.
+
+\`\`\`yaml
+route:
+  receiver: team # yours
+  routes:
+    - receiver: wakebird-1a2b3c4d
+      continue: true
+    - receiver: team
+\`\`\`
+
+Alertmanager has to reach your server over the network.
+
+- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. Separate them with commas, and quote a value that has a space. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
+- **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident, usually within about 10 seconds; one hanging site can delay that to about 25 seconds with the default timeout of 10 seconds, and longer with a longer one. So a retry that really is late can open an incident that closes only when the alert expires. When a sender's clock falls behind after it was right, a "resolved" can be ignored until the alert expires.
+- **Silent alerts** are dropped. An alert that fires and is never repeated or resolved, for example after Alertmanager is reinstalled, is forgotten after 24 hours (1 to 720, your choice), and the incident says so. Keep this above your \`repeat_interval\`, or alerts that still fire are dropped between repeats.
+- **Calls** are accepted up to 2 MB and 300 a minute for each address. A call over 2 MB is answered 413, and the same call fails again. A call over 300 a minute is answered 429, and Alertmanager sends it again at the group's next \`group_interval\`. Leave \`max_alerts\` unset: a truncated call leaves alerts out.
+- **A paused monitor** answers and ignores the call. An alert that resolves while it is paused stays until it expires, counted from when you resume.
+- **Quiet is up,** after the first call. Wakebird cannot tell an Alertmanager with nothing to say from one that cannot reach it. To watch Prometheus itself, give its always-firing \`Watchdog\` alert a route to a push monitor's address with \`group_interval: 1m\` and \`repeat_interval: 1m\`, and set that monitor to expect a push every 180 seconds. Alertmanager repeats only on a \`group_interval\`, which is 5 minutes by default.
+
+To see a monitor turn up, send your Alertmanager a test alert. It fires, the monitor leaves Waiting, and it resolves by itself after \`resolve_timeout\`, 5 minutes by default. With matchers, give the alert labels they accept, or the monitor shows up and stays up:
+
+\`\`\`sh
+amtool alert add alertname=WakebirdTest severity=critical --alertmanager.url=http://localhost:9093
+\`\`\`
+
+Uptime is measured over time from the first call, one sample a minute and one at every change. There is no response time, and no check now.
+
+## The status page of a provider
+
+This monitor answers "is it us or is it them?". Give it the address of the public status page of a service you depend on, such as \`https://www.githubstatus.com\`. It goes down when the provider reports an outage, and the reason is what they say, such as \`Partial outage: API (Payments are delayed)\`.
+
+Wakebird finds out by itself what the page is made with, and reads three kinds: **Atlassian Statuspage** (also pages that answer in its format, such as those of incident.io), **Instatus** and another **Wakebird**. Any other page is refused when you add the monitor. A Wakebird page behind a password cannot be read. Do not follow a page that lists this same monitor: once it is down, it reads its own state there and stays down.
+
+| The provider says | The monitor is |
+| --- | --- |
+| Partial outage, major outage | Down |
+| Degraded performance | Up, unless you set it to count as down |
+| Maintenance | Up |
+
+- **Components.** Choose the parts you depend on, and the rest of the page does not count. With none chosen, the monitor follows the whole page and is down when any part of it has an outage. The page of a large provider with hundreds of locations nearly always has one, so choose there. Instatus and Wakebird pages do not say which components an incident is about, so the reason of a chosen component has no incident title.
+- **Once a minute at most.** Wakebird asks a page once a minute, also when the last answer was an error, when several monitors of your team follow it or their interval is shorter. A retry waits for the next answer. Instatus needs two requests for one answer. With the default of 1 retry, you hear about an outage a minute after it is first seen. Set retries to 0 to hear at once.
+- **When the page cannot be read**, that is not an outage of the service. After the retries the monitor shows "No answer" and sends a notice titled \`[NO ANSWER]\`, with the reason "Cannot read the status page". It counts as down in your dashboard, but not in the uptime figures, and your own status page shows "No data" and mails nobody. The same happens when a component you chose is no longer listed, or has a state Wakebird does not know. If the page comes back with an outage, you get a "down" notice then. A page that goes silent during an outage it reported changes nothing: the monitor stays down, with the outage "as last reported". After 24 hours without a page that can be read, that turns into "No answer".
+- **Limits.** An answer may be 2 MB. The address rules below apply, also after a redirect. The response time is that of the status page, not of the service.
+
+Your own status page never shows the provider's words, only the name you gave the monitor and its state.
 
 ## Timing and retries
 
@@ -111,7 +179,7 @@ The monitor page shows the average of each part over the last 24 hours, and the 
 
 ## Organizing
 
-- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push can do this.
+- Upside down: the monitor is up while the check fails. Use it to alert when something that should be closed opens. Every type but push, Alertmanager and the status page of a provider can do this.
 - Description, up to 500 characters.
 - Tags, each a name and a colour, up to 10. You can filter the list by tag.
 - A group, which also groups the list.
@@ -119,7 +187,7 @@ The monitor page shows the average of each part over the last 24 hours, and the 
 
 ## What you see
 
-The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, for HTTP(S) where the time goes, the recent incidents and, for a certificate monitor, the days left.
+The monitor page shows the heartbeat bar, uptime for 24 hours and 30 days, average and current response time, a 24 hour response time chart, for HTTP(S) where the time goes, the recent incidents and, for a certificate monitor, the days left. An Alertmanager monitor has no response times, so it shows no response figures or chart.
 
 ## What cannot be monitored
 
@@ -128,7 +196,7 @@ Monitor addresses are checked when you save and again when the check runs. Loopb
     {
         slug: "alerts",
         title: "Alerts and channels",
-        summary: "Where alerts go: 15 kinds of channel, reminders, tests and webhooks.",
+        summary: `Where alerts go: ${CHANNEL_KINDS.length} kinds of channel, reminders, tests and webhooks.`,
         md: `## How alerts work
 
 When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
@@ -156,14 +224,34 @@ Every kind sends the same four notices: down, still down (a reminder), up and te
 | Rocket.Chat | A webhook URL |
 | Opsgenie or Jira Service Management | An API key and a region (US or EU), for the alert API |
 | Generic webhook | An endpoint URL, optional extra headers and an optional body template |
+| Apprise | Your Apprise API server, and a configuration key or Apprise URLs |
+
+## Apprise
+
+[Apprise](https://github.com/caronc/apprise) sends to more than 100 services. An Apprise channel hands each notice to an [Apprise API](https://github.com/caronc/apprise-api) server that you run.
+
+Enter the server's address, then one of these:
+
+- **A configuration key** saved on that server. Add a tag to notify only the URLs with that tag. Without a tag, only the URLs that have no tag are notified.
+- **Apprise URLs**, one per line, at most 20. They are sent with each notice and are not saved on the Apprise server.
+
+If the server asks for a password, enter the login as \`user:password\`.
+
+A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
+
+A send fails when any service fails, and Wakebird tries a failed alert up to 8 times. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+
+Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
+
+Wakebird checks the address of the Apprise server, not the addresses inside your Apprise URLs: the Apprise server makes those connections.
 
 ## Secrets
 
-Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL or the last four characters of a key. Edit a channel and leave a secret empty to keep the saved one.
+Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL, the last four characters of a key, or the scheme of an Apprise URL. Edit a channel and leave a secret empty to keep the saved one.
 
-To take an optional secret away, tick "Remove the saved ..." under it.
+To take an optional secret away, tick "Remove the saved ..." under it. An Apprise channel always needs its key or its URLs: to swap one for the other, type the new one.
 
-A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix), type the token or key again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), type the token, key or URLs again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
 
 A server address takes no login (\`user:password@\`), which was never sent. If an older channel was saved with one, the form shows the address without it, and saving removes it.
 
@@ -193,7 +281,7 @@ To verify requests on your side, choose "New signing secret". It is shown once. 
 
 ## Private servers
 
-Every outgoing call goes through the address check, including ntfy, Gotify and Matrix servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
+Every outgoing call goes through the address check, including ntfy, Gotify, Matrix and Apprise servers you host. On a self-hosted server, a channel that points at a private network needs \`UPTIME_ALLOW_PRIVATE_TARGETS=1\`. Notification calls do not follow redirects.`,
     },
     {
         slug: "incidents",
@@ -390,7 +478,7 @@ A monitor has badges only after you turn them on, from its page. That gives it a
 | Uptime | \`/badge/<token>/uptime/24h.svg\`, also \`7d\` and \`30d\` |
 | Response time | \`/badge/<token>/response-time.svg\` (average of the last 24 hours) |
 
-Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused or pending. The monitor's page has ready Markdown and HTML for each.
+Add \`?label=\` to change the left text. The default is the monitor's name, which anyone with the address then sees. A status badge reads up, down, maintenance, paused, pending, or unknown when a provider's status page cannot be read. The monitor's page has ready Markdown and HTML for each. An Alertmanager monitor has no response time badge.
 
 Badges are plain SVG, cached for 60 seconds. The \`/badge\` route is not rate limited, so if you expose it to abuse, add limits at your proxy.`,
     },
@@ -405,6 +493,8 @@ Everything you create belongs to a team (an organization): monitors, channels, s
 ## Invite people
 
 Open Settings, then Team, and invite a person by email. They get a link to \`/invite/<id>\`. They sign up or sign in with the invited address and join your team. Only the account with that address can accept.
+
+An open invitation ends when the person who sent it leaves the team, is removed or is no longer owner or admin. It is then gone from the list, and an owner or admin can invite the person again.
 
 Invitations go by email, so set up a mail server first. Without one the link is only written to the server's log. See [Configuration](/docs/configuration).
 
@@ -460,7 +550,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | Endpoint | Returns |
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. A monitor of a provider's status page adds \`components\` (names, empty for the whole page) and \`degradedIsDown\` (in the list too). An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
     },
@@ -504,7 +594,7 @@ Claude Desktop reaches a remote server through \`mcp-remote\`. Settings, then AP
 
 ## Read and write
 
-A key or token with read access can use the first six tools. Every other tool changes something, and without write access it answers with a tool error that says so.
+A key or token with read access can use the first six tools. Every other tool needs write access, and without it answers with a tool error that says so. All of them change something but \`read_status_page\`, which sends requests to an address you name.
 
 Writes are not a second implementation. Each tool does what the page does, as your team, so the public-address rule and the ownership checks apply to an agent too. Write tools are rate limited per key or account.
 
@@ -515,7 +605,7 @@ All tools answer JSON text.
 | Tool | Arguments | What it gives |
 | --- | --- | --- |
 | \`list_monitors\` | none | State, uptime and last check of every monitor. A good first call |
-| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes |
+| \`get_monitor\` | \`id\` | One monitor with its recent checks, response times, daily uptime and incidents, and where the time of an HTTP check goes. An Alertmanager monitor shows its matchers, expiry and last call instead of response times |
 | \`list_incidents\` | \`state\` (\`open\` or \`all\`), \`since\` (ISO time) | Incidents, newest first |
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
@@ -526,8 +616,9 @@ All tools answer JSON text.
 | Tool | What it does |
 | --- | --- |
 | \`setup_monitoring\` | One shot. Takes \`urls\`, an optional \`alert\` and an optional \`statusPage\` (\`title\`, \`slug\`). \`alert\` is given by channel kind: a string for the one required setting (a webhook URL, an email address, a PagerDuty key) or an object of the kind's settings. It reuses a channel or monitor that already exists, and returns ids and the status page address |
-| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`), name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags and \`channelIds\`. A bad item fails alone |
+| \`create_monitors\` | 1 to 50 monitors, each needing only a \`url\`. \`https://...\` is HTTP, \`host:port\` or \`tcp://host:port\` is TCP, and \`ping://host\` and \`ws://\` are recognized. Optional \`type\` (\`ping\`, \`dns\`, \`push\`, \`websocket\`, \`alertmanager\`, which needs no \`url\` and returns the webhook address and \`receivers\` block, \`statuspage\` for the status page of a provider), \`matchers\`, \`alertExpiryHours\`, \`components\`, \`degradedIsDown\`, name, interval, retries, keyword, accepted status codes, headers, JSON query, group, tags and \`channelIds\`. A bad item fails alone |
 | \`update_monitor\`, \`pause_monitor\`, \`delete_monitor\` | Change settings, pause or resume, delete |
+| \`read_status_page\` | Look at the public status page of a provider by \`url\`: whether Wakebird can follow it, what it reports and its components. Creates nothing |
 | \`check_monitor_now\` | Check now and return the result |
 | \`create_channel\`, \`delete_channel\`, \`test_channel\` | Channels of any kind, from \`config\` (or \`target\` for a kind with one setting). \`sign\` makes a webhook's signing secret, returned once |
 | \`create_status_page\`, \`update_status_page\` | A page by \`title\` (the \`slug\` is derived when left out) with \`groups\` or a \`monitorIds\` shortcut. Also \`logoUrl\`, \`footer\`, \`customCss\`, \`theme\` (\`auto\`, \`light\` or \`dark\`), \`design\` (the page's theme: ${DESIGN_IDS.map((id) => `\`${id}\``).join(", ")}), \`brandColor\` (\`#rrggbb\`), \`brandUp\`, \`corners\`, \`width\`, \`history\`, \`headerUrl\`, \`showCertExpiry\`, \`noindex\`, \`emailUpdates\` (\`off\`, \`posts\` or \`all\`) and a write-only \`password\` (empty removes it on update) |
@@ -601,6 +692,25 @@ Set variables in the environment of the process. The install script writes them 
 | \`AUTH_SECRET\` | Made for you in development | Signs sessions and seals the saved mail password. 32 or more characters. Required when \`NODE_ENV=production\`. Keep it with your backups |
 | \`BASE_URL\` | \`http://localhost:5179\` (Docker: \`http://localhost:8080\`) | The address you open in the browser. Sign-in is refused from any other origin. Use the https address of your proxy |
 | \`DATABASE_URL\` | \`postgresql://localhost:5432/uptime_kit\` | Postgres. The compose file sets it |
+
+If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
+
+If the secret leaked, do this in \`~/wakebird\`, or in the folder you installed it in:
+
+1. Stop the app, but not the database. An app that still runs accepts whatever is signed with the old secret, so stop every copy of it.
+2. Sign out every agent. The app has no button for that yet, and signing yourself out does not do it. This also cancels sign-ins that an agent has just started, and open password reset links.
+3. Put a new \`AUTH_SECRET\` in \`.env\`, and start the app again.
+4. Change the mail password at your mail provider, and enter the new one under Settings, Mail.
+5. Revoke the API keys and make new ones. API keys and push addresses do not come from the secret, so they outlive the change.
+
+For steps 1 and 2:
+
+\`\`\`sh
+docker compose stop app
+docker compose exec db psql -U uptime -d uptime_kit -c 'DELETE FROM oauth_refresh_token; DELETE FROM verification;'
+\`\`\`
+
+For step 3, after the change in \`.env\`: \`docker compose up -d\`.
 
 ## Edition and first account
 

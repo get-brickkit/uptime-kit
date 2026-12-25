@@ -21,10 +21,11 @@ import {
     settingsFields,
     smtpPayload,
 } from "../web/forms";
-import { badgeSnippets, certNote } from "../web/domain";
+import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { DEFAULT_LOOK } from "../web/shared/designs";
 import { responseChart } from "../web/view/ui";
+import { home, monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -59,6 +60,11 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    matchers: "",
+    alertExpiryHours: 24,
+    components: [],
+    degradedIsDown: false,
+    alertLastCallAt: null,
     channelIds: [],
     paused: false,
     state: "up",
@@ -121,9 +127,9 @@ describe("routes and the first screen", () => {
     });
 
     it("starts by looking up the session, except on a public status page, which needs no account", () => {
-        const home = init(url("/"));
-        expect(names(home)).toEqual(["LoadSession", "LoadInstance"]);
-        expect(home.model.session).toBe(SESSION.Loading);
+        const start = init(url("/"));
+        expect(names(start)).toEqual(["LoadSession", "LoadInstance"]);
+        expect(start.model.session).toBe(SESSION.Loading);
         const status = init(url("/status/acme"));
         expect(names(status)).toEqual(["LoadPublic"]);
         expect(status.model.publicState).toBe("loading");
@@ -554,6 +560,174 @@ describe("failed requests", () => {
     });
 });
 
+describe("a session that ended", () => {
+    const refused = (scope: string, change?: boolean) =>
+        Message.FailedRequest({ scope, error: "Unauthorized", unauthorized: true, change });
+    const said = (m: ModelType) => m.errors["form:signin"];
+
+    it("says on the sign-in page that a change was not saved", () => {
+        const m = signedIn({ route: AppRoute.Notifications(), busy: ["form:settings"] });
+        const out = update(m, refused("form:settings", true));
+        expect(out.model.session).toBe(SESSION.SignedOut);
+        expect(screenOf(out.model)).toBe("signIn");
+        expect(names(out)).toEqual([]);
+        expect(said(out.model)).toContain("your last change was not saved");
+        expect(said(update(m, refused("overview")).model)).toBeUndefined();
+
+        const back = update(
+            out.model,
+            Message.SucceededAuth({ user: { id: "u1", email: "ada@example.com", name: "ada" } }),
+        );
+        expect(said(back.model)).toBeUndefined();
+    });
+
+    it("says it whichever request finds out first", () => {
+        for (const order of [
+            [refused("overview"), refused("form:settings", true)],
+            [refused("form:settings", true), refused("overview")],
+        ]) {
+            const m = order.reduce((at, message) => update(at, message).model, signedIn());
+            expect(said(m)).toContain("not saved");
+        }
+    });
+
+    it("tells an ended session from the other refusals of the sign-in library", () => {
+        const answered = (status: number, code: string) =>
+            explain({ cause: Object.assign(new Error("No"), { status, code }) });
+        expect(answered(401, "UNAUTHORIZED").unauthorized).toBe(true);
+        expect(answered(401, "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_MEMBER")).toEqual({
+            error: "No",
+            unauthorized: false,
+        });
+        expect(answered(401, "INVALID_EMAIL_OR_PASSWORD").unauthorized).toBe(false);
+    });
+
+    it("goes to the sign-in page from an address that would show the landing page", () => {
+        const at = (edition: "cloud" | "self-hosted") =>
+            update(
+                signedIn({ instance: { edition } as ModelType["instance"] }),
+                refused("form:monitor", true),
+            ).commands?.map((c) => c.args);
+        expect(at("cloud")).toEqual([{ href: "/signin" }]);
+        expect(at("self-hosted")).toEqual([]);
+    });
+});
+
+describe("a form opened right after a save", () => {
+    const answer = {
+        id: "a",
+        name: "New name",
+        type: "http",
+        url: "https://a.test/new",
+        headers: [{ name: "X-New", value: "" }],
+        intervalSec: 300,
+        channelIds: ["c1"],
+        pushToken: null,
+        badgeToken: null,
+    };
+    const m = () => signedIn({ monitors: [monitor("a"), monitor("b")], monitorsLoaded: true });
+    const open = (at: ModelType, id = "a") => update(at, Message.ClickedEditMonitor({ id })).model;
+    const saved = (at: ModelType, scope = "form:settings") =>
+        update(at, Message.SucceededMutation({ op: "updateMonitor", scope, answer }));
+
+    it("starts with what was saved, before the list has loaded again", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const done = saved(pressed);
+        expect(done.model.editing).toBeNull();
+        expect(names(done)).toContain("LoadMonitors");
+        const again = open(done.model);
+        expect(again.fields).toMatchObject({
+            "set.name": "New name",
+            "set.interval": "300",
+            "set.headers": "X-New: ",
+        });
+        expect(again.picks["set.channels"]).toEqual(["c1"]);
+        expect(again.monitors.map((x) => x.target)).toEqual([
+            "https://a.test/new",
+            "https://b.test/",
+        ]);
+    });
+
+    it("lists the new address of each type at once", () => {
+        const target = (type: MonitorView["type"], at: object) =>
+            update(
+                signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, type, url: "", host: "", port: 0, ...at },
+                }),
+            ).model.monitors[0]!.target;
+        expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
+        expect(target("ping", { host: "db.test" })).toBe("db.test");
+        expect(target("push", {})).toBe("old");
+        expect(target("alertmanager", {})).toBe("old");
+    });
+
+    it("lists a followed status page with its new address and components, and opens on them", () => {
+        const url = "https://status.new.test/";
+        const components = [{ id: "7", name: "Payouts" }];
+        const done = update(
+            signedIn({
+                monitors: [
+                    monitor("a", { type: "statuspage", target: "https://status.old.test/" }),
+                ],
+            }),
+            Message.SucceededMutation({
+                op: "updateMonitor",
+                scope: "form:settings",
+                answer: { ...answer, type: "statuspage", url, components, degradedIsDown: true },
+            }),
+        ).model;
+        expect(done.monitors[0]).toMatchObject({ target: url, components, degradedIsDown: true });
+        const again = open(done);
+        expect(again.look?.url).toBe(url);
+        expect(again.picks["set.components"]).toEqual(["7"]);
+        expect(again.fields["set.degradedIsDown"]).toBe("true");
+    });
+
+    it("a second group on a status page is added to the first", () => {
+        const page = { id: "p1", title: "t", groups: [] } as unknown as StatusPage;
+        const first = { name: "One", monitorIds: ["a"] };
+        const add = (at: ModelType, name: string) =>
+            update(
+                {
+                    ...at,
+                    fields: { "group.p1.name": name },
+                    picks: { "group.p1.monitors": ["a"] },
+                },
+                Message.SubmittedGroup({ pageId: "p1" }),
+            );
+        const done = update(
+            add(signedIn({ pages: [page] }), "One").model,
+            Message.SucceededMutation({
+                op: "updatePage",
+                scope: "form:group",
+                answer: { ...page, groups: [first] },
+            }),
+        ).model;
+        expect(add(done, "Two").commands?.[0]).toMatchObject({
+            args: { payload: { data: { groups: [first, { name: "Two", monitorIds: ["a"] }] } } },
+        });
+    });
+
+    it("does not open while the form still saves", () => {
+        const pressed = update(open(m()), Message.SubmittedSettings({ id: "a" })).model;
+        const closed = update(pressed, Message.ClickedCancelEdit()).model;
+        expect(open(closed).editing).toBeNull();
+        expect(open(saved(closed).model).editing).toBe("a");
+    });
+
+    it("stays open, with what was typed, when a pause from before is answered", () => {
+        const at = update(
+            open(m(), "b"),
+            Message.UpdatedField({ key: "set.name", value: "typed" }),
+        ).model;
+        const after = saved(at, "form:list").model;
+        expect([after.editing, after.fields["set.name"]]).toEqual(["b", "typed"]);
+    });
+});
+
 describe("refreshing", () => {
     it("reloads the dashboard on each tick, and the public page on its own", () => {
         expect(names(update(signedIn(), Message.Ticked({ now: 9 })))).toEqual(["LoadMonitors"]);
@@ -590,6 +764,209 @@ describe("forms", () => {
                 "win.monitors"
             ],
         ).toEqual(["b"]);
+    });
+
+    describe("the address of a provider's status page", () => {
+        const PAGE = {
+            kind: "Instatus",
+            name: "Pay",
+            url: "https://status.pay.test/",
+            problem: null,
+            degraded: null,
+            components: [
+                {
+                    id: "1",
+                    name: "API",
+                    group: "",
+                    status: "Degraded performance",
+                    down: "degraded" as const,
+                },
+                { id: "2", name: "Docs", group: "", status: "Major outage", down: "yes" as const },
+            ],
+        };
+        const type = (m: ModelType, key: string, value: string) =>
+            update(m, Message.UpdatedField({ key, value }));
+        const typed = (address: string) =>
+            type(
+                signedIn({
+                    creating: "monitor",
+                    fields: { "monitor.new.type": "statuspage" },
+                }),
+                "monitor.new.url",
+                address,
+            );
+        const drawn = (m: ModelType) => JSON.stringify(home(Html.inertHtml as never, m));
+
+        it("is looked at after a pause in typing, and only the last one", () => {
+            expect(names(typed("status"))).toEqual([]);
+            const first = typed("status.pay.te");
+            expect(names(first)).toEqual(["WaitForTyping"]);
+            const last = type(first.model, "monitor.new.url", "status.pay.test").model;
+            const wake = (url: string) => names(update(last, Message.PausedTyping({ url })));
+            expect(wake("status.pay.te")).toEqual([]);
+            expect(wake("status.pay.test")).toEqual(["LookAtPage"]);
+            const late = Message.LookedAtPage({ url: "status.pay.te", page: PAGE });
+            expect(update(last, late).model.look?.page).toBeNull();
+            expect(drawn(last)).toContain("Looking at the page");
+        });
+
+        it("is not looked at for another type of monitor", () => {
+            const m = signedIn({ creating: "monitor", fields: { "monitor.new.type": "http" } });
+            const other = type(m, "monitor.new.url", "https://status.pay.test");
+            expect(names(other)).toEqual([]);
+            expect(names(type(other.model, "monitor.new.type", "statuspage"))).toEqual([
+                "WaitForTyping",
+            ]);
+        });
+
+        it("fills in the name, lists the components and sends the chosen ones", () => {
+            const url = "status.pay.test";
+            const found = update(typed(url).model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(found.fields["monitor.new.name"]).toBe("Pay");
+            expect(drawn(found)).toContain("Major outage");
+            const chosen = update(
+                found,
+                Message.ToggledPick({ key: "monitor.new.components", value: "2" }),
+            ).model;
+            expect(update(chosen, Message.SubmittedNewMonitor()).commands![0]!.args).toMatchObject({
+                payload: {
+                    type: "statuspage",
+                    name: "Pay",
+                    url,
+                    components: [{ id: "2", name: "" }],
+                    degradedIsDown: false,
+                },
+            });
+            // Another page has another name and other components.
+            const elsewhere = type(chosen, "monitor.new.url", "status.other.test").model;
+            const other = { ...PAGE, name: "Other", components: [PAGE.components[0]!] };
+            const next = update(
+                elsewhere,
+                Message.LookedAtPage({ url: "status.other.test", page: other }),
+            ).model;
+            expect(next.picks["monitor.new.components"]).toEqual([]);
+            expect(next.fields["monitor.new.name"]).toBe("Other");
+            const named = type(found, "monitor.new.name", "Mine").model;
+            const kept = type(named, "monitor.new.url", "status.other.test").model;
+            expect(kept.fields["monitor.new.name"]).toBe("Mine");
+        });
+
+        it("warns before saving when the whole page is in trouble, until components are chosen", () => {
+            const url = "status.pay.test";
+            const warning = "would be down as soon as you save it";
+            const found = (page: typeof PAGE) =>
+                update(typed(url).model, Message.LookedAtPage({ url, page })).model;
+            expect(drawn(found(PAGE))).not.toContain(warning);
+            const bad = found({ ...PAGE, problem: "Major outage: Docs" as never });
+            expect(drawn(bad)).toContain(warning);
+            const slow = found({ ...PAGE, degraded: "Degraded performance: API" as never });
+            expect(drawn(slow)).not.toContain(warning);
+            expect(drawn(type(slow, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
+            const chosen = Message.ToggledPick({ key: "monitor.new.components", value: "1" });
+            const picked = update(bad, chosen).model;
+            expect(drawn(picked)).not.toContain(warning);
+            expect(drawn(type(picked, "monitor.new.degradedIsDown", "true").model)).toContain(
+                warning,
+            );
+            const broken = Message.ToggledPick({ key: "monitor.new.components", value: "2" });
+            expect(drawn(update(picked, broken).model)).toContain(warning);
+            // The name that came from the page goes with it, when another address is typed before it answers.
+            const reopened = update(
+                update(bad, Message.ClickedCloseCreate()).model,
+                Message.ClickedOpenCreate({ kind: "monitor" }),
+            ).model;
+            const other = type(reopened, "monitor.new.url", "status.other.test").model;
+            const named = { ...PAGE, name: "Other", url: "https://status.other.test/" };
+            expect(
+                update(other, Message.LookedAtPage({ url: "status.other.test", page: named })).model
+                    .fields["monitor.new.name"],
+            ).toBe("Other");
+            // Closed and opened again: the address is still there, and so is the choice.
+            const closed = update(picked, Message.ClickedCloseCreate()).model;
+            const again = update(closed, Message.ClickedOpenCreate({ kind: "monitor" })).model;
+            expect(again.picks["monitor.new.components"]).toEqual(["1"]);
+        });
+
+        it("says at once when it is not a page that can be followed", () => {
+            const url = "example.com/x";
+            const failed = update(
+                typed(url).model,
+                Message.FailedLook({ url, error: "It reads other pages", unauthorized: false }),
+            ).model;
+            expect(drawn(failed)).toContain("It reads other pages");
+        });
+
+        it("shows the saved components while the page is away", () => {
+            const m = monitor("m", {
+                type: "statuspage",
+                target: "https://status.pay.test/",
+                components: [{ id: "9", name: "Payouts" }],
+            });
+            const opened = update(
+                signedIn({ monitors: [m] }),
+                Message.ClickedEditMonitor({ id: "m" }),
+            );
+            expect(names(opened)).toEqual(["WaitForTyping"]);
+            const url = m.target;
+            const away = Message.FailedLook({ url, error: "timed out", unauthorized: false });
+            const view = JSON.stringify(
+                monitorPage(Html.inertHtml as never, update(opened.model, away).model, "m"),
+            );
+            expect(view).toContain("Payouts");
+            const back = update(opened.model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(back.picks["set.components"]).toEqual(["9"]);
+            const retyped = type(opened.model, "set.url", "status.pay.test").model;
+            const same = Message.LookedAtPage({ url: "status.pay.test", page: PAGE });
+            expect(update(retyped, same).model.picks["set.components"]).toEqual(["9"]);
+            // Another address and back: the saved choice is there again.
+            const tried = update(
+                type(opened.model, "set.url", "status.other.test").model,
+                Message.LookedAtPage({ url: "status.other.test", page: { ...PAGE, url: "x" } }),
+            ).model;
+            expect(tried.picks["set.components"]).toEqual([]);
+            const again = type(tried, "set.url", "").model;
+            expect(again.picks["set.components"]).toEqual(["9"]);
+            // An answer that comes after the form was closed goes nowhere.
+            const closed = update(opened.model, Message.ClickedCancelEdit()).model;
+            const left = { ...opened.model, editing: null };
+            expect(update(left, Message.LookedAtPage({ url, page: PAGE })).model.fields).toEqual(
+                left.fields,
+            );
+            const late = update(closed, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(late.fields["monitor.new.name"]).toBeUndefined();
+        });
+
+        it("is looked at again when the form opens from the search with an address left in it", () => {
+            const left = typed("status.pay.test").model;
+            const away = {
+                ...left,
+                look: null,
+                creating: null,
+                picks: { "monitor.new.components": ["1"] },
+            };
+            const search = { ...away.search, opening: "monitor" };
+            const opened = update(
+                { ...away, search },
+                Message.ChangedUrl({ url: url("/") as never }),
+            );
+            expect(names(opened)).toContain("WaitForTyping");
+            expect(opened.model.picks["monitor.new.components"]).toEqual(["1"]);
+        });
+    });
+
+    it("says no answer, not down, when a status page cannot be read", () => {
+        const at = (error: string) =>
+            statusOf(
+                monitor("m", {
+                    type: "statuspage",
+                    state: "down",
+                    last: { ...monitor("m").last!, ok: false, error },
+                }),
+            ).label;
+        expect(at("Cannot read the status page: timed out after 10s")).toBe("No answer");
+        expect(at("Major outage: API")).toBe("Down");
     });
 
     it("builds a new monitor from the form, converting seconds, and refuses what the server would", () => {
@@ -1641,8 +2018,81 @@ describe("status page settings, passwords and badges", () => {
             });
     });
 
+    it("gives a monitor's receivers block its own name, and says what to do with a file that has receivers", () => {
+        const id = "1a2b3c4d-0000";
+        const model = signedIn({
+            monitors: [monitor(id, { type: "alertmanager", pushToken: "t" })],
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, id));
+        expect(drawn).toContain("- name: wakebird-1a2b3c4d");
+        expect(drawn).toContain("add only the - name: entry");
+    });
+
+    it("heads the address card of a monitor's page like the sections beside it", () => {
+        const heading = (type: "push" | "alertmanager", title: string) => {
+            const model = signedIn({ monitors: [monitor("m", { type, pushToken: "t" })] });
+            const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+            return drawn.match(
+                new RegExp(`"sel":"(h\\d)","data":\\{\\},"children":\\[\\{"text":"${title}"`),
+            )?.[1];
+        };
+        expect(heading("push", "Push address")).toBe("h2");
+        expect(heading("alertmanager", "Webhook address")).toBe("h2");
+    });
+
+    it("says when an Alertmanager monitor's details could not be loaded, though it has no chart", () => {
+        const model = signedIn({
+            monitors: [monitor("m", { type: "alertmanager" })],
+            errors: { "detail:m": "the server is busy" },
+        });
+        const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+        expect(drawn).toContain("the server is busy");
+    });
+
+    it("says before badges are on that response time becomes public, where there is one", () => {
+        expect(badgeInvitation("http")).toContain("status, uptime and response time");
+        expect(badgeInvitation("alertmanager")).toContain("status and uptime");
+        expect(badgeInvitation("alertmanager")).not.toContain("response");
+    });
+
+    it("offers no response time badge for alerts, which are never asked anything", () => {
+        const urls = badgeSnippets("https://up.test", "tok", "am", "alertmanager").map(
+            (b) => b.url,
+        );
+        expect(urls).toHaveLength(4);
+        expect(urls.join()).not.toContain("response-time");
+    });
+
+    it("sends an Alertmanager monitor its matchers and nothing about schedules", () => {
+        const built = monitorPayload(
+            "m",
+            {
+                "m.name": "am",
+                "m.type": "alertmanager",
+                "m.matchers": " severity=critical ",
+                "m.alertExpiry": "48",
+            },
+            {},
+            { creating: true },
+        );
+        expect(built).toEqual({
+            ok: true,
+            value: {
+                type: "alertmanager",
+                name: "am",
+                matchers: "severity=critical",
+                alertExpiryHours: 48,
+                resendMinutes: 0,
+                tags: [],
+                group: "",
+                description: "",
+                channelIds: [],
+            },
+        });
+    });
+
     it("writes badge snippets for each figure, and words certificate days", () => {
-        const snippets = badgeSnippets("https://up.test", "tok", "My <site>");
+        const snippets = badgeSnippets("https://up.test", "tok", "My <site>", "http");
         expect(snippets.map((b) => b.url)).toEqual([
             "https://up.test/badge/tok/status.svg",
             "https://up.test/badge/tok/uptime/24h.svg",
@@ -1711,6 +2161,16 @@ describe("email subscribers in the app", () => {
                 },
             },
         });
+        const late = (pageId: string) =>
+            update(
+                model,
+                Message.LoadedSubscribers({
+                    pageId,
+                    list: { confirmed: 0, pending: 0, items: [] },
+                }),
+            ).model.subscribers;
+        expect(late("p2")).toEqual(model.subscribers);
+        expect(late("p1")?.list.items).toEqual([]);
         const exported = update(model, Message.ClickedExportSubscribers({ pageId: "p1" }));
         expect(exported.commands?.[0]).toMatchObject({
             name: "DownloadCsv",

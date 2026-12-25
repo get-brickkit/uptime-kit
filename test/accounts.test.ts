@@ -1,9 +1,56 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { connect, createServer, type AddressInfo } from "node:net";
+import postgres from "postgres";
+import { jwks } from "../src/auth-schema";
 import { isRefusedAddress } from "../src/ssrf";
-import { hasDatabase } from "./db";
-import { crudOf, expectStatus, fakeNet, open } from "./helpers";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
+import { crudOf, expectStatus, fakeNet, hideKeys, open } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
+
+/** The way to the test Postgres, on which a statement can get stuck and arrive later, and answers can be slow. */
+const roadToPostgres = async () => {
+    const url = new URL(TEST_DATABASE_URL!);
+    const { hostname, port } = url;
+    const road = {
+        /** Holds back each connection that sends this, from there on. */
+        stuck: "",
+        arrive: [] as (() => void)[],
+        /** Called when a read of the signing keys passes. Its answer takes the milliseconds this returns. */
+        onRead: () => 0,
+        url: "",
+        close: () => {},
+    };
+    const server = createServer((app) => {
+        const database = connect(Number(port) || 5432, hostname);
+        let kept: Buffer[] | undefined;
+        let slow = 0;
+        app.on("data", (data: Buffer) => {
+            if (!kept && road.stuck && data.includes(road.stuck)) {
+                const mine: Buffer[] = (kept = []);
+                road.arrive.push(() => {
+                    kept = undefined;
+                    database.write(Buffer.concat(mine));
+                });
+            }
+            slow = data.includes('from "jwks"') ? road.onRead() : 0;
+            if (kept) kept.push(data);
+            else database.write(data);
+        });
+        database.on("data", (data) => {
+            if (slow) setTimeout(() => app.write(data), slow);
+            else app.write(data);
+        });
+        app.on("close", () => database.destroy());
+        database.on("close", () => app.destroy());
+        for (const socket of [app, database]) socket.on("error", () => {});
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    url.host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    road.url = url.href;
+    road.close = () => void server.close();
+    return road;
+};
 
 suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {
@@ -34,6 +81,170 @@ suite("accounts", () => {
             .map((c) => c.split(";")[0])
             .join("; ");
         await expectStatus(await x.send("/api/uptime/overview", "GET", undefined, { cookie }), 200);
+    });
+
+    // Better Auth reads 100 keys when nobody says how many, and `src/auth.ts` the newest 1000.
+    for (const hidden of [0, 100, 150, 1000])
+        it(`lets people sign in again after the auth secret changed, and loses nothing when it is put back, with ${hidden} older secrets behind it`, async () => {
+            const start = (authSecret: string) =>
+                open({ authSecret, databaseUrl: TEST_DATABASE_URL!, maxConnections: 4 });
+            const x = await open();
+            const ann = await x.signUp("ann@example.com");
+            const session = (at: typeof x, cookie: string) =>
+                at.send("/api/auth/get-session", "GET", undefined, { cookie });
+            await expectStatus(await session(x, ann.cookie), 200);
+            const first = (await x.rows(jwks)) as { id: string }[];
+            expect(first).toHaveLength(1);
+
+            await hideKeys(x.db, hidden);
+            const made = async () => (await x.rows(jwks)).length - hidden - 1;
+
+            const warned: string[] = [];
+            const spy = spyOn(console, "warn").mockImplementation(
+                (...args) => void warned.push(args.join(" ")),
+            );
+            try {
+                // Two processes start at once.
+                const changed = await Promise.all([start("y".repeat(40)), start("y".repeat(40))]);
+                const again = await Promise.all(
+                    changed.map((at) => at.signIn("ann@example.com", "correct horse battery")),
+                );
+                for (const at of changed)
+                    for (const { cookie } of again) {
+                        await expectStatus(await session(at, cookie), 200);
+                        await expectStatus(
+                            await at.send("/api/uptime/overview", "GET", undefined, { cookie }),
+                            200,
+                        );
+                    }
+                // One for each process at most.
+                expect(await made()).toBeLessThanOrEqual(2);
+                const told = warned.filter((line) => line.includes("AUTH_SECRET is not the one"));
+                expect(told.length).toBeGreaterThanOrEqual(1);
+                expect(told.length).toBeLessThanOrEqual(2);
+
+                const back = await start("x".repeat(40));
+                await expectStatus(await session(back, ann.cookie), 200);
+                await expectStatus(
+                    await back.send("/api/uptime/overview", "GET", undefined, {
+                        cookie: ann.cookie,
+                    }),
+                    200,
+                );
+                const { keys } = await (await back.send("/api/auth/jwks", "GET")).json();
+                expect(keys).toHaveLength(1);
+                if (hidden < 1000) expect(keys[0].kid).toBe(first[0]!.id);
+                expect(await made()).toBeLessThanOrEqual(3);
+            } finally {
+                spy.mockRestore();
+            }
+        }, 30_000);
+
+    describe("while a new signing key cannot be stored", () => {
+        // Each person has an address of their own: one address may read its session 100 times a minute.
+        let person = 0;
+        const start = async (options: Parameters<typeof open>[0]) => {
+            const x = await open();
+            await x.signUp("ann@example.com");
+            await x.send("/api/auth/get-session", "GET");
+            const before = ((await x.rows(jwks)) as unknown[]).length;
+            const changed = await open({ authSecret: "y".repeat(40), ...options });
+            const { cookie } = await changed.signIn("ann@example.com", "correct horse battery");
+            /** What a few people at once are told, or "nothing" when nobody hears back. */
+            const ask = async (people = 5) => {
+                const answers = Promise.all(
+                    Array.from({ length: people }, () =>
+                        changed.send("/api/auth/get-session", "GET", undefined, {
+                            cookie,
+                            "x-forwarded-for": `10.77.0.${++person}`,
+                        }),
+                    ),
+                );
+                const told = await Promise.race([answers, Bun.sleep(8_000)]);
+                return told ? [...new Set(told.map((r) => r.status))] : "nothing";
+            };
+            const made = async () => ((await x.rows(jwks)) as unknown[]).length - before;
+            return { changed, ask, made };
+        };
+
+        it("answers, tries again, and makes one key even when the old tries arrive late", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 4 });
+                // At its start: Postgres ends a transaction that goes quiet later.
+                road.stuck = "begin";
+                expect(await ask()).toEqual([500]);
+                expect(await ask()).toEqual([500]);
+                expect(road.arrive).toHaveLength(2);
+                road.stuck = "";
+                expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+                for (const arrive of road.arrive) arrive();
+                await Bun.sleep(500);
+                expect(await made()).toBe(1);
+                expect(await ask()).toEqual([200]);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("works again after the link died before the key was committed", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 2 });
+                road.stuck = "commit";
+                expect(await ask()).toEqual([500]);
+                road.stuck = "";
+                expect(road.arrive).toHaveLength(1);
+                // More than once: the pool must not hand out the connection that Postgres closed.
+                for (let i = 0; i < 5; i++) expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("makes one key when an old try arrives while a new one looks for a key", async () => {
+            const road = await roadToPostgres();
+            try {
+                const { ask, made } = await start({ databaseUrl: road.url, maxConnections: 4 });
+                road.stuck = "begin";
+                expect(await ask()).toEqual([500]);
+                road.stuck = "";
+                // Better Auth reads the keys twice, and the third read is the look before a key is stored.
+                let reads = 0;
+                road.onRead = () => {
+                    if (++reads === 3) setTimeout(road.arrive[0]!, 250);
+                    return 800;
+                };
+                expect(await ask(1)).toEqual([200]);
+                expect(reads).toBe(3);
+                expect(await made()).toBe(1);
+            } finally {
+                road.close();
+            }
+        }, 60_000);
+
+        it("keeps its database connections while the table is locked", async () => {
+            const other = postgres(TEST_DATABASE_URL!, { max: 1 });
+            const { changed, ask, made } = await start({
+                databaseUrl: TEST_DATABASE_URL!,
+                maxConnections: 2,
+            });
+            try {
+                await other.begin(async (sql) => {
+                    await sql`LOCK TABLE jwks IN SHARE MODE`;
+                    for (let i = 0; i < 3; i++) expect(await ask()).toEqual([500]);
+                    const page = changed.send("/api/uptime/public-status?slug=nope", "GET");
+                    const answer = await Promise.race([page, Bun.sleep(8_000)]);
+                    expect(answer?.status).toBe(404);
+                });
+                expect(await ask()).toEqual([200]);
+                expect(await made()).toBe(1);
+            } finally {
+                await other.end();
+            }
+        }, 60_000);
     });
 
     it("refuses a wrong password, a short password and a taken email", async () => {

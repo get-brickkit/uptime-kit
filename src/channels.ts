@@ -15,6 +15,35 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
 const FORBIDDEN_HEADERS = new Set(["host", "connection"]);
 
+const APPRISE_KEY = /^[\w-]{1,128}$/;
+/**
+ * One URL and no more, as Apprise 2.4.0 reads it (`parse_urls`): it starts another URL where spaces, `,` or `;` come
+ * before letters or digits and `://`, and skips the one it cannot read. Its spaces include some control characters,
+ * and its letters include İ and ı.
+ */
+export const APPRISE_URL = /^(?!.*[,;][a-z0-9İı]+:\/\/)[a-z0-9]+:\/\/[^\s\p{Cc}]+$/iu;
+export const appriseUrls = (text: string) =>
+    text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+function appriseProblem({ server = "", key, tag, urls, login }: ChannelConfig): string | null {
+    // The server address is shown to the team, so it may not carry a secret.
+    const at = URL.canParse(server) ? new URL(server) : null;
+    if (at && (at.username || at.password || at.search || at.hash))
+        return "Give the server address without a login or a query";
+    if (!key === !urls) return "Give a configuration key or Apprise URLs, one of the two";
+    if (tag && !key) return "A tag only works with a configuration key";
+    if (key && !APPRISE_KEY.test(key))
+        return "A configuration key holds letters, digits, - and _, at most 128";
+    const lines = appriseUrls(urls ?? "");
+    if (lines.length > 20 || !lines.every((line) => APPRISE_URL.test(line)))
+        return "Write one Apprise URL per line, such as discord://id/token (at most 20)";
+    if (login && !login.includes(":")) return "Write the login as user:password";
+    return null;
+}
+
 export const maskEmail = (value: string) => {
     const at = value.lastIndexOf("@");
     return at < 1 ? "" : `${value[0]}***${value.slice(at)}`;
@@ -54,6 +83,12 @@ export function maskValue(name: string, value: string): string {
     if (value === "") return "";
     if (PUBLIC_FIELDS.has(name)) return withoutLogin(value);
     if (name === "url") return redactUrl(value, true) || "…";
+    if (name === "urls")
+        return (
+            appriseUrls(value)
+                .map((u) => `${u.split("://")[0]}://…`)
+                .join(", ") || "…"
+        );
     if (name === "email") return maskEmail(value) || "…";
     if (name === "headers")
         return (parseHeaderLines(value) ?? []).map(([n]) => n).join(", ") || "…";
@@ -89,7 +124,9 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
         const names = missing.map((f) => `the ${inWords(f)}`);
         const what = kind === "webhook" ? "address" : "server address";
         said.push(`Enter ${names.join(" and ")} again: the ${what} changed.`);
-        const optional = missing.filter((f) => !f.required).map((f) => `"${f.name}": ""`);
+        const optional = missing
+            .filter((f) => !f.required && !f.oneOf)
+            .map((f) => `"${f.name}": ""`);
         if (optional.length > 0)
             said.push(`Or remove what is optional (in the API, send ${optional.join(" and ")}).`);
     }
@@ -100,7 +137,7 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     return said.join(" ");
 }
 
-/** `null` takes a saved setting away, or puts its default back. An empty or missing one keeps what is saved. */
+/** `null` takes a saved setting away, or puts its default back. */
 function withoutRemoved(
     kind: ChannelKind,
     given: Record<string, unknown>,
@@ -124,6 +161,12 @@ export function normalizeConfig(
 ): { config: ChannelConfig; problem: null } | { config: null; problem: string } {
     [input, keep] = withoutRemoved(kind, input, keep);
     const config: ChannelConfig = {};
+    if (kind === "apprise") {
+        // A key and URLs are two ways to send, so giving one drops the saved other.
+        const given = (name: string) => String(input[name] ?? "").trim() !== "";
+        if (given("key")) keep = { ...keep, urls: "" };
+        if (given("urls")) keep = { ...keep, key: "", tag: "" };
+    }
     for (const f of CHANNEL_SPECS[kind].fields) {
         let value = String(input[f.name] ?? "").trim();
         if (value === "" && keep[f.name]) {
@@ -148,6 +191,10 @@ export function normalizeConfig(
         if (f.input === "select" && !f.choices?.some(([v]) => v === value))
             return { config: null, problem: `${f.label} is not one of the choices` };
         config[f.name] = f.input === "url" ? value.replace(/\/+$/, "") : value;
+    }
+    if (kind === "apprise") {
+        const problem = appriseProblem(config);
+        if (problem) return { config: null, problem };
     }
     if (kind === "webhook") {
         if (config.headers && !parseHeaderLines(config.headers))
