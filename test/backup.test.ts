@@ -1,4 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
+import { Effect, Redacted } from "effect";
 import {
     backupDatabase,
     backupName,
@@ -8,7 +11,9 @@ import {
     parseBackupKey,
     pgEnv,
 } from "../src/backup";
-import { describeDatabase } from "./db";
+import { migrate } from "../src/migrate";
+import { openDatabase } from "../src/pg";
+import { describeDatabase, prepareDatabase } from "./db";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const canDump = Boolean(databaseUrl && Bun.which("pg_dump"));
@@ -90,6 +95,19 @@ describe("backups", () => {
         });
     });
 
+    it.each([
+        ["postgresql://u:p@db/a?host=/run/pg&port=6000", ["/run/pg", "6000", "u", "p", "a"]],
+        ["postgresql://u:p@db/a?user=v&password=q%26&dbname=b", ["db", "5432", "v", "q&", "b"]],
+        ["postgresql://u:p@[::1]/a", ["::1", "5432", "u", "p", "a"]],
+        ["postgresql://u:p@db/a?database=b", ["db", "5432", "u", "p", "a"]],
+        ["postgresql:///a?port=6000&user=u", ["localhost", "6000", "u", "", "a"]],
+        ["postgresql://u:p@db/a?host=", ["", "5432", "u", "p", "a"]],
+        ["postgresql://db/a", ["db", "5432", process.env.USER ?? "", "", "a"]],
+    ])("dump from where the driver connects: %s", (url, where) => {
+        const { PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE } = pgEnv(url);
+        expect([PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE] as string[]).toEqual(where);
+    });
+
     it("keep the newest of each of the last days and months", () => {
         const names = [
             "2026-10-05T00-41-00-000Z",
@@ -120,6 +138,34 @@ describe("backups", () => {
 });
 
 describeDatabase("backups of the database", () => {
+    it.skipIf(!canDump).each(["dbname", "database"])(
+        "save the database that the migrations and the app use, with `?%s=` in the address",
+        async (part) => {
+            await prepareDatabase();
+            const url = new URL(databaseUrl!);
+            const name = url.pathname.slice(1);
+            const missing = "wakebird_no_such_database";
+            if (part === "dbname") {
+                // Whoever reads only the first half of the address asks a wrong user for a wrong database.
+                url.searchParams.set("user", decodeURIComponent(url.username));
+                url.searchParams.set("dbname", name);
+                url.username = "nobody";
+                url.pathname = `/${missing}`;
+            } else url.searchParams.set("database", missing);
+            await migrate(url.href, join(import.meta.dir, "../drizzle"));
+            const rows = await Effect.runPromise(
+                Effect.scoped(
+                    Effect.flatMap(openDatabase(Redacted.make(url.href), 1), (db) =>
+                        Effect.promise(() => db.execute(sql`select current_database() as name`)),
+                    ),
+                ),
+            );
+            expect((rows as any)[0].name).toBe(name);
+            const saved = await backupDatabase(url.href, env());
+            expect(new TextDecoder().decode(objects.get(saved)!.slice(0, 5))).toBe("PGDMP");
+        },
+    );
+
     it.skipIf(!canDump)("upload a pg_dump and prune old ones", async () => {
         const old = backupName(new Date("2026-01-01T00:00:00Z"), false);
         objects.set(old, new Uint8Array([1]));

@@ -1,10 +1,16 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Server, type Socket } from "node:net";
+import { createServer as createTlsServer } from "node:tls";
+import { Duplex } from "node:stream";
 import { Effect, Layer } from "effect";
+import Mail from "nodemailer/lib/mailer";
+import SMTPTransport from "nodemailer/lib/smtp-transport";
 import { createMailer } from "../src/mail";
 import { Mailer, Notifier, NotifyFailed, notifierLayer, type Notice } from "../src/notify";
 import { Probe, probeLayer } from "../src/probe";
@@ -14,6 +20,7 @@ import {
     firstAddress,
     isRefusedAddress,
     refuseTarget,
+    requestOver,
     resolveAllowed,
 } from "../src/ssrf";
 import { fakeNet } from "./helpers";
@@ -215,6 +222,27 @@ describe("http probe", () => {
             expect(body.length).toBeLessThanOrEqual(MAX_BODY);
             expect(body).not.toContain("NEEDLE");
         }
+    });
+});
+
+describe("the Host header", () => {
+    it.each([
+        ["http://site.test/", "site.test"],
+        ["https://site.test/", "site.test"],
+        ["https://site.test:443/", "site.test"],
+        ["http://site.test:443/", "site.test:443"],
+        ["https://site.test:8443/", "site.test:8443"],
+        ["https://[2606:4700::1]/", "[2606:4700::1]"],
+    ])("of %s is %s", async (address, host) => {
+        const url = new URL(address);
+        const head = await new Promise<string>((resolve) => {
+            const socket = new Duplex({
+                read() {},
+                write: (chunk, _encoding, done) => (resolve(String(chunk)), done()),
+            });
+            (url.protocol === "https:" ? https : http).request(requestOver(socket, url)).end();
+        });
+        expect(/^host: (.*)\r$/im.exec(head)?.[1]).toBe(host);
     });
 });
 
@@ -440,6 +468,39 @@ describe("cert probe", () => {
         },
     );
 
+    it.skipIf(made.status !== 0)("names the site of a Host header in TLS too", async () => {
+        const named: unknown[] = [];
+        const server = createTlsServer(
+            {
+                key: readFileSync(join(dir, "k.pem"), "utf8"),
+                cert: readFileSync(join(dir, "c.pem"), "utf8"),
+            },
+            (socket) => {
+                named.push((socket as { servername?: unknown }).servername || null);
+                socket.on("error", () => {});
+                socket.on("data", () => socket.end("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"));
+            },
+        );
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const { port } = server.address() as AddressInfo;
+        const net = fakeNet({ "origin.test": ["127.0.0.1"] }, () => true);
+        for (const [host, headers] of [
+            ["origin.test", {}],
+            ["origin.test", { Host: "shop.test:8443" }],
+            ["127.0.0.1", { host: "shop.test" }],
+            ["127.0.0.1", {}],
+            ["origin.test", { Host: "[::1]:8443" }],
+        ] as const) {
+            const url = `https://${host}:${port}/`;
+            const result = await probe(net, (p) =>
+                p.http({ url, timeoutMs: 3000, wantBody: false, ignoreTls: true, headers }),
+            );
+            expect(result._tag).toBe("Success");
+        }
+        server.close();
+        expect(named).toEqual(["origin.test", "shop.test", "shop.test", null, null]);
+    });
+
     it.skipIf(made.status !== 0)("times the TLS handshake apart from the connect", async () => {
         const server = Bun.serve({
             port: 0,
@@ -488,6 +549,32 @@ describe("cert probe", () => {
     });
 });
 
+/** Speaks just enough SMTP. A command or the end of a message may be split over chunks, so it reads finished lines. */
+const mailServer = async (listen: (onSocket: (socket: Socket) => void) => Server) => {
+    const mails: string[] = [];
+    const smtp = listen((socket) => {
+        let unread = "";
+        let message: string[] | undefined;
+        socket.write("220 hi\r\n");
+        socket.on("error", () => {});
+        socket.on("data", (chunk) => {
+            const lines = (unread + chunk).split("\r\n");
+            unread = lines.pop()!;
+            for (const line of lines) {
+                if (message && line !== ".") {
+                    message.push(line);
+                    continue;
+                }
+                if (message) mails.push(message.join("\n"));
+                message = !message && line === "DATA" ? [] : undefined;
+                socket.write(message ? "354 go\r\n" : "250 ok\r\n");
+            }
+        });
+    });
+    await new Promise<void>((done) => smtp.listen(0, "127.0.0.1", done));
+    return { smtp, port: (smtp.address() as AddressInfo).port, mails };
+};
+
 describe("a name with more than one address", () => {
     it.each(["::1", "192.0.2.1"])("tcp goes on to the next when %s is dead", async (dead) => {
         const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
@@ -506,24 +593,57 @@ describe("a name with more than one address", () => {
             expect(ping._tag).toBe("Success");
         });
 
-    it("sends mail through the next one", async () => {
-        const mails: string[] = [];
-        const smtp = createServer((socket) => {
-            let data = false;
-            let message = "";
-            socket.write("220 hi\r\n");
-            socket.on("data", (chunk) => {
-                const line = String(chunk);
-                // The end of the message may be split over chunks, so it is looked for in all that has come.
-                if (data && !(message += line).includes("\r\n.\r\n")) return;
-                message = "";
-                if (data) mails.push("mail");
-                data = !data && line.startsWith("DATA");
-                socket.write(data ? "354 go\r\n" : "250 ok\r\n");
-            });
+    const blackholes = Array.from({ length: 7 }, (_, i) => `192.0.2.${i + 1}`);
+    const afterSeven = fakeNet({ "many.test": [...blackholes, "127.0.0.1"] }, () => true);
+    const upgrades = () => {
+        const server = Bun.serve({
+            port: 0,
+            hostname: "127.0.0.1",
+            fetch: (request, self) =>
+                self.upgrade(request) ? undefined : new Response("plain answer"),
+            websocket: { message() {} },
         });
-        await new Promise<void>((done) => smtp.listen(0, "127.0.0.1", done));
-        const { port } = smtp.address() as { port: number };
+        servers.push(server);
+        return server.port;
+    };
+
+    it("http and websocket reach the last of eight within the time of one check", async () => {
+        const port = upgrades();
+        const [plain, websocket] = await Promise.all([
+            probe(afterSeven, (p) =>
+                p.http({ url: `http://many.test:${port}/`, timeoutMs: 3000, wantBody: true }),
+            ),
+            probe(afterSeven, (p) =>
+                p.websocket({ url: `ws://many.test:${port}/`, timeoutMs: 3000 }),
+            ),
+        ]);
+        expect((plain as any).success).toMatchObject({ status: 200, body: "plain answer" });
+        expect((plain as any).success.timing.connectMs).toBeLessThan(3000);
+        expect(websocket._tag).toBe("Success");
+    });
+
+    it("http and websocket connect to none when one of the addresses is private", async () => {
+        let connections = 0;
+        const listener = Bun.listen({
+            hostname: "127.0.0.1",
+            port: 0,
+            socket: { open: () => void connections++, data() {} },
+        });
+        const net = fakeNet({ "mixed.test": ["127.0.0.1", "10.0.0.5"] }, (a) => a !== "10.0.0.5");
+        const at = `mixed.test:${listener.port}/`;
+        for (const result of [
+            await probe(net, (p) =>
+                p.http({ url: `http://${at}`, timeoutMs: 1000, wantBody: false }),
+            ),
+            await probe(net, (p) => p.websocket({ url: `ws://${at}`, timeoutMs: 1000 })),
+        ])
+            expect(String((result as any).failure.reason)).toMatch(/private or reserved/);
+        expect(connections).toBe(0);
+        listener.stop(true);
+    });
+
+    it("sends mail through the next one", async () => {
+        const { smtp, port, mails } = await mailServer(createServer);
         const mailer = createMailer({
             db: null,
             secret: "s".repeat(40),
@@ -536,7 +656,7 @@ describe("a name with more than one address", () => {
                 yield* (yield* Mailer).send({ to: "b@two.test", subject: "s", text: "t" });
             }).pipe(Effect.provide(mailer.layer)),
         );
-        expect(mails).toEqual(["mail"]);
+        expect(mails).toHaveLength(1);
         smtp.close();
     });
 
@@ -624,6 +744,50 @@ describe("a name with more than one address", () => {
         );
         await expect(refused).rejects.toThrow(/private or reserved/);
         expect(tried).toEqual([]);
+    });
+});
+
+describe("mail over smtps", () => {
+    const dir = mkdtempSync(join(tmpdir(), "uptime-smtps-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const [keyFile, certFile] = [join(dir, "k.pem"), join(dir, "c.pem")];
+    const made = spawnSync(
+        "openssl",
+        `req -x509 -newkey rsa:2048 -nodes -days 40 -subj /CN=mail.test -addext subjectAltName=DNS:mail.test -keyout ${keyFile} -out ${certFile}`.split(
+            " ",
+        ),
+    );
+
+    it.skipIf(made.status !== 0)("arrives every time, however the server gets it", async () => {
+        const cert = readFileSync(certFile, "utf8");
+        const { smtp, port, mails } = await mailServer((onSocket) =>
+            createTlsServer({ key: readFileSync(keyFile, "utf8"), cert }, onSocket),
+        );
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
+            selfHosted: false,
+            env: { SMTP_URL: `smtps://mail.test:${port}`, MAIL_FROM: "a@mail.test" },
+            createTransport: (options) => {
+                const trusting = { ...options, tls: { ...options.tls, ca: cert } };
+                return new Mail(new SMTPTransport(trusting), trusting);
+            },
+        });
+        const send = (text: string) =>
+            Effect.gen(function* () {
+                yield* (yield* Mailer).send({ to: "b@mail.test", subject: "s", text });
+            });
+        await Effect.runPromise(
+            Effect.forEach(
+                Array.from({ length: 30 }, (_, i) => `mail ${i}`),
+                send,
+            ).pipe(Effect.provide(mailer.layer)),
+        );
+        expect(mails.map((mail) => mail.split("\n\n")[1]?.trim())).toEqual(
+            Array.from({ length: 30 }, (_, i) => `mail ${i}`),
+        );
+        smtp.close();
     });
 });
 
