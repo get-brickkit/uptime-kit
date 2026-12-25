@@ -458,6 +458,14 @@ describe("cert probe", () => {
             }),
         );
         slow.close();
+        const trusting = await probe(open, (p) =>
+            p.http({
+                url: `https://127.0.0.1:${server.port}/`,
+                timeoutMs: 3000,
+                wantBody: false,
+            }),
+        );
+        expect(trusting._tag).toBe("Failure");
         const { timing } = (result as any).success;
         expect(timing.tlsMs).toBeGreaterThanOrEqual(100);
         expect(timing.connectMs).toBeLessThan(100);
