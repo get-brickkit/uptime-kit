@@ -78,6 +78,10 @@ export const Model = Schema.Struct({
 
     publicState: Schema.String,
     publicPage: Schema.NullOr(PublicPage),
+    /** The editor's page as a visitor would see it, as saved. */
+    pagePreview: Schema.NullOr(Schema.Struct({ pageId: Schema.String, page: PublicPage })),
+    /** Inside the preview frame: the page the editor sent. */
+    framed: Schema.NullOr(PublicPage),
 
     demo: Schema.Literals(["idle", "down", "recovered"]),
     notice: Schema.NullOr(Schema.String),
@@ -91,6 +95,9 @@ export const Message = defineMessageUnion({
     CompletedNavigate: {},
     /** The dithered background is running. It changes nothing: Mount needs a Message to report. */
     CompletedMountBackdrop: {},
+    CompletedMountPreview: {},
+    LoadedPagePreview: { pageId: Schema.String, page: PublicPage },
+    ReceivedPreview: { page: PublicPage, now: Schema.Number },
     ClickedDemo: {},
     Ticked: { now: Schema.Number },
 
@@ -176,6 +183,8 @@ export const Message = defineMessageUnion({
 
     ClickedEditMonitor: { id: Schema.String },
     ClickedCancelEdit: {},
+    ClickedEditChannel: { id: Schema.String },
+    SubmittedChannelSettings: { id: Schema.String, test: Schema.Boolean },
     SubmittedNewMonitor: {},
     SubmittedSettings: { id: Schema.String },
     ClickedPause: { id: Schema.String, paused: Schema.Boolean },

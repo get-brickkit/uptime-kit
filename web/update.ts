@@ -18,6 +18,7 @@ import {
     LoadOAuthClient,
     LoadPasskeys,
     LoadPublic,
+    LoadPagePreview,
     LoadTeam,
     LoadWorkspace,
     Navigate,
@@ -44,6 +45,7 @@ import {
 import { csvOf } from "./shared/csv";
 import {
     apiKeyPayload,
+    channelFields,
     channelPayload,
     invitePayload,
     monitorPayload,
@@ -89,7 +91,9 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
     ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
-    ...(model.route._tag === "StatusPage" ? [LoadSubscribers({ pageId: model.route.id })] : []),
+    ...(model.route._tag === "StatusPage"
+        ? [LoadSubscribers({ pageId: model.route.id }), LoadPagePreview({ pageId: model.route.id })]
+        : []),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -100,7 +104,8 @@ const enter = (model: Model, route: AppRoute) => {
         return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
-    if (route._tag === "StatusPage") return [LoadSubscribers({ pageId: route.id })];
+    if (route._tag === "StatusPage")
+        return [LoadSubscribers({ pageId: route.id }), LoadPagePreview({ pageId: route.id })];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
@@ -143,6 +148,7 @@ const noOrg = {
     posts: [],
     windows: [],
     subscribers: null,
+    pagePreview: null,
     adminLoaded: false,
     search: emptySearch,
 };
@@ -161,6 +167,8 @@ const FORM_PREFIX: Record<string, string[]> = {
     createMonitor: ["monitor.new."],
     updateMonitor: ["set."],
     createChannel: ["channel."],
+    updateChannel: ["channelset."],
+    saveAndTestChannel: ["channelset."],
     createPage: ["page."],
     updatePage: ["group.", "pageset."],
     setPagePassword: ["pagepw."],
@@ -256,6 +264,8 @@ export const update = (model: Model, message: Message): Result =>
             };
         },
         ClickedLink: ({ request }) => {
+            // The preview is for looking at: its links would replace it with another screen.
+            if (model.route._tag === "Preview") return { model };
             if (request._tag === "External")
                 return { model, commands: [LoadHref({ href: request.href })] };
             const href =
@@ -273,6 +283,19 @@ export const update = (model: Model, message: Message): Result =>
         },
         CompletedNavigate: () => ({ model }),
         CompletedMountBackdrop: () => ({ model }),
+        CompletedMountPreview: () => ({ model }),
+        // A late answer for a page the person has left must not replace the one they are on.
+        LoadedPagePreview: ({ pageId, page }) =>
+            model.route._tag === "StatusPage" && model.route.id === pageId
+                ? {
+                      model: {
+                          ...model,
+                          pagePreview: { pageId, page },
+                          errors: withError(model, `preview:${pageId}`, null),
+                      },
+                  }
+                : { model },
+        ReceivedPreview: ({ page, now }) => ({ model: { ...model, framed: page, now } }),
         ClickedDemo: () => ({
             model: { ...model, demo: model.demo === "down" ? "recovered" : "down" },
         }),
@@ -773,6 +796,7 @@ export const update = (model: Model, message: Message): Result =>
                 busy: model.busy.filter((b) => !b.startsWith("sign:")),
                 newKey: { name, secret },
             },
+            commands: [LoadAdmin()],
         }),
         ClickedToggleWindow: ({ id, active }) =>
             mutate(model, "form:list", "updateWindow", { id, data: { active } }),
@@ -796,6 +820,34 @@ export const update = (model: Model, message: Message): Result =>
                           errors: withError(model, "form:settings", null),
                       },
                   }
+                : { model };
+        },
+        ClickedEditChannel: ({ id }) => {
+            const c = model.channels.find((x) => x.id === id);
+            // While it still saves, the list holds the old values, and the answer would close the form.
+            return c && !model.busy.includes(`channelset:${id}`)
+                ? {
+                      model: {
+                          ...model,
+                          editing: id,
+                          fields: {
+                              ...clearPrefix(model.fields, "channelset."),
+                              ...channelFields(c),
+                          },
+                          errors: withError(model, `channelset:${id}`, null),
+                      },
+                  }
+                : { model };
+        },
+        SubmittedChannelSettings: ({ id, test }) => {
+            const c = model.channels.find((x) => x.id === id);
+            return c
+                ? submit(
+                      model,
+                      `channelset:${id}`,
+                      test ? "saveAndTestChannel" : "updateChannel",
+                      channelPayload(model.fields, c),
+                  )
                 : { model };
         },
         ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
@@ -1016,7 +1068,10 @@ export const update = (model: Model, message: Message): Result =>
                 ? { model }
                 : mutate(model, "org:switch", "switchOrg", { id }),
         SucceededMutation: ({ op, scope }) => {
-            const prefixes = FORM_PREFIX[op] ?? [];
+            const channelId = scope.startsWith("channelset:") ? scope.slice(11) : null;
+            // Closed while it saved, and another channel may be open by now: its form stays.
+            const elsewhere = channelId !== null && channelId !== model.editing;
+            const prefixes = elsewhere ? [] : (FORM_PREFIX[op] ?? []);
             const switched = SWITCHES.includes(op);
             const leaves = switched || op === "declineInvite";
             const next: Model = {
@@ -1033,19 +1088,31 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing: op === "updateMonitor" ? null : model.editing,
+                editing:
+                    (op === "updateMonitor" &&
+                        !model.channels.some((c) => c.id === model.editing)) ||
+                    (channelId !== null && !elsewhere)
+                        ? null
+                        : model.editing,
+                tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =
                 (leaves && (model.route._tag === "Invite" || model.route._tag === "Monitor")) ||
                 (op === "deleteMonitor" && model.route._tag === "Monitor");
+            // The test route sends through what is saved, so a test waits for the save.
+            const test =
+                op === "saveAndTestChannel" && channelId !== null
+                    ? update(next, Message.ClickedTestChannel({ id: channelId }))
+                    : null;
             return {
-                model: next,
+                model: test?.model ?? next,
                 commands: [
                     ...(op === "declineInvite"
                         ? []
                         : reload(where ? { ...next, route: AppRoute.Home() } : next)),
                     ...(where ? [Navigate({ href: "/" })] : []),
+                    ...(test?.commands ?? []),
                 ],
             };
         },
@@ -1086,6 +1153,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     tests: {},
     publicState: route._tag === "Status" ? "loading" : "idle",
     publicPage: null,
+    framed: null,
     demo: "idle",
     notice: null,
 });

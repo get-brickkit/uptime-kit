@@ -1215,15 +1215,21 @@ ui-dialog-content.dialog.lg {
     min-height: 0;
 }
 .dialog-body {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--s-4);
-    align-content: start;
     min-height: 0;
     padding: var(--s-4) var(--s-5);
     overflow-y: auto;
 }
 .dialog-body:empty {
     display: none;
+}
+/* The error is the last thing in the body, so on a short screen it would sit below the fold. */
+.dialog-body > .problem {
+    position: sticky;
+    bottom: 0;
+    background: linear-gradient(var(--down-bg), var(--down-bg)), var(--surface);
 }
 .dialog-foot {
     display: flex;
@@ -2818,9 +2824,13 @@ ui-menu-item.danger {
 
 .pub {
     --pub-bg: #f3f5f8;
+    --w: 740px;
+    /* A long word breaks rather than widen the page or be cut off. */
+    overflow-wrap: anywhere;
     min-height: 100vh;
     background: var(--pub-bg);
-    padding: clamp(48px, 8vw, 96px) var(--gutter);
+    /* Never less than 80px below the footer: the badge sits there. */
+    padding: clamp(48px, 8vw, 96px) var(--gutter) max(clamp(48px, 8vw, 96px), 80px);
 }
 @media (prefers-color-scheme: dark) {
     .pub {
@@ -2834,13 +2844,6 @@ ui-menu-item.danger {
 }
 .pub[data-theme="light"] {
     color-scheme: light;
-    --pub-bg: #f3f5f8;
-    --surface: #ffffff;
-    --surface-2: #faf9f5;
-    --ink: #15171c;
-    --muted: #5d6370;
-    --line: #e4e1d8;
-    --accent: #2745d9;
     --up: #17814f;
     --up-bg: #e1f3e9;
     --down: #c62f2b;
@@ -2852,15 +2855,17 @@ ui-menu-item.danger {
     --idle: #6f7585;
     --idle-bg: #ebe9e2;
 }
+.pub[data-theme="light"]:where(:not([data-skin])) {
+    --pub-bg: #f3f5f8;
+    --surface: #ffffff;
+    --surface-2: #faf9f5;
+    --ink: #15171c;
+    --muted: #5d6370;
+    --line: #e4e1d8;
+    --accent: #2745d9;
+}
 .pub[data-theme="dark"] {
     color-scheme: dark;
-    --pub-bg: #0f1216;
-    --surface: #16191f;
-    --surface-2: #1b1f26;
-    --ink: #eceef2;
-    --muted: #9aa1ae;
-    --line: #272c35;
-    --accent: #8ea2ff;
     --up: #46c685;
     --up-bg: #13281e;
     --down: #ff7a73;
@@ -2871,6 +2876,15 @@ ui-menu-item.danger {
     --maintenance-bg: #17223d;
     --idle: #8b92a1;
     --idle-bg: #20242c;
+}
+.pub[data-theme="dark"]:where(:not([data-skin])) {
+    --pub-bg: #0f1216;
+    --surface: #16191f;
+    --surface-2: #1b1f26;
+    --ink: #eceef2;
+    --muted: #9aa1ae;
+    --line: #272c35;
+    --accent: #8ea2ff;
 }
 .pub-logo {
     display: block;
@@ -2887,6 +2901,9 @@ ui-menu-item.danger {
     align-items: flex-end;
     gap: var(--s-2);
 }
+.pub-subscribe + :is(.done, .problem) {
+    margin-top: var(--s-2);
+}
 .pub-subscribe > :first-child {
     flex: 1 1 220px;
 }
@@ -2897,7 +2914,7 @@ ui-menu-item.danger {
     white-space: pre-line;
 }
 .pub-demo {
-    max-width: 740px;
+    max-width: var(--w);
     margin: 0 auto var(--s-5);
     padding: var(--s-2) var(--s-3);
     border: 1px dashed var(--line);
@@ -2921,7 +2938,7 @@ ui-menu-item.danger {
 .pub > header,
 .pub > main,
 .pub > footer {
-    max-width: 740px;
+    max-width: var(--w);
     margin: 0 auto;
 }
 .pub > .pub-head {
@@ -3369,6 +3386,13 @@ ui-menu-item.danger {
     transition:
         border-color 0.15s ease,
         transform 0.15s ease;
+}
+/* At the end of a status page, not over it: it must not cover what a service's state is. */
+div:has(> .pub) {
+    position: relative;
+}
+.pub ~ .built-with {
+    position: absolute;
 }
 .built-with:hover {
     border-color: #444a56;
