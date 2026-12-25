@@ -91,8 +91,8 @@ const alertsBanner = (h: H, model: Model): Html => {
                 [],
                 [
                     failed.length === 1
-                        ? `The channel “${first.name}” did not deliver its last alert`
-                        : `${failed.length} channels did not deliver their last alert`,
+                        ? `The channel “${first.name}” could not deliver an alert`
+                        : `${failed.length} channels could not deliver an alert`,
                 ],
             ),
             link(h, `/notifications#channel-${first.id}`, "See why"),

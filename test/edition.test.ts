@@ -206,6 +206,32 @@ describeDatabase("mail server settings", () => {
     });
 });
 
+describe("mail settings that cannot be read", () => {
+    it("fail a mail in our own words, and leave the query to the log", async () => {
+        const cause = new Error('Failed query: select "smtp_host" from "instance_settings"');
+        const log = spyOn(console, "error").mockImplementation(() => {});
+        const from = { where: () => Promise.reject(cause) };
+        const mailer = createMailer({
+            db: { select: () => ({ from: () => from }) },
+            secret: "s".repeat(40),
+            net: fakeNet({}, () => true),
+            selfHosted: true,
+            env: {},
+        });
+        try {
+            const failed = await Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
+                }).pipe(Effect.provide(mailer.layer), Effect.flip),
+            );
+            expect(failed.message).toBe("the mail settings could not be read");
+            expect(log.mock.calls.flat()).toContain(cause);
+        } finally {
+            log.mockRestore();
+        }
+    });
+});
+
 describe("mailer", () => {
     it("seals and opens with the same secret only", () => {
         const sealed = encryptSecret("a".repeat(40), "hunter2-plain");

@@ -10,7 +10,7 @@ export const channels = pgTable("channels", {
     kind: text("kind").$type<ChannelKind>().notNull(),
     config: jsonb("config").$type<ChannelConfig>().notNull().default({}),
     sendOnRecovery: boolean("send_on_recovery").notNull().default(true),
-    /** The last alert it did not deliver, until an alert or a test gets through. */
+    /** The last alert it could not deliver, until an alert or a test gets through. */
     lastFailure: jsonb("last_failure").$type<LastFailure>(),
     createdAt: now("created_at"),
 });

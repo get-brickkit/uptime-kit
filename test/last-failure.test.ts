@@ -59,7 +59,7 @@ const monitorOn = async (x: Opened, a: Account, channelIds: string[]) => {
 };
 const old: LastFailure = { at: 1, reason: "old", monitor: { id: "m", name: "m" }, location: null };
 
-describeDatabase("the last alert a channel did not deliver", () => {
+describeDatabase("the last alert a channel could not deliver", () => {
     it("is kept once every try has failed, for that channel only, and goes when an alert gets through", async () => {
         const { x, a, box } = await setup();
         const [bad, good] = [await hook(a, "bad"), await hook(a, "good")];
@@ -317,14 +317,14 @@ describe("a failed alert in the app", () => {
     it("is said once above the monitors, to owners and admins, with a link to the channel", () => {
         for (const role of ["owner", "admin"]) {
             const one = drawn(page(role, [channel("a", null), channel("b", old)]));
-            expect(one).toContain("The channel “Channel b” did not deliver its last alert");
+            expect(one).toContain("The channel “Channel b” could not deliver an alert");
             expect(one).toContain("/notifications#channel-b");
             const two = drawn(page(role, [channel("a", old), channel("b", old)]));
-            expect(two).toContain("2 channels did not deliver their last alert");
+            expect(two).toContain("2 channels could not deliver an alert");
             expect(two).not.toContain("Channel b");
         }
-        expect(drawn(page("member", [channel("b", old)]))).not.toContain("did not deliver");
-        expect(drawn(page("owner", [channel("a", null)]))).not.toContain("did not deliver");
+        expect(drawn(page("member", [channel("b", old)]))).not.toContain("could not deliver");
+        expect(drawn(page("owner", [channel("a", null)]))).not.toContain("could not deliver");
     });
 
     it("is on the channel, with the monitor and the reason", () => {

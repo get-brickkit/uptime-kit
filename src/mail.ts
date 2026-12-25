@@ -207,7 +207,14 @@ export function createMailer({
         let config: Smtp | null = null;
         let error: string | undefined;
         const [row] = selfHosted
-            ? await db.select().from(instanceSettings).where(eq(instanceSettings.id, SETTINGS_ID))
+            ? await db
+                  .select()
+                  .from(instanceSettings)
+                  .where(eq(instanceSettings.id, SETTINGS_ID))
+                  .catch((cause: unknown) => {
+                      console.error("[mail] Could not read the mail settings:", cause);
+                      throw new Error("the mail settings could not be read");
+                  })
             : [];
         if (row?.smtpHost) {
             try {

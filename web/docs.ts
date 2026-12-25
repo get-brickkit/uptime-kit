@@ -857,7 +857,7 @@ All tools answer JSON text.
 | \`list_incidents\` | \`state\` (\`open\` or \`all\`), \`since\` (ISO time) | Incidents, newest first |
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
-| \`list_channels\` | none | Channels with their settings and \`lastFailure\`, the last alert that did not arrive. Secrets show only as a hint |
+| \`list_channels\` | none | Channels with their settings and \`lastFailure\`, the last alert that the channel could not deliver. Secrets show only as a hint |
 | \`list_locations\` | none | Where monitors can be checked from, and whether each is online. Locations are added in the app, because that shows a token |
 
 ## Write tools
