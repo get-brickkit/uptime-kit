@@ -2,6 +2,7 @@
 @import "tailwindcss/utilities.css" source(none);
 @source "./view/guides.ts";
 @source "./view/docs.ts";
+@source "./view/changelog.ts";
 @plugin "@tailwindcss/typography";
 
 .guide-prose {
