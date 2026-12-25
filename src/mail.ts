@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
-import nodemailer from "nodemailer";
-import { Mailer, NotifyFailed, type Mail } from "./notify";
+import Mail from "nodemailer/lib/mailer";
+import SMTPTransport from "nodemailer/lib/smtp-transport";
+import { Mailer, NotifyFailed, type Mail as Message } from "./notify";
 import { instanceSettings } from "./schema";
 import { resolveAllowed, type Net } from "./ssrf";
 
@@ -64,8 +65,12 @@ export interface MailerOptions {
     net: Net;
     selfHosted: boolean;
     env?: Record<string, string | undefined>;
-    createTransport?: typeof nodemailer.createTransport;
+    createTransport?: typeof smtpTransport;
 }
+
+// What nodemailer's own `createTransport` does for SMTP. Its module also loads the pool, SES, sendmail and more.
+const smtpTransport = (options: SMTPTransport.Options) =>
+    new Mail(new SMTPTransport(options), options);
 
 const TTL_MS = 30_000;
 
@@ -75,7 +80,7 @@ export function createMailer({
     net,
     selfHosted,
     env = process.env,
-    createTransport = nodemailer.createTransport,
+    createTransport = smtpTransport,
 }: MailerOptions) {
     let cached: { until: number; config: Smtp | null; error?: string } | undefined;
 
@@ -109,7 +114,7 @@ export function createMailer({
         return cached;
     };
 
-    const deliver = async (smtp: Smtp, mail: Mail) => {
+    const deliver = async (smtp: Smtp, mail: Message) => {
         const [address] = await resolveAllowed(net, smtp.host);
         const transport = createTransport({
             host: address,
@@ -128,7 +133,7 @@ export function createMailer({
         }
     };
 
-    const send = (mail: Mail) =>
+    const send = (mail: Message) =>
         Effect.tryPromise({
             try: async () => {
                 const { config, error } = await load();
