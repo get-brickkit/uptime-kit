@@ -460,6 +460,50 @@ suite("subscribing", () => {
         expect(t.to("ann@example.com")).toHaveLength(1);
     });
 
+    it("mails an address once when two people ask for it at the same moment", async () => {
+        const t = await setup();
+        const asked = await Promise.all(
+            Array.from({ length: 4 }, () => t.subscribe("ann@example.com")),
+        );
+        for (const answer of asked) await expectStatus(answer, 200);
+        await t.x.settle();
+        expect(t.to("ann@example.com")).toHaveLength(1);
+    });
+
+    it("writes no address or link to the log once the mail server is gone", async () => {
+        const logged: string[] = [];
+        const restore = setEnv({ SMTP_URL: "", MAIL_FROM: "" });
+        const spies = (["log", "info", "warn", "error"] as const).map((level) =>
+            spyOn(console, level).mockImplementation(
+                (...args) => void logged.push(args.map(String).join(" ")),
+            ),
+        );
+        try {
+            const x = await openApp();
+            const owner = await x.signUp();
+            const page = { slug: "acme", title: "Acme", groups: [] };
+            const { id } = await owner.call<{ id: string }>("/api/uptime/status-page", page);
+            await x.db.update(statusPages).set({ emailUpdates: "all" });
+            await x.db.insert(statusSubscribers).values({
+                orgId: owner.orgId,
+                pageId: id,
+                email: "ann@example.com",
+                confirmedAt: Date.now(),
+            });
+            await owner.call("/api/uptime/status-post", { pageId: id, title: "Slow API" });
+            await x.settle();
+            const sent = ((await x.rows(outbox)) as (typeof outbox.$inferSelect)[]).filter(
+                (r) => r.listener === "mail-subscriber",
+            );
+            expect(sent).toHaveLength(1);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+            restore();
+        }
+        expect(logged.join("\n")).not.toContain("ann@example.com");
+        expect(logged.join("\n")).not.toContain("/subscription/");
+    });
+
     it("mails a pending address once in 10 minutes and three times in 48 hours", async () => {
         const t = await setup();
         const ask = async () => {

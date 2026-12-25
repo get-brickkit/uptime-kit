@@ -1317,4 +1317,14 @@ suite("private addresses", () => {
             ["b", false, []],
         ]);
     });
+
+    it("does not pause a monitor when its last location goes and its name is slow to resolve", async () => {
+        const net = fakeNet({ "nas.test": ["93.184.216.34"] }, () => true);
+        const { x, a, fra } = await start({ net });
+        await x.addMonitor(a, { url: "https://nas.test/", locationIds: [fra.id] });
+        net.resolve = () => new Promise(() => {});
+        await a.call("/api/uptime/remove-location", { id: fra.id });
+        const [row] = (await x.rows(monitors)) as any[];
+        expect(row).toMatchObject({ paused: false, locationIds: [] });
+    });
 });
