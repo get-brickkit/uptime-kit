@@ -187,12 +187,12 @@ const waitsFor = (channelId: string, now: number) =>
     )!;
 
 /**
- * Wakes one of the alerts that wait for a channel, and says whether any waits. An alert that was tried comes after the
+ * Wakes one of the alerts that wait for a channel, if any does. An alert that was tried comes after the
  * others, and else chance decides, so that one which the service never takes cannot hold up the rest. Of a monitor, the
  * oldest goes first.
  */
 export const wakeOne = (db: any, channelId: string, at: number) =>
-    q(async () => {
+    q(async (): Promise<"woken" | "taken" | "nobody"> => {
         const waiting = waitsFor(channelId, at);
         const [row] = await db.execute(sql`
             with pick as (
@@ -205,9 +205,10 @@ export const wakeOne = (db: any, channelId: string, at: number) =>
                     and ${outbox.payload}->>'monitorId' = (select monitor from pick)
                     order by (${outbox.payload}->>'at')::numeric limit 1
                 )
+                returning 1
             )
-            select count(*)::int as found from pick`);
-        return row.found > 0;
+            select (select count(*)::int from pick) as found, (select count(*)::int from woken) as woken`);
+        return row.woken > 0 ? "woken" : row.found > 0 ? "taken" : "nobody";
     });
 
 /** Keeps the alerts asleep that would come before the channel may be asked again. */

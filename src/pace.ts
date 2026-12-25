@@ -21,6 +21,8 @@ interface State {
     leader: number;
     /** The time given to the last one that waits. */
     line: number;
+    /** What the channel was set to when it was asked last, as a hash. */
+    settings: number | bigint | undefined;
 }
 
 /** For programs a little less than the half second between two looks into the outbox, or every other look would be too soon. */
@@ -81,6 +83,7 @@ export const makePace = (clock: () => number = Date.now) => {
                 waiting: true,
                 leader: 0,
                 line: 0,
+                settings: undefined,
             };
             states.set(id, state);
         }
@@ -108,6 +111,19 @@ export const makePace = (clock: () => number = Date.now) => {
         for (let i = 0; i < count; i++) s.begun.push(now);
     };
     return {
+        /** A channel with other settings is another channel: what failed says nothing about it. */
+        settings: (id: string, settings: string) => {
+            const s = of(id);
+            const hash = Bun.hash(settings);
+            if (s.settings !== undefined && s.settings !== hash) {
+                s.troubleSince = null;
+                s.troubles = 0;
+                s.quietUntil = 0;
+                s.works = false;
+                s.tried.clear();
+            }
+            s.settings = hash;
+        },
         /** Null when it may begin now, and then `done` or `cancel` has to follow. Otherwise until when to wait. */
         begin: (id: string, reader: Reader, waited: boolean) => {
             const s = of(id);

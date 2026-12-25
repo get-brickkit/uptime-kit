@@ -29,7 +29,7 @@ import { channels } from "../resources/channel/channels.table";
 import { locations } from "../tables/locations.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { uptime } from "../uptime.service";
-import { passOn, shownAs, targets, wentOf } from "./notify.listener";
+import { mayRepeat, passOn, shownAs, targets, wentOf } from "./notify.listener";
 
 const { events } = uptime;
 const REFUSED = ":refused";
@@ -121,6 +121,7 @@ export const notifyLocation = uptime.listener({
 
         const pace = yield* Pace;
         let trouble: Trouble | undefined;
+        let ended = false;
         let dead = false;
         let counts = true;
         const told = Effect.gen(function* () {
@@ -141,7 +142,9 @@ export const notifyLocation = uptime.listener({
                             return Effect.map(
                                 once(
                                     part.key,
-                                    channel.kind === "apprise" ? within(deadline, send) : send,
+                                    channel.kind === "apprise"
+                                        ? within(deadline, channel.config, send)
+                                        : send,
                                 ),
                                 (result) => ({ url: part.url, result }),
                             );
@@ -150,12 +153,20 @@ export const notifyLocation = uptime.listener({
                     ).pipe(
                         Effect.tap((all) =>
                             Effect.sync(() => {
-                                const went = wentOf(all.map(({ result }) => result));
+                                const results = all.map(({ result }) => result);
+                                if (results.every((r) => r === "skipped" || r === "refused")) {
+                                    pace.cancel(channel.id);
+                                    ended = true;
+                                    return;
+                                }
+                                ended = true;
+                                const went = wentOf(results);
                                 const latest = pace.done(channel.id, went);
                                 trouble = latest;
                                 // As with alerts: a channel that fails uses up one try, and a refusal none.
                                 if (typeof went === "object") counts = false;
-                                if (went === "failed") counts = pace.uses(channel.id, row.id);
+                                if (went === "failed")
+                                    counts = pace.uses(channel.id, row.id) || mayRepeat(results);
                                 dead =
                                     (counts && delivery.attempt >= ALERT_ATTEMPTS) ||
                                     (latest.giveUpBefore !== null && p.at <= latest.giveUpBefore);
@@ -216,6 +227,7 @@ export const notifyLocation = uptime.listener({
             yield* putBack(db, row, { at: now + 1000, counts: false });
             return yield* Effect.interrupt;
         }
+        if (channel) pace.settings(channel.id, JSON.stringify(channel.config));
         const refused = channel ? pace.begin(channel.id, readerOf(channel.kind), false) : null;
         if (refused) {
             yield* putBack(db, row, { at: refused.at, counts: false });
@@ -224,7 +236,7 @@ export const notifyLocation = uptime.listener({
         const results = yield* told.pipe(
             Effect.onError(() =>
                 Effect.sync(() => {
-                    if (channel && !trouble) pace.done(channel.id, "failed");
+                    if (channel && !ended) pace.done(channel.id, "failed");
                 }),
             ),
         );

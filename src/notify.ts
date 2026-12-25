@@ -21,8 +21,10 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly permanent?: boolean;
     /** The service takes no more calls for now (429). It may say for how many ms, and that has no limit yet. */
     readonly limited?: { readonly waitMs: number | undefined };
-    /** The service does not take this message (400, 413 or 422), so something in it may be wrong. */
+    /** The service does not take this message (400, 413 or 422, or a mail server's 5xx to the mail itself), so something in it may be wrong. */
     readonly rejected?: boolean;
+    /** An Apprise configuration told some of its services ("some"), or may have ("maybe"). Each try tells them again. */
+    readonly told?: "some" | "maybe";
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {
@@ -97,6 +99,8 @@ export interface Outgoing {
     /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
     verify?: (status: number, body: string) => string | null;
     timeoutMs?: number;
+    /** One request for several services, which are all told again when it is repeated. */
+    several?: boolean;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -192,7 +196,7 @@ const slackText = (text: string) =>
  * follows the sign. An email address stays as it is.
  */
 const withoutMentions = (text: string) =>
-    text.replace(/(?<![\w.+-])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
+    text.replace(/(?<![a-zA-Z0-9])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
 
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
@@ -400,7 +404,15 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             });
             // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
             return c.key
-                ? [send(`/notify/${c.key}`, { ...message, ...(c.tag ? { tag: c.tag } : {}) })]
+                ? [
+                      {
+                          ...send(`/notify/${c.key}`, {
+                              ...message,
+                              ...(c.tag ? { tag: c.tag } : {}),
+                          }),
+                          several: true,
+                      },
+                  ]
                 : appriseUrls(c.urls ?? "").map((urls) => send("/notify", { ...message, urls }));
         }
         case "email":
@@ -448,6 +460,10 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 return new NotifyFailed({
                     reason: cause.message,
                     rejected: /^answered HTTP (400|413|422)$/.test(cause.message),
+                    told:
+                        out.several && cause.message.startsWith("answered HTTP 424")
+                            ? "some"
+                            : undefined,
                 });
             // The error's own words can hold the address or a header. Its code cannot.
             const code = (cause as { code?: unknown }).code;
@@ -461,7 +477,12 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
     }).pipe(
         Effect.timeout(limit),
         Effect.catchTag("TimeoutError", () =>
-            Effect.fail(new NotifyFailed({ reason: `timed out after ${limit / 1000}s` })),
+            Effect.fail(
+                new NotifyFailed({
+                    reason: `timed out after ${limit / 1000}s`,
+                    told: out.several ? "maybe" : undefined,
+                }),
+            ),
         ),
     );
 };
@@ -470,10 +491,15 @@ export const APPRISE_AT_ONCE = 5;
 export const APPRISE_LIMIT_MS = 15_000;
 
 /** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
-export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
+export const within = (
+    deadline: number,
+    { key }: ChannelConfig,
+    send: Effect.Effect<void, NotifyFailed>,
+) => {
     const late = Effect.fail(
         new NotifyFailed({
             reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
+            told: key ? "maybe" : undefined,
         }),
     );
     return Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -484,16 +510,17 @@ export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>
 };
 
 /** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
-const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
+const postAll = (net: Net, request: Requester, config: ChannelConfig, outs: Outgoing[]) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
         Effect.forEach(
             outs,
             (out, i) =>
-                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
+                within(now + APPRISE_LIMIT_MS, config, post(net, request, out)).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
                         Effect.succeed({
                             limited: e.limited,
+                            told: e.told,
                             reason: outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason,
                         }),
                     ),
@@ -508,6 +535,7 @@ const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
                       new NotifyFailed({
                           reason: failed.map((e) => e.reason).join("; "),
                           limited: failed.every((e) => e.limited) ? failed[0]!.limited : undefined,
+                          told: failed[0]!.told,
                       }),
                   )
                 : Effect.void;
@@ -528,7 +556,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               text: notice.text,
                           })
                         : channel.kind === "apprise"
-                          ? postAll(net, request, outgoing(channel, notice))
+                          ? postAll(net, request, channel.config, outgoing(channel, notice))
                           : Effect.forEach(
                                 outgoing(channel, notice),
                                 (out) => post(net, request, out),

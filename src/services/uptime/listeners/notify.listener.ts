@@ -170,8 +170,13 @@ export const wentOf = (results: readonly Part["result"][]): Went => {
         return { limited: waits.length > 0 ? Math.max(...waits) : undefined };
     }
     if (failed.length === 0 || results.includes("sent")) return "sent";
-    return failed.length < results.length ? "partly" : "failed";
+    return failed.length < results.length || failed.every((e) => e.told === "some")
+        ? "partly"
+        : "failed";
 };
+/** Another try may tell services again that have the alert, so there are only a few. */
+export const mayRepeat = (results: readonly Part["result"][]) =>
+    results.some((result) => typeof result !== "string" && result.told !== undefined);
 
 /** What `lastFailure` adds to the reason. Null: it is not shown yet. */
 export const shownAs = (trouble: Trouble | undefined, dead: boolean) =>
@@ -209,7 +214,9 @@ const inTime = <A, R>(send: Effect.Effect<A, NotifyFailed, R>) =>
             Effect.fail(new NotifyFailed({ reason: `timed out after ${SEND_LIMIT_MS / 1000}s` })),
     });
 
-/** The alert goes back until the channel works. A channel that fails uses up one try of it, and not one for each time. */
+/**
+ * The alert goes back until the channel works. A channel that fails uses up one try of it, and not one for `each` time.
+ */
 const waitForChannel = (
     pace: ChannelPace,
     channel: Channel,
@@ -217,8 +224,10 @@ const waitForChannel = (
     went: Went,
     { far }: Trouble,
     reason: string,
+    each = false,
 ): Later => {
-    const counts = went === "failed" && pace.uses(channel.id, alertKey(row.id, channel.id));
+    const first = went === "failed" && pace.uses(channel.id, alertKey(row.id, channel.id));
+    const counts = first || (each && went === "failed");
     return { at: far, counts, reason, dead: counts && row.attempts >= ALERT_ATTEMPTS };
 };
 
@@ -254,7 +263,7 @@ const tellOne = (
                 const request = notifier.send(part.channel, notice);
                 const result = yield* (
                     channel.kind === "apprise"
-                        ? within(start + APPRISE_LIMIT_MS, request)
+                        ? within(start + APPRISE_LIMIT_MS, channel.config, request)
                         : inTime(request)
                 ).pipe(
                     Effect.as("sent" as const),
@@ -286,7 +295,8 @@ const tellOne = (
             if (problems.length === 0) return;
             const reason = problems.join("; ");
             if (went !== "sent" && went !== "partly") {
-                outcome = waitForChannel(pace, channel, row, went, trouble, reason);
+                const each = mayRepeat(results.map(({ result }) => result));
+                outcome = waitForChannel(pace, channel, row, went, trouble, reason, each);
                 return;
             }
             // Only some of the Apprise URLs fail, so the alert goes to them again in its own time.
@@ -458,7 +468,10 @@ export const passOn = (
         const next = pace.next(channel.id, readerOf(channel.kind));
         if (!next) return;
         if (next.wait > LONG_WAIT_MS) yield* holdBack(db, channel.id, next.at);
-        if (!(yield* wakeOne(db, channel.id, next.at))) pace.nobody(channel.id);
+        const woken = yield* wakeOne(db, channel.id, next.at);
+        if (woken === "nobody") pace.nobody(channel.id);
+        // Somebody took it just now, and will pass on.
+        if (woken === "taken") pace.left(channel.id);
     }).pipe(
         Effect.catch(() =>
             Effect.logWarning(`Could not wake the alerts that wait for channel ${channel.id}`),
@@ -611,6 +624,8 @@ export const notify = uptime.listener({
                             const [exit] = yield* Effect.all([Effect.exit(one), takeAlong], {
                                 concurrency: "unbounded",
                             });
+                            // The one that was woken meanwhile may have been among them.
+                            pace.left(channel.id);
                             return yield* exit;
                         }
                         const claimedAt = new Date(now);
@@ -621,6 +636,7 @@ export const notify = uptime.listener({
                             : one;
                     }).pipe(Effect.onError(() => Effect.sync(turn.cutOff)));
 
+                pace.settings(channel.id, JSON.stringify(channel.config));
                 const refused = pace.begin(channel.id, reader, waited);
                 const outcome: Outcome = refused
                     ? { at: refused.far, counts: false }

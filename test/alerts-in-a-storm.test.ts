@@ -17,7 +17,7 @@ import {
 } from "../src/notify";
 import { makePace, MOST_WAIT_MS, retryAfter, type Went } from "../src/pace";
 import { channels, incidents, locations, monitors, notificationLog, outbox } from "../src/schema";
-import { putBack, release, takeWaiting } from "../src/waiting-alerts";
+import { putBack, release, takeWaiting, wakeOne } from "../src/waiting-alerts";
 import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { fakeNet, open } from "./helpers";
 
@@ -251,6 +251,19 @@ describe("the pace of one channel", () => {
         expect(pace.done("c", "sent", true).until).toBe(NOW + 60_000);
     });
 
+    it("starts afresh with a channel that has other settings", () => {
+        const { at, pace, people } = paced();
+        pace.settings("c", "a");
+        people();
+        pace.done("c", { limited: 300_000 });
+        pace.settings("c", "a");
+        expect(people()).not.toBeNull();
+        pace.settings("c", "b");
+        expect(people()).toBeNull();
+        at.now += 2 * 60 * 60_000;
+        expect(pace.done("c", "failed")).toMatchObject({ show: false, giveUpBefore: null });
+    });
+
     it("counts refusals of alerts that were on their way together once", () => {
         const { pace, people, fill } = paced();
         fill(people);
@@ -362,6 +375,14 @@ describe("one message for many", () => {
 
 describe("a name that looks like a mention", () => {
     it("calls nobody, in one alert and in one for many", () => {
+        expect(
+            JSON.parse(
+                outgoing(
+                    { kind: "mattermost", config: { url: "https://x.test" } },
+                    downNotice({ id: "m", name: "-@all .@here" }, "refused", NOW),
+                )[0]!.body,
+            ).text,
+        ).not.toMatch(/@all|@here/);
         const name = "@everyone <!channel> <@U1> a & b <users/all> ops@example.com";
         const one = downNotice({ id: "m", name }, "refused", NOW);
         const many = manyNotice([{ name, state: "down" }], "https://x.test", "id", NOW).notice;
@@ -1056,6 +1077,23 @@ describeDatabase("alerts in a storm", () => {
         ]);
     });
 
+    it("wakes the next one also when the one that was woken went along with others", async () => {
+        const s = await storm({ hook: "webhook" });
+        const all = await s.add(2);
+        const later = { availableAt: new Date(Date.now() + 60_000) };
+        await s.alert(all, "monitorDown", later, { channelId: s.ids.hook });
+        const wake = () => Effect.runPromise(wakeOne(s.x.db, s.ids.hook!, Date.now()));
+        expect(await wake()).toBe("woken");
+        let other: Promise<unknown> | undefined;
+        await s.x.db.transaction(async (tx: any) => {
+            await tx.update(outbox).set({ status: "claimed" });
+            // It waits for the lock, and finds nothing left to wake.
+            other = wake();
+            await Bun.sleep(300);
+        });
+        expect(await other).toBe("taken");
+        expect(await wake()).toBe("nobody");
+    });
     it("finds the next alerts fast among a thousand that wait", async () => {
         const s = await storm({ hook: "webhook" });
         const all = await s.add(1000);
@@ -1159,6 +1197,57 @@ describeDatabase("alerts in a storm", () => {
         const [after] = (await x.rows(outbox)).filter((r: any) => r.listener === "notify");
         expect([calls, after.status, after.attempts]).toEqual([4, "pending", 7]);
         expect((await x.rows(channels))[0].lastFailure).toBeNull();
+    });
+
+    it("does not repeat an alert for an hour to the services of an Apprise configuration that work", async () => {
+        for (const answer of ["one fails", "no answer"]) {
+            let calls = 0;
+            const x = await open({
+                notifier: Layer.succeed(Notifier, {
+                    send: () => {
+                        calls++;
+                        const told = answer === "one fails" ? "some" : "maybe";
+                        return Effect.fail(new NotifyFailed({ reason: answer, told }));
+                    },
+                }),
+            });
+            const a = await x.signUp();
+            const config = { server: "https://apprise.test", key: "mine" };
+            const { id } = await a.call("/api/uptime/channel", {
+                name: "a",
+                kind: "apprise",
+                config,
+            });
+            const m = await x.addMonitor(a, { retries: 0, channelIds: [id] });
+            x.world.down.add("https://site.test/");
+            await a.call("/api/uptime/check", { id: m.id });
+            await x.settle();
+            expect(calls).toBe(8);
+            expect((await x.rows(channels))[0].lastFailure).toMatchObject({ reason: answer });
+        }
+    });
+
+    it("tells a configuration that failed in part from an Apprise server that fails", async () => {
+        const send = async (config: Record<string, string>, status: number) => {
+            const notifier = notifierLayer(
+                fakeNet({}, () => true),
+                async () => ({ status }),
+            ).pipe(Layer.provide(Layer.succeed(Mailer, { send: () => Effect.void })));
+            const target = { kind: "apprise" as const, config };
+            const notice = downNotice({ id: "m", name: "a" }, "refused", NOW);
+            return (
+                await Effect.runPromise(
+                    Effect.flatMap(Effect.service(Notifier), (n) => n.send(target, notice)).pipe(
+                        Effect.flip,
+                        Effect.provide(notifier),
+                    ),
+                )
+            ).told;
+        };
+        const server = "https://apprise.test";
+        expect(await send({ server, key: "k" }, 424)).toBe("some");
+        expect(await send({ server, key: "k" }, 500)).toBeUndefined();
+        expect(await send({ server, urls: "json://one.test" }, 424)).toBeUndefined();
     });
 
     it("tells the Apprise URLs that work of the outage and its end while another URL fails", async () => {
