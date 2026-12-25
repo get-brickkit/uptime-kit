@@ -80,6 +80,26 @@ const ALIAS: [filter: RegExp, file: string][] = [
 ];
 
 /**
+ * What Brick imports when it opens a database, by name. This server always opens one, and an `import()` makes the
+ * bundler wrap the module and all it imports in functions, which the compiler makes larger code from.
+ */
+const AT_START: Record<string, string[]> = {
+    "@effect/sql-pg/PgClient": ["PgClient", "layer"],
+    "drizzle-orm/effect-postgres": ["makeWithDefaults"],
+    "drizzle-orm/migrator": ["readMigrationFiles"],
+    "drizzle-orm/pg-core/effect/session": ["migrate"],
+};
+const importAtStart = (source: string) =>
+    Object.entries(AT_START).reduce((code, [module, names], i) => {
+        const call = `import("${module}")`;
+        if (!code.includes(call))
+            throw new Error(`scripts/leave-out.ts: Brick no longer has ${call}`);
+        const imported = names.map((name) => `${name} as start${i}_${name}`).join(", ");
+        const object = names.map((name) => `${name}: start${i}_${name}`).join(", ");
+        return `import { ${imported} } from "${module}";\n${code.replaceAll(call, `Promise.resolve({ ${object} })`)}`;
+    }, source);
+
+/**
  * Every name the module exports, as a function that throws. Brick reads two at load: `SQLiteTable`, for drizzle's
  * `is`, and `SQLiteDialect`, which it makes one of.
  */
@@ -103,6 +123,10 @@ export const leaveOut: BunPlugin = {
             build.onResolve({ filter }, () => ({ path: resolve(modules, file) }));
         for (const [filter, contents] of INSTEAD)
             build.onLoad({ filter }, () => ({ contents, loader: "js" }));
+        build.onLoad({ filter: /\/@brickkit\/core\/dist\/index\.js$/ }, async ({ path }) => ({
+            contents: importAtStart(await Bun.file(path).text()),
+            loader: "js",
+        }));
         for (const [what, filter] of Object.entries(LEFT_OUT))
             build.onLoad({ filter }, async ({ path }) => ({
                 contents: absent(what, await Bun.file(path).text()),
