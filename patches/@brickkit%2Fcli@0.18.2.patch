@@ -11,10 +11,91 @@ index fa9593d411ffa96c58f75b868b02136bed5a3209..97e460677374ce1618c960693b31a70b
  	}));
  	console.log(`Compiled ${result.ir.services.length} services / ${result.ir.routes.length} routes`);
 diff --git a/dist/build.js b/dist/build.js
-index 0a042ccfb2edfac882305f8907616586b877a22d..d7ed27fcfc5bf5afebd08365af4fbd5b540ffaed 100644
+index 0a042ccfb2edfac882305f8907616586b877a22d..95290c54a8978612a9d0d7318796d665b1d05315 100644
 --- a/dist/build.js
 +++ b/dist/build.js
-@@ -476,6 +476,39 @@ async function bundle(config) {
+@@ -397,6 +397,39 @@ const missingDriversThrow = optionalDrivers((path) => ({
+ 	path,
+ 	namespace: MISSING
+ }));
++/**
++* SQLite's half of `@brickkit/core`, its framework tables and migrations, for
++* an executable without the SQLite driver, which opens no SQLite database. The
++* names stay, and throw when called.
++*/
++const sqliteOutside = {
++	name: "brick:sqlite-outside",
++	setup(build) {
++		const driver = OPTIONAL_DRIVERS[0][0];
++		build.onResolve({ filter: /^drizzle-orm\/sqlite-core(\/|$)/ }, ({ path, importer }) => {
++			if (!/(@brickkit|packages)[\\/]core[\\/](dist|src)[\\/]/.test(importer)) return;
++			try {
++				Bun.resolveSync(driver, dirname(importer));
++				return;
++			} catch {
++				return {
++					path,
++					namespace: "brick-sqlite"
++				};
++			}
++		});
++		build.onLoad({
++			filter: /.*/,
++			namespace: "brick-sqlite"
++		}, () => ({
++			contents: `const absent = () => { throw Object.assign(new Error("Cannot find package '${driver}'"), { code: "ERR_MODULE_NOT_FOUND" }); };
++export class SQLiteTable { static [Symbol.for("drizzle:entityKind")] = "SQLiteTable"; }
++export class SQLiteDialect { constructor() { absent(); } }
++export { absent as index, absent as integer, absent as migrate, absent as real, absent as sqliteTable, absent as text };`,
++			loader: "js"
++		}));
++	}
++};
+ // src/build.ts
+ /**
+ * The production dashboard stays out of the bundle: it serves files that ship
+@@ -448,16 +481,38 @@ const dashboardInside = (wanted) => ({
+ 		else absent(/^\.\/production-dashboard(\.[jt]s)?$/, "brick-dashboard", `throw new Error("Brick: the app had no dashboard when brick build --compile ran, so this executable has none. Build it with the same configuration it runs with.");`);
+ 	}
+ });
++/** What of Brick an executable leaves out when the app does not use it. In `build.trim` each is `brick:<name>`. */
++const UNUSED = [
++	"files",
++	"plugins",
++	"sockets",
++	"telemetry",
++	"webhooks",
++	"workflows"
++];
++const BRICK_NAME = "brick:";
++/**
++* Defines `BRICK_WITHOUT_<FEATURE>` for what the app did not use while it
++* loaded and `trim.allow` does not keep, and for what `trim.remove` names, such
++* as `brick:openapi`: that code is not compiled in, and using it throws.
++*/
++function withoutUnused({ allow = [], remove = [] }) {
++	const used = globalThis[Symbol.for("brickkit.core.features")];
++	const without = [...UNUSED.filter((feature) => used && !used.has(feature) && !allow.includes(BRICK_NAME + feature)), ...remove.filter((name) => name.startsWith(BRICK_NAME)).map((name) => name.slice(BRICK_NAME.length))];
++	return Object.fromEntries(without.map((feature) => [`BRICK_WITHOUT_${feature.toUpperCase()}`, "true"]));
++}
+ /** Bun's `compile` options for the smallest and fastest server. */
+ function compileOptions(outfile, assets, trim) {
+-	const allow = trim.allow ?? [];
++	const bunNames = (names = []) => names.filter((name) => !name.startsWith(BRICK_NAME));
++	const allow = bunNames(trim.allow);
+ 	return {
+ 		outfile,
+ 		assets,
+ 		aot: true,
+ 		trim: {
+ 			...trim,
+-			remove: [...TRIMMED.filter((feature) => !allow.includes(feature)), ...trim.remove ?? []]
++			allow,
++			remove: [...TRIMMED.filter((feature) => !allow.includes(feature)), ...bunNames(trim.remove)]
+ 		},
+ 		disallowCodeGenerationFromStrings: !allow.includes("interpreter"),
+ 		functionSource: false,
+@@ -476,6 +531,39 @@ async function bundle(config) {
  	const messages = result.logs.filter((log) => log.level === "error").map(({ message, position }) => position ? `${message}\n    at ${position.file}:${position.line}:${position.column}` : message);
  	throw new ConfigError(["Brick build: bundling failed", ...messages].join("\n  "));
  }
@@ -54,7 +135,7 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..d7ed27fcfc5bf5afebd08365af4fbd5b
  /** Bundle an exported app with the IR of its routes and its original configuration. */
  async function buildApplication(options) {
  	const entry = resolve(options.entry);
-@@ -531,12 +564,15 @@ if (import.meta.main) {
+@@ -531,12 +619,19 @@ if (import.meta.main) {
  		if (options.compile) {
  			const inside = app.definition.dashboard !== void 0;
  			const pages = inside ? assetsDirectory() : void 0;
@@ -63,9 +144,14 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..d7ed27fcfc5bf5afebd08365af4fbd5b
 +			const shared = {
  				target: "bun",
 -				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options.trim ?? {}),
- 				define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+-				define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
 -				plugins: [missingDriversThrow, dashboardInside(inside)]
-+				plugins: [...options.plugins ?? [], missingDriversThrow, dashboardInside(inside)]
++				define: {
++					"process.env.NODE_ENV": "process.env.NODE_ENV",
++					...inside ? {} : { BRICK_COMPILED: "true" },
++					...withoutUnused(options.trim ?? {})
++				},
++				plugins: [...options.plugins ?? [], missingDriversThrow, sqliteOutside, dashboardInside(inside)]
 +			};
 +			await bundle({
 +				...shared,
@@ -105,3 +191,18 @@ index 3afa118eff4b97c992744ac678151ffc2e0c8334..2e6949ac280c68a12d7c1cfabaff40a1
  		}),
  		dashboard: shape({
  			extension: path("must be a file path"),
+diff --git a/dist/lifecycle.js b/dist/lifecycle.js
+index 11f77185ffdf7e4a2fbfb42013fefc1fc9ebc926..624f0633d46b30d1baa39e4bbb815d4b2094dd42 100644
+--- a/dist/lifecycle.js
++++ b/dist/lifecycle.js
+@@ -13,7 +13,9 @@ async function settle(effect) {
+ 	throw Cause.squash(exit.cause);
+ }
+ /** Listen on the process while the scope is open. */
+-const onProcess = (event, listener, options = {}) => Effect.acquireRelease(Effect.sync(() => process.on(event, listener)), () => Effect.sync(() => {
++const onProcess = (event, listener, options = {}) => Effect.acquireRelease(Effect.sync(() => {
++	process.on(event, listener);
++}), () => Effect.sync(() => {
+ 	if (!options.keep?.()) process.off(event, listener);
+ }));
+ /** Watch a path for as long as the scope is open. */

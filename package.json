@@ -59,6 +59,7 @@
         "@better-auth/oauth-provider": "1.7.27"
     },
     "patchedDependencies": {
+        "@brickkit/core@0.18.2": "patches/@brickkit%2Fcore@0.18.2.patch",
         "@brickkit/cli@0.18.2": "patches/@brickkit%2Fcli@0.18.2.patch"
     }
 }
