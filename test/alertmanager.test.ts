@@ -121,6 +121,14 @@ describe("matchers", () => {
         expect(await match('constructor=""')).toEqual([true, true, true, true]);
     });
 
+    it("gives all of a call's regexes one time limit, not one each", async () => {
+        stall();
+        const many = Array.from({ length: 20 }, (_, i) => `l${i}=~"a"`).join(",");
+        const started = performance.now();
+        expect(await matchLabels(read(many), [{}])).toEqual({ matches: [true], settled: false });
+        expect(performance.now() - started).toBeLessThan(2000);
+    });
+
     it("starts no Worker when there is no alert to test", async () => {
         stall();
         const started = Date.now();

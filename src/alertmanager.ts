@@ -3,10 +3,12 @@
  * late call changes what is already known. No database here.
  */
 import { Option, Schema } from "effect";
-import { MAX_PATTERN, testRegexAll } from "./regex";
+import { MAX_PATTERN, REGEX_TIMEOUT_MS, testRegexAll } from "./regex";
 
 export const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
 export const MAX_MATCHERS = 20;
+/** What the regular expressions of one call may take together, so that twenty slow ones cost no more than two. */
+const MATCH_BUDGET_MS = 2 * REGEX_TIMEOUT_MS;
 /** How long after a resolved notice a firing one that started before its end is still taken as a late retry. */
 export const REOPEN_AFTER_MS = 60_000;
 
@@ -140,6 +142,7 @@ export async function matchLabels(
     const keep = sets.map(() => true);
     let settled = true;
     if (sets.length === 0) return { matches: keep, settled };
+    const until = performance.now() + MATCH_BUDGET_MS;
     for (const { name, op, value } of matchers) {
         const values = sets.map((labels) => labelOf(labels, name));
         const wanted = op === "=" || op === "=~";
@@ -147,7 +150,15 @@ export async function matchLabels(
         if (op === "=" || op === "!=") accepts = (v) => (v === value) === wanted;
         else {
             const distinct = [...new Set(values)];
-            const found = await testRegexAll(anchored(value), distinct);
+            const left = until - performance.now();
+            const found =
+                left > 0
+                    ? await testRegexAll(
+                          anchored(value),
+                          distinct,
+                          Math.min(REGEX_TIMEOUT_MS, left),
+                      )
+                    : "slow";
             if (typeof found === "string") {
                 console.warn(`[uptime] matcher on ${name} skipped: ${found} regular expression`);
                 settled = false;
