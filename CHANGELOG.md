@@ -24,7 +24,7 @@ monitors that was 80 questions. Now it is a handful, and it stays a handful when
 
 - **The dashboard takes about 80% less processor time**, measured with 25 monitors. Monitor pages and public status pages
   got the same treatment.
-- **It sits in about 50 MB of memory instead of 74 MB** when nothing is going on.
+- **It sits in about 51 MB of memory instead of 66 MB** when nothing is going on.
 - It does not start faster. It took about a tenth of a second before, and it still does.
 
 ### 🔒 Encrypted means all of it
