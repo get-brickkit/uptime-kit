@@ -1137,7 +1137,7 @@ export const resetPassword = (h: H, model: Model): Html =>
         h,
         model,
         "Choose a new password",
-        "Your other sessions are signed out once it is changed.",
+        "Your other sessions and connected agents are signed out once it is changed. If this is the first time you confirm this address, older passkeys are removed too.",
         h.form(
             [h.Class("form"), h.OnSubmit(Message.SubmittedResetPassword())],
             [

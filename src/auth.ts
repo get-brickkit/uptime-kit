@@ -18,7 +18,16 @@ import {
 } from "better-auth/plugins/organization/access";
 import * as schema from "./auth-schema";
 import { linkDigest, linkOpens, teamSlug } from "./bootstrap";
-import { join, NO_SSO, pendingInvitation, SETUP_HEADER, ssoAuth, staysHere, type Sso } from "./sso";
+import {
+    join,
+    afterReset,
+    NO_SSO,
+    pendingInvitation,
+    SETUP_HEADER,
+    ssoAuth,
+    staysHere,
+    type Sso,
+} from "./sso";
 
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
@@ -75,6 +84,7 @@ function buildAuth(options: AuthOptions) {
             requireEmailVerification: false,
             resetPasswordTokenExpiresIn: 60 * 60,
             revokeSessionsOnPasswordReset: true,
+            onPasswordReset: ({ user }) => afterReset(db, user.id),
             sendResetPassword: async ({ user, url }) => {
                 await sendMail({
                     to: user.email,

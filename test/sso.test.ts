@@ -8,6 +8,7 @@ import {
     invitation,
     member,
     oauthClient,
+    oauthConsent,
     oauthRefreshToken,
     organization,
     passkey,
@@ -101,7 +102,7 @@ async function finish(x: Server, callback: URL, cookie: string) {
     const location = new URL(response.headers.get("location") ?? "/no-redirect", ORIGIN);
     const made = cookiesOf(response);
     const session = (await (
-        await x.send("/api/auth/get-session", "GET", undefined, { cookie: made })
+        await x.send("/api/auth/get-session", "GET", undefined, { ...ip(), cookie: made })
     ).json()) as { user: { id: string; email: string } } | null;
     return {
         location,
@@ -1176,6 +1177,87 @@ describe.skipIf(!hasDatabase)("an account whose address was never proven", () =>
         expect(again.cookie).not.toContain("wakebird_claimed");
     });
 
+    it("is told once, and keeps the first session, when two browsers claim it", async () => {
+        const s = await server({ PASSWORD_SIGN_IN: "off" });
+        signedInAs({ email: "admin@example.com" });
+        const flows = [await start(s.x), await start(s.x), await start(s.x)];
+        const answers = await Promise.all(flows.map((f) => finish(s.x, f.callback, f.cookie)));
+        expect(answers.map((a) => a.error)).toEqual([null, null, null]);
+        for (const { cookie } of answers)
+            await expectStatus(
+                await s.x.send("/api/uptime/overview", "GET", undefined, { cookie }),
+                200,
+            );
+        expect(answers.filter((a) => a.cookie.includes("wakebird_claimed=1"))).toHaveLength(1);
+    });
+
+    it("is not changed behind the person's back when the provider answers too late", async () => {
+        const s = await server({ PASSWORD_SIGN_IN: "off" });
+        signedInAs({ email: "admin@example.com" });
+        const { callback, cookie } = await start(s.x);
+        idp.state.slow = 9_000;
+        try {
+            expect((await finish(s.x, callback, cookie)).error).toBe("provider_silent");
+            await Bun.sleep(3_000);
+        } finally {
+            idp.state.slow = 0;
+        }
+        expect((await s.accountsOf(s.owner.id)).map((a) => a.providerId)).toEqual(["credential"]);
+        expect((await signIn(s.x, { email: "admin@example.com" })).error).toBeNull();
+    });
+
+    it("loses a stranger's passkey and agents when its real owner resets the password", async () => {
+        const mails: { text: string }[] = [];
+        const x = await open({
+            edition: "self-hosted",
+            sso: ssoFromEnv(env()),
+            mailer: Layer.succeed(Mailer, {
+                send: (mail) => Effect.sync(() => void mails.push(mail)),
+            }),
+        });
+        const db = x.db as any;
+        await bootstrapAdmin(x.auth, db, {
+            ADMIN_EMAIL: "carol@example.com",
+            ADMIN_PASSWORD: PASSWORD,
+        });
+        const [carol] = await db.select().from(user);
+        const key = (id: string) => ({
+            id,
+            userId: carol.id,
+            publicKey: "k",
+            credentialID: id,
+            counter: 0,
+            deviceType: "singleDevice",
+            backedUp: false,
+        });
+        const at = { createdAt: new Date(), updatedAt: new Date() };
+        await db
+            .insert(oauthClient)
+            .values({ id: "agent", clientId: "agent", redirectUris: [], ...at });
+        const consent = { clientId: "agent", userId: carol.id, scopes: ["monitors:read"], ...at };
+        const reset = async (n: number) => {
+            await db.insert(oauthConsent).values({ id: `c${n}`, ...consent });
+            await x.send(
+                "/api/auth/request-password-reset",
+                "POST",
+                { email: "carol@example.com" },
+                ip(),
+            );
+            const token = /reset-password\/([^?\s]+)/.exec(mails.at(-1)!.text)![1]!;
+            const body = { token, newPassword: `${PASSWORD} ${n}` };
+            await expectStatus(await x.send("/api/auth/reset-password", "POST", body, ip()), 200);
+            expect(await x.rows(oauthConsent)).toHaveLength(0);
+        };
+        await db.insert(passkey).values(key("strangers"));
+        await reset(1);
+        expect(await x.rows(passkey)).toHaveLength(0);
+        // The address is hers now: the provider links by itself, and a later reset keeps her own passkey.
+        expect((await signIn(x, { email: "carol@example.com" })).user?.id).toBe(carol.id);
+        await db.insert(passkey).values(key("hers"));
+        await reset(2);
+        expect(await x.rows(passkey)).toHaveLength(1);
+    });
+
     it("is taken from nobody on an address the provider has not verified", async () => {
         const s = await server({ PASSWORD_SIGN_IN: "off" });
         const admin = await signIn(s.x, { email: "admin@example.com", email_verified: false });
@@ -1228,7 +1310,7 @@ describe.skipIf(!hasDatabase)("the migration to one row for each identity", () =
 
     it("keeps the oldest of the copies and every other row, also when it runs twice", async () => {
         const s = await server();
-        await s.db.execute(sql`drop index account_provider_account_idx`);
+        await s.db.execute(sql`drop index if exists account_provider_account_idx`);
         const row = (id: string, accountId: string, at: number) => ({
             id,
             userId: s.owner.id,

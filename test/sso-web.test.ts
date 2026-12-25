@@ -16,7 +16,7 @@ const textOf = (model: ModelType) => {
 };
 
 const PROVIDERS = [
-    { id: "oidc", name: "Acme ID" },
+    { id: "oidc", name: "Acme ID", issuer: "https://id.test" },
     { id: "github", name: "GitHub" },
 ];
 
@@ -173,7 +173,7 @@ describe("an account that a provider sign-in took over", () => {
 });
 
 describe("sign-in methods", () => {
-    const profile = (accounts: { id: string; providerId: string }[]) =>
+    const profile = (accounts: { id: string; providerId: string; accountId: string }[]) =>
         at(
             AppRoute.Settings({ tab: "profile" }),
             {},
@@ -185,19 +185,27 @@ describe("sign-in methods", () => {
         );
 
     it("lists what is linked and offers the rest", () => {
-        const text = textOf(profile([{ id: "1", providerId: "credential" }]));
+        const text = textOf(profile([{ id: "1", providerId: "credential", accountId: "u" }]));
         expect(text).toContain("Password");
         expect(text).toContain("Link Acme ID");
         expect(text).toContain("Link GitHub");
-        expect(textOf(profile([{ id: "1", providerId: "oidc" }]))).not.toContain("Link Acme ID");
+        expect(
+            textOf(profile([{ id: "1", providerId: "oidc", accountId: "https://id.test a" }])),
+        ).not.toContain("Link Acme ID");
+        // A link made with the provider that OIDC_ISSUER named before.
+        const moved = textOf(
+            profile([{ id: "1", providerId: "oidc", accountId: "https://old.test a" }]),
+        );
+        expect(moved).toContain("Link Acme ID");
+        expect(moved).toContain("No longer works on this server");
         // Not known yet: an offer to link what is already linked would be wrong.
         expect(textOf({ ...profile([]), accounts: null })).not.toContain("Link ");
     });
 
     it("asks before one is removed", () => {
         const model = profile([
-            { id: "1", providerId: "credential" },
-            { id: "2", providerId: "oidc" },
+            { id: "1", providerId: "credential", accountId: "u" },
+            { id: "2", providerId: "oidc", accountId: "https://id.test a" },
         ]);
         const asked = update(
             model,

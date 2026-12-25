@@ -27,6 +27,8 @@ export function oidcProvider(port = 0) {
         idToken: true,
         /** Paths that take the request and never answer. */
         silent: [] as string[],
+        /** How long the token endpoint takes. */
+        slow: 0,
         /** Every authorization request, as its query. */
         asked: [] as URLSearchParams[],
     };
@@ -72,6 +74,7 @@ export function oidcProvider(port = 0) {
                 return Response.redirect(back.href, 302);
             }
             if (url.pathname === "/token") {
+                if (state.slow) await Bun.sleep(state.slow);
                 const body = new URLSearchParams(await request.text());
                 const code = body.get("code") ?? "";
                 const asked = codes.get(code);

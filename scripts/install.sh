@@ -34,7 +34,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
         # Compose fills in a $ outside single quotes. The file written below has only single quotes.
         case $env_line in
             "'"*) ;;
-            '"'*) env_line=$(printf '%s\n' "$env_line" | sed -E 's/^("([^"\]|\.)*").*/\1/') ;;
+            '"'*) env_line=$(printf '%s\n' "$env_line" | sed -E 's/^("([^"\\]|\\.)*").*/\1/') ;;
             *) env_line=${env_line%%[[:space:]]#*} ;;
         esac
         case $env_line in

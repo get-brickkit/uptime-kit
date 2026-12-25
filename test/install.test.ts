@@ -124,7 +124,7 @@ describe("install.sh", () => {
                 "export SSO_ALLOWED_DOMAINS = example.com # staff, $5 each",
                 "OIDC_CLIENT_SECRET=a#b",
                 `GITHUB_CLIENT_SECRET='"quoted"'`,
-                'GOOGLE_CLIENT_SECRET="a\\"b" # escaped',
+                'GOOGLE_CLIENT_SECRET="a\\"b" # costs $5',
                 "BACKUP_S3_REGION=eu-west-1",
                 "BACKUP_KEEP_DAILY= 7 ",
                 "",

@@ -208,7 +208,11 @@ export const LoadAccounts = Command.define("LoadAccounts", {
     execute: call(() => authRequest("list-accounts")).pipe(
         Effect.map((rows: any[]) =>
             Message.LoadedAccounts({
-                accounts: rows.map((a) => ({ id: a.id, providerId: a.providerId })),
+                accounts: rows.map((a) => ({
+                    id: a.id,
+                    providerId: a.providerId,
+                    accountId: a.accountId,
+                })),
             }),
         ),
         Effect.catch(failed("methods:list")),

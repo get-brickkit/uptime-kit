@@ -24,7 +24,13 @@ export const instance = uptime.action({
         domainSlug: Schema.NullOr(Schema.String),
         setupNeeded: Schema.Boolean,
         passwordSignIn: Schema.Boolean,
-        providers: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+        providers: Schema.Array(
+            Schema.Struct({
+                id: Schema.String,
+                name: Schema.String,
+                issuer: Schema.optional(Schema.String),
+            }),
+        ),
     }),
     execute: function* ({ input }) {
         const { edition, baseURL, appHost, sso } = yield* Settings;

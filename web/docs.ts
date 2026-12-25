@@ -345,7 +345,7 @@ Settings has Profile, Team, Security, API keys and Mail. Mail is for owners and 
 
 ## Accounts
 
-You sign in with email and password, a passkey, or a provider your server has set up: see [Single sign-on](/docs/sign-in). You can reset a forgotten password from the sign-in page, which sends a link by email. Sign-in and sign-up are rate limited per address: sign-up 10 an hour, sign-in 10 every 5 minutes.`,
+You sign in with email and password, a passkey, or a provider your server has set up: see [Single sign-on](/docs/sign-in). You can reset a forgotten password from the sign-in page, which sends a link by email. A reset signs out your other sessions and connected agents. Sign-in and sign-up are rate limited per address: sign-up 10 an hour, sign-in 10 every 5 minutes.`,
     },
     {
         slug: "sign-in",
@@ -391,6 +391,8 @@ An account made with a password has an address that nobody checked. So Wakebird 
 2. Each person signs in as before, opens Settings, Profile, and links the provider there. The address must be the same.
 3. When everyone has done that, you can turn passwords off.
 
+Someone who does not know the password of their account chooses **Forgot your password?**. That proves the address: it removes older passkeys and connected agents, and from then on the provider links by itself.
+
 An account that a provider made needs no linking.
 
 ## Your sign-in methods
@@ -399,14 +401,14 @@ Settings, Profile lists the ways you can sign in. You can link another provider,
 
 An account belongs to one person at each provider. If your company gives an old address to a new person, the provider sends a new identity with it, and Wakebird refuses it. To pass the address on:
 
-1. Remove the old person from the team, then invite the address again.
-2. The new person chooses **Forgot your password?** and signs in with a new password. This needs passwords turned on.
+1. Remove the old person from the team.
+2. The new person chooses **Forgot your password?** and sets a new password. This needs passwords turned on. It signs out the old person and their agents.
 3. Under Settings, Profile they remove the old link and add their own. Under Settings, Security they delete passkeys that are not theirs.
-4. They open the invitation and accept it.
+4. Only now invite the address again. The new person opens the invitation and accepts it.
 
-The same refusal happens to you when your account at the provider was deleted and made again. Sign in another way, remove the old link, then link again.
+The same refusal happens to you when your account at the provider was deleted and made again. Sign in another way, remove the old link, then link again. A passkey alone is not enough to remove the last link: use a password, with passwords turned on, or another linked provider.
 
-When you change \`OIDC_ISSUER\`, links made with the old address stop counting. Each person removes theirs under Settings, Profile and links again.
+When you change \`OIDC_ISSUER\`, links made with the old address stop working. Each person links again under Settings, Profile.
 
 ## Turn passwords off
 

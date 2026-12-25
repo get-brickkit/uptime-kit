@@ -8,6 +8,7 @@
  *   With password sign-in off (self-hosted) there is no other way in, so the account goes to the person the provider
  *   vouches for, and everything that opened it before is deleted first.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { genericOAuth } from "better-auth/plugins";
 import { APIError, getOAuthState } from "better-auth/api";
 import { github, google } from "better-auth/social-providers";
@@ -114,8 +115,11 @@ export function ssoFromEnv(env: Record<string, string | undefined>): Sso {
     return sso;
 }
 
-export const providersOf = (sso: Sso): { id: "oidc" | "google" | "github"; name: string }[] => [
-    ...(sso.oidc ? [{ id: "oidc" as const, name: sso.oidc.name }] : []),
+/** `issuer`: a link to OpenID Connect counts only for the provider it was made with. */
+export const providersOf = (
+    sso: Sso,
+): { id: "oidc" | "google" | "github"; name: string; issuer?: string }[] => [
+    ...(sso.oidc ? [{ id: "oidc" as const, name: sso.oidc.name, issuer: sso.oidc.issuer }] : []),
     ...(sso.google ? [{ id: "google" as const, name: "Google" }] : []),
     ...(sso.github ? [{ id: "github" as const, name: "GitHub" }] : []),
 ];
@@ -200,17 +204,39 @@ const short = (value: unknown) =>
         .slice(0, 100);
 
 const refuse = (
-    error: "account_not_linked" | "another_identity" | "invite_required" | "setup_link",
+    error:
+        | "account_not_linked"
+        | "another_identity"
+        | "invite_required"
+        | "provider_silent"
+        | "setup_link",
 ) => ({ error });
 
 /** Told to the browser once, by a cookie, because the way back from a provider can end on any page. */
 export const CLAIMED_COOKIE = "wakebird_claimed";
 
-/** Gives an account to the person a provider vouches for: nothing that opened it before does so afterwards. */
-export async function claim(db: any, userId: string): Promise<void> {
-    await db.transaction(async (tx: any) => {
-        await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
-        for (const table of [oauthAccessToken, oauthRefreshToken, oauthConsent, passkey, session])
+const AGENTS = [oauthAccessToken, oauthRefreshToken, oauthConsent];
+
+/** Runs `change` with the account held, and says whether its address was proven before. */
+const holding = (db: any, userId: string, change: (tx: any, proven: boolean) => Promise<void>) =>
+    db.transaction(async (tx: any) => {
+        const [row] = await tx
+            .select({ proven: user.emailVerified })
+            .from(user)
+            .where(eq(user.id, userId))
+            .for("update");
+        if (row) await change(tx, row.proven);
+    });
+
+/**
+ * Gives an account to the person a provider vouches for: nothing that opened it before does so afterwards.
+ * False when the address was proven meanwhile, by another sign-in of theirs.
+ */
+export async function claim(db: any, userId: string): Promise<boolean> {
+    let claimed = false;
+    await holding(db, userId, async (tx, proven) => {
+        if (proven) return;
+        for (const table of [...AGENTS, passkey, session])
             await tx.delete(table).where(eq(table.userId, userId));
         await tx
             .delete(account)
@@ -218,10 +244,25 @@ export async function claim(db: any, userId: string): Promise<void> {
         // A password reset that was asked for and not used yet.
         await tx.delete(verification).where(eq(verification.value, userId));
         await tx.update(user).set({ emailVerified: true }).where(eq(user.id, userId));
+        claimed = true;
     });
+    return claimed;
 }
 
+/**
+ * After a reset by email. Whoever knew the old password may have connected agents. And the first time someone
+ * proves the address, a passkey from before could be a stranger's. Better Auth ends the sessions itself.
+ */
+export const afterReset = (db: any, userId: string): Promise<void> =>
+    holding(db, userId, async (tx, proven) => {
+        for (const table of proven ? AGENTS : [...AGENTS, passkey])
+            await tx.delete(table).where(eq(table.userId, userId));
+        if (!proven) await tx.update(user).set({ emailVerified: true }).where(eq(user.id, userId));
+    });
+
 const PROVIDER_LIMIT_MS = 8_000;
+/** The request being answered, and whether its browser was already told that the provider is silent. */
+const waiting = new AsyncLocalStorage<{ late: boolean }>();
 const SILENT = "Your sign-in provider does not answer. Try again, or sign in another way.";
 
 /** Better Auth asks a provider without a time limit in places. No request here waits longer than this for one. */
@@ -234,10 +275,14 @@ export async function withProviderLimit(
     if (!back && !/^\/api\/auth\/(sign-in\/social|link-social)$/.test(pathname))
         return handle(request);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = { late: false };
     const late = new Promise<null>((done) => {
-        timer = setTimeout(done, PROVIDER_LIMIT_MS, null);
+        timer = setTimeout(() => {
+            wait.late = true;
+            done(null);
+        }, PROVIDER_LIMIT_MS);
     });
-    const answer = await Promise.race([handle(request), late]);
+    const answer = await Promise.race([waiting.run(wait, () => handle(request)), late]);
     clearTimeout(timer);
     // 404: its address could not be read just now. The next request tries again.
     if (answer && (back || answer.status !== 404)) return answer;
@@ -320,9 +365,11 @@ export function ssoAuth(options: {
     const works = (a: { providerId: string; accountId: string }) =>
         a.providerId === "credential"
             ? sso.passwordSignIn
-            : a.providerId === "oidc"
-              ? oidc !== undefined && a.accountId.startsWith(`${oidc.issuer} `)
-              : providers.some((p) => p.id === a.providerId);
+            : providers.some(
+                  (p) =>
+                      p.id === a.providerId &&
+                      (p.issuer === undefined || a.accountId.startsWith(`${p.issuer} `)),
+              );
 
     const config = oidc && {
         providerId: "oidc",
@@ -397,6 +444,8 @@ export function ssoAuth(options: {
     ) => {
         const { method, action, oauth } = data.source;
         if (method !== "oauth" || !oauth) return;
+        // The provider answered after all, but the browser has gone: nothing may change behind the person's back.
+        if (waiting.getStore()?.late) return refuse("provider_silent");
         const state = await getOAuthState();
         if (action === "create-user") {
             // The same answer as for an address that has an account here: an unverified one learns nothing.
@@ -432,8 +481,8 @@ export function ssoAuth(options: {
         if (local?.emailVerified) return;
         // In the cloud edition the team belongs to whoever made the account, with keys of its own.
         if (!selfHosted || sso.passwordSignIn) return refuse("account_not_linked");
-        await claim(db, userId);
-        ctx.setCookie(CLAIMED_COOKIE, "1", { path: "/", maxAge: 600, sameSite: "lax" });
+        if (await claim(db, userId))
+            ctx.setCookie(CLAIMED_COOKIE, "1", { path: "/", maxAge: 600, sameSite: "lax" });
     };
 
     /** The provider's tokens are not kept: nothing here uses them after the sign-in. */

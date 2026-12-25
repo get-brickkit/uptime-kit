@@ -31,6 +31,8 @@ const methods = (h: H, model: Model): Html => {
     const providers = providersOf(model);
     const accounts = model.accounts ?? [];
     if (providers.length === 0) return h.empty;
+    const linkedTo = (p: (typeof providers)[number], a: (typeof accounts)[number]) =>
+        p.id === a.providerId && (!p.issuer || a.accountId.startsWith(`${p.issuer} `));
     const nameOf = (providerId: string) =>
         providerId === "credential"
             ? "Password"
@@ -52,10 +54,13 @@ const methods = (h: H, model: Model): Html => {
                       accounts.map((a) =>
                           listRow(h, a.id, {
                               title: nameOf(a.providerId),
-                              meta:
-                                  a.providerId === "credential" && !passwordsOn(model)
-                                      ? [meta(h, "Turned off on this server")]
-                                      : [],
+                              meta: (
+                                  a.providerId === "credential"
+                                      ? passwordsOn(model)
+                                      : providers.some((p) => linkedTo(p, a))
+                              )
+                                  ? []
+                                  : [meta(h, "No longer works on this server")],
                               end:
                                   accounts.length > 1
                                       ? [
@@ -84,7 +89,7 @@ const methods = (h: H, model: Model): Html => {
             formFooter(h, [
                 h.span([h.Class("grow")], []),
                 ...(model.accounts === null ? [] : providers)
-                    .filter((p) => !accounts.some((a) => a.providerId === p.id))
+                    .filter((p) => !accounts.some((a) => linkedTo(p, a)))
                     .map((p) =>
                         button(h, `Link ${p.name}`, Message.ClickedLinkProvider({ id: p.id })),
                     ),
