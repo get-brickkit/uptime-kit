@@ -1041,7 +1041,7 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+The install command replaces \`compose.yml\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone. Your own lines in \`.env\` stay as they are.
 
 If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers first. A \`compose.yml\` from before 0.2.0 does not pass them to the app. Once the new one does, the next backup deletes the older backups beyond them, and they cannot be brought back.
 

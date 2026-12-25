@@ -46,6 +46,7 @@ beforeAll(() => {
         join(bin, "docker"),
         `#!/bin/sh
 case "$*" in
+    "compose version") eval "\${MEANWHILE:-}" ;;
     "compose pull") exit "\${PULL:-0}" ;;
     "compose logs app")
         echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}old-token"
@@ -204,7 +205,81 @@ describe("install.sh", () => {
             writeFileSync(file, `BASE_URL=http://a.test\nTOKEN=${quote}hunter2\nPORT=1\n`);
             const before = readFileSync(file, "utf8");
             const failed = await install({}, dir).catch((error: Error) => error.message);
-            expect(failed).toContain("the value of TOKEN on line 2 has no end");
+            expect(failed).toContain("the value of TOKEN on line 2 has no closing quote");
+            expect(failed).not.toContain("hunter2");
+            expect(readFileSync(file, "utf8")).toBe(before);
+        }
+    });
+
+    it("saves nothing when .env is changed during the questions", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        const before = readFileSync(file, "utf8");
+        const MEANWHILE = "sed 1d .env > changed; cat changed > .env";
+        await expect(install({ MEANWHILE, OIDC_NAME: "Acme" }, dir)).rejects.toThrow(
+            "was changed while this ran, so nothing was saved",
+        );
+        expect(readFileSync(file, "utf8")).toBe(before.slice(before.indexOf("\n") + 1));
+        expect(readdirSync(dir).sort()).toEqual([".env", "changed", "compose.yml"]);
+    });
+
+    it("lets one run at a time into a folder, and tidies up when it is stopped", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        const both = await Promise.allSettled([
+            install({ OIDC_NAME: "Acme" }, dir),
+            install({ OIDC_NAME: "Acme", MEANWHILE: "sleep 1" }, dir),
+        ]);
+        expect(both.map((run) => run.status).sort()).toEqual(["fulfilled", "rejected"]);
+        const refused = both.find((run) => run.status === "rejected")!;
+        expect(String(refused.reason)).toContain("Another install is running in");
+        expect(String(refused.reason)).toContain("rm -r .install.lock");
+        expect(readFileSync(join(dir, ".env"), "utf8")).toBe(
+            env.replace("OIDC_NAME=''", "OIDC_NAME='Acme'"),
+        );
+        await expect(install({ MEANWHILE: "kill $PPID" }, dir)).rejects.toThrow('"code": 143');
+        expect(readdirSync(dir).sort()).toEqual([".env", "compose.yml"]);
+    });
+
+    it("needs no right to write an .env that stays the same, and says so when it does", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        chmodSync(join(dir, ".env"), 0o400);
+        expect((await install({}, dir)).out).toContain("Nothing to change in");
+        // Root may write to it all the same.
+        if (process.getuid?.() !== 0)
+            await expect(install({ OIDC_NAME: "Acme" }, dir)).rejects.toThrow("is read-only");
+        else return;
+        expect(readFileSync(join(dir, ".env"), "utf8")).toBe(env);
+        expect(readdirSync(dir).sort()).toEqual([".env", "compose.yml"]);
+    });
+
+    it("reads the first line behind a byte order mark", async () => {
+        instance = { setupNeeded: false };
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        writeFileSync(
+            file,
+            "\uFEFFAUTH_SECRET='old'\nBASE_URL=http://a.test\nPOSTGRES_PASSWORD=pw\n",
+        );
+        const { env } = await install({}, dir);
+        expect(env).toStartWith("AUTH_SECRET='old'\n");
+        expect(env.match(/AUTH_SECRET/g)).toHaveLength(1);
+    });
+
+    it("stops at a second setting on one line", async () => {
+        const { dir } = await install();
+        const file = join(dir, ".env");
+        for (const before of [
+            "OIDC_NAME='a' AUTH_SECRET='hunter2'\n",
+            "OIDC_NAME=\"a\nb\" AUTH_SECRET='hunter2'\n",
+        ]) {
+            writeFileSync(file, before);
+            const failed = await install({ OIDC_NAME: "b" }, dir).catch((e: Error) => e.message);
+            expect(failed).toContain(
+                "the value of OIDC_NAME on line 1 has more behind its closing quote",
+            );
             expect(failed).not.toContain("hunter2");
             expect(readFileSync(file, "utf8")).toBe(before);
         }

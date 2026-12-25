@@ -1664,6 +1664,9 @@ describe("teams", () => {
             const out = update(init(url(path)).model, Message.LoadedSession({ user: null })).model;
             expect(home(go(out, "/signup"))).toEqual({ href: back });
             expect(home(go(out, "/forgot-password", "/signin"))).toEqual({ href: back });
+            // Reached from another page, not opened first.
+            const docs = update(init(url("/docs")).model, Message.LoadedSession({ user: null }));
+            expect(home(go(docs.model, path, "/signup"))).toEqual({ href: back });
         }
         const ended = update(
             signedIn({ route: AppRoute.Maintenance() }),
