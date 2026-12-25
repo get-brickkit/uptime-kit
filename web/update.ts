@@ -62,7 +62,7 @@ import {
     withSaved,
     type Built,
 } from "./forms";
-import type { Channel } from "./schemas";
+import type { Channel, StatusPage } from "./schemas";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
@@ -240,6 +240,10 @@ const withAnswer = (model: Model, op: string, answer: unknown): Partial<Model> =
     if (op === "updateMonitor") {
         const row = answer as SavedMonitor;
         return { monitors: model.monitors.map((m) => (m.id === row.id ? withSaved(m, row) : m)) };
+    }
+    if (op === "updatePage") {
+        const row = answer as StatusPage;
+        return { pages: model.pages.map((p) => (p.id === row.id ? { ...p, ...row } : p)) };
     }
     const row = answer as Channel;
     return { channels: model.channels.map((c) => (c.id === row.id ? { ...c, ...row } : c)) };
@@ -1096,6 +1100,7 @@ export const update = (model: Model, message: Message): Result =>
                       !model.channels.some((c) => c.id === model.editing)
                     : channelId === model.editing;
             const edits = op === "updateMonitor" || channelId !== null;
+            const answered = edits || op === "updatePage";
             const prefixes = edits && !closes ? [] : (FORM_PREFIX[op] ?? []);
             const switched = SWITCHES.includes(op);
             const leaves = switched || op === "declineInvite";
@@ -1115,7 +1120,7 @@ export const update = (model: Model, message: Message): Result =>
                 picks: clearPrefix(model.picks, ...prefixes),
                 editing: closes ? null : model.editing,
                 tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
-                ...(edits && answer !== undefined ? withAnswer(model, op, answer) : {}),
+                ...(answered && answer !== undefined ? withAnswer(model, op, answer) : {}),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
             };
             const where =

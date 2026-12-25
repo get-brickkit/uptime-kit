@@ -55,6 +55,29 @@ describe.skipIf(!hasDatabase)("signed out", () => {
             401,
         );
         await expectStatus(await x.send("/api/uptime/public-status?slug=nope", "GET"), 404);
+        // The page tells an ended session by this code, and other refusals have their own.
+        for (const path of [
+            "update-user",
+            "organization/invite-member",
+            "organization/remove-member",
+            "api-key/delete",
+            "passkey/delete-passkey",
+        ]) {
+            const body = {
+                name: "n",
+                id: "x",
+                keyId: "x",
+                memberIdOrEmail: "x",
+                email: "a@b.test",
+                role: "member",
+            };
+            const response = await x.send(`/api/auth/${path}`, "POST", body);
+            expect([path, response.status, ((await response.json()) as any).code]).toEqual([
+                path,
+                401,
+                "UNAUTHORIZED",
+            ]);
+        }
     });
 });
 

@@ -583,6 +583,17 @@ describe("a session that ended", () => {
         }
     });
 
+    it("tells an ended session from the other refusals of the sign-in library", () => {
+        const answered = (status: number, code: string) =>
+            explain({ cause: Object.assign(new Error("No"), { status, code }) });
+        expect(answered(401, "UNAUTHORIZED").unauthorized).toBe(true);
+        expect(answered(401, "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_MEMBER")).toEqual({
+            error: "No",
+            unauthorized: false,
+        });
+        expect(answered(401, "INVALID_EMAIL_OR_PASSWORD").unauthorized).toBe(false);
+    });
+
     it("goes to the sign-in page from an address that would show the landing page", () => {
         const at = (edition: "cloud" | "self-hosted") =>
             update(
@@ -627,6 +638,31 @@ describe("a form opened right after a save", () => {
             "https://a.test/new",
             "https://b.test/",
         ]);
+    });
+
+    it("a second group on a status page is added to the first", () => {
+        const page = { id: "p1", title: "t", groups: [] } as unknown as StatusPage;
+        const first = { name: "One", monitorIds: ["a"] };
+        const add = (at: ModelType, name: string) =>
+            update(
+                {
+                    ...at,
+                    fields: { "group.p1.name": name },
+                    picks: { "group.p1.monitors": ["a"] },
+                },
+                Message.SubmittedGroup({ pageId: "p1" }),
+            );
+        const done = update(
+            add(signedIn({ pages: [page] }), "One").model,
+            Message.SucceededMutation({
+                op: "updatePage",
+                scope: "form:group",
+                answer: { ...page, groups: [first] },
+            }),
+        ).model;
+        expect(add(done, "Two").commands?.[0]).toMatchObject({
+            args: { payload: { data: { groups: [first, { name: "Two", monitorIds: ["a"] }] } } },
+        });
     });
 
     it("does not open while the form still saves", () => {

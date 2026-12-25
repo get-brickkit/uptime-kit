@@ -39,26 +39,17 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
             unauthorized: false,
         };
     }
-    return { error: e instanceof Error ? e.message : String(e), unauthorized: false };
+    // Better Auth also answers 401 to a wrong password or a missing right. Only this code says there is no session.
+    const unauthorized = e?.status === 401 && e.code === "UNAUTHORIZED";
+    return { error: e instanceof Error ? e.message : String(e), unauthorized };
 }
 
 const failed = (scope: string) => (cause: unknown) =>
     Effect.succeed(Message.FailedRequest({ scope, ...describe(cause) }));
 
 /** For a request that changes something: a person whose session ended is told that it was not saved. */
-const failedChange = (scope: string) => (cause: unknown) => {
-    const { error, unauthorized } = describe(cause);
-    // Better Auth's routes, called through `authRequest`, answer in another shape.
-    const status = (cause as { cause?: { status?: number } } | null)?.cause?.status;
-    return Effect.succeed(
-        Message.FailedRequest({
-            scope,
-            error,
-            unauthorized: unauthorized || status === 401,
-            change: true,
-        }),
-    );
-};
+const failedChange = (scope: string) => (cause: unknown) =>
+    Effect.succeed(Message.FailedRequest({ scope, ...describe(cause), change: true }));
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
@@ -74,6 +65,7 @@ async function authRequest(path: string, body?: unknown) {
     if (!response.ok)
         throw Object.assign(new Error(json?.message ?? `Request failed (${response.status})`), {
             status: response.status,
+            code: json?.code,
         });
     return json;
 }
@@ -203,7 +195,12 @@ export const AddPasskey = Command.define("AddPasskey", {
         const optionsJSON = await authRequest("passkey/generate-register-options");
         const response = await startRegistration({ optionsJSON });
         await authRequest("passkey/verify-registration", { response });
-    }).pipe(Effect.as(Message.CompletedAddPasskey()), Effect.catch(authError("passkey"))),
+    }).pipe(
+        Effect.as(Message.CompletedAddPasskey()),
+        Effect.catch((cause) =>
+            (describe(cause).unauthorized ? failedChange : authError)("passkey")(cause),
+        ),
+    ),
 });
 
 export const RequestPasswordReset = Command.define("RequestPasswordReset", {
