@@ -489,10 +489,11 @@ export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
+    note = "",
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.`,
+    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
     monitor,
     at,
 });
