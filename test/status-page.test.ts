@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { Mailer, type Mail } from "../src/notify";
@@ -32,6 +32,7 @@ const net: Net = {
 type Answer = unknown | (() => Response | Promise<Response>);
 const servers: { stop: (now?: boolean) => unknown }[] = [];
 afterEach(() => {
+    setSystemTime();
     for (const s of servers.splice(0)) s.stop(true);
 });
 
@@ -270,6 +271,8 @@ describe("what a page means for a monitor", () => {
             "Cannot read the status page: it no longer lists Old",
         );
         expect(verdict(now, only("API"))).toContain("a state Wakebird does not know");
+        expect(verdict(page([part("API", "unknown")]), whole)).toContain("does not know");
+        expect(verdict(page([part("API", "unknown"), part("Web", "none")]), whole)).toBeNull();
         expect(verdict(now, only("Old", "Web"))).toBe("Major outage: Web");
     });
 });
@@ -425,7 +428,9 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect(at.seen).toEqual([SUMMARY]);
         expect(await row(id)).toMatchObject({ state: "pending", failures: 1 });
         expect(await x.db.select().from(checks).where(eq(checks.monitorId, id))).toHaveLength(1);
+        setSystemTime(t + 58_000);
         await a.call("/api/uptime/check", { id });
+        setSystemTime();
         expect((await row(id)).failures).toBe(1);
         await sweep(t + MINUTE);
         expect((await row(id)).failures).toBe(2);
@@ -441,6 +446,7 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         };
         await Promise.all([x.checkDue(t), Bun.sleep(20).then(() => x.checkDue(t + 20))]);
         expect((await row(id)).failures).toBe(1);
+        expect(await x.rows(checks)).toHaveLength(1);
     });
 
     it("reports a page it cannot read in other words, and tells nobody that the service is down", async () => {
@@ -509,6 +515,27 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect((await row(id)).state).toBe("up");
     });
 
+    it("keeps an outage it was told of when the page then goes silent", async () => {
+        const { x, a, at, make, row, sweep } = await start({
+            [SUMMARY]: summary([component("API", "major_outage")]),
+        });
+        const { id } = await made(await make({ retries: 0, resendMinutes: 1 }));
+        const t = Date.now();
+        await sweep(t);
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(t + 2 * MINUTE);
+        expect(x.notifier.sent.map((s) => s.notice.title)).toEqual(["[DOWN] Pay", "[DOWN] Pay"]);
+        const { last } = (await a.call("/api/uptime/overview")).monitors[0];
+        expect(last.error).toStartWith("Major outage: API, as last reported. Cannot read");
+        expect(await x.rows(incidents)).toHaveLength(1);
+        at.answers[SUMMARY] = summary([component("API", "major_outage")]);
+        await sweep(t + 3 * MINUTE);
+        expect(await x.rows(incidents)).toHaveLength(1);
+        at.answers[SUMMARY] = summary([component("API")]);
+        await sweep(t + 4 * MINUTE);
+        expect((await row(id)).state).toBe("up");
+    });
+
     it("says that the page can be read again when that is all that happened", async () => {
         const { x, at, make, sweep } = await start({ [SUMMARY]: summary([]) });
         await made(await make({ retries: 0, resendMinutes: 1 }));
@@ -553,7 +580,10 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
             await crud.update(id, {
                 name: "Docs",
                 url: at.url.replace("http://", "HTTP://").replace(/\/$/, "/history"),
-                components: [{ id: "id-Docs", name: "" }],
+                components: [
+                    { id: "id-Docs", name: "" },
+                    { id: "id-Docs", name: "" },
+                ],
             }),
             200,
         );

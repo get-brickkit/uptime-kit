@@ -281,7 +281,8 @@ export function createChecks(deps: {
     const checkMonitor = (m: MonitorRow, now = Date.now()) =>
         Effect.gen(function* () {
             const outcome = yield* judge(m, now);
-            return alreadyCounted(m, outcome) ? outcome : yield* record(m, outcome, now);
+            if (alreadyCounted(m, outcome)) return outcome;
+            return yield* record(m, yield* asLastReported(m, outcome), now);
         });
 
     /** The statements that keep one check: its row, and its day's totals when it says something about them. */
@@ -327,7 +328,10 @@ export function createChecks(deps: {
         Effect.gen(function* () {
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
-            for (const statement of logged(db, m, outcome, quiet, now)) yield* q(() => statement);
+            // An answer that monitors share is written under the lock, where it is known to be new.
+            if (outcome.askedAt === undefined)
+                for (const statement of logged(db, m, outcome, quiet, now))
+                    yield* q(() => statement);
 
             yield* Brick.runInTransaction(yield* brickDb, (tx) =>
                 decide(tx, m.id, outcome, quiet, now),
@@ -335,19 +339,30 @@ export function createChecks(deps: {
             return outcome;
         });
 
-    /** Whether the open incident says only that the status page could not be read, and this check says more. */
-    const wasUnreadable = (tx: any, m: MonitorRow, outcome: Outcome) =>
+    /** Why the open incident of a monitor that is down began, or null when there is none. */
+    const openReason = (x: any, m: MonitorRow) =>
+        Effect.map(
+            q(
+                () =>
+                    x
+                        .select({ reason: incidents.reason })
+                        .from(incidents)
+                        .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Promise<
+                        { reason: string }[]
+                    >,
+            ),
+            ([open]) => open?.reason ?? null,
+        );
+
+    /** A page that goes silent during an outage it reported does not take the outage back. */
+    const asLastReported = (m: MonitorRow, outcome: Outcome) =>
         Effect.gen(function* () {
-            if (MONITOR_KINDS[m.type].source !== "page" || isUnreadable(outcome.error))
-                return false;
-            const [open] = yield* tx
-                .select({ reason: incidents.reason })
-                .from(incidents)
-                .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Effect.Effect<
-                { reason: string }[],
-                Error
-            >;
-            return isUnreadable(open?.reason);
+            if (m.state !== "down" || outcome.askedAt === undefined || !isUnreadable(outcome.error))
+                return outcome;
+            const reason = yield* openReason(db, m);
+            return reason === null || isUnreadable(reason)
+                ? outcome
+                : { ...outcome, error: `${reason}, as last reported. ${outcome.error}` };
         });
 
     /**
@@ -363,6 +378,9 @@ export function createChecks(deps: {
                 .for("update") as Effect.Effect<MonitorRow[], Error>;
             if (!m || (m.lastCheckedAt !== null && now < m.lastCheckedAt)) return;
             if (alreadyCounted(m, outcome)) return;
+            if (outcome.askedAt !== undefined)
+                for (const statement of logged(tx, m, outcome, quiet, now))
+                    yield* statement as Effect.Effect<unknown, Error>;
 
             const next = nextState(m, outcome.ok, quiet);
             let alerted: number | null = m.lastAlertAt;
@@ -377,7 +395,11 @@ export function createChecks(deps: {
             // A page that can be read again and now does report an outage is news, though the state stays "down".
             // The outage gets an incident of its own: nobody knows of one from before.
             const learned =
-                next.state === "down" && !quiet && (yield* wasUnreadable(tx, m, outcome));
+                next.state === "down" &&
+                !quiet &&
+                outcome.askedAt !== undefined &&
+                !isUnreadable(outcome.error) &&
+                isUnreadable(yield* openReason(db, m));
             if (learned) {
                 yield* tx
                     .update(incidents)

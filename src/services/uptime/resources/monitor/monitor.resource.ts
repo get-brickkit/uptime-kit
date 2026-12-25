@@ -402,9 +402,11 @@ export const monitor = Brick.crud(uptime, {
                 else {
                     if (data.url !== undefined) data.url = seen.url;
                     if (data.components !== undefined)
-                        data.components = wanted.map((c) => saved.get(c.id)!);
+                        data.components = [...new Set(wanted.map((c) => saved.get(c.id)!))];
                 }
-                const other = wanted.length !== saved.size || wanted.some((c) => !saved.has(c.id));
+                const chosen = new Set(wanted.map((c) => c.id));
+                const other =
+                    chosen.size !== saved.size || [...chosen].some((id) => !saved.has(id));
                 // Looked at again within seconds, so the change shows.
                 if (
                     moved ||

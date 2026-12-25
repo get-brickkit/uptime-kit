@@ -172,7 +172,15 @@ const lookWhenTyped = (model: Model, key: string): Result => {
     if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
         return { model: { ...model, fields, look: null } };
     return {
-        model: { ...model, fields, look: { url, page: null, error: null } },
+        model: {
+            ...model,
+            fields,
+            // Each address starts from the saved choice, so trying another one and going back loses nothing.
+            picks: saved
+                ? { ...model.picks, "set.components": saved.components.map((c) => c.id) }
+                : model.picks,
+            look: { url, page: null, error: null },
+        },
         commands: [WaitForTyping({ url })],
     };
 };
@@ -617,6 +625,7 @@ export const update = (model: Model, message: Message): Result =>
         }),
         LookedAtPage: ({ url, page }) => {
             if (model.look?.url !== url) return { model };
+            if (model.editing === null && model.creating !== "monitor") return { model };
             const form = model.editing === null ? "monitor.new" : "set";
             const key = `${form}.components`;
             const listed = new Set(page.components.map((c) => c.id));

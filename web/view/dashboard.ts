@@ -1,3 +1,4 @@
+import { Option } from "effect";
 import type { Html } from "foldkit/html";
 import {
     ago,
@@ -541,6 +542,12 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
                                     h.Value(model.fields[`${prefix}.componentFilter`] ?? ""),
                                     h.Placeholder(`Search ${all.length} components`),
                                     h.AriaLabel("Search components"),
+                                    // Enter would send the form this field is in.
+                                    h.OnKeyDownPreventDefault((key) =>
+                                        key === "Enter"
+                                            ? Option.some(Message.CompletedNavigate())
+                                            : Option.none(),
+                                    ),
                                     h.OnInput((value) =>
                                         Message.UpdatedField({
                                             key: `${prefix}.componentFilter`,

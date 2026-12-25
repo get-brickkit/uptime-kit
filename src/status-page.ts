@@ -502,7 +502,9 @@ export function verdict(page: Page, { components, degradedIsDown }: Followed): s
     if (SEVERITY[status] < SEVERITY[degradedIsDown ? "degraded" : "partial"]) {
         if (gone.length > 0)
             return `${UNREADABLE}: it no longer lists ${listed(gone.map((c) => cutText(c.name, 60)))}`;
-        const odd = whole ? [] : followed.filter((p) => p.status === "unknown");
+        // Of a whole page, one odd part among many says little. All of them say that nothing is known.
+        const unknown = followed.filter((p) => p.status === "unknown");
+        const odd = whole && unknown.length < followed.length ? [] : unknown;
         return odd.length > 0
             ? `${UNREADABLE}: it gives ${listed(odd.map((p) => cutText(p.name, 60)))} a state Wakebird does not know`
             : null;

@@ -705,8 +705,20 @@ describe("forms", () => {
             const retyped = type(opened.model, "set.url", "status.pay.test").model;
             const same = Message.LookedAtPage({ url: "status.pay.test", page: PAGE });
             expect(update(retyped, same).model.picks["set.components"]).toEqual(["9"]);
+            // Another address and back: the saved choice is there again.
+            const tried = update(
+                type(opened.model, "set.url", "status.other.test").model,
+                Message.LookedAtPage({ url: "status.other.test", page: { ...PAGE, url: "x" } }),
+            ).model;
+            expect(tried.picks["set.components"]).toEqual([]);
+            const again = type(tried, "set.url", "").model;
+            expect(again.picks["set.components"]).toEqual(["9"]);
             // An answer that comes after the form was closed goes nowhere.
             const closed = update(opened.model, Message.ClickedCancelEdit()).model;
+            const left = { ...opened.model, editing: null };
+            expect(update(left, Message.LookedAtPage({ url, page: PAGE })).model.fields).toEqual(
+                left.fields,
+            );
             const late = update(closed, Message.LookedAtPage({ url, page: PAGE })).model;
             expect(late.fields["monitor.new.name"]).toBeUndefined();
         });
