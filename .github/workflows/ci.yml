@@ -114,7 +114,11 @@ jobs:
           bun-version-file: .bun-version
       - id: build
         run: docker build -t wakebird:smoke .
-      - run: bun scripts/smoke.ts wakebird:smoke
+      # The second image is the last release: people go back to it on a database that this version has used.
+      - name: Use the image, then go back to the last release
+        run: |
+          last=$(git ls-remote --tags --refs --sort=-version:refname origin 'v*' | sed -n '1s|.*/v||p')
+          bun scripts/smoke.ts wakebird:smoke "ghcr.io/get-brickkit/wakebird:$last"
       # The Alpine packages. The npm packages are inside the executable: the audit in supply-chain.yml covers them.
       # CONTRIBUTING.md says how to accept a hole.
       - name: Scan the image for known holes that have a fix

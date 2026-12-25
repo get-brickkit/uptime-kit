@@ -12,7 +12,8 @@ export const CLIENT_SECRET = "a-test-client-secret";
 
 const b64 = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
-export function oidcProvider(port = 0) {
+/** Another `host` than this machine is for a client in a container. */
+export function oidcProvider(port = 0, host = "127.0.0.1") {
     const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const state = {
         /** The claims of the person who signs in next. A claim set to undefined is left out. */
@@ -36,11 +37,11 @@ export function oidcProvider(port = 0) {
 
     const server = Bun.serve({
         port,
-        hostname: "127.0.0.1",
+        hostname: host === "127.0.0.1" ? host : undefined,
         idleTimeout: 0,
         async fetch(request): Promise<Response> {
             const url = new URL(request.url);
-            const issuer = `http://127.0.0.1:${server.port}`;
+            const issuer = `http://${host}:${server.port}`;
             if (state.silent.includes(url.pathname)) return new Promise(() => {});
             if (url.pathname === "/.well-known/openid-configuration")
                 return Response.json({
@@ -121,7 +122,7 @@ export function oidcProvider(port = 0) {
             return new Response("not found", { status: 404 });
         },
     });
-    return { state, url: `http://127.0.0.1:${server.port}`, server };
+    return { state, url: `http://${host}:${server.port}`, server };
 }
 
 if (import.meta.main) {

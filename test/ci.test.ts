@@ -146,6 +146,9 @@ describe.concurrent("the review of new dependencies", () => {
         "@a/b": { license: "MIT" },
         runs: { license: "MIT", scripts: { postinstall: "node x.js" } },
         sneaky: { license: "MIT\n::add-mask::x" },
+        "tool-gnu": { license: "MIT", libc: ["glibc"] },
+        "tool-both": { license: "MIT", libc: ["glibc", "musl"] },
+        "tool-none": { license: "MIT", libc: [] },
     };
     const npm = Bun.serve({
         port: 0,
@@ -165,7 +168,10 @@ describe.concurrent("the review of new dependencies", () => {
         folders.push(dir);
         return dir;
     };
-    const old = { old: ["old@1.0.0", "", {}, "sha512-a"] };
+    const old = {
+        old: ["old@1.0.0", "", {}, "sha512-a"],
+        "old-gnu": ["old-gnu@1.0.0", "", { os: "linux", libc: "glibc" }, "sha512-c"],
+    };
     const BUNFIG = '[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = ["ours"]\n';
     const write = async (dir: string, files: Record<string, string>) => {
         for (const [path, text] of Object.entries(files)) {
@@ -174,7 +180,7 @@ describe.concurrent("the review of new dependencies", () => {
         }
     };
     const project = (packages: object, manifest: object) => ({
-        "bun.lock": JSON.stringify({ packages }),
+        "bun.lock": JSON.stringify({ trustedDependencies: [], packages }),
         "package.json": JSON.stringify({ trustedDependencies: [], ...manifest }),
     });
     const commit = (dir: string) =>
@@ -247,6 +253,45 @@ describe.concurrent("the review of new dependencies", () => {
         });
         expect(moved.text).toContain("old@1.0.0 does not come from the npm registry");
         expect(moved.code).toBe(1);
+    });
+
+    it("fails when bun.lock loses fields, of a package it had or of a new one", async () => {
+        const { code, text } = await review({
+            "old-gnu": ["old-gnu@1.0.0", "", { os: "linux" }, "sha512-c"],
+            ...from("tool-gnu"),
+        });
+        expect(text).toContain("fields of old-gnu@1.0.0, fields of tool-gnu@1.0.0.");
+        expect(text).toContain("git checkout origin/main -- bun.lock && bun install");
+        expect(code).toBe(1);
+        const whole = ["tool-gnu@1.0.0", "", { libc: "glibc" }, "sha512-b"];
+        const open = { ...from("tool-both"), ...from("tool-none") };
+        expect((await review({ "tool-gnu": whole, ...open })).code).toBe(0);
+    });
+
+    it("fails when bun.lock loses trustedDependencies", async () => {
+        const lock = JSON.stringify({ packages: old });
+        const { code, text } = await review({}, {}, { "bun.lock": lock });
+        expect(text).toContain("::error file=bun.lock::bun.lock lost a part");
+        expect(code).toBe(1);
+    });
+
+    it.each([
+        ["another version", { old: "0.9.0" }, 1],
+        ["another version, nested", { old: { ".": "0.9.0" } }, 1],
+        ["the same version", { old: "1.0.0" }, 0],
+        ["any version", { old: "*" }, 0],
+        ["the version of the dependency", { old: "$old" }, 0],
+        ["a package that is no dependency", { "old-gnu": "0.9.0" }, 0],
+    ])("checks an override with %s", async (_, overrides, expected) => {
+        const { code, text } = await review({}, { devDependencies: { old: "1.0.0" }, overrides });
+        expect(text.includes("overrides holds old at 0.9.0")).toBe(expected === 1);
+        expect(code).toBe(expected);
+    });
+
+    it("fails on an override that points at no dependency", async () => {
+        const { code, text } = await review({}, { overrides: { old: "$typo" } });
+        expect(text).toContain("overrides sets old to $typo, which is no dependency.");
+        expect(code).toBe(1);
     });
 
     it("warns about an install script that stays blocked", async () => {
