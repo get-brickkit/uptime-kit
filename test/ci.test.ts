@@ -205,7 +205,8 @@ describe.concurrent("the review of new dependencies", () => {
     // One repository for all tests, copied for each: a commit is the slow part.
     const base = (async () => {
         const dir = newDir();
-        await $`git init -q`.cwd(dir).quiet();
+        // A commit starts git's maintenance in the background, whose files come and go while the folder is copied.
+        await $`git init -q && git config maintenance.auto false`.cwd(dir).quiet();
         await write(dir, { "bunfig.toml": BUNFIG, ...project(old, {}) });
         await commit(dir);
         return dir;

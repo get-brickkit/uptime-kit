@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATABASE_TIMEOUT_MS, describeDatabase, hasDatabase, TEST_DATABASE_URL } from "./db";
 import { open } from "./helpers";
+import { run as start, until, untilItAnswers } from "./locations-system";
 
 const postgresError = (code: string, message: string) => {
     const fields = `SFATAL\0VFATAL\0C${code}\0M${message}\0\0`;
@@ -25,6 +26,16 @@ describeDatabase("the test harness", () => {
         }
     });
 
+    it("closes the app of a test that is run again and again", async () => {
+        const child = Bun.spawn(
+            [process.execPath, "test", "--rerun-each", "8", "./test/fixtures/repeated.ts"],
+            { cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "pipe", timeout: 45_000 },
+        );
+        const [output, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+        expect(output).toContain(" 8 pass");
+        expect(code).toBe(0);
+    });
+
     it("counts a per-address limit, with and without a forwarded address", async () => {
         const x = await open();
         const unlock = async (headers: HeadersInit = {}) =>
@@ -41,6 +52,32 @@ describeDatabase("the test harness", () => {
             const seen: number[] = [];
             for (let i = 0; i < 11; i++) seen.push(await unlock(headers));
             expect(seen).toEqual([...Array(10).fill(404), 429]);
+        }
+    });
+});
+
+describe("a server that does not start", () => {
+    const says = (script: string) => start([], [process.execPath, "-e", script], {});
+
+    it("is noticed when it ends, with what it printed", async () => {
+        const server = says(`console.error("no such setting"); process.exit(3)`);
+        const wait = untilItAnswers(server, "http://127.0.0.1:1", 60_000);
+        await expect(wait).rejects.toThrow(/ended \(3\) before it answered:\nno such setting/);
+    });
+
+    it("is given up on when it never answers, with what it printed", async () => {
+        const server = says(`console.log("still loading"); setInterval(() => {}, 1000)`);
+        try {
+            await until("its first line", 4_000, async () => server.log() !== "");
+            const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+            // Refused at once, and taken without a word.
+            for (const port of [1, silent.port]) {
+                const wait = untilItAnswers(server, `http://127.0.0.1:${port}`, 100);
+                await expect(wait).rejects.toThrow(/did not answer in 100 ms:\nstill loading/);
+            }
+            silent.stop(true);
+        } finally {
+            server.process.kill("SIGKILL");
         }
     });
 });
@@ -133,6 +170,7 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
         later: (client: Socket, forward: (client: Socket) => void) => void,
         timeoutSec: number,
         first_?: (client: Socket) => void,
+        fixture = "long-test",
     ) => {
         const real = new URL(TEST_DATABASE_URL!);
         let first = true;
@@ -152,7 +190,7 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
         const url = new URL(real);
         url.host = `127.0.0.1:${(proxy.address() as { port: number }).port}`;
         try {
-            const child = Bun.spawn([process.execPath, "test", "./test/fixtures/long-test.ts"], {
+            const child = Bun.spawn([process.execPath, "test", `./test/fixtures/${fixture}.ts`], {
                 cwd: join(import.meta.dir, ".."),
                 env: {
                     ...process.env,
@@ -184,16 +222,36 @@ describe.skipIf(!hasDatabase)("a test database that changes in the middle of a r
     );
 
     it(
+        "keeps running when it was itself too busy to hear the server in time",
+        async () => {
+            const { output, code } = await run(
+                (client, forward) => forward(client),
+                1,
+                undefined,
+                "blocks",
+            );
+            expect(output).not.toContain("Cannot reach");
+            expect(code).toBe(0);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
         "keeps running when the server answers with an error",
         async () => {
             const error = postgresError("53300", "sorry, too many clients already");
             let refused = 0;
-            const { output, code } = await run((client) => {
-                client.once("data", () => {
-                    refused++;
-                    client.end(error);
-                });
-            }, 3);
+            const { output, code } = await run(
+                (client) => {
+                    client.once("data", () => {
+                        refused++;
+                        client.end(error);
+                    });
+                },
+                2,
+                undefined,
+                "asks-database",
+            );
             expect(refused).toBeGreaterThan(0);
             expect(output).not.toContain("Cannot reach");
             expect(code).toBe(0);

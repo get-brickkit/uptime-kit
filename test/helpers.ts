@@ -1,4 +1,4 @@
-import { afterEach, expect } from "bun:test";
+import { expect } from "bun:test";
 import * as Brick from "@brickkit/core";
 import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
@@ -14,6 +14,7 @@ import type { Timing } from "../web/shared/timing";
 import { Auth, Checks, Db } from "../src/services/uptime/context";
 import { uptime } from "../src/services/uptime/uptime.service";
 import type { Net } from "../src/ssrf";
+import { afterEachTest } from "./after-each";
 import { prepareDatabase } from "./db";
 
 const ORIGIN = "http://localhost:5179";
@@ -112,16 +113,9 @@ export const fakeNotifier = () => {
     return { sent, failing, hanging, layer };
 };
 
-const opened: { app: Brick.App; test?: string }[] = [];
-const closeApps = async (keep?: string) => {
-    for (const made of opened.filter((m) => m.test !== keep)) {
-        opened.splice(opened.indexOf(made), 1);
-        await made.app.stop();
-    }
-};
-// Bun runs this only for the first file that imports this module, so every `open` also closes leftovers.
-afterEach(async () => {
-    await closeApps();
+const opened: Brick.App[] = [];
+afterEachTest.push(async () => {
+    for (const app of opened.splice(0)) await app.stop();
 });
 
 export interface Account {
@@ -142,8 +136,6 @@ export async function open(
         databaseUrl?: string;
     } = {},
 ) {
-    const test = (expect as any).getState().currentTestName as string;
-    await closeApps(test);
     const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
@@ -254,7 +246,7 @@ export async function open(
     };
     const rows = (table: unknown) => made.db.select().from(table);
     const result = { ...made, world: w, notifier, send, signUp, signIn, addMonitor, settle, rows };
-    opened.push({ ...result, test });
+    opened.push(app);
     return result;
 }
 
@@ -279,6 +271,16 @@ export const expectStatus = async (response: Response, status: number) => {
         status: response.status,
         text: response.status === status ? "" : text,
     }).toEqual({ status, text: "" });
+};
+
+/**
+ * Asks again when the app stopped a regex for taking too long: on a busy machine its Worker can need the whole limit
+ * only to start. An answer that stays slow is returned as it is.
+ */
+export const unhurried = async <T>(ask: () => Promise<T>, slow: (answer: T) => boolean) => {
+    let answer = await ask();
+    for (let i = 0; i < 20 && slow(answer); i++) answer = await ask();
+    return answer;
 };
 
 export const crudOf = (account: Account, resource: string) => ({

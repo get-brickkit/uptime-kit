@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { Effect, Redacted } from "effect";
@@ -13,7 +13,7 @@ import {
 } from "../src/backup";
 import { migrate } from "../src/migrate";
 import { openDatabase } from "../src/pg";
-import { describeDatabase, prepareDatabase } from "./db";
+import { DATABASE_TIMEOUT_MS, describeDatabase, prepareDatabase } from "./db";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const canDump = Boolean(databaseUrl && Bun.which("pg_dump"));
@@ -138,10 +138,12 @@ describe("backups", () => {
 });
 
 describeDatabase("backups of the database", () => {
+    // Makes the database when this file is the first to use it.
+    beforeAll(() => prepareDatabase(), DATABASE_TIMEOUT_MS);
+
     it.skipIf(!canDump).each(["dbname", "database"])(
         "save the database that the migrations and the app use, with `?%s=` in the address",
         async (part) => {
-            await prepareDatabase();
             const url = new URL(databaseUrl!);
             const name = url.pathname.slice(1);
             const missing = "wakebird_no_such_database";

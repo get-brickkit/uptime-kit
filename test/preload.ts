@@ -1,10 +1,27 @@
-import { afterAll } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { afterAll, afterEach } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterEachTest } from "./after-each";
 import { watchDatabase } from "./db";
 
 await watchDatabase();
+afterEach(async () => {
+    for (const run of afterEachTest) await run();
+});
+
+// Generated and not in git. `bun run test` makes it, and `bun test` alone in a fresh checkout would not find it.
+if (!existsSync(join(import.meta.dir, "../_brick/contract.ts"))) {
+    const made = Bun.spawnSync([process.execPath, "run", "contract"], {
+        cwd: join(import.meta.dir, ".."),
+    });
+    if (!made.success) {
+        console.error(
+            `"bun run contract" failed, and the tests need what it makes.\n${made.stderr}`,
+        );
+        process.exit(1);
+    }
+}
 
 const gone = (pid: number) => {
     try {

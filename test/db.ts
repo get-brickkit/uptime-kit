@@ -51,8 +51,10 @@ const adminOf = (url: string) => {
 };
 
 const theServer = () => `test Postgres at ${new URL(TEST_DATABASE_URL!).host}`;
+/** Ends the line of a run that lost its database, so that the runner starts no more files. */
+export const STOPPED = "No test ran past this point.";
 function stopRun(why: string): never {
-    console.error(`${why} No test ran past this point.`);
+    console.error(`${why} ${STOPPED}`);
     process.exit(1);
 }
 const stopFor = (error: Error & { code?: string }) =>
@@ -65,14 +67,21 @@ const stopFor = (error: Error & { code?: string }) =>
 /** Ends the run with one line when the test Postgres does not answer, so that no test reads as broken code. */
 export async function requireDatabase(): Promise<void> {
     if (!TEST_DATABASE_URL) return;
-    const sql = connect(adminOf(TEST_DATABASE_URL));
-    try {
-        await sql`SELECT 1`;
-    } catch (error) {
-        // An error that the server sent, such as "too many clients", shows that it is there.
-        if ((error as Error).name !== "PostgresError") stopFor(error as Error);
+    // Asked twice: a test that kept this process busy can make the first answer late.
+    for (const last of [false, true]) {
+        const sql = connect(adminOf(TEST_DATABASE_URL));
+        try {
+            await sql`SELECT 1`;
+            return;
+        } catch (error) {
+            const { name, code } = error as Error & { code?: string };
+            // An error that the server sent, such as "too many clients", shows that it is there.
+            if (name === "PostgresError") return;
+            if (last || code !== "CONNECT_TIMEOUT") stopFor(error as Error);
+        } finally {
+            await sql.end();
+        }
     }
-    await sql.end();
 }
 
 export async function watchDatabase(): Promise<void> {
