@@ -178,6 +178,8 @@ export const Message = defineMessageUnion({
         scope: Schema.String,
         error: Schema.String,
         unauthorized: Schema.Boolean,
+        /** Something the person asked to change, and not only to see. */
+        change: Schema.optional(Schema.Boolean),
     },
 
     ClickedCheck: { id: Schema.String },
@@ -236,7 +238,12 @@ export const Message = defineMessageUnion({
     ClickedAcceptInvite: { id: Schema.String },
     ClickedDeclineInvite: { id: Schema.String },
     ChangedOrg: { id: Schema.String },
-    SucceededMutation: { op: Schema.String, scope: Schema.String },
+    SucceededMutation: {
+        op: Schema.String,
+        scope: Schema.String,
+        /** What the server answered: the row as it is now. */
+        answer: Schema.optional(Schema.Unknown),
+    },
 
     LoadedPublic: { page: PublicPage },
     FailedPublic: { notFound: Schema.Boolean },

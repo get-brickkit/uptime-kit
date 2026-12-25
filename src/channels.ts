@@ -137,7 +137,7 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     return said.join(" ");
 }
 
-/** `null` takes a saved setting away, or puts its default back. An empty or missing one keeps what is saved. */
+/** `null` takes a saved setting away, or puts its default back. */
 function withoutRemoved(
     kind: ChannelKind,
     given: Record<string, unknown>,

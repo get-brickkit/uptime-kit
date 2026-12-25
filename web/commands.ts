@@ -8,6 +8,10 @@ import { ApiKey, Passkey, type Channel } from "./schemas";
 
 export const api = () => createBrickClient({ baseUrl: location.origin, contract });
 
+export type SavedMonitor = Awaited<
+    ReturnType<ReturnType<typeof api>["uptime"]["monitor"]["update"]>
+>;
+
 export function describe(cause: unknown): { error: string; unauthorized: boolean } {
     const e = ((cause as { cause?: unknown })?.cause ?? cause) as {
         name?: string;
@@ -35,11 +39,17 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
             unauthorized: false,
         };
     }
-    return { error: e instanceof Error ? e.message : String(e), unauthorized: false };
+    // Better Auth also answers 401 to a wrong password or a missing right. Only this code says there is no session.
+    const unauthorized = e?.status === 401 && e.code === "UNAUTHORIZED";
+    return { error: e instanceof Error ? e.message : String(e), unauthorized };
 }
 
 const failed = (scope: string) => (cause: unknown) =>
     Effect.succeed(Message.FailedRequest({ scope, ...describe(cause) }));
+
+/** For a request that changes something: a person whose session ended is told that it was not saved. */
+const failedChange = (scope: string) => (cause: unknown) =>
+    Effect.succeed(Message.FailedRequest({ scope, ...describe(cause), change: true }));
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
@@ -55,6 +65,7 @@ async function authRequest(path: string, body?: unknown) {
     if (!response.ok)
         throw Object.assign(new Error(json?.message ?? `Request failed (${response.status})`), {
             status: response.status,
+            code: json?.code,
         });
     return json;
 }
@@ -184,7 +195,12 @@ export const AddPasskey = Command.define("AddPasskey", {
         const optionsJSON = await authRequest("passkey/generate-register-options");
         const response = await startRegistration({ optionsJSON });
         await authRequest("passkey/verify-registration", { response });
-    }).pipe(Effect.as(Message.CompletedAddPasskey()), Effect.catch(authError("passkey"))),
+    }).pipe(
+        Effect.as(Message.CompletedAddPasskey()),
+        Effect.catch((cause) =>
+            (describe(cause).unauthorized ? failedChange : authError)("passkey")(cause),
+        ),
+    ),
 });
 
 export const RequestPasswordReset = Command.define("RequestPasswordReset", {
@@ -365,7 +381,7 @@ export const CreateApiKey = Command.define("CreateApiKey", {
     execute: ({ payload }) =>
         call(() => api().uptime.createApiKey(payload as any)).pipe(
             Effect.map((made) => Message.CreatedApiKey({ name: made.name, secret: made.key })),
-            Effect.catch(failed("form:apikey")),
+            Effect.catch(failedChange("form:apikey")),
         ),
 });
 
@@ -576,7 +592,7 @@ export const SignChannel = Command.define("SignChannel", {
                     secret: made.secret,
                 }),
             ),
-            Effect.catch(failed(`sign:${id}`)),
+            Effect.catch(failedChange(`sign:${id}`)),
         ),
 });
 
@@ -621,7 +637,7 @@ export const ApplyImport = Command.define("ApplyImport", {
     execute: ({ token }) =>
         call(() => api().uptime.importApply({ token })).pipe(
             Effect.map((report) => Message.LoadedImportReport({ report })),
-            Effect.catch(failed("import:apply")),
+            Effect.catch(failedChange("import:apply")),
         ),
 });
 
@@ -668,8 +684,8 @@ export const RunMutation = Command.define("RunMutation", {
     messages: [Message.SucceededMutation, Message.FailedRequest],
     execute: ({ op, scope, payload }) =>
         call(() => mutations[op]!(payload)).pipe(
-            Effect.map(() => Message.SucceededMutation({ op, scope })),
-            Effect.catch(failed(scope)),
+            Effect.map((answer) => Message.SucceededMutation({ op, scope, answer })),
+            Effect.catch(failedChange(scope)),
         ),
 });
 
