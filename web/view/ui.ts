@@ -533,7 +533,11 @@ const DAY_WORD: Record<Kind, string> = {
     none: "no data",
 };
 
-export const dayBars = (h: H, days: readonly { day: string; uptime: number | null }[]): Html => {
+export const dayBars = (
+    h: H,
+    days: readonly { day: string; uptime: number | null }[],
+    flat = false,
+): Html => {
     const kinds = days.map((d): Kind => DAY_KIND[dayTone(d.uptime)] ?? "none");
     const count = (kind: Kind) => kinds.filter((k) => k === kind).length;
     return h.div(
@@ -549,6 +553,7 @@ export const dayBars = (h: H, days: readonly { day: string; uptime: number | nul
                 h,
                 kinds[i]!,
                 `${d.day}: ${DAY_WORD[kinds[i]!]}${d.uptime === null ? "" : `, ${formatPct(d.uptime)}`}`,
+                flat,
             ),
         ),
     );

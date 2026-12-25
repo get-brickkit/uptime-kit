@@ -1,10 +1,12 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { and, eq } from "drizzle-orm";
-import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER, safeCss } from "../../../../pages";
+import { MAX_CSS_BYTES, MAX_FOOTER, safeCss } from "../../../../pages";
 import { EMAIL_UPDATES, PAGE_THEMES } from "../../../../schema";
 import { monitors } from "../monitor/monitors.table";
 import { statusPages } from "./status-pages.table";
+import { CORNERS, DESIGN_IDS, HISTORY, WIDTHS } from "../../../../../web/shared/designs";
+import { BrandColor, ImageUrl } from "../../shared";
 import { statusPosts } from "../status-post/status-posts.table";
 import { statusSubscribers } from "../../tables/status-subscribers.table";
 import { Actor } from "../../actor";
@@ -75,10 +77,7 @@ export const statusPage = Brick.crud(uptime, {
             read: true,
             create: true,
             update: true,
-            schema: Schema.String.check(
-                Schema.isPattern(new RegExp(LOGO_PATTERN)),
-                Schema.isMaxLength(2000),
-            ),
+            schema: ImageUrl,
         },
         footer: {
             read: true,
@@ -93,6 +92,13 @@ export const statusPage = Brick.crud(uptime, {
             schema: Schema.String.check(Schema.isMaxLength(MAX_CSS_BYTES)),
         },
         theme: { read: true, create: true, update: true, schema: oneOf(PAGE_THEMES) },
+        design: { read: true, create: true, update: true, schema: oneOf(DESIGN_IDS) },
+        brandColor: { read: true, create: true, update: true, schema: BrandColor },
+        brandUp: { read: true, create: true, update: true },
+        corners: { read: true, create: true, update: true, schema: oneOf(CORNERS) },
+        width: { read: true, create: true, update: true, schema: oneOf(WIDTHS) },
+        history: { read: true, create: true, update: true, schema: oneOf(HISTORY) },
+        headerUrl: { read: true, create: true, update: true, schema: ImageUrl },
         showCertExpiry: { read: true, create: true, update: true },
         noindex: { read: true, create: true, update: true },
         emailUpdates: { read: true, create: true, update: true, schema: oneOf(EMAIL_UPDATES) },

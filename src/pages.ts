@@ -1,17 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+export { safeCss } from "../web/shared/css";
+
 export const MAX_CSS_BYTES = 10 * 1024;
 export const MAX_FOOTER = 500;
 export const LOGO_PATTERN = "^(https://[^\\s\"'<>\\\\]{1,1980})?$";
-
-export const safeCss = (css: string): string =>
-    css
-        .replace(/\\[0-9a-f]{1,6}\s?/gi, "")
-        .replaceAll("\\", "")
-        .replace(/<\/?\s*style/gi, "")
-        .replace(/@import\b[^;]*;?/gi, "")
-        .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/)[^)]*\)/gi, "url()")
-        .replace(/(?:-webkit-)?image-set\(/gi, "not-image-set(");
 
 export const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
 

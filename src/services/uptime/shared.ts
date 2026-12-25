@@ -1,3 +1,5 @@
+import { LOGO_PATTERN } from "../../pages";
+import { HEX_PATTERN } from "../../../web/shared/color";
 import * as Brick from "@brickkit/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect, Schema } from "effect";
@@ -7,7 +9,20 @@ import { channels } from "./resources/channel/channels.table";
 import { monitors } from "./resources/monitor/monitors.table";
 import { Actor } from "./actor";
 
-export const oneOf = (values: readonly string[]) => Schema.Literals(values);
+/** One of a fixed list. A refusal names the list, so a person or an agent can pick again. */
+export const oneOf = (values: readonly string[]) =>
+    Schema.Literals(values).annotate({ message: `Expected one of: ${values.join(", ")}` });
+
+export const BrandColor = Schema.String.check(
+    Schema.isPattern(new RegExp(HEX_PATTERN), {
+        expected: "a hex colour such as #0f766e, or an empty string for none",
+    }),
+);
+/** An https address of an image for a public page, or empty. */
+export const ImageUrl = Schema.String.check(
+    Schema.isPattern(new RegExp(LOGO_PATTERN)),
+    Schema.isMaxLength(2000),
+);
 
 export const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
 export const HOST = /^[A-Za-z0-9.:\-[\]]{1,253}$/;

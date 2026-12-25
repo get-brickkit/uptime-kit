@@ -18,6 +18,7 @@ import {
     LoadOAuthClient,
     LoadPasskeys,
     LoadPublic,
+    LoadPagePreview,
     LoadTeam,
     LoadWorkspace,
     Navigate,
@@ -86,7 +87,9 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
     ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
-    ...(model.route._tag === "StatusPage" ? [LoadSubscribers({ pageId: model.route.id })] : []),
+    ...(model.route._tag === "StatusPage"
+        ? [LoadSubscribers({ pageId: model.route.id }), LoadPagePreview({ pageId: model.route.id })]
+        : []),
 ];
 
 const enter = (model: Model, route: AppRoute) => {
@@ -97,7 +100,8 @@ const enter = (model: Model, route: AppRoute) => {
         return [LoadWorkspace(), ...(settingsTab(route) === "security" ? [LoadPasskeys()] : [])];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
     if (route._tag === "OAuthConsent") return [LoadOAuthClient()];
-    if (route._tag === "StatusPage") return [LoadSubscribers({ pageId: route.id })];
+    if (route._tag === "StatusPage")
+        return [LoadSubscribers({ pageId: route.id }), LoadPagePreview({ pageId: route.id })];
     return route._tag === "Monitor" ? [LoadDetail({ id: route.id })] : [];
 };
 
@@ -140,6 +144,7 @@ const noOrg = {
     posts: [],
     windows: [],
     subscribers: null,
+    pagePreview: null,
     adminLoaded: false,
 };
 
@@ -245,6 +250,8 @@ export const update = (model: Model, message: Message): Result =>
             };
         },
         ClickedLink: ({ request }) => {
+            // The preview is for looking at: its links would replace it with another screen.
+            if (model.route._tag === "Preview") return { model };
             if (request._tag === "External")
                 return { model, commands: [LoadHref({ href: request.href })] };
             const href = request.url.pathname + Option.getOrElse(request.url.search, () => "");
@@ -259,6 +266,15 @@ export const update = (model: Model, message: Message): Result =>
         },
         CompletedNavigate: () => ({ model }),
         CompletedMountBackdrop: () => ({ model }),
+        CompletedMountPreview: () => ({ model }),
+        LoadedPagePreview: ({ pageId, page }) => ({
+            model: {
+                ...model,
+                pagePreview: { pageId, page },
+                errors: withError(model, "preview", null),
+            },
+        }),
+        ReceivedPreview: ({ page, now }) => ({ model: { ...model, framed: page, now } }),
         ClickedDemo: () => ({
             model: { ...model, demo: model.demo === "down" ? "recovered" : "down" },
         }),
@@ -1068,6 +1084,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     tests: {},
     publicState: route._tag === "Status" ? "loading" : "idle",
     publicPage: null,
+    framed: null,
     demo: "idle",
     notice: null,
 });
