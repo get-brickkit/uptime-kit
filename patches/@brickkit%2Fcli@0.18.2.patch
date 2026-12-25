@@ -1,5 +1,17 @@
+diff --git a/dist/bin.js b/dist/bin.js
+index fa9593d411ffa96c58f75b868b02136bed5a3209..97e460677374ce1618c960693b31a70b00a87441 100755
+--- a/dist/bin.js
++++ b/dist/bin.js
+@@ -2092,6 +2092,7 @@ const build = Command.make("build", {
+ 		port: Option.getOrUndefined(opts.port),
+ 		compile: Option.getOrUndefined(opts.compile) ?? build?.compile,
+ 		trim: build?.trim,
++		plugins: build?.plugins,
+ 		dashboard: configDashboard(project, Option.getOrUndefined(opts.dashboardExtension))
+ 	}));
+ 	console.log(`Compiled ${result.ir.services.length} services / ${result.ir.routes.length} routes`);
 diff --git a/dist/build.js b/dist/build.js
-index 0a042ccfb2edfac882305f8907616586b877a22d..cf37d76ef8d4f0ecb2791825de64f2c5560c6f94 100644
+index 0a042ccfb2edfac882305f8907616586b877a22d..d7ed27fcfc5bf5afebd08365af4fbd5b540ffaed 100644
 --- a/dist/build.js
 +++ b/dist/build.js
 @@ -476,6 +476,39 @@ async function bundle(config) {
@@ -52,7 +64,8 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..cf37d76ef8d4f0ecb2791825de64f2c5
  				target: "bun",
 -				compile: compileOptions(join(staging, server), [...pages ? [pages] : [], ...dashboard ? [join(staging, "dashboard")] : []], options.trim ?? {}),
  				define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
- 				plugins: [missingDriversThrow, dashboardInside(inside)]
+-				plugins: [missingDriversThrow, dashboardInside(inside)]
++				plugins: [...options.plugins ?? [], missingDriversThrow, dashboardInside(inside)]
 +			};
 +			await bundle({
 +				...shared,
@@ -61,3 +74,34 @@ index 0a042ccfb2edfac882305f8907616586b877a22d..cf37d76ef8d4f0ecb2791825de64f2c5
  			});
  		} else await bundle({
  			entrypoints: [main],
+diff --git a/dist/config2.d.ts b/dist/config2.d.ts
+index f839bf59e28a883a83e97fc2916435b45cd395ea..2b0ee1b7f49f8d76b50439eaa5b726039c8e96ee 100644
+--- a/dist/config2.d.ts
++++ b/dist/config2.d.ts
+@@ -53,6 +53,8 @@ interface BrickConfig {
+     /** Compile the app to machine code, in one executable (`--compile`). */
+     compile?: boolean;
+     trim?: CompileTrim;
++    /** Bun plugins for the bundle that is compiled, before Brick's own. */
++    plugins?: import("bun").BunPlugin[];
+   };
+   dashboard?: {
+     extension?: string;
+diff --git a/dist/config2.js b/dist/config2.js
+index 3afa118eff4b97c992744ac678151ffc2e0c8334..2e6949ac280c68a12d7c1cfabaff40a1025cba32 100644
+--- a/dist/config2.js
++++ b/dist/config2.js
+@@ -85,7 +85,12 @@ const BrickConfigSpec = {
+ 				allow: names,
+ 				remove: names,
+ 				locales: names
+-			})
++			}),
++			plugins: {
++				kind: "list",
++				message: "must list Bun plugins",
++				item: (v) => typeof v?.setup === "function"
++			}
+ 		}),
+ 		dashboard: shape({
+ 			extension: path("must be a file path"),

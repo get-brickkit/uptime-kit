@@ -1,0 +1,112 @@
+import { resolve } from "node:path";
+import type { BunPlugin } from "bun";
+
+/**
+ * Parts of our dependencies that Wakebird never runs but that the bundler cannot see are unused. The server is compiled
+ * to machine code, so each of them costs three to ten times the size of its source.
+ *
+ * A part that is left out throws when something calls it, so a new use shows up the first time it runs. To use one,
+ * delete its line.
+ */
+const LEFT_OUT: Record<string, RegExp> = {
+    // The database is always Postgres. Brick reads these for apps on SQLite.
+    "drizzle-orm for SQLite":
+        /\/drizzle-orm\/(sqlite-core\/index|sqlite-core\/effect\/session)\.js$/,
+    // Brick's `telemetry.otlp`, which the app does not set.
+    "OTLP export": /\/effect\/dist\/observability\/(OtlpTracer|OtlpSerialization)\.js$/,
+    // better-auth's database for an app that has none.
+    "better-auth's memory adapter": /\/@better-auth\/memory-adapter\/dist\/index\.mjs$/,
+    // Mails are plain text, with no attachment, no content from a URL, no DKIM key and no named provider.
+    "nodemailer's DKIM": /\/nodemailer\/dist\/esm\/dkim\/index\.js$/,
+    "nodemailer's fetch": /\/nodemailer\/dist\/esm\/fetch\/index\.js$/,
+    "nodemailer's file types": /\/nodemailer\/dist\/esm\/mime-funcs\/mime-types\.js$/,
+    "nodemailer's providers": /\/nodemailer\/dist\/esm\/well-known\/index\.js$/,
+    // Zod gives every schema a method that prints it as JSON Schema. Brick prints ours from Effect's schemas.
+    "zod's JSON Schema": /\/zod\/v4\/core\/json-schema-processors\.js$/,
+};
+
+/** Modules with a smaller equal: from the package itself, or written here for the settings we use. */
+const INSTEAD: [filter: RegExp, source: string][] = [
+    // No social provider is set up. The list only names the known ones: any string is valid with it or without it.
+    [
+        /\/@better-auth\/core\/dist\/social-providers\/index\.mjs$/,
+        `import * as z from "zod";
+         export const socialProviders = {}, socialProviderList = [], SocialProviderListEnum = z.enum([]).or(z.string());`,
+    ],
+    // Off unless an app turns it on.
+    [
+        /\/@better-auth\/telemetry\/dist\/(node|index)\.mjs$/,
+        `export const createTelemetry = async () => ({ publish: async () => {} });`,
+    ],
+    // The rest of "zod's JSON Schema" above: these two are called for every schema, to make the method.
+    [
+        /\/zod\/v4\/core\/to-json-schema\.js$/,
+        `const absent = () => { throw new Error("Wakebird is built without zod's JSON Schema"); };
+         export const createToJSONSchemaMethod = () => absent, createStandardJSONSchemaMethod = () => absent;
+         export { absent as initializeContext, absent as handleUnrepresentable, absent as processSchema, absent as process, absent as extractDefs, absent as finalize };`,
+    ],
+    ...[
+        [
+            "team",
+            "opts?.teams?.enabled",
+            "addTeamMember, createTeam, listOrganizationTeams, listTeamMembers, listUserTeams, removeTeam, removeTeamMember, setActiveTeam, updateTeam",
+        ],
+        [
+            "access-control",
+            "opts?.dynamicAccessControl?.enabled",
+            "createOrgRole, deleteOrgRole, getOrgRole, listOrgRoles, updateOrgRole",
+        ],
+    ].map(([file, enabled, names]): [RegExp, string] => [
+        new RegExp(`/better-auth/dist/plugins/organization/routes/crud-${file}\\.mjs$`),
+        // The plugin makes these routes for every app, and adds them only to one that turned them on.
+        `const route = (opts) => { if (${enabled}) throw new Error("Wakebird is built without the ${file} routes of better-auth"); };
+         export { ${names!
+             .split(", ")
+             .map((name) => `route as ${name}`)
+             .join(", ")} };`,
+    ]),
+];
+
+const modules = resolve(import.meta.dir, "../node_modules");
+/** Another build of the same module, from the package itself. */
+const ALIAS: [filter: RegExp, file: string][] = [
+    // The CommonJS build, which Bun picks, cannot be tree shaken.
+    [/^tslib$/, "tslib/tslib.es6.mjs"],
+    // The build for browsers and workers, without OpenTelemetry, which nothing here collects.
+    [
+        /^@better-auth\/core\/instrumentation$/,
+        "@better-auth/core/dist/instrumentation/pure.index.mjs",
+    ],
+];
+
+/**
+ * Every name the module exports, as a function that throws. Brick reads two at load: `SQLiteTable`, for drizzle's
+ * `is`, and `SQLiteDialect`, which it makes one of.
+ */
+const absent = (what: string, source: string) => {
+    const names = new Bun.Transpiler({ loader: "js" }).scan(source).exports;
+    return [
+        `const message = ${JSON.stringify(`Wakebird is built without ${what}: see scripts/leave-out.ts`)};`,
+        ...names.map(
+            (name, i) =>
+                `function absent${i}() { ${name === "SQLiteDialect" ? "" : "throw new Error(message);"} }
+                 absent${i}[Symbol.for("drizzle:entityKind")] = ${JSON.stringify(`absent ${name}`)};
+                 export { absent${i} as ${name} };`,
+        ),
+    ].join("\n");
+};
+
+export const leaveOut: BunPlugin = {
+    name: "wakebird:leave-out",
+    setup(build) {
+        for (const [filter, file] of ALIAS)
+            build.onResolve({ filter }, () => ({ path: resolve(modules, file) }));
+        for (const [filter, contents] of INSTEAD)
+            build.onLoad({ filter }, () => ({ contents, loader: "js" }));
+        for (const [what, filter] of Object.entries(LEFT_OUT))
+            build.onLoad({ filter }, async ({ path }) => ({
+                contents: absent(what, await Bun.file(path).text()),
+                loader: "js",
+            }));
+    },
+};
