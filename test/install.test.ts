@@ -15,7 +15,7 @@ const root = join(import.meta.dir, "..");
 const LINK = "http://localhost:8080/setup#";
 
 // The app the script waits for and asks, and a `docker` that only prints the log.
-let instance: object = {};
+let instance: object | null = {};
 const CREATED = "[uptime] Created the first user ada@example.com";
 let server: ReturnType<typeof Bun.serve>;
 let bin: string;
@@ -32,7 +32,9 @@ beforeAll(() => {
         fetch: (request) =>
             new URL(request.url).pathname === "/_health"
                 ? Response.json({ status: "ok" })
-                : Response.json(instance),
+                : instance
+                  ? Response.json(instance)
+                  : new Response("starting", { status: 503 }),
     });
     bin = tmp();
     writeFileSync(
@@ -186,6 +188,13 @@ describe("install.sh", () => {
             await expect(install({}, dir)).rejects.toThrow("OIDC_NAME");
             expect(readFileSync(file, "utf8")).toBe(before);
         }
+    });
+
+    it("does not call a server old that did not say what it is", async () => {
+        instance = null;
+        const { out } = await install();
+        expect(out).toContain("Wakebird is running at");
+        expect(out).not.toContain("This version has no setup page");
     });
 
     it("prints no password that the server would refuse", async () => {

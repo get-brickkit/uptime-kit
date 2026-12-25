@@ -189,7 +189,9 @@ case $start in
     y | Y | yes) docker compose pull && docker compose up -d ;;
     *)
         echo "Start it later with: cd $folder && docker compose up -d"
-        if [ -n "$ADMIN_EMAIL" ]; then echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+        if [ -n "$ADMIN_EMAIL" ]; then
+            [ "$PASSWORD_SIGN_IN" != off ] || made_password=
+            echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
         else echo "The setup link is then in: docker compose logs app"
         fi
         exit 0 ;;
@@ -209,14 +211,14 @@ until curl --noproxy '*' -fsS "$app/_health" >/dev/null 2>&1; do
 done
 
 # A container that was not restarted still has the link of its first start in the log: ask the app whether it counts.
-instance=$(curl --noproxy '*' -fsS "$app/api/uptime/instance" || true)
+instance=$(curl --noproxy '*' -fsS --retry 3 "$app/api/uptime/instance" 2>/dev/null || true)
 if [ "${instance#*'"setupNeeded":true'}" != "$instance" ]; then
     link=$(docker compose logs app 2>/dev/null | grep -o 'https\{0,1\}://[^ ]*/setup#[A-Za-z0-9_-]*' | tail -n 1)
     echo "Wakebird is running. Create your account at:"
     echo "${link:-the link in: cd $folder && docker compose logs app}"
 else
     echo "Wakebird is running at $BASE_URL"
-    if [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
+    if [ -n "$instance" ] && [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
         echo "This version has no setup page. To make the first account, run this with your email:"
         echo "  ${again}ADMIN_EMAIL=you@example.com sh"
     fi
