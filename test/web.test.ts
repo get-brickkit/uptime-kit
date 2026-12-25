@@ -642,6 +642,21 @@ describe("a form opened right after a save", () => {
         ]);
     });
 
+    it("lists the new address of each type at once", () => {
+        const target = (type: string, at: object) =>
+            update(
+                signedIn({ monitors: [monitor("a", { type, target: "old" })] }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, type, url: "", host: "", port: 0, ...at },
+                }),
+            ).model.monitors[0]!.target;
+        expect(target("tcp", { host: "db.test", port: 5432 })).toBe("db.test:5432");
+        expect(target("ping", { host: "db.test" })).toBe("db.test");
+        expect(target("push", {})).toBe("old");
+    });
+
     it("a second group on a status page is added to the first", () => {
         const page = { id: "p1", title: "t", groups: [] } as unknown as StatusPage;
         const first = { name: "One", monitorIds: ["a"] };
