@@ -47,6 +47,15 @@ export const uptimeEvents = {
         since: Schema.Number,
         at: Schema.Number,
     }),
+    /** Nothing checks these monitors, because the check itself crashes. The location is the one whose channel is told. */
+    checksBroken: Schema.Struct({
+        orgId: Schema.String,
+        locationId: Schema.String,
+        name: Schema.String,
+        monitors: Schema.Array(Schema.String),
+        locations: Schema.Array(Schema.String),
+        at: Schema.Number,
+    }),
     monitorUp: Schema.Struct({
         orgId: Schema.String,
         monitorId: Schema.String,

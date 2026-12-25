@@ -38,7 +38,13 @@ export const saveLocation = uptime.action({
         const found = yield* Effect.promise((): Promise<unknown[]> =>
             db
                 .update(locations)
-                .set({ name, ...(input.channelId === undefined ? {} : { channelId }) })
+                .set({
+                    name,
+                    ...(input.channelId === undefined
+                        ? {}
+                        : // It was about the owners' mail, and a channel is told from now on.
+                          { channelId, ...(channelId === null ? {} : { lastFailure: null }) }),
+                })
                 .where(
                     and(
                         eq(locations.id, input.id),

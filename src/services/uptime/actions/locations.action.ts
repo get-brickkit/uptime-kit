@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { Effect, Schema } from "effect";
+import { LastFailure } from "../../../last-failure";
 import { locationsOf } from "../../../rounds";
 import { Actor } from "../actor";
 import { Db } from "../context";
@@ -21,6 +22,7 @@ export const locations = uptime.action({
                 status: Schema.Literals(["online", "offline", "waiting", "upgrade"]),
                 lastSeenAt: Schema.NullOr(Schema.Number),
                 channelId: Schema.NullOr(Schema.String),
+                lastFailure: Schema.NullOr(LastFailure),
                 monitors: Schema.Number,
             }),
         ),

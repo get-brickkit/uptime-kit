@@ -51,6 +51,11 @@ export const check = uptime.action({
                     message:
                         "Too few locations answered to decide. The monitor keeps its state and is asked again soon.",
                 });
+            if (verdict === "broken")
+                return yield* new Brick.BadRequest({
+                    message:
+                        "The check broke at its location, so there is no result. The log of the location says why.",
+                });
             if (verdict === "waiting")
                 return yield* new Brick.BadRequest({
                     message:

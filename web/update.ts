@@ -44,6 +44,7 @@ import {
     SignUp,
     SignChannel,
     TestChannel,
+    TestLocationMail,
     TestSmtp,
     UnlockPage,
     Subscribe,
@@ -368,6 +369,13 @@ const DONE: Record<string, string> = {
 const SERVER_PATH =
     /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$|^\/changelog\.xml$/;
 
+const testing = (model: Model, id: string): Model => ({
+    ...model,
+    busy: [...model.busy, `test:${id}`],
+    errors: withError(model, `test:${id}`, null),
+    tests: clearPrefix(model.tests, id),
+});
+
 export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
         ChangedUrl: ({ url }) => {
@@ -463,9 +471,10 @@ export const update = (model: Model, message: Message): Result =>
                         (model.route._tag === "Home" && isAdmin(model)))
                         ? [LoadChannels()]
                         : []),
-                    // Whether a location is there changes by itself.
+                    // Whether a location is there changes by itself, and so does whether its mail got through.
                     ...(model.locations?.some((l) => !l.builtin) &&
                     (model.route._tag === "Monitor" ||
+                        (model.route._tag === "Home" && isAdmin(model)) ||
                         (model.route._tag === "Settings" &&
                             settingsTab(model.route) === "locations"))
                         ? [LoadLocations()]
@@ -1084,13 +1093,12 @@ export const update = (model: Model, message: Message): Result =>
             ],
         }),
         ClickedTestChannel: ({ id }) => ({
-            model: {
-                ...model,
-                busy: [...model.busy, `test:${id}`],
-                errors: withError(model, `test:${id}`, null),
-                tests: clearPrefix(model.tests, id),
-            },
+            model: testing(model, id),
             commands: [TestChannel({ id })],
+        }),
+        ClickedTestLocationMail: ({ id }) => ({
+            model: testing(model, id),
+            commands: [TestLocationMail({ id })],
         }),
         ClickedSignChannel: ({ id, name }) => ({
             model: {
@@ -1116,7 +1124,13 @@ export const update = (model: Model, message: Message): Result =>
                 busy: same(model.busy, `test:${id}`),
                 tests: { ...model.tests, [id]: ok ? "ok" : (error ?? "The channel refused it") },
             },
-            commands: ok && id !== "smtp" ? [LoadChannels()] : [],
+            commands: !ok
+                ? []
+                : model.channels.some((c) => c.id === id)
+                  ? [LoadChannels()]
+                  : model.locations?.some((l) => l.id === id)
+                    ? [LoadLocations()]
+                    : [],
         }),
 
         ClickedEditMonitor: ({ id }) => {

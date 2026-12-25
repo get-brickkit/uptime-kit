@@ -19,6 +19,8 @@ import { sdk } from "./sdk";
 import { shell } from "./shell";
 import { dialog } from "./dialog";
 import {
+    notDelivered,
+    testResult,
     button,
     checks,
     emptyState,
@@ -321,14 +323,6 @@ const addChannelMenu = (h: H): Html => {
     );
 };
 
-const notDelivered = (h: H, f: NonNullable<Channel["lastFailure"]>): Html =>
-    h.p(
-        [h.Class("list-meta problem-text")],
-        [
-            `Alert for ${(f.monitor ?? f.location)?.name} not delivered on ${dateTime(f.at)}: ${f.reason}. Fix it, then choose Send test.`,
-        ],
-    );
-
 export const notifications = (h: H, model: Model): Html => {
     const kind = (model.fields["channel.kind"] || "slack") as ChannelKind;
     return shell(
@@ -347,7 +341,6 @@ export const notifications = (h: H, model: Model): Html => {
                     h,
                     "Notification channels",
                     model.channels.map((c) => {
-                        const result = model.tests[c.id];
                         return listRow(h, c.id, {
                             id: `channel-${c.id}`,
                             title: c.name,
@@ -359,22 +352,17 @@ export const notifications = (h: H, model: Model): Html => {
                                 ...(c.sendOnRecovery
                                     ? []
                                     : [meta(h, "No notice when the monitor recovers")]),
-                                ...(c.lastFailure ? [notDelivered(h, c.lastFailure)] : []),
-                                h.p(
-                                    [
-                                        h.Class(
-                                            `list-meta ${result === "ok" ? "ok-text" : "problem-text"}`,
-                                        ),
-                                        h.AriaLive("polite"),
-                                    ],
-                                    [
-                                        result === undefined
-                                            ? ""
-                                            : result === "ok"
-                                              ? "Test sent. Check the channel."
-                                              : `Test failed: ${result}`,
-                                    ],
-                                ),
+                                ...(c.lastFailure
+                                    ? [
+                                          notDelivered(
+                                              h,
+                                              `Alert for ${(c.lastFailure.monitor ?? c.lastFailure.location)?.name} not delivered`,
+                                              c.lastFailure,
+                                              "Send test",
+                                          ),
+                                      ]
+                                    : []),
+                                testResult(h, model.tests[c.id], "Test sent. Check the channel."),
                                 problem(h, model, `test:${c.id}`),
                                 problem(h, model, `sign:${c.id}`),
                             ],

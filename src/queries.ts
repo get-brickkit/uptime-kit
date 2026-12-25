@@ -38,7 +38,7 @@ import {
     type Window,
 } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
-import { locationsOf, onlineIds, unchecked, type LocationView } from "./rounds";
+import { brokenAt, locationsOf, onlineIds, unchecked, type LocationView } from "./rounds";
 import { isUnreadable, UNREADABLE } from "../web/shared/status-page";
 import { MONITOR_KINDS, MONITOR_TYPES, type MonitorType } from "../web/shared/monitor-types";
 import { lookSettings } from "../web/shared/designs";
@@ -107,6 +107,10 @@ export const MonitorView = Schema.Struct({
     locationRule: Schema.String,
     unchecked: Schema.Boolean,
     undecided: Schema.Boolean,
+    /** Where the check itself crashed the last time, in Wakebird: no vote, and nothing about the site. */
+    broken: Schema.Array(
+        Schema.Struct({ id: Schema.String, name: Schema.String, at: Schema.Number }),
+    ),
     paused: Schema.Boolean,
     state: Schema.String,
     failures: Schema.Number,
@@ -237,7 +241,14 @@ type MonitorRow = typeof monitors.$inferSelect;
 type PageRow = typeof statusPages.$inferSelect;
 type CheckedRow = Pick<
     MonitorRow,
-    "id" | "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "undecidedAt" | "createdAt"
+    | "id"
+    | "paused"
+    | "locationIds"
+    | "intervalSec"
+    | "lastCheckedAt"
+    | "undecidedAt"
+    | "createdAt"
+    | "unanswered"
 >;
 type ShownRow = CheckedRow &
     Pick<MonitorRow, "name" | "type" | "state"> & {
@@ -475,13 +486,17 @@ export function createQueries(db: any) {
                 rows.map((row) => row.m),
                 now,
             );
-            return rows.map((row) => view(row, quiet, lost));
+            const names = rows.some(({ m }) => brokenAt(m).length > 0)
+                ? new Map((yield* locationsFor(orgId, now)).map((l) => [l.id, l.name]))
+                : new Map<string, string>();
+            return rows.map((row) => view(row, quiet, lost, names));
         });
 
     const view = (
         { m, beats, day, month }: ViewRow,
         quiet: (id: string) => boolean,
         lost: ReadonlySet<string>,
+        names: ReadonlyMap<string, string>,
     ) => {
         const last = beats[0];
         return {
@@ -526,6 +541,10 @@ export function createQueries(db: any) {
             locationRule: m.locationRule,
             unchecked: lost.has(m.id),
             undecided: isLocated(m) && !lost.has(m.id) && m.undecidedAt !== null,
+            broken: brokenAt(m).flatMap(({ id, at }) => {
+                const name = names.get(id);
+                return name === undefined ? [] : [{ id, name, at }];
+            }),
             paused: m.paused,
             state: m.state,
             failures: m.failures,
@@ -740,6 +759,7 @@ export function createQueries(db: any) {
                 lastCheckedAt: monitors.lastCheckedAt,
                 undecidedAt: monitors.undecidedAt,
                 createdAt: monitors.createdAt,
+                unanswered: monitors.unanswered,
             };
             const ofPage = and(inArray(monitors.id, ids), eq(monitors.orgId, page.orgId));
             const [rows, dailyOf, ws, open, posts] = yield* Effect.all(

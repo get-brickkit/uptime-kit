@@ -1,27 +1,36 @@
-import { and, eq, like } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Clock, Effect } from "effect";
 import {
     APPRISE_AT_ONCE,
     APPRISE_LIMIT_MS,
     Mailer,
     Notifier,
+    brokenNotice,
     NotifyFailed,
     offlineNotice,
     onlineNotice,
     within,
 } from "../../../notify";
-import { ALERT_ATTEMPTS, keepLastFailure, type Part } from "../../../last-failure";
-import { Db } from "../context";
+import {
+    ALERT_ATTEMPTS,
+    keepLastFailure,
+    setLastFailure,
+    setOwnerMailFailure,
+    setOwnerMailPartly,
+    type Part,
+} from "../../../last-failure";
+import { Db, Smtp } from "../context";
+import { ownersOf } from "../helpers";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
 import { locations } from "../tables/locations.table";
-import { member } from "../tables/member.table";
 import { notificationLog } from "../tables/notification-log.table";
-import { user } from "../tables/user.table";
 import { uptime } from "../uptime.service";
 import { targets } from "./notify.listener";
 
 const { events } = uptime;
+const REFUSED = ":refused";
+const NO_MAIL_SERVER = "no mail server is set up";
 
 /**
  * PagerDuty and Opsgenie hold an alert open, so they alone also hear that it is back. Delivery is at least once: what was
@@ -29,7 +38,7 @@ const { events } = uptime;
  */
 export const notifyLocation = uptime.listener({
     name: "notify-location",
-    on: [events.locationOffline, events.locationOnline],
+    on: [events.locationOffline, events.locationOnline, events.checksBroken],
     maxAttempts: ALERT_ATTEMPTS,
     run: function* (delivery) {
         const db = yield* Db;
@@ -40,6 +49,8 @@ export const notifyLocation = uptime.listener({
             since: number;
             at: number;
             upgrade?: boolean;
+            monitors: string[];
+            locations: string[];
         };
         const back = delivery.name === events.locationOnline.name;
         const [location] = (yield* q(() =>
@@ -57,18 +68,22 @@ export const notifyLocation = uptime.listener({
                       .where(and(eq(channels.id, location.channelId), eq(channels.orgId, p.orgId)))
                 : Promise.resolve([]),
         )) as (typeof channels.$inferSelect)[];
-        if (back && channel?.kind !== "pagerduty" && channel?.kind !== "opsgenie") return;
+        const pager = channel?.kind === "pagerduty" || channel?.kind === "opsgenie";
+        if (back && !pager) return;
         const who = { id: location.id, name: p.name };
         const notice = back
             ? onlineNotice(who, p.at)
-            : offlineNotice(who, p.since, p.upgrade === true, p.at);
+            : delivery.name === events.checksBroken.name
+              ? brokenNotice(who, p.monitors, p.locations, p.at, pager)
+              : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
         const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
             Effect.gen(function* (): Effect.fn.Return<Part["result"], unknown> {
                 const sent = (yield* q(() =>
                     db.select().from(notificationLog).where(eq(notificationLog.id, key)),
-                )) as unknown[];
-                if (sent.length > 0) return "skipped";
+                )) as (typeof notificationLog.$inferSelect)[];
+                if (sent.length > 0)
+                    return sent[0]!.event.endsWith(REFUSED) ? "refused" : "skipped";
                 // An address the mail server refuses for good counts as told, so that no retry asks again.
                 const result = yield* send.pipe(
                     Effect.as("sent" as const),
@@ -76,7 +91,15 @@ export const notifyLocation = uptime.listener({
                 );
                 if (result !== "sent") {
                     if (!result.permanent) return result;
-                    yield* Effect.logWarning(`Offline notice not sent: ${result.reason}`);
+                    yield* Effect.logWarning(`Notice about a location not sent: ${result.reason}`);
+                    // Now, and not after the other owners: if this try is cut off, the next one leaves this owner out.
+                    if (!channel)
+                        yield* setOwnerMailFailure(db, location, {
+                            at: yield* Clock.currentTimeMillis,
+                            reason: result.reason,
+                            monitor: null,
+                            location: who,
+                        });
                 }
                 yield* q(() =>
                     db
@@ -85,7 +108,7 @@ export const notifyLocation = uptime.listener({
                             id: key,
                             channelId: channel?.id ?? "",
                             monitorId: `location:${location.id}`,
-                            event: delivery.name,
+                            event: result === "sent" ? delivery.name : delivery.name + REFUSED,
                         })
                         .onConflictDoNothing(),
                 );
@@ -99,7 +122,7 @@ export const notifyLocation = uptime.listener({
                 const to = targets(delivery.deliveryId, channel, delivery.attempt);
                 const parts = yield* keepLastFailure(
                     db,
-                    channel,
+                    (failure) => setLastFailure(db, channel, failure),
                     delivery.attempt,
                     to.map((part) => part.key),
                     { monitor: null, location: who },
@@ -120,20 +143,49 @@ export const notifyLocation = uptime.listener({
                 );
                 return parts.map((part) => part.result);
             }
-            const owners = (yield* q(() =>
-                db
-                    .select({ id: user.id, email: user.email })
-                    .from(member)
-                    .innerJoin(user, eq(user.id, member.userId))
-                    .where(and(eq(member.organizationId, p.orgId), like(member.role, "%owner%"))),
-            )) as { id: string; email: string }[];
+            const owners = yield* q(() => ownersOf(db, p.orgId));
             const mailer = yield* Mailer;
-            return yield* Effect.forEach(owners, (owner) =>
-                once(
-                    `${delivery.deliveryId}:${owner.id}`,
-                    mailer.send({ to: owner.email, subject: notice.title, text: notice.text }),
+            const smtp = yield* Smtp;
+            const configured = yield* q(() => smtp.configured());
+            const got = (result: Part["result"]) => result === "sent" || result === "skipped";
+            let partly = false;
+            const keyOf = (owner: { id: string }) => `${delivery.deliveryId}:${owner.id}`;
+            const parts = yield* keepLastFailure(
+                db,
+                (failure) =>
+                    Effect.flatMap(Clock.currentTimeMillis, (at) =>
+                        setOwnerMailFailure(
+                            db,
+                            location,
+                            // Without a mail server the mail only goes to the log.
+                            !configured
+                                ? { at, reason: NO_MAIL_SERVER, monitor: null, location: who }
+                                : failure && { ...failure, ...(partly ? { partly } : {}) },
+                        ),
+                    ),
+                delivery.attempt,
+                owners.map(keyOf),
+                { monitor: null, location: who },
+                Effect.forEach(owners, (owner) =>
+                    Effect.map(
+                        once(
+                            keyOf(owner),
+                            mailer.send({
+                                to: owner.email,
+                                subject: notice.title,
+                                text: notice.text,
+                            }),
+                        ),
+                        (result) => {
+                            partly ||= got(result);
+                            return { url: 0, result };
+                        },
+                    ),
                 ),
             );
+            if (partly && parts.some((part) => part.result === "refused"))
+                yield* setOwnerMailPartly(db, location);
+            return parts.map((part) => part.result);
         });
         const reasons = (yield* told).flatMap((result) =>
             typeof result === "string" || result.permanent ? [] : [result.reason],

@@ -26,7 +26,7 @@ describeDatabase("the server and two workers, when a check breaks", () => {
     );
 
     it(
-        "sends nothing when a check breaks inside the worker, and logs why",
+        "says that a check broke inside the worker, and leaves the reason in the worker's log",
         async () => {
             const [{ url }] = (await s.sql`select url from monitors`) as unknown as [
                 { url: string },
@@ -34,20 +34,20 @@ describeDatabase("the server and two workers, when a check breaks", () => {
             await s.set({ locationIds: [s.places.fra.id] });
             // No site can do this: the address itself makes the check throw.
             await s.sql`update monitors set type = 'cert', url = 'not an address'`;
-            s.nets.fra.state.sent = "";
             const before = await s.recorded();
             const frankfurt = s.children.findLast((c) => c.log().includes(s.nets.fra.url))!;
             await s.call("/api/uptime/check", { id: s.monitor });
-            await until("the worker to say so", 60_000, async () =>
-                frankfurt.log().includes("A check broke:"),
-            );
-            // Longer than the worker takes to send what it has.
-            await Bun.sleep(5000);
-            expect(s.nets.fra.state.sent).toBe("");
+            const seen = await until("the monitor to say so", 60_000, async () => {
+                const [now] = (await s.call("/api/uptime/overview")).json.monitors;
+                return now.broken.length > 0 && now;
+            });
+            expect(seen).toMatchObject({ state: "up", broken: [{ name: "Frankfurt" }] });
+            expect(frankfurt.log()).toContain("A check broke:");
             expect(await s.recorded()).toBe(before);
             await s.sql`update monitors set type = 'http', url = ${url}`;
             await s.set({ locationIds: ["server", s.places.fra.id, s.places.bom.id] });
             await s.verdict(true);
+            expect((await s.call("/api/uptime/overview")).json.monitors[0].broken).toEqual([]);
         },
         LIMIT * 2,
     );
