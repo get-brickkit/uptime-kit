@@ -518,6 +518,19 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
             { [SETUP]: token },
         );
         expect(unverified.error).toBe("account_not_linked");
+        // Refused tokens do not spend the link either.
+        for (const [forge, idToken] of [
+            [{ nonce: "another" }, true],
+            [{}, false],
+        ] as const) {
+            signedInAs({ email: "ada@example.com" });
+            const flow = await start(x, {}, { [SETUP]: token });
+            idp.state.forge = forge;
+            idp.state.idToken = idToken;
+            expect((await finish(x, flow.callback, flow.cookie)).error).toBe(
+                "unable_to_get_user_info",
+            );
+        }
         await nothingMade();
         const ada = await signIn(x, { email: "ada@example.com" }, {}, { [SETUP]: token });
         expect(ada.user).not.toBeNull();

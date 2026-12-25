@@ -65,7 +65,10 @@ const methods = (h: H, model: Model): Html => {
                                                     message: Message.ClickedAskDelete({
                                                         kind: "account",
                                                         id: a.id,
-                                                        name: nameOf(a.providerId),
+                                                        name:
+                                                            a.providerId === "credential"
+                                                                ? "your password"
+                                                                : nameOf(a.providerId),
                                                     }),
                                                 },
                                             ]),
@@ -79,7 +82,7 @@ const methods = (h: H, model: Model): Html => {
             ssoProblem(h, model),
             formFooter(h, [
                 h.span([h.Class("grow")], []),
-                ...providers
+                ...(model.accounts === null ? [] : providers)
                     .filter((p) => !accounts.some((a) => a.providerId === p.id))
                     .map((p) =>
                         button(h, `Link ${p.name}`, Message.ClickedLinkProvider({ id: p.id })),

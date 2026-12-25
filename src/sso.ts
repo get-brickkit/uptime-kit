@@ -46,8 +46,11 @@ export function ssoFromEnv(env: Record<string, string | undefined>): Sso {
         return found && { clientId: found[0]!, clientSecret: found[1]! };
     };
 
-    const sso: Sso = { ...NO_SSO, google: client("Google sign-in", "GOOGLE") };
-    sso.github = client("GitHub sign-in", "GITHUB");
+    const sso: Sso = {
+        ...NO_SSO,
+        google: client("Google sign-in", "GOOGLE"),
+        github: client("GitHub sign-in", "GITHUB"),
+    };
     const oidc = all(
         "OpenID Connect sign-in",
         ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"],
@@ -216,6 +219,8 @@ export function ssoAuth(options: {
     });
 
     const oidc = sso.oidc;
+    const verified = ({ email_verified: claim }: Record<string, unknown>) =>
+        claim === undefined ? oidc?.trustEmail === true : claim === true || claim === "true";
     const plugins = oidc
         ? [
               genericOAuth({
@@ -231,22 +236,17 @@ export function ssoAuth(options: {
                           requireIdTokenVerification: true,
                           // The issuer is part of the identity: another provider's same `sub` is someone else.
                           // Nothing without an ID token, which is where the signature and the nonce are.
-                          accountSubject: ({ tokens, profile }) =>
-                              tokens.idToken && profile.sub ? `${oidc.issuer} ${profile.sub}` : "",
-                          mapProfileToUser: async (profile: Record<string, unknown>) => {
-                              const claim = profile.email_verified;
-                              const emailVerified =
-                                  claim === undefined
-                                      ? oidc.trustEmail
-                                      : claim === true || claim === "true";
+                          accountSubject: async ({ tokens, profile }) => {
+                              if (!tokens.idToken || !profile.sub) return "";
                               if (typeof profile.email === "string")
                                   await identified({
                                       email: profile.email,
                                       name: profile.name,
-                                      emailVerified,
+                                      emailVerified: verified(profile),
                                   });
-                              return { emailVerified };
+                              return `${oidc.issuer} ${profile.sub}`;
                           },
+                          mapProfileToUser: (profile) => ({ emailVerified: verified(profile) }),
                       },
                   ],
               }),

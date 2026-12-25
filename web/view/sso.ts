@@ -4,7 +4,8 @@ import { button, type H } from "./ui";
 
 /** Only these codes are words of ours: the address bar's own `error_description` is never shown. */
 const ERRORS: Record<string, string> = {
-    invite_required: "Ask an admin of this server to invite you.",
+    invite_required:
+        "Ask an admin of this server to invite you. An invitation works only for the address it was sent to.",
     account_not_linked:
         "We could not sign you in with that account. Your provider must have verified your email address. If you already have an account here, sign in as before, then link it in Settings.",
     setup_link: "This setup link does not work. Use the newest one in your server's logs.",

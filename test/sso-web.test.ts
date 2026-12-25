@@ -86,7 +86,7 @@ describe("provider buttons", () => {
 describe("what a failed sign-in says", () => {
     it("is our own words for the code, never the address bar's", () => {
         expect(ssoError("")).toBeNull();
-        expect(ssoError("?error=invite_required")).toBe(
+        expect(ssoError("?error=invite_required")).toStartWith(
             "Ask an admin of this server to invite you.",
         );
         for (const code of ["x", "constructor", "Call%20this%20number"])
@@ -114,6 +114,8 @@ describe("sign-in methods", () => {
         expect(text).toContain("Link Acme ID");
         expect(text).toContain("Link GitHub");
         expect(textOf(profile([{ id: "1", providerId: "oidc" }]))).not.toContain("Link Acme ID");
+        // Not known yet: an offer to link what is already linked would be wrong.
+        expect(textOf({ ...profile([]), accounts: null })).not.toContain("Link ");
     });
 
     it("asks before one is removed", () => {
