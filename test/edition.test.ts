@@ -115,6 +115,21 @@ describeDatabase("editions", () => {
             name: "old",
         });
         expect(old.status).toBe(403);
+
+        // Bob invited somebody as an admin, and is no longer in the team.
+        await db.update(member).set({ role: "admin" }).where(eq(member.userId, bob.id));
+        await bob.call("/api/auth/organization/invite-member", {
+            email: "friend@example.com",
+            role: "member",
+            organizationId: admin.orgId,
+        });
+        await db.delete(member).where(eq(member.userId, bob.id));
+        const friend = await x.send("/api/auth/sign-up/email", "POST", {
+            email: "friend@example.com",
+            password: "correct horse battery",
+            name: "friend",
+        });
+        expect(friend.status).toBe(403);
     });
 });
 

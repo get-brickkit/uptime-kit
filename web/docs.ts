@@ -78,7 +78,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## Push monitors
 
-A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took. The address accepts one call a second at most.
+A push monitor has a secret address, \`GET\` or \`POST /api/push/<token>\`. Your job calls it when it runs. Add \`?status=down&msg=...\` to report a failure and \`?ping=<ms>\` to report how long it took, a day at most. The address accepts one call a second at most.
 
 The monitor goes down when no call arrives within its interval plus 10 seconds. Incidents and alerts are the same as for any other monitor.
 
@@ -427,6 +427,8 @@ Everything you create belongs to a team (an organization): monitors, channels, s
 
 Open Settings, then Team, and invite a person by email. They get a link to \`/invite/<id>\`. They sign up or sign in with the invited address and join your team. Only the account with that address can accept.
 
+An open invitation ends when the person who sent it leaves the team, is removed or is no longer owner or admin. It is then gone from the list, and an owner or admin can invite the person again.
+
 Invitations go by email, so set up a mail server first. Without one the link is only written to the server's log. See [Configuration](/docs/configuration).
 
 ## Roles
@@ -622,6 +624,25 @@ Set variables in the environment of the process. The install script writes them 
 | \`AUTH_SECRET\` | Made for you in development | Signs sessions and seals the saved mail password. 32 or more characters. Required when \`NODE_ENV=production\`. Keep it with your backups |
 | \`BASE_URL\` | \`http://localhost:5179\` (Docker: \`http://localhost:8080\`) | The address you open in the browser. Sign-in is refused from any other origin. Use the https address of your proxy |
 | \`DATABASE_URL\` | \`postgresql://localhost:5432/uptime_kit\` | Postgres. The compose file sets it |
+
+If \`AUTH_SECRET\` changes, everyone signs in again, and the mail password saved under Settings, Mail has to be entered again. Visitors enter the password of a locked status page again. Links in mails that subscribers already have stop working, the unsubscribe link included. API keys keep working, and agents that signed in renew their access themselves, or ask you to sign in again. Nothing is deleted: put the old secret back, and the old sign-ins work again, and so does a mail password that you did not enter again.
+
+If the secret leaked, do this in \`~/wakebird\`, or in the folder you installed it in:
+
+1. Stop the app, but not the database. An app that still runs accepts whatever is signed with the old secret, so stop every copy of it.
+2. Sign out every agent. The app has no button for that yet, and signing yourself out does not do it. This also cancels sign-ins that an agent has just started, and open password reset links.
+3. Put a new \`AUTH_SECRET\` in \`.env\`, and start the app again.
+4. Change the mail password at your mail provider, and enter the new one under Settings, Mail.
+5. Revoke the API keys and make new ones. API keys and push addresses do not come from the secret, so they outlive the change.
+
+For steps 1 and 2:
+
+\`\`\`sh
+docker compose stop app
+docker compose exec db psql -U uptime -d uptime_kit -c 'DELETE FROM oauth_refresh_token; DELETE FROM verification;'
+\`\`\`
+
+For step 3, after the change in \`.env\`: \`docker compose up -d\`.
 
 ## Edition and first account
 
