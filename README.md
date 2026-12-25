@@ -18,6 +18,8 @@
 
 ![A person asks an agent to watch three sites and make a status page with the Midnight theme. The agent makes three calls to Wakebird. Three monitors appear, all up, and the status page is live.](.github/readme/agent.gif)
 
+**Coming from Uptime Kuma?** Give Wakebird your `kuma.db` to [bring your monitors, alerts and status pages](#bring-your-data-from-uptime-kuma). You also get checks from several places, setup by an agent, and teams with roles.
+
 ## Install
 
 On a server with Docker:
@@ -26,7 +28,7 @@ On a server with Docker:
 curl -fsSL https://wakebird.dev/install.sh | sh
 ```
 
-The script asks for your address and an optional mail server, then starts Wakebird and Postgres. It prints a setup link: open it to create your account.
+The script asks for your address and an optional mail server, then starts Wakebird and Postgres. It prints a setup link: open it to create your account. It also asks whether Wakebird may watch addresses on your own network, such as 192.168.x.x.
 
 To upgrade, run it again. `docker compose pull` alone keeps the old compose file, and new settings then do nothing.
 
@@ -34,7 +36,7 @@ There are guides for [Docker](https://wakebird.dev/guides/deploy-docker), [Cooli
 
 ## Is it down, or is it just you?
 
-Check a site from several places. Wakebird calls it down only when most of them fail, and the alert says where. A location is the same image on another machine, with no database and no open port. For HTTP checks you also see where the time goes: DNS, connecting, TLS, waiting or download.
+Check a site from several places. By default, Wakebird calls it down only when most of them fail. You can also choose any or all. The alert says where. A location is the same image on another machine, with no database and no open port. For HTTP checks you also see where the time goes: DNS, connecting, TLS, waiting or download.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/monitor-dark.webp"><img src=".github/readme/monitor-light.webp" alt="One monitor, down from Frankfurt and Mumbai and up from This server, with a response time chart and a bar that splits the time into DNS, connect, TLS, waiting and download"></picture>
 
@@ -42,7 +44,7 @@ Check a site from several places. Wakebird calls it down only when most of them 
 
 Pick one of ten themes, set your brand colour and use your own domain. No CSS needed. Here are six of them:
 
-<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/themes-dark.webp"><img src=".github/readme/themes-light.webp" alt="The same status page in six themes: Midnight, Hello, Paper, Banner, Headline and Grid"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/themes-dark.webp"><img src=".github/readme/themes-light.webp" alt="The same status page, with everything up, in six themes: Midnight, Hello, Paper, Banner, Headline and Grid"></picture>
 
 ## What you get
 
@@ -88,6 +90,8 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 - **No checks in a real browser,** and none for Docker containers, databases by query, MQTT, gRPC, SNMP or game servers.
 - **No SMS or phone calls of its own.** Use a channel that makes them, such as PagerDuty.
 - **It cannot tell you that its own server is down.** Locations check your sites, but the server sends the alerts. Watch Wakebird from somewhere else.
+- **No one-time codes at sign-in.** There are passkeys.
+- **The interface is in English only.**
 - **There is no hosted version.** You run it yourself.
 
 ## Built on Brick
