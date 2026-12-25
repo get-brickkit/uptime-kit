@@ -39,6 +39,9 @@ const base: Target = {
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
+    orgId: "team",
+    components: [],
+    degradedIsDown: false,
     intervalSec: 60,
 };
 const run = (target: Partial<Target>, w = world()) =>

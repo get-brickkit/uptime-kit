@@ -20,6 +20,7 @@ import {
     LoadPublic,
     LoadTeam,
     LoadWorkspace,
+    LookAtPage,
     Navigate,
     scrollToHash,
     PreviewImport,
@@ -40,6 +41,7 @@ import {
     LoadSubscribers,
     DownloadCsv,
     VerifyDomain,
+    WaitForTyping,
 } from "./commands";
 import { csvOf } from "./shared/csv";
 import {
@@ -59,6 +61,7 @@ import {
     windowPayload,
     type Built,
 } from "./forms";
+import { hasSetting, isMonitorType } from "./shared/monitor-types";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
@@ -136,6 +139,7 @@ const noOrg = {
     monitorsLoaded: false,
     detail: null,
     editing: null,
+    look: null,
     importPreview: null,
     importReport: null,
     channels: [],
@@ -145,6 +149,27 @@ const noOrg = {
     subscribers: null,
     adminLoaded: false,
     search: emptySearch,
+};
+
+/** The form whose status page address this field changes, by the start of its field names. */
+const lookForm = (key: string) => /^(monitor\.new|set)\.(?:type|url)$/.exec(key)?.[1];
+
+/** After a pause in typing, looks at the address of a provider's status page: is it one that can be followed? */
+const lookWhenTyped = (model: Model, key: string): Result => {
+    const form = lookForm(key);
+    if (!form) return { model };
+    const type = model.fields[`${form}.type`] ?? "";
+    if (!isMonitorType(type) || !hasSetting(type, "statusPage"))
+        return { model: { ...model, look: null } };
+    const saved = model.monitors.find((m) => form === "set" && m.id === model.editing);
+    const url = model.fields[`${form}.url`]?.trim() || (saved?.target ?? "");
+    if (model.look?.url === url) return { model };
+    // Until there is a dot, as in status.example.com, it is not an address yet.
+    if (!/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url)) return { model: { ...model, look: null } };
+    return {
+        model: { ...model, look: { url, page: null, error: null } },
+        commands: [WaitForTyping({ url })],
+    };
 };
 
 const signedOut = (model: Model): Model => ({
@@ -233,6 +258,7 @@ export const update = (model: Model, message: Message): Result =>
                         : model.returnTo,
                 navOpen: false,
                 editing: null,
+                look: null,
                 newKey:
                     (route._tag === "Settings" && settingsTab(route) === "api-keys") ||
                     route._tag === "Notifications"
@@ -506,13 +532,17 @@ export const update = (model: Model, message: Message): Result =>
         DismissedNewKey: () => ({ model: { ...model, newKey: null } }),
         ClickedRevokeKey: ({ id }) => ({ model: { ...model, revoking: id } }),
         ClickedCancelRevoke: () => ({ model: { ...model, revoking: null } }),
-        ClickedOpenCreate: ({ kind }) => ({
-            model: {
+        ClickedOpenCreate: ({ kind }) => {
+            const next = {
                 ...model,
                 creating: kind,
                 errors: withError(model, CREATE[kind]?.scope ?? "", null),
-            },
-        }),
+            };
+            // An address left in the form from before is looked at again.
+            return kind === "monitor"
+                ? lookWhenTyped({ ...next, look: null }, "monitor.new.url")
+                : { model: next };
+        },
         ClickedAddChannel: ({ kind }) => ({
             model: {
                 ...model,
@@ -572,9 +602,43 @@ export const update = (model: Model, message: Message): Result =>
             commands: [Navigate({ href: "/" })],
         }),
 
-        UpdatedField: ({ key, value }) => ({
-            model: { ...model, fields: { ...model.fields, [key]: value } },
+        UpdatedField: ({ key, value }) =>
+            lookWhenTyped({ ...model, fields: { ...model.fields, [key]: value } }, key),
+        PausedTyping: ({ url }) => ({
+            model,
+            commands: model.look?.url === url ? [LookAtPage({ url })] : [],
         }),
+        LookedAtPage: ({ url, page }) => {
+            if (model.look?.url !== url) return { model };
+            const form = model.editing === null ? "monitor.new" : "set";
+            const key = `${form}.components`;
+            const listed = new Set(page.components.map((c) => c.id));
+            const saved = model.monitors.find((m) => m.id === model.editing);
+            // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
+            const kept = saved && url === saved.target ? saved.components.map((c) => c.id) : [];
+            const name = `${form}.name`;
+            return {
+                model: {
+                    ...model,
+                    look: { url, page, error: null },
+                    picks: {
+                        ...model.picks,
+                        [key]: (model.picks[key] ?? []).filter(
+                            (id) => listed.has(id) || kept.includes(id),
+                        ),
+                    },
+                    fields: model.fields[name]?.trim()
+                        ? model.fields
+                        : { ...model.fields, [name]: page.name },
+                },
+            };
+        },
+        FailedLook: ({ url, error, unauthorized }) =>
+            unauthorized
+                ? { model: signedOut(model) }
+                : model.look?.url === url
+                  ? { model: { ...model, look: { url, page: null, error } } }
+                  : { model },
         ToggledPick: ({ key, value }) => {
             const chosen = model.picks[key] ?? [];
             return {
@@ -787,15 +851,21 @@ export const update = (model: Model, message: Message): Result =>
         ClickedEditMonitor: ({ id }) => {
             const m = model.monitors.find((x) => x.id === id);
             return m
-                ? {
-                      model: {
+                ? lookWhenTyped(
+                      {
                           ...model,
                           editing: id,
+                          look: null,
                           fields: { ...clearPrefix(model.fields, "set."), ...settingsFields(m) },
-                          picks: { ...model.picks, "set.channels": m.channelIds },
+                          picks: {
+                              ...model.picks,
+                              "set.channels": m.channelIds,
+                              "set.components": m.components.map((c) => c.id),
+                          },
                           errors: withError(model, "form:settings", null),
                       },
-                  }
+                      "set.url",
+                  )
                 : { model };
         },
         ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),

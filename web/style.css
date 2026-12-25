@@ -538,7 +538,24 @@ input.mono {
     align-items: center;
     font-size: var(--t-base);
 }
+.page-look {
+    grid-column: 1 / -1;
+}
+.page-look p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.component-list {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 2px;
+}
+.component-list .check span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 .check input {
+    flex: none;
     width: 16px;
     height: 16px;
     margin: 0;

@@ -63,13 +63,13 @@ export const notify = uptime.listener({
         // An up that only means the alerts went quiet must not read like a recovery.
         const [incident] = (yield* q(() =>
             db
-                .select({ note: incidents.note })
+                .select({ note: incidents.note, reason: incidents.reason })
                 .from(incidents)
                 .where(and(eq(incidents.id, p.incidentId), eq(incidents.orgId, p.orgId))),
-        )) as { note: string }[];
+        )) as { note: string; reason: string }[];
         const notice: Notice =
             delivery.name === events.monitorUp.name
-                ? upNotice(who, p.durationMs, p.at, incident?.note)
+                ? upNotice(who, p.durationMs, p.at, incident)
                 : downNotice(
                       who,
                       delivery.name === events.monitorReminder.name

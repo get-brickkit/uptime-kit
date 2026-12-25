@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { Context, Data, Effect, Layer } from "effect";
 import type { Timing } from "../web/shared/timing";
+import { createPageReader, type Look, type LookOptions } from "./status-page";
 import { DAY_MS, errorMessage } from "./logic";
 import {
     firstAddress,
@@ -81,6 +82,8 @@ export class Probe extends Context.Service<
         readonly ping: (target: PingTarget) => Effect.Effect<TcpObservation, ProbeFailed>;
         readonly dns: (target: DnsTarget) => Effect.Effect<DnsObservation, ProbeFailed>;
         readonly websocket: (target: WebSocketTarget) => Effect.Effect<TcpObservation, ProbeFailed>;
+        /** Never fails: a page that gives no answer is something to tell apart from a service that is down. */
+        readonly statusPage: (target: LookOptions) => Effect.Effect<Look>;
     }
 >()("Probe") {}
 
@@ -97,8 +100,11 @@ const attempt = <A>(timeoutMs: number, run: (signal: AbortSignal) => Promise<A>)
 
 const elapsed = (started: number) => Math.round(performance.now() - started);
 
-export const probeLayer = (net: Net) =>
-    Layer.succeed(Probe, {
+export const probeLayer = (net: Net) => {
+    const look = createPageReader(net);
+    return Layer.succeed(Probe, {
+        statusPage: (target) => Effect.promise(() => look(target)),
+
         http: ({ url, timeoutMs, wantBody, method, headers, body, ignoreTls, followRedirects }) =>
             attempt(timeoutMs, async (signal) => {
                 const answer = await guardedRequest(net, url, {
@@ -230,6 +236,7 @@ export const probeLayer = (net: Net) =>
                 }),
             ),
     });
+};
 
 const bare = (host: string) => host.replace(/^\[|\]$/g, "");
 

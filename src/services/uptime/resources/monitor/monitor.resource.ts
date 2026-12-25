@@ -23,6 +23,9 @@ import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
 import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
 import { Network } from "../../context";
+import { Probe } from "../../../../probe";
+import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
+import { MAX_FOLLOWED } from "../../../../../web/shared/status-page";
 import { uptime } from "../../uptime.service";
 
 type Header = { name: string; value: string };
@@ -54,6 +57,20 @@ const urlProblem = (net: Net, url: string, protocols: string[]) => {
     return refuseTarget(net, host, url, protocols);
 };
 
+type Component = { id: string; name: string };
+const LOOK_MS = 10_000;
+
+/** What is kept of a status page that is about to be followed: its address, and its own names for the components. */
+const pageToFollow = (team: string, url: string, components: readonly Component[]) =>
+    Effect.gen(function* () {
+        const probe = yield* Probe;
+        const look = yield* probe.statusPage({ team, url, timeoutMs: LOOK_MS, again: true });
+        if ("error" in look) return error.BAD_REQUEST(refusalOf(look.error));
+        const chosen = chosenParts(look.page, components);
+        if (typeof chosen === "string") return error.BAD_REQUEST(chosen);
+        return { url: look.page.url, components: chosen };
+    });
+
 const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
     switch (m.type) {
         case "push":
@@ -81,6 +98,8 @@ const monitorProblem = async (net: Net, m: Shape): Promise<string | null> => {
             return urlProblem(net, m.url, ["https:"]);
         case "websocket":
             return urlProblem(net, m.url, ["ws:", "wss:"]);
+        case "statuspage":
+            return urlProblem(net, pageAddress(m.url)?.href ?? m.url, ["http:", "https:"]);
         case "http":
             if (m.acceptedStatus !== undefined && !parseStatusCodes(m.acceptedStatus))
                 return "Accepted status codes look like 200-299,301";
@@ -241,6 +260,19 @@ export const monitor = Brick.crud(uptime, {
                 Schema.isLessThanOrEqualTo(720),
             ),
         },
+        components: {
+            read: true,
+            create: true,
+            update: true,
+            schema: Schema.Array(
+                Schema.Struct({
+                    id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(250)),
+                    /** The page's own name is what is kept. */
+                    name: Schema.String.check(Schema.isMaxLength(250)),
+                }),
+            ).check(Schema.isMaxLength(MAX_FOLLOWED)),
+        },
+        degradedIsDown: { read: true, create: true, update: true },
         alertLastCallAt: { read: true },
         badgeToken: { read: true },
         retryIntervalSec: {
@@ -332,6 +364,11 @@ export const monitor = Brick.crud(uptime, {
             const { net } = yield* Network;
             const problem = yield* Effect.promise(() => monitorProblem(net, merged));
             if (problem) error.BAD_REQUEST(problem);
+            if (MONITOR_KINDS[type].source === "page")
+                Object.assign(
+                    data,
+                    yield* pageToFollow(org, merged.url, (data.components ?? []) as Component[]),
+                );
             if (merged.intervalSec !== undefined && Number(merged.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (!(yield* ownIds(tx, channels, data.channelIds, org)))
@@ -351,6 +388,23 @@ export const monitor = Brick.crud(uptime, {
                 monitorProblem(net, { ...seen, ...data } as Shape),
             );
             if (problem) error.BAD_REQUEST(problem);
+            if (MONITOR_KINDS[seen.type].source === "page") {
+                const wanted = (data.components ?? seen.components) as Component[];
+                const saved = new Map(seen.components.map((c) => [c.id, c]));
+                const moved =
+                    data.url !== undefined && pageAddress(String(data.url))?.href !== seen.url;
+                // The page is asked only when it has to be, so other settings can be saved while it is away.
+                if (moved || wanted.some((c) => !saved.has(c.id)))
+                    Object.assign(
+                        data,
+                        yield* pageToFollow(org, String(data.url ?? seen.url), wanted),
+                    );
+                else if (data.components !== undefined)
+                    data.components = wanted.map((c) => saved.get(c.id)!);
+                // Looked at again within seconds, so the change shows.
+                if (moved || data.components !== undefined || data.degradedIsDown !== undefined)
+                    data.lastCheckedAt = null;
+            }
             // Locked after the DNS lookup, which can be slow and would hold back this monitor's checks. Until the
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");

@@ -10,6 +10,7 @@ const STATE_LABEL: Record<string, [string, string]> = {
     down: ["down", "Outage"],
     pending: ["idle", "Waiting"],
     paused: ["idle", "Paused"],
+    unknown: ["idle", "No data"],
     maintenance: ["maintenance", "Maintenance"],
 };
 

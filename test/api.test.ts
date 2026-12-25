@@ -404,6 +404,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "list_monitors",
             "pause_monitor",
             "post_status_update",
+            "read_status_page",
             "recent_changes",
             "set_monitor_badges",
             "setup_monitoring",
@@ -417,6 +418,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
             "list_channels",
             "list_incidents",
             "list_monitors",
+            "read_status_page",
             "recent_changes",
         ];
         for (const t of list.json.result.tools)

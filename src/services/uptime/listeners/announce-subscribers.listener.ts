@@ -3,6 +3,8 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { Effect } from "effect";
 import { describeDuration } from "../../../notify";
 import type { Update } from "../../../subscribers";
+import { isUnreadable } from "../../../../web/shared/status-page";
+import { incidents } from "../resources/incident/incidents.table";
 import { statusPages } from "../resources/status-page/status-pages.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { statusSubscribers } from "../tables/status-subscribers.table";
@@ -12,7 +14,14 @@ import { database, uptime } from "../uptime.service";
 
 type Post = { pageId: string; title: string; body: string; severity: string; resolved: boolean };
 type Change = { row: Post } | { before: Post; after: Post };
-type Monitor = { orgId: string; monitorId: string; name: string; durationMs?: number };
+type Monitor = {
+    orgId: string;
+    monitorId: string;
+    name: string;
+    incidentId: string;
+    durationMs?: number;
+    reason?: string;
+};
 type Page = typeof statusPages.$inferSelect;
 
 const postUpdate = (change: Change): Update | null => {
@@ -51,6 +60,19 @@ export const announceSubscribers = uptime.listener({
             pages = pages.filter((p) => p.emailUpdates !== "off");
         } else {
             const p = delivery.payload as Monitor;
+            const [incident] =
+                p.reason !== undefined
+                    ? [{ reason: p.reason }]
+                    : ((yield* q(() =>
+                          db
+                              .select({ reason: incidents.reason })
+                              .from(incidents)
+                              .where(
+                                  and(eq(incidents.id, p.incidentId), eq(incidents.orgId, p.orgId)),
+                              ),
+                      )) as { reason: string }[]);
+            // Not being able to read a provider's status page is no news about the provider.
+            if (isUnreadable(incident?.reason)) return;
             update = {
                 monitorId: p.monitorId,
                 ...(delivery.name === events.monitorDown.name

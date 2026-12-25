@@ -24,7 +24,7 @@ import {
 import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { responseChart } from "../web/view/ui";
-import { monitor as monitorPage } from "../web/view/dashboard";
+import { home, monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -61,6 +61,8 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     certWarnDays: 14,
     matchers: "",
     alertExpiryHours: 24,
+    components: [],
+    degradedIsDown: false,
     alertLastCallAt: null,
     channelIds: [],
     paused: false,
@@ -124,9 +126,9 @@ describe("routes and the first screen", () => {
     });
 
     it("starts by looking up the session, except on a public status page, which needs no account", () => {
-        const home = init(url("/"));
-        expect(names(home)).toEqual(["LoadSession", "LoadInstance"]);
-        expect(home.model.session).toBe(SESSION.Loading);
+        const start = init(url("/"));
+        expect(names(start)).toEqual(["LoadSession", "LoadInstance"]);
+        expect(start.model.session).toBe(SESSION.Loading);
         const status = init(url("/status/acme"));
         expect(names(status)).toEqual(["LoadPublic"]);
         expect(status.model.publicState).toBe("loading");
@@ -592,6 +594,124 @@ describe("forms", () => {
                 "win.monitors"
             ],
         ).toEqual(["b"]);
+    });
+
+    describe("the address of a provider's status page", () => {
+        const PAGE = {
+            kind: "Instatus",
+            name: "Pay",
+            url: "https://status.pay.test/",
+            problem: null,
+            components: [
+                { id: "1", name: "API", group: "", status: "Operational" },
+                { id: "2", name: "Docs", group: "", status: "Major outage" },
+            ],
+        };
+        const type = (m: ModelType, key: string, value: string) =>
+            update(m, Message.UpdatedField({ key, value }));
+        const typed = (address: string) =>
+            type(
+                signedIn({
+                    creating: "monitor",
+                    fields: { "monitor.new.type": "statuspage" },
+                }),
+                "monitor.new.url",
+                address,
+            );
+        const drawn = (m: ModelType) => JSON.stringify(home(Html.inertHtml as never, m));
+
+        it("is looked at after a pause in typing, and only the last one", () => {
+            expect(names(typed("status"))).toEqual([]);
+            const first = typed("status.pay.te");
+            expect(names(first)).toEqual(["WaitForTyping"]);
+            const last = type(first.model, "monitor.new.url", "status.pay.test").model;
+            const wake = (url: string) => names(update(last, Message.PausedTyping({ url })));
+            expect(wake("status.pay.te")).toEqual([]);
+            expect(wake("status.pay.test")).toEqual(["LookAtPage"]);
+            const late = Message.LookedAtPage({ url: "status.pay.te", page: PAGE });
+            expect(update(last, late).model.look?.page).toBeNull();
+            expect(drawn(last)).toContain("Looking at the page");
+        });
+
+        it("is not looked at for another type of monitor", () => {
+            const m = signedIn({ creating: "monitor", fields: { "monitor.new.type": "http" } });
+            const other = type(m, "monitor.new.url", "https://status.pay.test");
+            expect(names(other)).toEqual([]);
+            expect(names(type(other.model, "monitor.new.type", "statuspage"))).toEqual([
+                "WaitForTyping",
+            ]);
+        });
+
+        it("fills in the name, lists the components and sends the chosen ones", () => {
+            const url = "status.pay.test";
+            const found = update(typed(url).model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(found.fields["monitor.new.name"]).toBe("Pay");
+            expect(drawn(found)).toContain("Major outage");
+            const chosen = update(
+                found,
+                Message.ToggledPick({ key: "monitor.new.components", value: "2" }),
+            ).model;
+            expect(update(chosen, Message.SubmittedNewMonitor()).commands![0]!.args).toMatchObject({
+                payload: {
+                    type: "statuspage",
+                    name: "Pay",
+                    url,
+                    components: [{ id: "2", name: "" }],
+                    degradedIsDown: false,
+                },
+            });
+            // Another page has other components.
+            const elsewhere = type(chosen, "monitor.new.url", "status.other.test").model;
+            const other = { ...PAGE, components: [PAGE.components[0]!] };
+            const next = update(
+                elsewhere,
+                Message.LookedAtPage({ url: "status.other.test", page: other }),
+            ).model;
+            expect(next.picks["monitor.new.components"]).toEqual([]);
+        });
+
+        it("says at once when it is not a page that can be followed", () => {
+            const url = "example.com/x";
+            const failed = update(
+                typed(url).model,
+                Message.FailedLook({ url, error: "It reads other pages", unauthorized: false }),
+            ).model;
+            expect(drawn(failed)).toContain("It reads other pages");
+        });
+
+        it("shows the saved components while the page is away", () => {
+            const m = monitor("m", {
+                type: "statuspage",
+                target: "https://status.pay.test/",
+                components: [{ id: "9", name: "Payouts" }],
+            });
+            const opened = update(
+                signedIn({ monitors: [m] }),
+                Message.ClickedEditMonitor({ id: "m" }),
+            );
+            expect(names(opened)).toEqual(["WaitForTyping"]);
+            const url = m.target;
+            const away = Message.FailedLook({ url, error: "timed out", unauthorized: false });
+            const view = JSON.stringify(
+                monitorPage(Html.inertHtml as never, update(opened.model, away).model, "m"),
+            );
+            expect(view).toContain("Payouts");
+            const back = update(opened.model, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(back.picks["set.components"]).toEqual(["9"]);
+        });
+    });
+
+    it("says no answer, not down, when a status page cannot be read", () => {
+        const at = (error: string) =>
+            statusOf(
+                monitor("m", {
+                    type: "statuspage",
+                    state: "down",
+                    last: { ...monitor("m").last!, ok: false, error },
+                }),
+            ).label;
+        expect(at("Cannot read the status page: timed out after 10s")).toBe("No answer");
+        expect(at("Major outage: API")).toBe("Down");
     });
 
     it("builds a new monitor from the form, converting seconds, and refuses what the server would", () => {

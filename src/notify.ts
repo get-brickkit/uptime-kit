@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Context, Data, Effect, Layer } from "effect";
 import { SIGNING_FIELD } from "../web/shared/channel-kinds";
+import { isUnreadable } from "../web/shared/status-page";
 import { parseHeaderLines, renderTemplate, type ChannelConfig, type ChannelKind } from "./channels";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
@@ -335,8 +336,15 @@ export const downNotice = (
     at: number,
 ): Notice => ({
     event: "monitor.down",
-    title: `[DOWN] ${monitor.name}`,
-    text: `${monitor.name} is down: ${reason}`,
+    ...(isUnreadable(reason)
+        ? {
+              title: `[NO ANSWER] ${monitor.name}`,
+              text: `${monitor.name}: ${reason}. This does not mean that the service is down.`,
+          }
+        : {
+              title: `[DOWN] ${monitor.name}`,
+              text: `${monitor.name} is down: ${reason}`,
+          }),
     monitor,
     at,
 });
@@ -345,11 +353,13 @@ export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
-    note = "",
+    { note = "", reason = "" }: { note?: string; reason?: string } = {},
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
+    text: isUnreadable(reason)
+        ? `${monitor.name}: the status page can be read again after ${describeDuration(durationMs)}, and reports no outage.`
+        : `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
     monitor,
     at,
 });

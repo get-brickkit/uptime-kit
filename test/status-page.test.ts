@@ -1,0 +1,630 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
+import { Effect, Layer } from "effect";
+import { Mailer, type Mail } from "../src/notify";
+import { probeLayer } from "../src/probe";
+import { checks, dailyStats, incidents, monitors, statusSubscribers } from "../src/schema";
+import { isRefusedAddress, type Net } from "../src/ssrf";
+import {
+    createPageReader,
+    cutText,
+    MAX_PAGE_BYTES,
+    plain,
+    verdict,
+    type Look,
+    type Page,
+    type Part,
+} from "../src/status-page";
+import { monitorFields } from "../src/writes";
+import { hasDatabase } from "./db";
+import { crudOf, expectStatus, open } from "./helpers";
+
+const MINUTE = 60_000;
+const fixture = (name: string) =>
+    Bun.file(`${import.meta.dir}/fixtures/status-pages/${name}.json`).json() as Promise<any>;
+
+/** Every name leads to this machine, but a private address as such is still refused. */
+const net: Net = {
+    resolve: async (host) => [host === "inside.test" ? "10.0.0.1" : "127.0.0.1"],
+    allowed: (address) => address === "127.0.0.1" || !isRefusedAddress(address),
+};
+
+type Answer = unknown | (() => Response | Promise<Response>);
+const servers: { stop: (now?: boolean) => unknown }[] = [];
+afterEach(() => {
+    for (const s of servers.splice(0)) s.stop(true);
+});
+
+/** A server on this machine that plays a provider's status page. */
+function provider(answers: Record<string, Answer>) {
+    const seen: string[] = [];
+    const server = Bun.serve({
+        port: 0,
+        fetch: (request) => {
+            const { pathname, search } = new URL(request.url);
+            seen.push(pathname + search);
+            const answer = answers[pathname];
+            if (answer === undefined) return new Response("Not found", { status: 404 });
+            return typeof answer === "function" ? answer() : Response.json(answer);
+        },
+    });
+    servers.push(server);
+    return { answers, seen, url: `http://status.test:${server.port}/` };
+}
+
+const SUMMARY = "/api/v2/summary.json";
+const component = (name: string, status = "operational", extra: Record<string, unknown> = {}) => ({
+    id: `id-${name}`,
+    name,
+    status,
+    ...extra,
+});
+const summary = (
+    components: ReturnType<typeof component>[],
+    { indicator = "none", incidents = [] as unknown[] } = {},
+) => ({
+    page: { id: "p", name: "Pay" },
+    status: { indicator, description: "" },
+    components,
+    incidents,
+    scheduled_maintenances: [],
+});
+
+const look = (url: string, extra: Record<string, unknown> = {}) =>
+    createPageReader(net)({ team: "a", url, timeoutMs: 5000, ...extra });
+const pageOf = (seen: Look): Page => {
+    if ("error" in seen) throw new Error(seen.error);
+    return seen.page;
+};
+const errorOf = (seen: Look) => ("error" in seen ? seen.error : "it could be read");
+const whole = { components: [], degradedIsDown: false };
+const only = (...ids: string[]) => ({
+    components: ids.map((id) => ({ id, name: id })),
+    degradedIsDown: false,
+});
+
+describe("reading a status page", () => {
+    it("reads what Atlassian Statuspage really answers", async () => {
+        const quiet = provider({ [SUMMARY]: await fixture("statuspage-github") });
+        const page = pageOf(await look(`${quiet.url}history?x=1`));
+        expect(page).toMatchObject({ kind: "statuspage", name: "GitHub", url: quiet.url });
+        expect(page.parts.map((p) => p.name)).toContain("Git Operations");
+        expect(verdict(page, whole)).toBeNull();
+        expect(quiet.seen).toEqual([SUMMARY]);
+
+        const busy = provider({ [SUMMARY]: await fixture("statuspage-cloudflare") });
+        const large = pageOf(await look(busy.url));
+        expect(large.overall).toBe("partial");
+        // The group "North America" is in partial outage because Albuquerque is. Only the second is named.
+        expect(verdict(large, whole)).toBe("Partial outage: Albuquerque, United States - (ABQ)");
+        const id = (name: string) => large.parts.find((p) => p.name === name)!.id;
+        expect(verdict(large, only(id("Workers")))).toBeNull();
+        expect(verdict(large, { ...only(id("Workers")), degradedIsDown: true })).toBe(
+            "Degraded performance: Workers (Changes to Cloudflare Workers are not producing Event Subscription events)",
+        );
+        expect(verdict(large, only(id("Belo Horizonte, Brazil - (CNF)")))).toBeNull();
+    });
+
+    it("reads a page of incident.io, which answers in Statuspage's format without incidents", async () => {
+        const { url } = provider({ [SUMMARY]: await fixture("incidentio-openai") });
+        const page = pageOf(await look(url));
+        expect(page).toMatchObject({ kind: "statuspage", name: "OpenAI", notices: [] });
+    });
+
+    it("reads what Instatus really answers, and its documented incident", async () => {
+        const at = provider({
+            "/summary.json": await fixture("instatus-deno-summary"),
+            "/v2/components.json": await fixture("instatus-deno-components"),
+        });
+        const page = pageOf(await look(at.url));
+        expect(page).toMatchObject({ kind: "instatus", name: "Deno", overall: "operational" });
+        expect(page.parts.find((p) => p.name === "Console")?.group).toBe("Deno Deploy");
+        expect(page.parts.find((p) => p.name === "Deno Deploy")?.isGroup).toBe(true);
+
+        at.answers["/summary.json"] = {
+            page: { name: "Nasa", url: "https://nasa.test", status: "HASISSUES" },
+            activeIncidents: [
+                {
+                    name: "We're facing an issue with our API",
+                    status: "INVESTIGATING",
+                    impact: "MAJOROUTAGE",
+                },
+            ],
+        };
+        const down = pageOf(await look(at.url));
+        expect(verdict(down, whole)).toBe("Major outage (We're facing an issue with our API)");
+        // The page does not say which component the incident is about, so nothing is made up.
+        expect(verdict(down, only(down.parts[0]!.id))).toBeNull();
+    });
+
+    it("refuses another kind of page, and names the kinds it reads", async () => {
+        const html = () => new Response("<html>All good</html>");
+        for (const answers of [
+            {},
+            { [SUMMARY]: html, "/summary.json": html, "/api/uptime/instance": html },
+            { [SUMMARY]: { status: "ok" }, "/summary.json": [] },
+        ])
+            expect(errorOf(await look(provider(answers).url))).toBe(
+                "its answer is not from a kind of page Wakebird reads",
+            );
+        expect(errorOf(await look("ftp://status.test"))).toContain("not a web address");
+        expect(errorOf(await look("https://me:secret@status.test"))).toContain("not a web address");
+    });
+
+    it("says what is wrong when the page gives no answer", async () => {
+        const at = provider({ [SUMMARY]: () => new Response("busy", { status: 503 }) });
+        expect(errorOf(await look(at.url))).toContain("status 503");
+        const huge = () => new Response(`"${"x".repeat(MAX_PAGE_BYTES + 10)}"`);
+        expect(errorOf(await look(provider({ [SUMMARY]: huge }).url))).toContain("over 2 MB");
+        const never = provider({ [SUMMARY]: () => new Promise<Response>(() => {}) });
+        const started = Date.now();
+        expect(errorOf(await look(never.url, { timeoutMs: 200 }))).toContain("timed out");
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it("never connects to a private address, also not after a redirect", async () => {
+        const inside = provider({ [SUMMARY]: summary([]) });
+        const port = new URL(inside.url).port;
+        expect(errorOf(await look(`http://10.0.0.1:${port}/`))).toContain("private or reserved");
+        expect(errorOf(await look(`http://inside.test:${port}/`))).toContain("private or reserved");
+        const lure = provider({
+            [SUMMARY]: () => Response.redirect(`http://inside.test:${port}${SUMMARY}`, 302),
+        });
+        expect(errorOf(await look(lure.url))).toContain("private or reserved");
+        const loop = provider({ [SUMMARY]: () => Response.redirect(SUMMARY, 302) });
+        expect(errorOf(await look(loop.url))).toContain("redirect");
+        expect(loop.seen.length).toBeLessThan(10);
+        expect(inside.seen).toEqual([]);
+    });
+});
+
+describe("the text of another company's page", () => {
+    it("is one plain line, without markup, control characters or a channel mention", () => {
+        expect(plain("<b>API</b>\u0000 is\n\tdown <script>alert(1)</script>")).toBe(
+            "API is down alert(1)",
+        );
+        expect(plain("a\u202eb\u2066c\u200bd\ufeff")).toBe("abcd");
+        expect(plain("<!channel> @everyone look")).toBe("everyone look");
+        expect(plain("lone \ud83d half")).toBe("lone half");
+    });
+
+    it("is cut without leaving half an emoji", () => {
+        for (let length = 2; length < 14; length++) {
+            const text = cutText("ab👩‍👩‍👧‍👦🔥cd👍🏽ef", length);
+            expect(text.length).toBeLessThanOrEqual(length);
+            expect(text.isWellFormed()).toBe(true);
+            expect(text).not.toMatch(/\u200d…$/);
+        }
+    });
+
+    it("cannot make the reason long, whatever the names", async () => {
+        const long = "🔥".repeat(3000);
+        const { url } = provider({
+            [SUMMARY]: summary(
+                Array.from({ length: 30 }, (_, i) => component(`${i}${long}`, "major_outage")),
+                { incidents: [{ name: long, components: [] }] },
+            ),
+        });
+        const reason = verdict(pageOf(await look(url)), whole)!;
+        expect(reason).toStartWith("Major outage: 0🔥");
+        expect(reason).toContain(" and 28 more");
+        expect(reason.length).toBeLessThanOrEqual(200);
+        expect(reason.isWellFormed()).toBe(true);
+    });
+});
+
+describe("what a page means for a monitor", () => {
+    const part = (name: string, status: Part["status"], extra: Partial<Part> = {}): Part => ({
+        id: name,
+        name,
+        group: "",
+        isGroup: false,
+        status,
+        ...extra,
+    });
+    const page = (parts: Part[], extra: Partial<Page> = {}): Page => ({
+        kind: "statuspage",
+        name: "Pay",
+        url: "https://status.test/",
+        overall: "operational",
+        parts,
+        notices: [],
+        ...extra,
+    });
+
+    it("is down for a partial or major outage, and not for maintenance", () => {
+        const notices = [{ title: "Payments are delayed", parts: ["API"] }];
+        expect(verdict(page([part("API", "partial")], { notices }), whole)).toBe(
+            "Partial outage: API (Payments are delayed)",
+        );
+        expect(verdict(page([part("API", "major"), part("Web", "partial")]), whole)).toBe(
+            "Major outage: API",
+        );
+        expect(verdict(page([part("API", "maintenance")], { overall: "maintenance" }), whole)).toBe(
+            null,
+        );
+        expect(verdict(page([], { overall: "partial" }), whole)).toBe("Partial outage");
+    });
+
+    it("counts degraded performance only when asked to", () => {
+        const slow = page([part("API", "degraded")]);
+        expect(verdict(slow, whole)).toBeNull();
+        expect(verdict(slow, { ...whole, degradedIsDown: true })).toBe("Degraded performance: API");
+    });
+
+    it("looks only at the chosen components, and at the incidents about them", () => {
+        const both = page([part("API", "major"), part("Docs", "operational")], {
+            overall: "major",
+            notices: [
+                { title: "Docs are old", parts: ["Docs"] },
+                { title: "API is out", parts: ["API"] },
+            ],
+        });
+        expect(verdict(both, only("Docs"))).toBeNull();
+        expect(verdict(both, only("Docs", "API"))).toBe("Major outage: API (API is out)");
+    });
+
+    it("does not call it fine when a chosen component is gone or in a state it does not know", () => {
+        const now = page([part("API", "unknown"), part("Web", "major")]);
+        expect(verdict(now, only("Old"))).toBe(
+            "Cannot read the status page: it no longer lists Old",
+        );
+        expect(verdict(now, only("API"))).toContain("a state Wakebird does not know");
+        expect(verdict(now, only("Old", "Web"))).toBe("Major outage: Web");
+    });
+});
+
+describe("asking a page once a minute", () => {
+    it("gives the monitors of a team one answer, and another team its own", async () => {
+        const at = provider({ [SUMMARY]: summary([component("API")]) });
+        const reader = createPageReader(net);
+        const ask = (now: number, team = "a", extra = {}) =>
+            reader({ team, url: at.url, timeoutMs: 5000, now, ...extra });
+        const [one, two] = await Promise.all([ask(0), ask(0)]);
+        expect(two).toEqual(one);
+        expect(await ask(59_999)).toEqual(one);
+        expect(at.seen).toHaveLength(1);
+        expect(await ask(MINUTE)).toMatchObject({ at: MINUTE });
+        await ask(MINUTE, "b");
+        expect(at.seen).toHaveLength(3);
+    });
+
+    it("keeps a failure for the minute too, but asks again for a person who is waiting", async () => {
+        const at = provider({ [SUMMARY]: () => new Response("", { status: 500 }) });
+        const reader = createPageReader(net);
+        const ask = (now: number, again = false) =>
+            reader({ team: "a", url: at.url, timeoutMs: 5000, now, again });
+        await ask(0);
+        const before = at.seen.length;
+        expect(await ask(20_000)).toMatchObject({ at: 0 });
+        expect(at.seen).toHaveLength(before);
+        at.answers[SUMMARY] = summary([]);
+        expect(await ask(20_000, true)).toMatchObject({ at: 20_000, page: { kind: "statuspage" } });
+    });
+
+    it("remembers the kind of a page, and finds the new one after the provider moved", async () => {
+        const instatus = {
+            "/summary.json": await fixture("instatus-deno-summary"),
+            "/v2/components.json": await fixture("instatus-deno-components"),
+        };
+        const at = provider({ ...instatus });
+        const reader = createPageReader(net);
+        const ask = (now: number) => reader({ team: "a", url: at.url, timeoutMs: 5000, now });
+        await ask(0);
+        at.seen.length = 0;
+        await ask(MINUTE);
+        expect(at.seen).toEqual(["/summary.json", "/v2/components.json"]);
+        delete at.answers["/summary.json"];
+        at.answers[SUMMARY] = summary([]);
+        expect(await ask(2 * MINUTE)).toMatchObject({ page: { kind: "statuspage" } });
+    });
+});
+
+describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
+    const start = async (answers: Record<string, Answer>) => {
+        const at = provider(answers);
+        const mails: Mail[] = [];
+        const mailer = Layer.succeed(Mailer, {
+            send: (mail) => Effect.sync(() => void mails.push(mail)),
+        });
+        const x = await open({ net, probe: probeLayer(net), mailer });
+        const a = await x.signUp();
+        const channel = await a.call("/api/uptime/channel", {
+            name: "s",
+            kind: "slack",
+            config: { url: "https://hooks.slack.test/x" },
+        });
+        const make = (fields: Record<string, unknown> = {}) =>
+            a.raw("/api/uptime/monitor", {
+                name: "Pay",
+                type: "statuspage",
+                url: at.url,
+                channelIds: [channel.id],
+                ...fields,
+            });
+        const row = async (id: string) =>
+            (await x.db.select().from(monitors).where(eq(monitors.id, id)))[0];
+        const sweep = async (now: number) => {
+            await x.checkDue(now);
+            await x.settle();
+        };
+        return { x, a, at, make, row, sweep, mails };
+    };
+    const made = async (response: Response) => {
+        await expectStatus(response, 200);
+        return (await response.json()) as { id: string; url: string; components: any[] };
+    };
+
+    it("is made from an address alone, and refused for another kind of page", async () => {
+        const { x, a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
+        const { id } = await made(await make({ url: at.url.replace(/\/$/, "/history") }));
+        expect(await row(id)).toMatchObject({ url: at.url, components: [], type: "statuspage" });
+        delete at.answers[SUMMARY];
+        const other = provider({});
+        const refused = await make({ url: other.url });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("Atlassian Statuspage, Instatus and Wakebird");
+        expect((await make({ url: "http://10.0.0.1/" })).status).toBe(400);
+        expect(await x.rows(monitors)).toHaveLength(1);
+        const b = await x.signUp();
+        const view = await a.raw("/api/uptime/look-at-status-page", { url: at.url });
+        expect(view.status).toBe(200);
+        // The other team's own look, now that the page is away.
+        expect((await b.raw("/api/uptime/look-at-status-page", { url: at.url })).status).toBe(400);
+        const anonymous = await x.send("/api/uptime/look-at-status-page", "POST", { url: at.url });
+        expect(anonymous.status).toBe(401);
+    });
+
+    it("goes down in the provider's words, names nothing of it in public, and comes back", async () => {
+        const { x, a, at, make, row, sweep } = await start({
+            [SUMMARY]: summary([component("API")]),
+        });
+        const { id } = await made(await make());
+        await a.call("/api/uptime/status-page", {
+            slug: "ours",
+            title: "Ours",
+            description: "",
+            groups: [{ name: "G", monitorIds: [id] }],
+        });
+        const t = Date.now();
+        await sweep(t);
+        expect((await row(id)).state).toBe("up");
+        at.answers[SUMMARY] = summary([component("API", "partial_outage")], {
+            indicator: "minor",
+            incidents: [{ name: "Payments are delayed", components: [{ id: "id-API" }] }],
+        });
+        await sweep(t + MINUTE);
+        expect((await row(id)).state).toBe("up");
+        await sweep(t + 2 * MINUTE);
+        expect((await row(id)).state).toBe("down");
+        const reason = "Partial outage: API (Payments are delayed)";
+        expect(x.notifier.sent.map((s) => s.notice.text)).toEqual([`Pay is down: ${reason}`]);
+        expect((await x.rows(incidents))[0].reason).toBe(reason);
+        for (const path of ["/api/uptime/public-status?slug=ours", "/status/ours/rss"]) {
+            const text = await (await x.send(path, "GET")).text();
+            expect(text).toContain("Pay");
+            expect(text).not.toContain("Payments");
+            expect(text).not.toContain("Partial outage");
+        }
+        at.answers[SUMMARY] = summary([component("API")]);
+        await sweep(t + 3 * MINUTE);
+        expect((await row(id)).state).toBe("up");
+        expect(x.notifier.sent.at(-1)!.notice.title).toBe("[UP] Pay");
+    });
+
+    it("asks the page once a minute for a shorter interval, and does not count an answer twice", async () => {
+        const { x, a, at, make, row, sweep } = await start({
+            [SUMMARY]: summary([component("API")]),
+        });
+        const { id } = await made(await make({ intervalSec: 20, retries: 2 }));
+        await made(await make({ name: "Second", intervalSec: 20 }));
+        const t = Date.now() + MINUTE;
+        at.answers[SUMMARY] = () => new Response("", { status: 500 });
+        at.seen.length = 0;
+        for (let s = 0; s < 60; s += 5) await sweep(t + s * 1000);
+        expect(at.seen).toEqual([SUMMARY]);
+        expect(await row(id)).toMatchObject({ state: "pending", failures: 1 });
+        expect(await x.db.select().from(checks).where(eq(checks.monitorId, id))).toHaveLength(1);
+        await a.call("/api/uptime/check", { id });
+        expect((await row(id)).failures).toBe(1);
+        await sweep(t + MINUTE);
+        expect((await row(id)).failures).toBe(2);
+    });
+
+    it("reports a page it cannot read in other words, and tells nobody that the service is down", async () => {
+        const { x, a, at, make, row, sweep, mails } = await start({
+            [SUMMARY]: summary([component("API")]),
+        });
+        const { id } = await made(await make());
+        const ours = await a.call("/api/uptime/status-page", {
+            slug: "ours",
+            title: "Ours",
+            description: "",
+            emailUpdates: "all",
+            groups: [{ name: "G", monitorIds: [id] }],
+        });
+        await x.db.insert(statusSubscribers).values({
+            orgId: a.orgId,
+            pageId: ours.id,
+            email: "v@example.com",
+            confirmedAt: 1,
+            mailedAt: 1,
+        });
+        const badge = await a.call("/api/uptime/set-monitor-badges", { id, enabled: true });
+        const seen = async () => ({
+            page: await (await x.send("/api/uptime/public-status?slug=ours", "GET")).json(),
+            feed: await (await x.send("/status/ours/rss", "GET")).text(),
+        });
+        const t = Date.now() + MINUTE;
+        await sweep(t);
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(t + MINUTE);
+        expect(x.notifier.sent).toEqual([]);
+        await sweep(t + 2 * MINUTE);
+        const [sent] = x.notifier.sent;
+        expect(sent!.notice.title).toBe("[NO ANSWER] Pay");
+        expect(sent!.notice.text).toBe(
+            "Pay: Cannot read the status page: it answered with status 503. This does not mean that the service is down.",
+        );
+        expect(mails).toEqual([]);
+        const { page, feed } = await seen();
+        expect(page.groups[0].monitors[0].state).toBe("unknown");
+        expect(page).toMatchObject({ overall: "unknown", incidents: [] });
+        expect(feed).not.toContain("not responding");
+        const image = await x.send(`/badge/${badge.token}/status.svg`, "GET");
+        expect(await image.text()).not.toContain(">down<");
+        const [day] = await x.db.select().from(dailyStats).where(eq(dailyStats.monitorId, id));
+        expect(day).toMatchObject({ total: 1, up: 1 });
+
+        // The page is back, with an outage: that is news, once.
+        at.answers[SUMMARY] = summary([component("API", "major_outage")]);
+        await sweep(t + 3 * MINUTE);
+        await sweep(t + 4 * MINUTE);
+        expect(x.notifier.sent.map((s) => s.notice.title)).toEqual([
+            "[NO ANSWER] Pay",
+            "[DOWN] Pay",
+        ]);
+        expect(mails.map((m) => m.subject)).toEqual([expect.stringContaining("Pay is down")]);
+        expect(await x.rows(incidents)).toHaveLength(1);
+        expect((await seen()).page.groups[0].monitors[0].state).toBe("down");
+        at.answers[SUMMARY] = summary([component("API")]);
+        await sweep(t + 5 * MINUTE);
+        expect(x.notifier.sent.at(-1)!.notice.text).toContain("is back up");
+        expect((await row(id)).state).toBe("up");
+    });
+
+    it("says that the page can be read again when that is all that happened", async () => {
+        const { x, at, make, sweep } = await start({ [SUMMARY]: summary([]) });
+        await made(await make({ retries: 0 }));
+        const t = Date.now() + MINUTE;
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(t);
+        at.answers[SUMMARY] = summary([]);
+        await sweep(t + MINUTE);
+        expect(x.notifier.sent.at(-1)!.notice.text).toBe(
+            "Pay: the status page can be read again after 1 min, and reports no outage.",
+        );
+    });
+
+    it("follows chosen components, by the page's own names, and keeps them while the page is away", async () => {
+        const { a, at, make, row, sweep } = await start({
+            [SUMMARY]: summary([component("API"), component("Docs", "major_outage")]),
+        });
+        const refused = await make({ components: [{ id: "Nope", name: "" }] });
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("does not list Nope");
+        const { id } = await made(
+            await make({ components: [{ id: "api", name: "<b>mine</b>" }], retries: 0 }),
+        );
+        expect((await row(id)).components).toEqual([{ id: "id-API", name: "API" }]);
+        await sweep(Date.now());
+        expect((await row(id)).state).toBe("up");
+        const crud = crudOf(a, "monitor");
+        await expectStatus(
+            await crud.update(id, { components: [{ id: "id-Docs", name: "" }] }),
+            200,
+        );
+        await sweep(Date.now());
+        expect((await row(id)).state).toBe("down");
+        at.answers[SUMMARY] = () => new Response("", { status: 500 });
+        await expectStatus(
+            await crud.update(id, { name: "Docs", components: [{ id: "id-Docs", name: "" }] }),
+            200,
+        );
+        expect((await row(id)).components).toEqual([{ id: "id-Docs", name: "Docs" }]);
+        const elsewhere = provider({ [SUMMARY]: summary([component("API")]) });
+        const moved = await crud.update(id, { url: elsewhere.url });
+        expect(moved.status).toBe(400);
+        await expectStatus(await crud.update(id, { url: elsewhere.url, components: [] }), 200);
+        expect((await row(id)).url).toBe(elsewhere.url);
+    });
+
+    it("reads another Wakebird, by its slug, and not one behind a password", async () => {
+        const { x, a, sweep } = await start({});
+        const site = await x.addMonitor(a, { name: "API", type: "push", url: "", retries: 0 });
+        const page = await a.call("/api/uptime/status-page", {
+            slug: "theirs",
+            title: "Theirs",
+            description: "",
+            groups: [{ name: "Core", monitorIds: [site.id] }],
+        });
+        const server = Bun.serve({ port: 0, fetch: (request) => x.app.handle(request) });
+        servers.push(server);
+        const url = `http://status.test:${server.port}/status/theirs`;
+        const read = async () => {
+            const seen = await look(url);
+            return "error" in seen ? seen.error : { ...seen.page, says: verdict(seen.page, whole) };
+        };
+        expect(await read()).toMatchObject({ kind: "wakebird", name: "Theirs", url, says: null });
+        await sweep(Date.now() + 10 * MINUTE);
+        expect(await read()).toMatchObject({
+            parts: [{ id: "Core/API", name: "API", group: "Core" }],
+            says: "Outage: API",
+        });
+        await a.call("/api/uptime/set-page-password", { id: page.id, password: "hunter22" });
+        expect(await read()).toBe("the page asks for a password");
+    });
+
+    it("is made by an agent only when it says so", () => {
+        expect(monitorFields({ url: "https://www.githubstatus.com" }).type).toBe("http");
+        expect(monitorFields({ url: "https://acme.statuspage.io/" }).type).toBe("http");
+        expect(
+            monitorFields({ url: "status.test", type: "statuspage", components: ["API"] }),
+        ).toMatchObject({
+            type: "statuspage",
+            url: "https://status.test",
+            components: [{ id: "API", name: "" }],
+        });
+    });
+
+    it("can be set up, read and changed by an agent", async () => {
+        const { x, a, at } = await start({
+            [SUMMARY]: summary([component("API"), component("Docs")]),
+        });
+        const agent = async (access: "read" | "write") => {
+            const { key } = await a.call("/api/uptime/create-api-key", { name: "agent", access });
+            return async (name: string, args: unknown) => {
+                const response = await x.send(
+                    "/mcp",
+                    "POST",
+                    {
+                        jsonrpc: "2.0",
+                        id: 1,
+                        method: "tools/call",
+                        params: { name, arguments: args },
+                    },
+                    { accept: "application/json, text/event-stream", "x-api-key": key },
+                );
+                const { result } = (await response.json()) as any;
+                const text = result.content[0].text as string;
+                return result.isError ? text : JSON.parse(text);
+            };
+        };
+        const [tool, reader] = [await agent("write"), await agent("read")];
+        expect(await reader("read_status_page", { url: at.url })).toContain("read-only");
+        expect(await tool("read_status_page", { url: at.url })).toMatchObject({
+            kind: "Atlassian Statuspage",
+            components: [{ name: "API" }, { name: "Docs" }],
+        });
+        const { results } = await tool("create_monitors", {
+            monitors: [
+                { url: at.url },
+                { url: at.url, type: "statuspage", components: ["docs"], degradedIsDown: true },
+                { url: at.url, type: "statuspage", components: ["Nope"] },
+            ],
+        });
+        expect(results).toMatchObject([
+            { ok: true, type: "http" },
+            { ok: true, type: "statuspage" },
+            { ok: false, error: expect.stringContaining("does not list Nope") },
+        ]);
+        const { id } = results[1];
+        expect(await tool("get_monitor", { id })).toMatchObject({
+            target: at.url,
+            components: ["Docs"],
+            degradedIsDown: true,
+        });
+        await tool("update_monitor", { id, components: [] });
+        expect(await tool("get_monitor", { id })).toMatchObject({ components: [] });
+    });
+});

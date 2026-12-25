@@ -40,6 +40,8 @@ import {
     storeVerdicts,
     type Rematched,
 } from "./alerts";
+import { verdict } from "./status-page";
+import { isUnreadable, UNREADABLE } from "../web/shared/status-page";
 import { MONITOR_KINDS, unhandled } from "../web/shared/monitor-types";
 
 export type MonitorRow = typeof monitors.$inferSelect;
@@ -51,6 +53,8 @@ export interface Outcome {
     certDaysLeft: number | null;
     error: string | null;
     timing?: Timing | null;
+    /** When a status page gave the answer this goes by. Monitors share it, and each counts it once. */
+    askedAt?: number;
 }
 
 const failed = (error: string): Outcome => ({
@@ -90,6 +94,9 @@ type Target = Pick<
     | "keywordMode"
     | "certWarnDays"
     | "intervalSec"
+    | "orgId"
+    | "components"
+    | "degradedIsDown"
 >;
 
 const keywordError = (m: Pick<Target, "keyword" | "keywordMode">, text: string) => {
@@ -125,7 +132,7 @@ const upsideDown = (o: Outcome): Outcome =>
         ? { ...o, ok: false, error: "up, but the monitor expects it to be down" }
         : { ...o, ok: true, error: null };
 
-const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
+const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Probe> =>
     Effect.gen(function* () {
         const probe = yield* Probe;
         switch (m.type) {
@@ -177,6 +184,24 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
             }
             case "push":
                 return failed(`no heartbeat in ${m.intervalSec + PUSH_GRACE_SEC} seconds`);
+            case "statuspage": {
+                const look = yield* probe.statusPage({
+                    team: m.orgId,
+                    url: m.url,
+                    timeoutMs: m.timeoutMs,
+                    now,
+                });
+                if ("error" in look)
+                    return { ...failed(`${UNREADABLE}: ${look.error}`), askedAt: look.at };
+                const error = verdict(look.page, m);
+                return {
+                    ...failed(""),
+                    ok: error === null,
+                    latencyMs: look.latencyMs,
+                    error,
+                    askedAt: look.at,
+                };
+            }
             case "alertmanager":
                 return yield* Effect.die(new Error("An Alertmanager monitor is not probed"));
             case "http": {
@@ -205,8 +230,8 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
         }
     });
 
-export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
-    probeIt(m).pipe(
+export const judge = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
+    probeIt(m, now).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
         Effect.map((o) =>
             m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o,
@@ -217,6 +242,7 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
     const { source } = MONITOR_KINDS[m.type];
     switch (source) {
         case "probe":
+        case "page":
             return isDue(m, now);
         case "heartbeat":
             return pushOverdue(m, now);
@@ -247,10 +273,17 @@ export function createChecks(deps: {
 
     const checkMonitor = (m: MonitorRow, now = Date.now()) =>
         Effect.gen(function* () {
-            return yield* record(m, yield* judge(m), now);
+            const outcome = yield* judge(m, now);
+            // The page is asked once a minute. An answer from before the last check is already written down:
+            // counted again, one failed request would use up the retries.
+            const counted =
+                outcome.askedAt !== undefined &&
+                m.lastCheckedAt !== null &&
+                outcome.askedAt <= m.lastCheckedAt;
+            return counted ? outcome : yield* record(m, outcome, now);
         });
 
-    /** The statements that keep one check: its row, and its day's totals unless it was in maintenance. */
+    /** The statements that keep one check: its row, and its day's totals when it says something about them. */
     const logged = (x: any, m: MonitorRow, outcome: Outcome, quiet: boolean, now: number) => {
         const day = utcDay(now);
         const up = outcome.ok ? 1 : 0;
@@ -266,7 +299,8 @@ export function createChecks(deps: {
             maintenance: quiet,
             checkedAt: now,
         });
-        if (quiet) return [check];
+        // No answer from a provider's status page says nothing about its uptime.
+        if (quiet || isUnreadable(outcome.error)) return [check];
         const totals = x
             .insert(dailyStats)
             .values({
@@ -300,6 +334,21 @@ export function createChecks(deps: {
             return outcome;
         });
 
+    /** Whether the open incident says only that the status page could not be read, and this check says more. */
+    const wasUnreadable = (tx: any, m: MonitorRow, outcome: Outcome) =>
+        Effect.gen(function* () {
+            if (MONITOR_KINDS[m.type].source !== "page" || isUnreadable(outcome.error))
+                return false;
+            const [open] = yield* tx
+                .select({ reason: incidents.reason })
+                .from(incidents)
+                .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Effect.Effect<
+                { reason: string }[],
+                Error
+            >;
+            return isUnreadable(open?.reason);
+        });
+
     /**
      * A check takes seconds, and "Check now" or a push can overlap the sweep. So the state is read again here,
      * under a lock, and a check that began before the last one recorded changes nothing.
@@ -323,7 +372,11 @@ export function createChecks(deps: {
                     ? now
                     : (m.failingSince ?? now);
 
-            if (next.transition === "down") {
+            // A page that can be read again and now does report an outage is news, though the state stays "down".
+            const learned =
+                next.state === "down" && !quiet && (yield* wasUnreadable(tx, m, outcome));
+
+            if (next.transition === "down" || learned) {
                 const since = failingSince ?? now;
                 alerted = now;
                 yield* Brick.emitEvent(events.monitorDown, {

@@ -405,7 +405,7 @@ const FEATURES: readonly (readonly [IconName, string, string])[] = [
     [
         "monitors",
         "Eight kinds of monitor",
-        "HTTP(S) with keyword and JSON checks, TCP, ping, DNS, WebSocket, push heartbeats, certificate expiry and Prometheus Alertmanager.",
+        "HTTP(S) with keyword and JSON checks, TCP, ping, DNS, WebSocket, push heartbeats, certificate expiry, Prometheus Alertmanager and the status pages of your providers.",
     ],
     [
         "check",

@@ -36,6 +36,8 @@ export type MonitorSpec = {
     resendMinutes?: number;
     matchers?: string;
     alertExpiryHours?: number;
+    components?: string[];
+    degradedIsDown?: boolean;
     description?: string;
     tags?: { name: string; color: string }[];
     group?: string;
@@ -43,10 +45,19 @@ export type MonitorSpec = {
     channelIds?: string[];
 };
 
+/** Agents name components by a string each. The server turns it into the page's own id and name. */
+const withComponents = <T extends { components?: readonly string[] }>({
+    components,
+    ...rest
+}: T) => ({
+    ...rest,
+    ...(components ? { components: components.map((id) => ({ id, name: "" })) } : {}),
+});
+
 const bareHost = /^[A-Za-z0-9.-]{1,253}$/;
 
 export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
-    const { url: raw = "", type, name, ...rest } = spec;
+    const { url: raw = "", type, name, ...rest } = withComponents(spec);
     const text = raw.trim();
     const kind = type ? MONITOR_KINDS[type] : null;
     if (kind?.address === "secret")
@@ -188,6 +199,7 @@ const howToCall = (type: MonitorType, address: string) => {
             return { webhookUrl: address, receivers: receiversBlock(address) };
         case "heartbeat":
         case "probe":
+        case "page":
             return { pushUrl: address };
         default:
             return unhandled(source);
@@ -213,7 +225,7 @@ export function createWriteApi({ db, baseURL }: { db: any; baseURL: string }) {
             };
         },
         update: (call: Call, id: string, data: Record<string, unknown>) =>
-            call("monitor.update", { id, data }),
+            call("monitor.update", { id, data: withComponents(data) }),
         remove: (call: Call, id: string) => call("monitor.delete", { id }),
         checkNow: (call: Call, id: string) => call("check", { id }),
     };

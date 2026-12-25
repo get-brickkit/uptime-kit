@@ -55,6 +55,9 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
               alertExpiryHours: m.alertExpiryHours,
               lastCallAt: isoOrNull(m.alertLastCallAt),
           }),
+    ...(MONITOR_KINDS[m.type].source === "page"
+        ? { components: m.components.map((c) => c.name), degradedIsDown: m.degradedIsDown }
+        : {}),
     lastCheck: m.last
         ? {
               at: iso(m.last.at),
