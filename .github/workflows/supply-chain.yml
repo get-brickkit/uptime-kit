@@ -56,6 +56,7 @@ jobs:
       - run: scripts/ci/install-tool.sh gitleaks
       - run: gitleaks git --log-opts HEAD --redact --verbose --no-banner
 
+  # To accept a result, put a comment with the reason and a "codeql[<rule>]" line right above the line it names.
   code:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -69,6 +70,7 @@ jobs:
           build-mode: none
           config: |
             paths-ignore: [test]
+            packs: ["codeql/javascript-queries:AlertSuppression.ql"]
       # The result stays in this run: an upload would need a token that can write.
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -76,8 +78,11 @@ jobs:
           output: codeql
       - name: List what CodeQL found
         run: |
-          jq -r '.runs[].results[] | .locations[0].physicalLocation as $at
-            | "::error file=\($at.artifactLocation.uri),line=\($at.region.startLine // 1)::\(.ruleId): \(.message.text | gsub("\\s+"; " "))"' \
+          jq -r '.runs[].results[] | select(any(.suppressions[]?; .kind == "inSource") | not)
+            | .locations[0].physicalLocation as $at
+            | .artifact = $at.artifactLocation.uri | .line = ($at.region.startLine // 1)
+            | .text = "\(.ruleId): \(.message.text | gsub("\\s+"; " "))"
+            | "\(.artifact):\(.line) \(.text)", "::error file=\(.artifact),line=\(.line)::\(.text)"' \
             codeql/*.sarif > found.txt
           cat found.txt
           [ ! -s found.txt ]

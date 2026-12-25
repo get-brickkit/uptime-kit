@@ -227,6 +227,8 @@ function once(net: Net, url: URL, options: RequestOptions, spend: Spend) {
                 lookup: guardedLookup as never,
                 // A pooled socket would skip the lookup and the handshake, and hide them when they fail.
                 agent: false,
+                // The "ignore TLS errors" option of a monitor.
+                // codeql[js/disabling-certificate-validation]
                 ...(options.ignoreTls ? { rejectUnauthorized: false } : {}),
                 signal: options.signal,
             },

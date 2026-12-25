@@ -4,14 +4,17 @@ export const MAX_CSS_BYTES = 10 * 1024;
 export const MAX_FOOTER = 500;
 export const LOGO_PATTERN = "^(https://[^\\s\"'<>\\\\]{1,1980})?$";
 
-export const safeCss = (css: string): string =>
-    css
+/** Repeats until nothing changes: what is left around a removed part can form the same thing again. */
+export function safeCss(css: string): string {
+    const safer = css
         .replace(/\\[0-9a-f]{1,6}\s?/gi, "")
         .replaceAll("\\", "")
         .replace(/<\/?\s*style/gi, "")
         .replace(/@import\b[^;]*;?/gi, "")
         .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/)[^)]*\)/gi, "url()")
-        .replace(/(?:-webkit-)?image-set\(/gi, "not-image-set(");
+        .replace(/(?<!not-)(?:-webkit-)?image-set\(/gi, "not-image-set(");
+    return safer === css ? css : safeCss(safer);
+}
 
 export const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
 

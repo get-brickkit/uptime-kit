@@ -77,7 +77,7 @@ const licenceOf = ({ license, licenses }: { license?: unknown; licenses?: unknow
 
 async function published(name: string): Promise<Published> {
     for (let attempt = 1; ; attempt++) {
-        const response = await fetch(`${registry}/${name.replace("/", "%2f")}`, {
+        const response = await fetch(`${registry}/${encodeURIComponent(name)}`, {
             signal: AbortSignal.timeout(30_000),
         }).catch((error: Error) => error);
         if (response instanceof Response && response.ok) return response.json() as any;

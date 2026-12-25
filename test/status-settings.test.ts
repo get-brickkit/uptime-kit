@@ -22,6 +22,15 @@ describe("custom CSS", () => {
             "url(/local.png)",
         );
     });
+
+    it("removes what forms again around a removed part, at any depth", () => {
+        const nest = (depth: number): string =>
+            depth === 0 ? "@import" : `@im${nest(depth - 1)};port`;
+        const css = safeCss(`${nest(500)} "//evil.test/x"; <sty<stylele> a{b:image-set("x.png")}`);
+        expect(css).not.toMatch(/@import|<\/?style|evil\.test/i);
+        expect(css).toContain('a{b:not-image-set("x.png")}');
+        expect(safeCss(css)).toBe(css);
+    });
 });
 
 describe("unlock tokens", () => {

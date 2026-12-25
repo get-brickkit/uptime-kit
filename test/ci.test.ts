@@ -22,6 +22,12 @@ async function run(name: string, args: string[], options: { cwd?: string; env: o
     return { code: await child.exited, text: out + err };
 }
 
+it("CI runs the Bun that compiles the image", async () => {
+    const read = (path: string) => Bun.file(join(import.meta.dir, "..", path)).text();
+    const image = /^FROM oven\/bun:([\d.]+)-alpine@sha256:/m.exec(await read("Dockerfile"));
+    expect(image?.[1]).toBe((await read(".bun-version")).trim());
+});
+
 describe.concurrent("the release gate", () => {
     const SHA = "a".repeat(40);
     const green = {

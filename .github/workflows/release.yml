@@ -151,5 +151,6 @@ jobs:
           VERSION: ${{ needs.changelog.outputs.version }}
           NOTES: ${{ needs.changelog.outputs.notes }}
         run: |
+          # shellcheck disable=SC2016 # The backticks are Markdown.
           printf '%s\n\n## Install or upgrade\n\n```sh\ncurl -fsSL https://wakebird.dev/install.sh | sh\n```\n\nImage: `ghcr.io/get-brickkit/wakebird:%s`\n' "$NOTES" "$VERSION" > notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
