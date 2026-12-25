@@ -26,7 +26,7 @@ import {
 import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { DEFAULT_LOOK } from "../web/shared/designs";
-import { responseChart } from "../web/view/ui";
+import { heartbeatBar, responseChart } from "../web/view/ui";
 import { home, monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
@@ -552,6 +552,20 @@ describe("failed requests", () => {
         expect(stale.model.errors.overview).toBe("Network error");
         const back = update(stale.model, Message.LoadedMonitors({ monitors: [monitor("a")] }));
         expect(back.model.errors.overview).toBeUndefined();
+    });
+
+    it("draws as many checks as the bar has places, the newest ones", () => {
+        const heartbeats = Array.from({ length: 50 }, (_, i) => ({
+            ok: i >= 20,
+            latencyMs: 100,
+            at: i * 1000,
+            maintenance: false,
+        }));
+        const h = Html.inertHtml as never;
+        const drawn = (slots?: number): any => heartbeatBar(h, monitor("a", { heartbeats }), slots);
+        expect(drawn(30).children).toHaveLength(30);
+        expect(JSON.stringify(drawn(30).data)).toContain("Last 30 checks: 30 up, 0 down");
+        expect(drawn().children).toHaveLength(50);
     });
 
     it("shows a public page that failed to refresh as it was, and a missing one as missing", () => {

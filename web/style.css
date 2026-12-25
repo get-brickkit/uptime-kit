@@ -1581,7 +1581,7 @@ ui-dialog-content.dialog.lg {
 .data-table .right {
     text-align: right;
 }
-@container (max-width: 600px) {
+@container (max-width: 680px) {
     .data-table thead {
         position: absolute;
         width: 1px;

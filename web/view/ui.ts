@@ -528,7 +528,7 @@ export const checks = (
 };
 
 export const heartbeatBar = (h: H, m: MonitorView, slots = 50): Html => {
-    const beats = m.heartbeats;
+    const beats = m.heartbeats.slice(-slots);
     const maint = beats.filter((b) => b.maintenance).length;
     const up = beats.filter((b) => !b.maintenance && b.ok).length;
     const down = beats.length - maint - up;
