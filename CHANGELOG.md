@@ -5,6 +5,94 @@ Write the next release as a new section at the top, headed with the version and 
 image, then publishes the release with that section as its notes. A version that is already released is skipped.
 wakebird.dev/changelog is made from this file.
 
+## 0.2.1 (2026-12-25)
+
+**Wakebird now tells you when it could not tell you.**
+
+A small release, right after the big one. Nothing new to configure, and a few things you never have to swear at again.
+
+### 📭 The alert that never arrived
+
+Your webhook was deleted in spring. Your site went down in summer. Wakebird tried to call you eight times, wrote a sad
+line in a log that nobody reads, and left it there.
+
+Now the channel remembers. Under Notifications it shows the last alert that it could not deliver: when, why, and for
+which monitor. Owners and admins also get one line above their monitors, because nobody visits the Notifications page
+for fun. It goes away when an alert or **Send test** gets through.
+
+- **A hiccup is not news.** You see it only when all eight tries have failed, which takes about two minutes, or when a
+  mail server refuses the mail for good.
+- **Your agent can ask too.** `list_channels` and the API give it as `lastFailure`.
+- **Still only in the server's log:** the mail to owners about an offline location without a channel, mail to status page
+  subscribers, and an entry that Apprise skipped. Wakebird also does not report a broken channel through another channel.
+
+### 🐢 Slow is not down
+
+Some sites have several addresses. If yours needed more than half a second to connect, and its other addresses could not
+be reached from your server, Wakebird dropped the one that worked, waited for the ones that did not, and woke you up.
+Your site was fine. It was just not a morning person.
+
+Now HTTP and WebSocket checks keep the slow address going while they try the next one. TCP, ping, certificate and mail
+checks already did.
+
+### 🤕 A location with a headache no longer gets a vote
+
+When a check crashed inside one of your locations, that location voted "down". Under the rule "any", one bug on one
+machine could wake you up for a site that was fine.
+
+Now a crashed check says nothing about your site, and the location counts as silent. Locations that still run 0.2.0 are
+understood too. On the server itself, a crashed check still counts as a failure.
+
+If a check crashes at every location and your server is not one of them, you get no alert, and the monitor shows "Not
+checked" after three intervals (3 minutes at the least). Wakebird keeps asking: after each interval, or every 5 minutes
+when the interval is longer.
+
+### 🔭 The provider's page mumbled, and we heard nothing
+
+An Instatus page could show a major outage and list incidents that Wakebird could not read. You got "No answer". Now you
+get the outage.
+
+- **Two people, one monitor.** If one of you changed the address while the other chose components, the choice could vanish
+  without a word. Now the second save is refused and asks you to open the form again. An edit form you opened before
+  lunch no longer undoes what a colleague chose since.
+- **When a check of the page crashes,** its error is no longer repeated for a day as if the provider had said it.
+
+### 🧳 Your own lines in `.env` stay
+
+You added `COMPOSE_FILE` to `.env`, ran the install command to upgrade, and the line was gone. The installer wrote the
+whole file anew and kept only what it knew. Now it changes the lines it has to and leaves the rest alone, down to the
+comment you wrote at 2 a.m.
+
+It also stops when something is wrong, and saves nothing: a quote with no end, two settings on one line, a second install
+in the same folder, or an `.env` that somebody changed while it asked its questions.
+
+### 💾 Backups of the right database
+
+If your `DATABASE_URL` has `dbname`, `host`, `port`, `user` or `password` after the question mark, the backups did not
+read it. They could fail, or save another database than the one Wakebird uses. Now they read the address the same way as
+the app.
+
+`?database=` used to mean one database to one half of Wakebird and another to the other half. Now all of Wakebird ignores
+it. If your address has it, the log says so at the start, and names the database in use.
+
+### 🧹 Smaller things
+
+- **`/team` opens Team.** You got Monitors. Nice page, wrong page. `/settings` now opens your profile.
+- **Signing in brings you back** to the page you came for, also after "Forgot your password?" or "Create an account".
+- **"Where the time goes"** no longer takes a day off after an upgrade. It shows the failed checks until a successful one
+  has been measured, and says so. On the chart, checks that fail during maintenance are now headed "Failed".
+- **`type: null` in the API** answers 400 and not 500.
+
+### Before you upgrade
+
+Nothing to prepare. Upgrade the server and the locations in any order. Afterwards:
+
+- **Choose Send test once on each channel.** Alerts that failed before the upgrade are not shown.
+- **Is there a `dbname`, `host`, `port`, `user` or `password` after the question mark in your `DATABASE_URL`?** Then check
+  that your next backup is of the right database. Older ones may not be.
+- **Does the log warn about `database=`?** Take that part out of `DATABASE_URL` and change nothing else in it. Your
+  monitors are in the database that the log names.
+
 ## 0.2.0 (2026-12-25)
 
 **Wakebird made friends in other cities, bought ten new outfits, and still lost weight.**
