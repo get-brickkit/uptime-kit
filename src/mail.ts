@@ -69,6 +69,8 @@ export interface MailerOptions {
 
 const TTL_MS = 30_000;
 const CONNECT_MS = 10_000;
+// Docker kills a container 10 seconds after it asks it to stop.
+const STOP_MS = 3_000;
 
 type Words = Record<string, string>;
 const LATER = "try again later";
@@ -176,6 +178,7 @@ function failureReason(cause: unknown): string {
     // openSocket's own limit ends in a TimeoutError, whose code is a number.
     if (name === "TimeoutError" || originalCode === "ETIMEDOUT")
         return "the mail server did not answer in time";
+    if (originalCode === "EABORT") return "the app stopped before the mail server answered";
     if (originalCode === "ECONNECTION") return "the mail server closed the connection";
     if (originalCode === "EAUTH") return "the mail settings have a user but no password";
     if (originalCode === "EENVELOPE") return "the sender or the recipient address is not valid";
@@ -192,6 +195,7 @@ export function createMailer({
     createTransport = nodemailer.createTransport,
 }: MailerOptions) {
     let cached: { until: number; config: Smtp | null; error?: string } | undefined;
+    const stopping = new AbortController();
 
     const load = async () => {
         if (cached && cached.until > Date.now()) return cached;
@@ -259,13 +263,24 @@ export function createMailer({
                 fatal: quiet,
             } as any,
         });
+        const cut = new AbortController();
+        // A mail that is retried would arrive twice if it was cut after it was handed over.
+        const onStop = () => void ((once || !left) && cut.abort());
+        stopping.signal.addEventListener("abort", onStop);
+        if (stopping.signal.aborted) onStop();
         try {
-            await transport.sendMail({ from: smtp.from, ...mail });
+            await transport.sendMail({ from: smtp.from, ...mail, signal: cut.signal });
         } catch (cause) {
             // No response code after the message left: the server may well have it. A refusal has one.
-            const maybeSent = once && left && !(cause as { responseCode?: number }).responseCode;
-            throw Object.assign(cause as Error, { maybeSent });
+            const { responseCode = 0, command = "" } = cause as {
+                responseCode?: number;
+                command?: string;
+            };
+            const maybeSent = once && left && !responseCode;
+            const permanent = responseCode >= 500 && ["RCPT TO", "DATA"].includes(command);
+            throw Object.assign(cause as Error, { maybeSent, permanent });
         } finally {
+            stopping.signal.removeEventListener("abort", onStop);
             transport.close();
         }
     };
@@ -278,19 +293,26 @@ export function createMailer({
                 if (!config)
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
                 await deliver(config, mail).catch((cause) => {
-                    const { maybeSent } = cause as { maybeSent?: boolean };
-                    throw Object.assign(new Error(failureReason(cause)), { maybeSent });
+                    const { maybeSent, permanent } = cause as Partial<NotifyFailed>;
+                    throw Object.assign(new Error(failureReason(cause)), { maybeSent, permanent });
                 });
             },
             catch: (cause) =>
                 new NotifyFailed({
                     reason: cause instanceof Error ? cause.message : "the mail could not be sent",
-                    maybeSent: (cause as { maybeSent?: boolean }).maybeSent,
+                    maybeSent: (cause as Partial<NotifyFailed>).maybeSent,
+                    permanent: (cause as Partial<NotifyFailed>).permanent,
                 }),
         });
     return {
         layer: Layer.succeed(Mailer, { send }),
         configured: async () => (await load()).config !== null,
+        ready: async () => {
+            const { config, error } = await load();
+            return config !== null && !error;
+        },
         invalidate: () => void (cached = undefined),
+        /** The app stops only when its last delivery ends: cuts the mails still waiting for a server after a moment. */
+        stop: () => void setTimeout(() => stopping.abort(), STOP_MS).unref(),
     };
 }
