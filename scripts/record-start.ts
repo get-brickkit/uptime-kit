@@ -9,7 +9,7 @@ const root = join(import.meta.dir, "..");
 const origin = "http://localhost:18081";
 const login = { email: "start@example.com", password: "correct horse battery" };
 const cleanUp = async () => {
-    await $`docker rm -f record-app record-db`.quiet().nothrow();
+    await $`docker rm -f -v record-app record-db`.quiet().nothrow();
     await $`docker network rm record`.quiet().nothrow();
 };
 const until = async (what: string, ready: () => Promise<boolean>) => {

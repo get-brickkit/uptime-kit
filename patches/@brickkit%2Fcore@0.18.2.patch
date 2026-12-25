@@ -102,7 +102,7 @@ index 13e5bce6ca3c3f9c800b9f93894d5181a92a9ecc..7a69b6fc92816931d0bca78a9bccb884
 +]);
 +/** Note that the app uses `feature`. Throws in an executable that was built without it. */
 +function useFeature(feature) {
-+	if (without.has(feature)) throw new Error(`Brick: this executable was built without ${feature}. brick build --compile leaves out what the app does not use while it loads: build it with the same configuration it runs with, or keep it with build.trim.allow: ['brick:${feature}'].`);
++	if (without.has(feature)) throw new Error(`Brick: this executable was built without ${feature}. brick build --compile leaves out what the app does not use while it loads, and what build.trim.remove names: take 'brick:${feature}' out of build.trim.remove if it is there, and build it with the same configuration it runs with, or keep it with build.trim.allow: ['brick:${feature}'].`);
 +	used.add(feature);
 +}
  // src/dashboard-identity.ts
