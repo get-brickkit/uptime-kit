@@ -616,7 +616,8 @@ Mail (password resets, invitations, email alerts) uses the first of these that e
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | \`UPTIME_ALLOW_PRIVATE_TARGETS\` | unset | \`1\` lets monitors, webhooks and the mail server reach private addresses. Never set it on a service for strangers |
-| \`UPTIME_STATIC_DIR\` | unset | A built page (\`dist/\`) to serve, with \`index.html\` for every other path. The Docker image sets it |
+| \`UPTIME_STATIC_DIR\` | \`dist\` if built | A built page to serve, with \`index.html\` for every other path. Unset, \`./dist\` is served when it holds a build. The Docker image sets it |
+| \`UPTIME_MIGRATIONS_DIR\` | unset | Database migrations to apply at start. Unset, \`bun run start\` applies \`./drizzle\`. The Docker image sets it |
 | \`REDIS_URL\` | unset | Keeps rate limit counters and cached figures in Redis, shared by every process. Without it they live in memory, per process |
 | \`PORT\` | 8080 | In Docker: the port the compose file publishes. The container listens on 8080 |
 
@@ -638,7 +639,7 @@ A failed dump uploads nothing. To decrypt a backup, run \`bun scripts/decrypt-ba
 
 ## Upgrading
 
-Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat.
+Run the install command again, or \`docker compose pull && docker compose up -d\` in \`~/wakebird\` (\`~/uptime-kit\` if you installed it before it was renamed). Migrations run on every start and are safe to repeat. Before you upgrade, read what changed in the [changelog](https://wakebird.dev/changelog).
 
 ## Behind a proxy
 

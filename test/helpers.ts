@@ -133,14 +133,16 @@ export async function open(
         dispatch?: Brick.DispatchOptions;
         staticDir?: string;
         clientIp?: Brick.ClientIp;
+        /** A database the test made, used as it is. */
+        databaseUrl?: string;
     } = {},
 ) {
     const test = (expect as any).getState().currentTestName as string;
     await closeApps(test);
-    const databaseUrl = await prepareDatabase();
+    const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, clientIp, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),

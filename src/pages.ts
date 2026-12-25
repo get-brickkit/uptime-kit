@@ -58,6 +58,8 @@ export interface FeedItem {
     title: string;
     body: string;
     at: number;
+    /** The item's own address, when it has one; the page's otherwise. */
+    link?: string;
 }
 
 export const rssFeed = (
@@ -72,7 +74,7 @@ export const rssFeed = (
 ${items
     .map(
         (i) =>
-            `<item><title>${xml(i.title)}</title><link>${xml(page.link)}</link><guid isPermaLink="false">${xml(i.id)}</guid><pubDate>${new Date(i.at).toUTCString()}</pubDate><description>${xml(i.body)}</description></item>`,
+            `<item><title>${xml(i.title)}</title><link>${xml(i.link ?? page.link)}</link><guid isPermaLink="false">${xml(i.id)}</guid><pubDate>${new Date(i.at).toUTCString()}</pubDate><description>${xml(i.body)}</description></item>`,
     )
     .join("\n")}
 </channel></rss>

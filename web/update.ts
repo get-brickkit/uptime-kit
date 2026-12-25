@@ -22,6 +22,7 @@ import {
     LoadTeam,
     LoadWorkspace,
     Navigate,
+    scrollToHash,
     PreviewImport,
     Replace,
     SaveSidebar,
@@ -215,7 +216,8 @@ const DONE: Record<string, string> = {
     updatePage: "Saved.",
 };
 
-const SERVER_PATH = /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$/;
+const SERVER_PATH =
+    /^\/(api|badge|mcp|\.well-known)(\/|$)|^\/status\/[^/]+\/rss$|^\/changelog\.xml$/;
 
 export const update = (model: Model, message: Message): Result =>
     Message.match<Result>(message, {
@@ -246,7 +248,9 @@ export const update = (model: Model, message: Message): Result =>
                 (route._tag === "SignIn" || route._tag === "SignUp");
             return {
                 model: next,
-                commands: redirect ? [Navigate({ href: "/" })] : enter(next, route),
+                commands: redirect
+                    ? [Navigate({ href: "/" })]
+                    : [...enter(next, route), ...scrollToHash(url)],
             };
         },
         ClickedLink: ({ request }) => {
@@ -254,7 +258,10 @@ export const update = (model: Model, message: Message): Result =>
             if (model.route._tag === "Preview") return { model };
             if (request._tag === "External")
                 return { model, commands: [LoadHref({ href: request.href })] };
-            const href = request.url.pathname + Option.getOrElse(request.url.search, () => "");
+            const href =
+                request.url.pathname +
+                Option.getOrElse(request.url.search, () => "") +
+                Option.match(request.url.hash, { onNone: () => "", onSome: (hash) => `#${hash}` });
             return {
                 model,
                 commands: [
