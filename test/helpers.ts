@@ -113,7 +113,6 @@ const opened: { app: Brick.App; test?: string }[] = [];
 const closeApps = async (keep?: string) => {
     for (const made of opened.filter((m) => m.test !== keep)) {
         opened.splice(opened.indexOf(made), 1);
-        await made.app.events?.stop();
         await made.app.stop();
     }
 };

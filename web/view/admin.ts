@@ -325,7 +325,7 @@ const emailRow = (h: H, model: Model, page: StatusPage): Html => {
     const missing = model.workspace?.mail === false;
     const selfHosted = model.instance?.edition === "self-hosted";
     const help = missing
-        ? `This server cannot send mail yet. ${selfHosted ? "An owner or admin can set up a mail server under Settings, Mail server." : "Set SMTP_URL and MAIL_FROM on the server."}`
+        ? `This server cannot send mail yet. ${selfHosted ? "An owner or admin can set up a mail server under Settings, Mail." : "Set SMTP_URL and MAIL_FROM on the server."}`
         : "They confirm by email first. Every mail has an unsubscribe link.";
     return settingsRow(
         h,

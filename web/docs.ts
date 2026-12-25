@@ -363,7 +363,7 @@ The public page then shows a "Get updates" form. It always answers the same, so 
 
 Owners and admins see the addresses in the page's editor, remove one, and export the confirmed ones as CSV. Members and agents see only the count. Deleting the page deletes them.
 
-Mails go out four at a time and never hold up checks or alerts. One address that fails is retried alone, up to 20 times over about an hour, so a mail server that is down for longer loses the mails. An outage mail that is still waiting is dropped if the page no longer sends outages or no longer shows the monitor. When the mail server takes a mail in and never answers, it is not sent again. In rare cases, such as a crash just after sending, a mail can arrive twice.
+Mails go out four at a time and never hold up checks or alerts. One address that fails is retried alone, up to 20 times over about an hour, so a mail server that is down for longer loses the mails. When the mail server refuses the address or the mail for good (a 5xx answer), that mail is not tried again. An outage mail that is still waiting is dropped if the page no longer sends outages or no longer shows the monitor. When the mail server takes a mail in and never answers, or the app stops before it does, it is not sent again. In rare cases, such as a crash just after sending, a mail can arrive twice.
 
 ## RSS feed
 
