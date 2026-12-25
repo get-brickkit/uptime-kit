@@ -394,7 +394,7 @@ Every outgoing call goes through the address check, including ntfy, Gotify, Matr
 
 An incident opens when a monitor goes down and closes when it is up again. It records when it began and how long it lasted. You see open and past incidents on the monitor's page, on your status pages, and in the API.
 
-Opening and closing are safe to repeat: the same outage never makes two incidents, and a notice is not sent twice for the same incident and channel.
+Opening and closing are safe to repeat: the same outage never makes two incidents, and a notice that the channel has confirmed is not sent again. One that it did not confirm in time can come more than once: see [Alerts and channels](/docs/alerts).
 
 ## Posts on a status page
 
