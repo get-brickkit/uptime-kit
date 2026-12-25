@@ -1,5 +1,6 @@
 import * as Brick from "@brickkit/core";
 import { and, eq, isNotNull } from "drizzle-orm";
+import { existsSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
@@ -43,6 +44,10 @@ function staticHandler(dir: string, noindex: (request: Request) => Promise<boole
         });
     };
 }
+
+/** Where the built page is: the setting, else ./dist in a checkout that ran `bun run build`. */
+export const staticDirFromEnv = (): string | undefined =>
+    process.env.UPTIME_STATIC_DIR || (existsSync("dist/index.html") ? "dist" : undefined);
 
 const BADGE_TTL_MS = 30_000;
 const hostOf = (request: Request) => new URL(request.url).hostname.toLowerCase();
@@ -170,7 +175,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
             .where(where);
         return row?.noindex === true;
     };
-    const staticDir = options.staticDir ?? process.env.UPTIME_STATIC_DIR;
+    const staticDir = options.staticDir ?? staticDirFromEnv();
     const serve = (request: Request) =>
         Effect.gen(function* () {
             if (!staticDir) return new Response("Not found", { status: 404 });
