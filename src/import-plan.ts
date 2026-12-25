@@ -127,7 +127,8 @@ export class Losses {
 
     cut(value: string, max: number, name: string, what: string) {
         if (value.length > max) this.add(CUT, name, what);
-        return value.slice(0, max);
+        // Half an emoji at the end is dropped too.
+        return value.slice(0, max).replace(/[\ud800-\udbff]$/, "");
     }
 
     /** CSS is limited in bytes. Half a character at the end is dropped too. */

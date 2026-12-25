@@ -103,6 +103,16 @@ async function problemOf(net: Net, m: PlanMonitor): Promise<string | null> {
 const newlyPublic = (titles: readonly string[]) =>
     `it would show on the status page ${titles.join(", ")}, where it was not public`;
 
+const silentNote = (list: readonly PlanMonitor[], channels: Plan["channels"]) => {
+    const refs = new Set(channels.map((c) => c.ref));
+    const silent = list.filter(
+        (m) => m.channelRefs.length > 0 && !m.channelRefs.some((ref) => refs.has(ref)),
+    );
+    return silent.length === 0
+        ? null
+        : `None of their notification channels can be imported, so these monitors alert nobody until you add one: ${counted(silent.map((m) => m.spec.name ?? "Monitor"))}`;
+};
+
 /** Moves everything that creating would refuse, or would make public, to what is left out. */
 export async function checkPlan(plan: Plan, realNet: Net): Promise<Plan> {
     const net = withoutLookups(realNet);
@@ -169,15 +179,7 @@ export async function checkPlan(plan: Plan, realNet: Net): Promise<Plan> {
         );
     });
 
-    const warnings = [...plan.warnings];
-    const reachable = new Set(channels.map((c) => c.ref));
-    const silent = checked.filter(
-        (m) => m.channelRefs.length > 0 && !m.channelRefs.some((ref) => reachable.has(ref)),
-    );
-    if (silent.length > 0)
-        warnings.unshift(
-            `None of their notification channels can be imported, so these monitors alert nobody until you add one: ${counted(silent.map((m) => m.spec.name ?? "Monitor"))}`,
-        );
+    const silent = silentNote(checked, channels);
     return {
         ...plan,
         channels,
@@ -185,7 +187,7 @@ export async function checkPlan(plan: Plan, realNet: Net): Promise<Plan> {
         statusPages: pages,
         maintenance: windows,
         history: plan.history.filter((d) => known.has(d.monitorRef)),
-        warnings,
+        warnings: silent ? [silent, ...plan.warnings] : plan.warnings,
         skipped,
     };
 }
@@ -255,7 +257,12 @@ export async function comparePlan(db: any, orgId: string, plan: Plan): Promise<P
         skipped,
         warnings: [
             `${kept} New: ${names}. Push monitors, status pages and maintenance windows are always created again, so delete the copies you do not need.`,
-            ...plan.warnings,
+            // A monitor that is kept has its own channels.
+            ...plan.warnings.flatMap((w) =>
+                w === silentNote(plan.monitors, plan.channels)
+                    ? (silentNote(fresh, plan.channels) ?? [])
+                    : [w],
+            ),
         ],
     };
 }

@@ -3151,8 +3151,11 @@ ui-menu-item.danger {
     gap: var(--s-1);
 }
 
+.import-list,
 .import-table {
     min-width: 0;
+}
+.import-table {
     overflow-x: auto;
 }
 .import-list li {

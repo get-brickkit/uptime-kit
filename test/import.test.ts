@@ -657,7 +657,7 @@ describeDatabase("importing", () => {
         const report = await ann.call("/api/uptime/import-apply", { token });
         expect(report.errors).toEqual([]);
         expect(await x.rows(monitors)).toMatchObject([
-            { name: "Website", tags: [{ name: `${"x".repeat(29)}\ufffd` }] },
+            { name: "Website", tags: [{ name: "x".repeat(29) }] },
         ]);
     });
 

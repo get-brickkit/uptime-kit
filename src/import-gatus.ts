@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
@@ -269,7 +270,8 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             } else {
                 spec.jsonOp = jsonOp;
                 spec.jsonExpected = expected;
-                if (mapped !== op) change();
+                // Gatus passes != when the value is not there at all, and the check here does not.
+                if (mapped !== op || op === "!=") change();
             }
         } else drop();
     }
@@ -449,6 +451,12 @@ export function parseGatusConfig(yamlText: string): Plan {
             const skip = (reason: string) =>
                 void plan.skipped.push({ kind: "monitor", name: label, reason });
 
+            for (const text of [url, str(e.body), JSON.stringify([e.headers, e.conditions])])
+                if (ENV.test(text))
+                    losses.add(
+                        "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put in the real value yourself, or add the monitor if it is left out",
+                        label,
+                    );
             const spec: MonitorSpec = { name: losses.cut(name, 100, label, "name") };
             const group = losses.cut(str(e.group), 60, label, "group name");
             if (group) spec.group = group;
@@ -466,6 +474,8 @@ export function parseGatusConfig(yamlText: string): Plan {
                 spec.dnsType = record as (typeof DNS_TYPES)[number];
                 if (/^[\d.]+$|:/.test(rest.split(":")[0]!) || /^[\d.]+(:\d+)?$/.test(rest))
                     spec.dnsServer = rest.replace(/:\d+$/, "");
+                else if (isIP(/^\[(.+)\](:\d+)?$/.exec(rest)?.[1] ?? ""))
+                    spec.dnsServer = /^\[(.+)\]/.exec(rest)![1]!;
                 else if (rest)
                     losses.add(
                         "The resolver has a name and not an IP address. Wakebird asks its own resolver",
@@ -500,12 +510,6 @@ export function parseGatusConfig(yamlText: string): Plan {
 
             if (e.enabled === false)
                 losses.add("Disabled in Gatus, so these are imported paused", label);
-            for (const text of [url, str(e.body), JSON.stringify([e.headers, e.conditions])])
-                if (ENV.test(text))
-                    losses.add(
-                        "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put in the real value yourself, or add the monitor if it is left out",
-                        label,
-                    );
             if (spec.type !== "http" && (e.body !== undefined || e.headers !== undefined))
                 losses.add("A body and headers are only sent to websites", label);
             spec.intervalSec = checkedEvery(e.interval, 60, label);

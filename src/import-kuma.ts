@@ -249,7 +249,7 @@ const NOT_COPIED: Record<string, readonly Option[]> = {
         ["rocketbutton", "button"],
     ],
     apprise: [["title", "custom title"]],
-    opsgenie: [["opsgeniePriority", "priority", "3"]],
+    opsgenie: [["opsgeniePriority", "priority", "3", 3]],
 };
 
 /** Whether a setting was changed. `0`, `"0"` and `false` are how Uptime Kuma writes "off". */
@@ -393,7 +393,8 @@ function acceptedCodes(losses: Losses, name: string, m: Row) {
     const accepted = codes.filter((c) => /^[1-5]\d\d(-[1-5]\d\d)?$/.test(c));
     if (accepted.length < codes.length)
         losses.add("An accepted status code that is not one was dropped", name);
-    return accepted.length ? accepted.join(",") : undefined;
+    if (accepted.length > 0) return accepted.join(",");
+    return codes.length > 0 ? "200-299" : undefined;
 }
 
 function dnsServer(losses: Losses, name: string, m: Row) {
@@ -429,6 +430,9 @@ function tagsOf(losses: Losses, name: string, raw: unknown) {
     return tags.slice(0, 10);
 }
 
+/** Nobody nests groups this deep, and a file made to do so must not hold up the server. */
+const MAX_DEPTH = 100;
+
 /** The monitors by id, with the groups above and below them. Uptime Kuma lets what is set on a group count for all in it. */
 function familyOf(monitors: unknown) {
     const rows = (Array.isArray(monitors) ? monitors : []).filter(isObject);
@@ -439,7 +443,8 @@ function familyOf(monitors: unknown) {
     };
     const above = (m: Row): Row[] => {
         const seen = new Set<Row>();
-        for (let p = parentOf(m); p && !seen.has(p); p = parentOf(p)) seen.add(p);
+        for (let p = parentOf(m); p && !seen.has(p) && seen.size < MAX_DEPTH; p = parentOf(p))
+            seen.add(p);
         return [...seen];
     };
     return {

@@ -220,8 +220,15 @@ endpoints: [{ name: a, url: "https://a.example.com" }]
 endpoints:
   - { name: ns, url: "1.1.1.1", dns: { query-name: a.com, query-type: NS }, conditions: ["[BODY] == pat(*.iana.net.)"] }
   - { name: text, url: "https://a.example.com", conditions: "[STATUS] == 200" }
+  - { name: absent, url: "https://a.example.com", conditions: ["[BODY].error != x"] }
+  - { name: v6, url: "[2606:4700:4700::1111]:53", dns: { query-name: a.com, query-type: A } }
+  - { name: whole, url: "\${API}" }
 `;
-        const [ns, broken] = (await parseImport({ source: "gatus", text }, net)).monitors;
+        const plan = await parseImport({ source: "gatus", text }, net);
+        const [ns, broken, , v6] = plan.monitors;
+        expect(v6!.spec.dnsServer).toBe("2606:4700:4700::1111");
+        expect(plan.warnings.join("\n")).toMatch(/Check these: .*absent \(\[BODY\]\.error\)/);
+        expect(plan.warnings.join("\n")).toMatch(/placeholder.*: whole/);
         expect(ns!.spec.keyword).toBe(".iana.net");
         expect(broken!.spec.acceptedStatus).toBeUndefined();
     });
@@ -302,7 +309,13 @@ describeDatabase("a second import", () => {
         };
         const p = page(1, "a", 1);
         const push = { id: 5, name: "Job", type: "push", active: 1 };
+        // Its channel cannot be imported. That is no news for a monitor that is kept.
+        const phone = {
+            notification: [{ id: 1, name: "Phone", config: '{"type":"signal"}' }],
+            monitor_notification: [{ id: 1, monitor_id: 1, notification_id: 1 }],
+        };
         const tables = {
+            ...phone,
             monitor: [site(1), push],
             status_page: [p.status_page],
             group: [p.group],
@@ -313,6 +326,7 @@ describeDatabase("a second import", () => {
         expect(first.preview.warnings.join()).not.toContain("already there");
 
         const { preview, report } = await importFile({
+            ...phone,
             monitor: [site(1), site(2), push],
             maintenance: [{ ...WINDOW, id: 1 }],
             monitor_maintenance: [{ id: 1, maintenance_id: 1, monitor_id: 1 }],
@@ -320,7 +334,9 @@ describeDatabase("a second import", () => {
         expect(preview.warnings[0]).toBe(
             "1 of these monitors is already there and is kept. New: Site 2, Job. Push monitors, status pages and maintenance windows are always created again, so delete the copies you do not need.",
         );
-        expect(preview.skipped).toEqual([
+        expect(first.preview.warnings.join()).toContain("alert nobody");
+        expect(preview.warnings.join()).not.toContain("alert nobody");
+        expect(preview.skipped.filter((s: any) => s.kind !== "channel")).toEqual([
             {
                 kind: "window",
                 name: "Firewall change",

@@ -26,7 +26,7 @@ export const IMPORT_SOURCES = [
 const HELP: Record<string, { accept: string; text: string; guide: string }> = {
     "uptime-kuma": {
         accept: ".json,.db,.sqlite,.sqlite3",
-        text: "Upload the backup JSON (Settings > Backup > Export) or the data/kuma.db file. Stop Uptime Kuma before you copy that file. A kuma.db also brings status pages, maintenance and the last 90 days of history. Up to 50 MB.",
+        text: "Upload the backup JSON (Settings > Backup > Export, up to 5 MB) or the data/kuma.db file (up to 50 MB). Stop Uptime Kuma before you copy that file. A kuma.db also brings status pages, maintenance and the last 90 days of history.",
         guide: "/guides/uptime-kuma",
     },
     gatus: {

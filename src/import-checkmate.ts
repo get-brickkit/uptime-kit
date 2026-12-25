@@ -226,7 +226,8 @@ export function parseCheckmate(data: CheckmateData): Plan {
                 spec.url = target;
                 spec.dnsType = record as (typeof DNS_TYPES)[number];
                 const server = str(m.dnsServer);
-                if (/^[\d.]+$|:/.test(server)) spec.dnsServer = server;
+                if (/^[\d.]+$|:/.test(server))
+                    spec.dnsServer = server.replace(/^([\d.]+):\d+$/, "$1");
                 else if (server)
                     losses.add(
                         "The resolver has a name and not an IP address. Wakebird asks its own resolver",
