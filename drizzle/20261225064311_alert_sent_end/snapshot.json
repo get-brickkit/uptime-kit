@@ -1,0 +1,48 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "f815ae02-e2d1-4426-b3a9-082fee80d577",
+  "prevIds": [
+    "505b401a-8d41-49f9-b18c-c88252f4ab6d",
+    "4baea3a8-23da-4e52-9745-11b069fdd73f"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "monitor_alerts",
+        "sent_ends_at"
+      ],
+      "writes": [
+        "s|col|public.monitor_alerts.sent_ends_at",
+        "n|col|public.monitor_alerts.sent_ends_at",
+        "e|col|public.monitor_alerts.sent_ends_at"
+      ],
+      "reads": [
+        "n|tbl|public.monitor_alerts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "monitor_alerts",
+        "name": "sent_ends_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

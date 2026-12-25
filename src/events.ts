@@ -9,6 +9,8 @@ export const uptimeEvents = {
         since: Schema.Number,
         at: Schema.Number,
         reason: Schema.String,
+        /** The monitor was down already, for another reason, and that incident is over. */
+        replaces: Schema.optional(Schema.Boolean),
     }),
     monitorReminder: Schema.Struct({
         orgId: Schema.String,
@@ -29,6 +31,22 @@ export const uptimeEvents = {
                 monitorId: Schema.optional(Schema.String),
             }),
         ),
+    }),
+    locationOffline: Schema.Struct({
+        orgId: Schema.String,
+        locationId: Schema.String,
+        name: Schema.String,
+        /** The last time it called. */
+        since: Schema.Number,
+        at: Schema.Number,
+        upgrade: Schema.Boolean,
+    }),
+    locationOnline: Schema.Struct({
+        orgId: Schema.String,
+        locationId: Schema.String,
+        name: Schema.String,
+        since: Schema.Number,
+        at: Schema.Number,
     }),
     monitorUp: Schema.Struct({
         orgId: Schema.String,

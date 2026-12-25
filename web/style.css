@@ -538,7 +538,24 @@ input.mono {
     align-items: center;
     font-size: var(--t-base);
 }
+.page-look {
+    grid-column: 1 / -1;
+}
+.page-look p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.component-list {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 2px;
+}
+.component-list .check span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 .check input {
+    flex: none;
     width: 16px;
     height: 16px;
     margin: 0;
@@ -1268,6 +1285,9 @@ ui-dialog-content.dialog.lg {
     display: grid;
     gap: var(--s-6);
 }
+.page > * {
+    min-width: 0;
+}
 .page.narrow > * {
     max-width: var(--w-form);
 }
@@ -1410,7 +1430,7 @@ ui-dialog-content.dialog.lg {
     display: inline-flex;
     align-items: center;
     gap: var(--s-1-5);
-    height: 25px;
+    min-height: 25px;
     padding: 0 10px;
     border: 0;
     border-radius: var(--radius-sm);

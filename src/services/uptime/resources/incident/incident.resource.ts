@@ -16,5 +16,6 @@ export const incident = Brick.crud(uptime, {
         resolvedAt: { read: true },
         durationMs: { read: true },
         reason: { read: true },
+        note: { read: true },
     },
 });

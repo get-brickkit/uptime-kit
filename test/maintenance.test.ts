@@ -12,7 +12,7 @@ import {
     type Window,
 } from "../web/shared/maintenance";
 import { createQueries } from "../src/queries";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, open } from "./helpers";
 
 const utc = (s: string) => Date.parse(`${s}Z`);
@@ -287,7 +287,7 @@ describe("validation", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a repeating window in a running app", () => {
+describeDatabase("a repeating window in a running app", () => {
     const setup = async () => {
         const x = await open();
         const a = await x.signUp();

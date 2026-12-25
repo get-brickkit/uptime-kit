@@ -1,8 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
+import { member } from "../src/auth-schema";
 import { Mailer } from "../src/notify";
 import { crudOf, expectStatus, open, type Account } from "./helpers";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 
 async function team() {
     const mails: { to: string; text: string }[] = [];
@@ -29,7 +31,7 @@ async function team() {
     return { x, owner, mails, invite, accept };
 }
 
-describe.skipIf(!hasDatabase)("teams", () => {
+describeDatabase("teams", () => {
     it("gives every account an organization it owns, and works in it", async () => {
         const x = await open();
         const a = await x.signUp("ann@example.com");
@@ -140,5 +142,137 @@ describe.skipIf(!hasDatabase)("teams", () => {
         );
         expect(await crudOf(eve, "monitor").list()).toEqual([]);
         expect((await eve.call("/api/uptime/workspace")).org.id).toBe(eve.orgId);
+    });
+});
+
+describeDatabase("open invitations of a person who may not invite any more", () => {
+    /** Eve and Ann join with these roles, and everybody invites somebody. */
+    const invited = async (eveRole: "admin" | "owner") => {
+        const t = await team();
+        const eve = await t.x.signUp("eve@example.com");
+        const ann = await t.x.signUp("ann@example.com");
+        await t.accept(eve, eveRole);
+        await t.accept(ann, "admin");
+        const guests = {
+            eve: await t.x.signUp("guest-of-eve@example.com"),
+            ann: await t.x.signUp("guest-of-ann@example.com"),
+            owner: await t.x.signUp("guest-of-owner@example.com"),
+        };
+        const send = async (from: Account, to: Account, role = "member") =>
+            ((await (await t.invite(from, to.email, role)).json()) as { id: string }).id;
+        const ids = {
+            eve: await send(eve, guests.eve),
+            ann: await send(ann, guests.ann),
+            owner: await send(t.owner, guests.owner),
+        };
+        const join = (who: Account, invitationId: string) =>
+            who.raw("/api/auth/organization/accept-invitation", { invitationId });
+        const members = (await t.x.rows(member)) as (typeof member.$inferSelect)[];
+        const eveId = members.find(
+            (m) => m.userId === eve.id && m.organizationId === t.owner.orgId,
+        )!.id;
+        const open = async () => {
+            const org = await t.owner.call(
+                `/api/auth/organization/get-full-organization?organizationId=${t.owner.orgId}`,
+            );
+            return org.invitations
+                .filter((i: { status: string }) => i.status === "pending")
+                .map((i: { email: string }) => i.email)
+                .sort();
+        };
+        const setRole = (role: string) =>
+            t.owner.raw("/api/auth/organization/update-member-role", {
+                memberId: eveId,
+                role,
+                organizationId: t.owner.orgId,
+            });
+        const remove = () =>
+            t.owner.raw("/api/auth/organization/remove-member", {
+                memberIdOrEmail: eveId,
+                organizationId: t.owner.orgId,
+            });
+        return { ...t, eve, ann, guests, ids, send, join, eveId, open, setRole, remove };
+    };
+    const OTHERS = ["guest-of-ann@example.com", "guest-of-owner@example.com"];
+
+    for (const [what, role, end] of [
+        ["was removed", "admin", (t) => t.remove()],
+        ["became a member", "admin", (t) => t.setRole("member")],
+        [
+            "left by themselves",
+            "owner",
+            (t) => t.eve.raw("/api/auth/organization/leave", { organizationId: t.owner.orgId }),
+        ],
+    ] as [
+        string,
+        "admin" | "owner",
+        (t: Awaited<ReturnType<typeof invited>>) => Promise<Response>,
+    ][])
+        it(`end when the person ${what}, and nobody else's do`, async () => {
+            const t = await invited(role);
+            await expectStatus(await end(t), 200);
+            expect(await t.open()).toEqual(OTHERS);
+            await expectStatus(await t.join(t.guests.eve, t.ids.eve), 400);
+            await expectStatus(await t.join(t.guests.ann, t.ids.ann), 200);
+            await expectStatus(await t.join(t.guests.owner, t.ids.owner), 200);
+            // They do not come back with the person.
+            if (what === "became a member") await expectStatus(await t.setRole("admin"), 200);
+            else await t.accept(t.eve, "admin");
+            await expectStatus(await t.join(t.guests.eve, t.ids.eve), 400);
+        });
+
+    it("end when an owner becomes an admin, if they invite an owner", async () => {
+        const t = await invited("owner");
+        const boss = await t.x.signUp("next-boss@example.com");
+        const id = await t.send(t.eve, boss, "owner");
+        await expectStatus(await t.setRole("admin"), 200);
+        expect(await t.open()).toEqual([OTHERS[0], "guest-of-eve@example.com", OTHERS[1]]);
+        await expectStatus(await t.join(boss, id), 400);
+        await expectStatus(await t.join(t.guests.eve, t.ids.eve), 200);
+    });
+
+    it("are refused when the person went before invitations ended with them", async () => {
+        const t = await invited("admin");
+        await t.x.db.delete(member).where(eq(member.id, t.eveId));
+        const look = await t.guests.eve.raw(
+            `/api/auth/organization/get-invitation?id=${t.ids.eve}`,
+        );
+        await expectStatus(look, 400);
+        await expectStatus(await t.join(t.guests.eve, t.ids.eve), 400);
+        expect(await t.open()).toEqual(OTHERS);
+    });
+
+    it("do not stand in the way of a new one", async () => {
+        const t = await invited("admin");
+        await t.x.db.delete(member).where(eq(member.id, t.eveId));
+        const id = await t.send(t.ann, t.guests.eve);
+        await expectStatus(await t.join(t.guests.eve, id), 200);
+    });
+
+    it("stay as they are when an admin tries to send one for an owner again", async () => {
+        const t = await invited("admin");
+        const boss = await t.x.signUp("next-boss@example.com");
+        const id = await t.send(t.owner, boss, "owner");
+        const again = await t.ann.raw("/api/auth/organization/invite-member", {
+            email: boss.email,
+            role: "member",
+            organizationId: t.owner.orgId,
+            resend: true,
+        });
+        await expectStatus(again, 403);
+        await expectStatus(await t.join(boss, id), 200);
+    });
+
+    it("stay open when somebody else sent them again", async () => {
+        const t = await invited("admin");
+        const again = await t.ann.raw("/api/auth/organization/invite-member", {
+            email: t.guests.eve.email,
+            role: "member",
+            organizationId: t.owner.orgId,
+            resend: true,
+        });
+        await expectStatus(again, 200);
+        await expectStatus(await t.remove(), 200);
+        await expectStatus(await t.join(t.guests.eve, t.ids.eve), 200);
     });
 });

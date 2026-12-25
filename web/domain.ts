@@ -1,7 +1,14 @@
+import { MONITOR_KINDS, type MonitorType } from "./shared/monitor-types";
 import type { MonitorView } from "./schemas";
+import { isUnreadable } from "./shared/status-page";
 import type { Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
+
+/** An address that only the machine itself can reach, so no other one can call it. */
+export const isLocalUrl = (url: string): boolean =>
+    URL.canParse(url) &&
+    /^(localhost|.+\.localhost|127\..+|0\.0\.0\.0|\[::1?\])$/.test(new URL(url).hostname);
 
 export interface Status {
     tone: Tone;
@@ -12,7 +19,13 @@ export function statusOf(m: MonitorView, checking = false): Status {
     if (checking) return { tone: "idle", label: "Checking" };
     if (m.maintenance) return { tone: "maintenance", label: "Maintenance" };
     if (m.paused) return { tone: "idle", label: "Paused" };
-    if (m.state === "down") return { tone: "down", label: "Down" };
+    if (m.state === "down")
+        return isUnreadable(m.last?.error)
+            ? { tone: "warn", label: "No answer" }
+            : { tone: "down", label: "Down" };
+    // Nothing checks it: whatever it last was, it is not known to be up.
+    if (m.unchecked) return { tone: "warn", label: "Not checked" };
+    if (m.undecided) return { tone: "warn", label: "Too few answers" };
     if (m.state === "pending" && m.last === null) return { tone: "idle", label: "Waiting" };
     if (m.failures > 0) return { tone: "warn", label: `Retrying ${m.failures}/${m.retries}` };
     if (m.state === "pending") return { tone: "warn", label: "Retrying" };
@@ -31,6 +44,18 @@ export function summarize(monitors: readonly MonitorView[]): { tone: Tone; text:
     if (live.length === 0) return { tone: "idle", text: "Every monitor is paused" };
     if (live.some((m) => m.maintenance))
         return { tone: "maintenance", text: "Maintenance in progress" };
+    const lost = live.filter((m) => m.unchecked).length;
+    if (lost > 0)
+        return {
+            tone: "warn",
+            text: lost === 1 ? "1 monitor is not checked" : `${lost} monitors are not checked`,
+        };
+    const open = live.filter((m) => m.undecided).length;
+    if (open > 0)
+        return {
+            tone: "warn",
+            text: `Too few locations answered for ${open === 1 ? "1 monitor" : `${open} monitors`}`,
+        };
     if (live.every((m) => m.last === null))
         return { tone: "idle", text: "Waiting for the first checks" };
     if (live.some((m) => m.failures > 0))
@@ -38,13 +63,14 @@ export function summarize(monitors: readonly MonitorView[]): { tone: Tone; text:
     return { tone: "up", text: "All systems operational" };
 }
 
-export type Bucket = "up" | "down" | "waiting" | "maintenance" | "paused";
+export type Bucket = "up" | "down" | "unchecked" | "waiting" | "maintenance" | "paused";
 
 /** Where a monitor is counted: the cards and the list filter both go by this. In the order of `statusOf`. */
 export const bucketOf = (m: MonitorView): Bucket => {
     if (m.maintenance) return "maintenance";
     if (m.paused) return "paused";
     if (m.state === "down") return "down";
+    if (m.unchecked) return "unchecked";
     return m.state === "pending" ? "waiting" : "up";
 };
 
@@ -218,6 +244,8 @@ export const OVERALL: Record<string, { tone: Tone; text: string }> = {
     outage: { tone: "down", text: "Major outage" },
     maintenance: { tone: "maintenance", text: "Scheduled maintenance" },
     unknown: { tone: "idle", text: "Status is not available yet" },
+    unchecked: { tone: "warn", text: "Some systems are not being checked" },
+    nodata: { tone: "warn", text: "There is no data for some systems" },
 };
 
 export function dayTone(uptime: number | null): Tone | "none" {
@@ -274,8 +302,13 @@ export const BADGES = [
     ["Response time", "response-time"],
 ] as const;
 
-export function badgeSnippets(origin: string, token: string, name: string) {
-    return BADGES.map(([title, path]) => {
+/** What an owner is told before turning badges on: which figures then become public. */
+export const badgeInvitation = (type: MonitorType): string =>
+    `Show this monitor's ${MONITOR_KINDS[type].source === "alerts" ? "status and uptime" : "status, uptime and response time"} as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on.`;
+
+export function badgeSnippets(origin: string, token: string, name: string, type: MonitorType) {
+    const timed = MONITOR_KINDS[type].source !== "alerts";
+    return BADGES.filter(([, path]) => timed || path !== "response-time").map(([title, path]) => {
         const url = `${origin}/badge/${token}/${path}.svg`;
         return {
             title,

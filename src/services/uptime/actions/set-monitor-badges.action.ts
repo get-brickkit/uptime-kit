@@ -5,6 +5,7 @@ import { monitors } from "../resources/monitor/monitors.table";
 import { Actor } from "../actor";
 import { Db } from "../context";
 import { cache, uptime } from "../uptime.service";
+import { MONITOR_KINDS, type MonitorType } from "../../../../web/shared/monitor-types";
 
 const dropBadge = (token: string) => cache.delete(`badge:${token}`).pipe(Effect.ignore);
 
@@ -17,14 +18,15 @@ export const setMonitorBadges = uptime.action({
         enabled: Schema.Boolean,
         rotate: Schema.optional(Schema.Boolean),
     }),
-    output: Schema.Struct({ token: Schema.NullOr(Schema.String) }),
+    output: Schema.Struct({ token: Schema.NullOr(Schema.String), timed: Schema.Boolean }),
     rateLimit: { per: "actor", max: 30, windowMs: 60_000 },
     execute: function* ({ input }) {
         const db = yield* Db;
         const org = (yield* Actor).org.id;
-        const [found] = yield* Effect.promise((): Promise<{ badgeToken: string | null }[]> =>
+        type Found = { badgeToken: string | null; type: MonitorType };
+        const [found] = yield* Effect.promise((): Promise<Found[]> =>
             db
-                .select({ badgeToken: monitors.badgeToken })
+                .select({ badgeToken: monitors.badgeToken, type: monitors.type })
                 .from(monitors)
                 .where(and(eq(monitors.id, input.id), eq(monitors.orgId, org))),
         );
@@ -40,6 +42,6 @@ export const setMonitorBadges = uptime.action({
             );
             if (found.badgeToken) yield* dropBadge(found.badgeToken);
         }
-        return { token };
+        return { token, timed: MONITOR_KINDS[found.type].source !== "alerts" };
     },
 });

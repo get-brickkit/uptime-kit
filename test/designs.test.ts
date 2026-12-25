@@ -17,7 +17,7 @@ import {
     firstPaint,
     lookOf,
 } from "../web/shared/designs";
-import { combinedDays, sentence } from "../web/view/status-blocks";
+import { combinedDays, sentence, stateOf } from "../web/view/status-blocks";
 
 const MODES = ["light", "dark"] as const;
 
@@ -414,6 +414,25 @@ describe("a page without a state yet", () => {
         expect(of("paused", "pending")).toBe("No checks have run yet.");
         expect(of()).toBe("No services are listed here yet.");
     });
+
+    it("names the services that no location checks", () => {
+        const page = {
+            ...saved,
+            overall: "unchecked",
+            groups: [{ name: "Core", monitors: [service("a", "unchecked"), service("b")] }],
+        };
+        expect(sentence(page)).toBe("1 of 2 services is not being checked right now: a.");
+        expect(stateOf("unchecked")).toEqual(["warn", "Not checked"]);
+        const silent = {
+            ...page,
+            overall: "nodata",
+            groups: [
+                { name: "Core", monitors: ["a", "b"].map((name) => service(name, "unknown")) },
+                { name: "Rest", monitors: [service("c")] },
+            ],
+        };
+        expect(sentence(silent)).toBe("2 of 3 services have no data right now: a, b.");
+    });
 });
 
 describe("the chart over the whole page", () => {
@@ -458,5 +477,27 @@ describe("a page in each theme", () => {
             expect(text({ design }, { ...saved, groups: [], overall: "unknown" })).toContain(
                 "Subscribe with RSS",
             );
+        });
+
+    for (const design of DESIGN_IDS)
+        it(`${design} does not say that all is well when a service has no data or is not checked`, () => {
+            const fine = /All systems operational|Everything is up|not aware of any problems/;
+            const of = (overall: string, state: string) =>
+                text(
+                    { design },
+                    {
+                        ...saved,
+                        overall,
+                        groups: [{ name: "Core", monitors: [service("a", state), service("b")] }],
+                    },
+                );
+            expect(of("operational", "up")).toMatch(fine);
+            for (const [overall, state, headline] of [
+                ["unchecked", "unchecked", /not being checked/],
+                ["nodata", "unknown", /no data/],
+            ] as const) {
+                expect(of(overall, state)).not.toMatch(fine);
+                expect(of(overall, state)).toMatch(headline);
+            }
         });
 });
