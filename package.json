@@ -7,7 +7,7 @@
     "scripts": {
         "dev": "brick dev src/app.ts --client _brick/contract.ts --frontend 'vite --host localhost --port 5179 --strictPort'",
         "start": "brick start src/app.ts",
-        "test": "bun run contract && bun test test",
+        "test": "bun run contract && bun scripts/test.ts",
         "contract": "brick gen client src/app.ts",
         "typecheck": "bun run contract && tsc --noEmit",
         "build": "bun run contract && vite build && cp scripts/install.sh docker/compose.yml dist/",

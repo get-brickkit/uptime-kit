@@ -51,8 +51,10 @@ const adminOf = (url: string) => {
 };
 
 const theServer = () => `test Postgres at ${new URL(TEST_DATABASE_URL!).host}`;
+/** Ends the line of a run that lost its database, so that the runner starts no more files. */
+export const STOPPED = "No test ran past this point.";
 function stopRun(why: string): never {
-    console.error(`${why} No test ran past this point.`);
+    console.error(`${why} ${STOPPED}`);
     process.exit(1);
 }
 const stopFor = (error: Error & { code?: string }) =>

@@ -8,7 +8,7 @@ import { Effect, Exit, Redacted, Scope } from "effect";
 import { aliased, replaced } from "../scripts/leave-out";
 import { user } from "../src/auth-schema";
 import { databaseTls, ignoredDatabase, openDatabase } from "../src/pg";
-import { TEST_DATABASE_URL, hasDatabase, prepareDatabase } from "./db";
+import { DATABASE_TIMEOUT_MS, TEST_DATABASE_URL, hasDatabase, prepareDatabase } from "./db";
 
 describe("what the build leaves out", () => {
     it("is still where the build looks for it", () => {
@@ -127,7 +127,7 @@ describe.skipIf(!hasDatabase)("the app's database", () => {
         await prepareDatabase();
         const url = Redacted.make(TEST_DATABASE_URL!);
         db = await Effect.runPromise(openDatabase(url, 2).pipe(Scope.provide(scope)));
-    });
+    }, DATABASE_TIMEOUT_MS);
     afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)));
 
     it("tells how many rows a write changed, and Postgres's own error code", async () => {

@@ -15,7 +15,7 @@ import { Probe, probeLayer } from "../src/probe";
 import { dailyStats, incidents, monitors } from "../src/schema";
 import { defaultNet } from "../src/ssrf";
 import { describeDatabase } from "./db";
-import { crudOf, expectStatus, fakeProbe, open, world } from "./helpers";
+import { crudOf, expectStatus, fakeProbe, open, unhurried, world } from "./helpers";
 import { itNeedsPing } from "./ping";
 
 type Target = Parameters<typeof judge>[0];
@@ -62,6 +62,8 @@ describe("status codes", () => {
     });
 });
 
+const wasStopped = (error: string | null) => error?.includes("was stopped") === true;
+
 describe("json path", () => {
     const doc = { a: { b: [{ c: 5 }, "x"] }, ok: true, name: "Ada" };
     it("picks dotted keys and indexes", () => {
@@ -81,14 +83,14 @@ describe("json path", () => {
         ["name", "regex", "^A.a$", true],
         ["ok", "==", "true", true],
     ])("%s %s %s is %p", async (path, op, expected, holds) => {
-        expect((await jsonQueryError(JSON.stringify(doc), path, op, expected)) === null).toBe(
-            holds,
-        );
+        const ask = () => jsonQueryError(JSON.stringify(doc), path, op, expected);
+        expect((await unhurried(ask, wasStopped)) === null).toBe(holds);
     });
     it("names what is wrong", async () => {
         expect(await jsonQueryError("<html>", "a", "==", "1")).toBe("the response is not JSON");
         expect(await jsonQueryError("{}", "a", "==", "1")).toBe("a is not in the response");
-        expect(await jsonQueryError('{"a":1}', "a", "regex", "(")).toContain("regular expression");
+        const broken = () => jsonQueryError('{"a":1}', "a", "regex", "(");
+        expect(await unhurried(broken, wasStopped)).toContain("not a valid regular expression");
     });
     it("stops a regular expression that backtracks for too long, and keeps serving", async () => {
         const started = performance.now();
@@ -166,7 +168,11 @@ describe("judging the http options", () => {
         expect((await q("contains", "k")).ok).toBe(true);
         expect((await q("<", "4", "data.count")).ok).toBe(true);
         expect((await q(">", "4", "data.count")).ok).toBe(false);
-        expect((await q("regex", "^o")).ok).toBe(true);
+        const regex = await unhurried(
+            () => q("regex", "^o"),
+            (outcome) => wasStopped(outcome.error),
+        );
+        expect(regex.ok).toBe(true);
         expect((await q("==", "x", "data.missing")).error).toBe(
             "data.missing is not in the response",
         );

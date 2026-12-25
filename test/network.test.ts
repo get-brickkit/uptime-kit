@@ -327,8 +327,17 @@ const parts = async (
     const { latencyMs, timing } = (result as any).success;
     const sum = Object.values(timing).reduce<number>((a, b) => a + ((b as number) ?? 0), 0);
     expect(sum).toBeLessThanOrEqual(latencyMs);
-    return timing;
+    return { ...timing, latencyMs };
 };
+
+/**
+ * Connecting and waiting do not hold what the test itself held the check up for. Compared with the whole check, and
+ * not with a fixed limit, which a busy machine goes over. Each time is rounded on its own.
+ */
+const expectWithout = (
+    timing: { connectMs: number; waitMs: number; latencyMs: number },
+    heldMs: number,
+) => expect(timing.connectMs + timing.waitMs).toBeLessThanOrEqual(timing.latencyMs - heldMs + 3);
 
 describe("where an http check spends its time", () => {
     it("has no DNS or TLS for a plain request to an address, and a download only when the body is read", async () => {
@@ -356,14 +365,20 @@ describe("where an http check spends its time", () => {
 
     it("counts a slow resolver as DNS, not as connecting or waiting", async () => {
         const server = serve(() => new Response("ok"));
+        let sleptMs = 0;
         const net = {
-            resolve: async () => (await Bun.sleep(100), ["127.0.0.1"]),
+            resolve: async () => {
+                const started = performance.now();
+                await Bun.sleep(100);
+                // The check looks the name up twice: once to judge it, and once to connect.
+                sleptMs += performance.now() - started;
+                return ["127.0.0.1"];
+            },
             allowed: () => true,
         };
         const timing = await parts(`http://slow.test:${server.port}/`, { net });
         expect(timing.dnsMs).toBeGreaterThanOrEqual(80);
-        expect(timing.connectMs).toBeLessThan(80);
-        expect(timing.waitMs).toBeLessThan(80);
+        expectWithout(timing, sleptMs);
     });
 
     it("adds up the parts of every redirect hop", async () => {
@@ -512,10 +527,13 @@ describe("cert probe", () => {
             fetch: () => new Response("secure"),
         });
         servers.push(server);
+        let heldMs = 0;
         const slow = createServer((client) => {
             client.once("data", (hello) => {
+                const started = performance.now();
                 client.pause();
                 setTimeout(() => {
+                    heldMs = performance.now() - started;
                     const upstream = connect(server.port!, "127.0.0.1", () => {
                         upstream.write(hello);
                         client.pipe(upstream).pipe(client);
@@ -542,10 +560,9 @@ describe("cert probe", () => {
             }),
         );
         expect(trusting._tag).toBe("Failure");
-        const { timing } = (result as any).success;
+        const { timing, latencyMs } = (result as any).success;
         expect(timing.tlsMs).toBeGreaterThanOrEqual(100);
-        expect(timing.connectMs).toBeLessThan(100);
-        expect(timing.waitMs).toBeLessThan(100);
+        expectWithout({ ...timing, latencyMs }, heldMs);
     });
 });
 

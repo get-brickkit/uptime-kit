@@ -27,7 +27,9 @@ bun run build
 TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun run test
 ```
 
-The tests make that database if it is missing, and **empty it before each test**. Without `TEST_DATABASE_URL` the database tests are skipped, so look at the skip count.
+Up to eight test files run side by side. Each has a database of its own, named after yours (`uptime_kit_test_part1` and so on), which the run makes, **empties before each test** and drops at the end. `TEST_PARTS=2` runs fewer at once, for a busy machine. The end of the run names every test that was skipped. Without `TEST_DATABASE_URL` those are all the database tests, so it only says how many.
+
+You see the output of failed tests only. For one file, `bun run test test/api.test.ts` does the same, and `bun test test/api.test.ts` prints everything. That one uses the database you name as it is, empties it and keeps it.
 
 ### The executable
 

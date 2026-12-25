@@ -3,6 +3,7 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
+import postgres from "postgres";
 import { clientIp } from "../src/client-ip";
 import { createMailer, encryptSecret } from "../src/mail";
 import { Mailer, NotifyFailed, type Mail } from "../src/notify";
@@ -460,12 +461,30 @@ suite("subscribing", () => {
         expect(t.to("ann@example.com")).toHaveLength(1);
     });
 
-    it("mails an address once when two people ask for it at the same moment", async () => {
-        const t = await setup();
-        const asked = await Promise.all(
-            Array.from({ length: 4 }, () => t.subscribe("ann@example.com")),
-        );
-        for (const answer of asked) await expectStatus(answer, 200);
+    it("mails an address once when people ask for it at the same moment", async () => {
+        const t = await setup({}, { maxConnections: 4 });
+        const holder = postgres(TEST_DATABASE_URL!, { max: 1 });
+        const watcher = postgres(TEST_DATABASE_URL!, { max: 1 });
+        const asked: Promise<Response>[] = [];
+        try {
+            // The table can be read and not written, so each has read all it wants to before any of them writes.
+            await holder.begin(async (sql) => {
+                await sql`LOCK TABLE status_subscribers IN SHARE MODE`;
+                for (let i = 0; i < 3; i++) asked.push(t.subscribe("ann@example.com"));
+                for (const end = Date.now() + 20_000; ;) {
+                    const [row] = await watcher`
+                        SELECT count(*)::int AS waiting FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+                    if (row!.waiting === asked.length) break;
+                    if (Date.now() > end) throw new Error("the requests never reached the table");
+                    await Bun.sleep(10);
+                }
+            });
+            for (const answer of await Promise.all(asked)) await expectStatus(answer, 200);
+        } finally {
+            await holder.end();
+            await watcher.end();
+        }
         await t.x.settle();
         expect(t.to("ann@example.com")).toHaveLength(1);
     });

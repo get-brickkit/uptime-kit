@@ -9,7 +9,7 @@ import { checks, incidents, monitorAlerts, monitors } from "../src/schema";
 import { Checks, Queries } from "../src/services/uptime/context";
 import { database } from "../src/services/uptime/uptime.service";
 import { describeDatabase } from "./db";
-import { crudOf, expectStatus, open } from "./helpers";
+import { crudOf, expectStatus, open, unhurried } from "./helpers";
 
 const HOUR = 3_600_000;
 
@@ -64,6 +64,12 @@ afterEach(() => {
     globalThis.Worker = RealWorker;
 });
 
+const matched = (matchers: Parameters<typeof matchLabels>[0], sets: Record<string, string>[]) =>
+    unhurried(
+        () => matchLabels(matchers, sets),
+        (answer) => !answer.settled,
+    );
+
 describe("matchers", () => {
     const read = (text: string) => parseMatchers(text) as any[];
 
@@ -95,7 +101,7 @@ describe("matchers", () => {
 
     it("runs Unicode classes, and punctuation escaped as Alertmanager allows", async () => {
         const match = async (regex: string, a: string) =>
-            (await matchLabels(read(`a=~"${regex}"`), [{ a }])).matches[0];
+            (await matched(read(`a=~"${regex}"`), [{ a }])).matches[0];
         expect(await match("\\p{L}+", "café")).toBe(true);
         expect(await match("\\p{L}+", "42")).toBe(false);
         expect(await match("web\\-1\\:9100", "web-1:9100")).toBe(true);
@@ -110,7 +116,7 @@ describe("matchers", () => {
         const written = "web\\-".repeat(70);
         const matchers = read(`a=~"${written}"`);
         expect(matchers).toHaveLength(1);
-        expect(await matchLabels(matchers, [{ a: "web-".repeat(70) }])).toEqual({
+        expect(await matched(matchers, [{ a: "web-".repeat(70) }])).toEqual({
             matches: [true],
             settled: true,
         });
@@ -159,7 +165,7 @@ describe("matchers", () => {
             { severity: "warning", service: "web" },
             { severity: "critical" },
         ];
-        const match = async (text: string) => (await matchLabels(read(text), sets)).matches;
+        const match = async (text: string) => (await matched(read(text), sets)).matches;
         expect(await match('severity=critical, service=~"api|web"')).toEqual([
             true,
             false,
@@ -181,10 +187,19 @@ describe("matchers", () => {
     });
 
     it("starts no Worker when there is no alert to test", async () => {
-        stall();
-        const started = Date.now();
+        let workers = 0;
+        globalThis.Worker = class {
+            constructor() {
+                workers++;
+            }
+            postMessage() {}
+            terminate() {}
+        } as unknown as typeof Worker;
         await matchLabels(read('a=~"b"'), []);
-        expect(Date.now() - started).toBeLessThan(100);
+        expect(workers).toBe(0);
+        // It is counted when there is one.
+        await matchLabels(read('a=~"b"'), [{ a: "b" }]);
+        expect(workers).toBe(1);
     });
 
     it("stops a regex that would take minutes, and then does not filter on it", async () => {
