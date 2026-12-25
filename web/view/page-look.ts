@@ -264,7 +264,12 @@ export const previewPane = (h: H, model: Model, page: StatusPage): Html => {
                           h.DataAttribute(
                               "page",
                               JSON.stringify({
-                                  page: previewPage(saved, draft, { state, mode, now: model.now }),
+                                  page: previewPage(saved, draft, {
+                                      state,
+                                      mode,
+                                      now: model.now,
+                                      mail: model.workspace?.mail === true,
+                                  }),
                                   now: model.now,
                               }),
                           ),

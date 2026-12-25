@@ -70,7 +70,7 @@ const down = (page: PublicPage, now: number): PublicPage => {
 export const previewPage = (
     saved: PublicPage,
     draft: StatusPage,
-    show: { state: Scenario; mode: "light" | "dark"; now: number },
+    show: { state: Scenario; mode: "light" | "dark"; now: number; mail: boolean },
 ): PublicPage => {
     const page = show.state === "down" ? down(saved, show.now) : fine(saved);
     return {
@@ -82,7 +82,8 @@ export const previewPage = (
         customCss: safeCss(draft.customCss),
         theme: show.mode,
         look: lookSettings(draft),
-        subscribe: draft.emailUpdates !== "off",
+        // Visitors see the form only where the server can send mail.
+        subscribe: show.mail && draft.emailUpdates !== "off",
         groups: draft.showCertExpiry
             ? page.groups
             : page.groups.map((g) => ({

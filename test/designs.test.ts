@@ -319,31 +319,45 @@ const page: StatusPage = {
 
 describe("the editor's preview", () => {
     it("shows the unsaved settings, cleaned as saving would clean them", () => {
-        const shown = previewPage(saved, page, { state: "fine", mode: "dark", now: 0 });
+        const shown = previewPage(saved, page, { state: "fine", mode: "dark", now: 0, mail: true });
         expect(shown).toMatchObject({ title: "Typed", theme: "dark", logoUrl: "" });
         expect(shown.look.design).toBe("midnight");
         expect(shown.customCss).not.toMatch(/import|evil|style/);
         expect(shown.groups[0]!.monitors[0]!.certDaysLeft).toBeNull();
     });
 
+    it("shows the subscribe form only when it is on and the server can send mail", () => {
+        const show = { state: "fine", mode: "light", now: 0 } as const;
+        const on = { ...page, emailUpdates: "all" };
+        expect(previewPage(saved, on, { ...show, mail: true }).subscribe).toBe(true);
+        expect(previewPage(saved, on, { ...show, mail: false }).subscribe).toBe(false);
+        expect(previewPage(saved, page, { ...show, mail: true }).subscribe).toBe(false);
+    });
+
     it("can play a good day and a bad one with the page's own monitors", () => {
-        const good = previewPage(saved, page, { state: "fine", mode: "light", now: 0 });
+        const good = previewPage(saved, page, { state: "fine", mode: "light", now: 0, mail: true });
         expect(good.overall).toBe("operational");
         expect(good.incidents).toEqual([]);
         expect(good.groups[0]!.monitors.map((m) => m.state)).toEqual(["up", "up"]);
-        const bad = previewPage(saved, page, { state: "down", mode: "light", now: 1e12 });
+        const bad = previewPage(saved, page, {
+            state: "down",
+            mode: "light",
+            now: 1e12,
+            mail: true,
+        });
         expect(bad.overall).toBe("degraded");
         expect(bad.groups[0]!.monitors.map((m) => m.state)).toEqual(["down", "up"]);
         expect(bad.incidents).toEqual([{ monitor: "Site", since: 1e12 - 18 * 60_000 }]);
         expect(bad.posts).toHaveLength(1);
         const one = { ...saved, groups: [{ name: "Core", monitors: [service("Site")] }] };
-        expect(previewPage(one, page, { state: "down", mode: "light", now: 1e12 }).overall).toBe(
-            "outage",
-        );
+        expect(
+            previewPage(one, page, { state: "down", mode: "light", now: 1e12, mail: true }).overall,
+        ).toBe("outage");
         const none = { ...saved, groups: [] };
-        expect(previewPage(none, page, { state: "down", mode: "light", now: 1e12 }).overall).toBe(
-            "unknown",
-        );
+        expect(
+            previewPage(none, page, { state: "down", mode: "light", now: 1e12, mail: true })
+                .overall,
+        ).toBe("unknown");
     });
 
     it("stays on the page it was sent, whatever is clicked in it", () => {
