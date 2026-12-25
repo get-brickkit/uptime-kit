@@ -11,6 +11,7 @@ import {
     isNull,
     lt,
     lte,
+    max,
     sql,
 } from "drizzle-orm";
 import { Effect, Schema } from "effect";
@@ -26,7 +27,7 @@ import type { uptimeEvents } from "./events";
 import type { LastFailure } from "./last-failure";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
-import { checks, locationChecks, locations, monitors } from "./schema";
+import { channels, checks, locationChecks, locations, monitors } from "./schema";
 import { hashToken } from "./tokens";
 import { countVotes, decide } from "./votes";
 
@@ -96,25 +97,52 @@ export async function locationsOf(db: any, orgId: string, now: number): Promise<
 export const onlineIds = (list: readonly LocationView[]) =>
     new Set(list.filter((l) => l.status === "online").map((l) => l.id));
 
+/** So many tries that nobody answered, or intervals without an answer, and a monitor counts as not checked. */
+const LOST_AFTER = 3;
+const LOST_MS = 180_000;
+
 /**
- * True when nothing checks a monitor that should be checked: no chosen location is there, or none has answered
- * for three intervals. Its state is then the last one seen, and must not pass for news.
+ * True when nothing checks a monitor that should be checked: no chosen location is there, or none has answered for
+ * three tries or three intervals. With a long interval the tries come first: they are 5 minutes apart at most. Its state
+ * is then the last one seen, and must not pass for news.
  */
 export function unchecked(
     m: Pick<
         MonitorRow,
-        "paused" | "locationIds" | "intervalSec" | "lastCheckedAt" | "undecidedAt" | "createdAt"
+        | "paused"
+        | "locationIds"
+        | "intervalSec"
+        | "lastCheckedAt"
+        | "undecidedAt"
+        | "createdAt"
+        | "unanswered"
     >,
     online: ReadonlySet<string>,
     now: number,
 ): boolean {
     if (!isLocated(m) || m.paused) return false;
+    if (!m.locationIds.some((id) => online.has(id))) return true;
+    const silentMs = now - Math.max(m.lastCheckedAt ?? m.createdAt, m.undecidedAt ?? 0);
     return (
-        !m.locationIds.some((id) => online.has(id)) ||
-        now - Math.max(m.lastCheckedAt ?? m.createdAt, m.undecidedAt ?? 0) >
-            Math.max(3 * m.intervalSec * 1000, 180_000)
+        silentMs > LOST_MS &&
+        (m.unanswered >= LOST_AFTER || silentMs > LOST_AFTER * m.intervalSec * 1000)
     );
 }
+
+/** The locations where the last thing that came of a monitor's check is that it crashed. */
+export const brokenAt = (m: Pick<MonitorRow, "locationIds" | "broken">) =>
+    m.locationIds.flatMap((id) => {
+        const at = m.broken[id];
+        return at === undefined ? [] : [{ id, at }];
+    });
+
+/** When a location last answered for it. */
+const heardAt = (m: MonitorRow) => Math.max(m.lastCheckedAt ?? 0, m.undecidedAt ?? 0);
+/** Where its check crashed since then. */
+const brokenSince = (m: MonitorRow) => brokenAt(m).filter(({ at }) => at > heardAt(m));
+
+/** A team hears at most this often that checks crash, however many monitors have it. */
+const BROKEN_NOTICE_MS = 3_600_000;
 
 /** The longest wait after a round that nobody answered: a location may only have restarted. */
 const ASK_AGAIN_SEC = 300;
@@ -257,6 +285,10 @@ export function createRounds<J, E, R>(deps: {
                         roundAt,
                         bootedAt,
                     );
+                    // An answer ends it, silence does not.
+                    const broken = Object.fromEntries(
+                        brokenAt(m).flatMap(({ id, at }) => (answers.has(id) ? [] : [[id, at]])),
+                    );
                     const names = new Map(
                         (await locationsOf(tx, m.orgId, roundAt)).map((l) => [l.id, l.name]),
                     );
@@ -276,6 +308,8 @@ export function createRounds<J, E, R>(deps: {
                         .set({
                             roundAt: null,
                             roundDeadline: answers.size === 0 ? roundAt : null,
+                            unanswered: answers.size === 0 ? m.unanswered + 1 : 0,
+                            broken,
                             votes,
                             ...undecided,
                             // Not due again while the result is being saved, which sets the round's own time.
@@ -323,6 +357,48 @@ export function createRounds<J, E, R>(deps: {
                     roundAt: locationChecks.roundAt,
                 });
             return row as { monitorId: string; roundAt: number } | undefined;
+        });
+
+    /** A location's word that the check crashed there: no answer, so it leaves the round like a silent one. */
+    const crashed = (l: { id: string; name: string }, lease: string, now: number) =>
+        Effect.gen(function* () {
+            const row = yield* q(() =>
+                db.transaction(async (tx: any) => {
+                    const mine = and(
+                        eq(locationChecks.id, lease),
+                        eq(locationChecks.locationId, l.id),
+                        isNotNull(locationChecks.leasedAt),
+                        isNull(locationChecks.reportedAt),
+                    );
+                    const [seen] = await tx.select().from(locationChecks).where(mine);
+                    if (!seen) return null;
+                    // The monitor first, as `close` does.
+                    const [m] = (await tx
+                        .select()
+                        .from(monitors)
+                        .where(
+                            and(
+                                eq(monitors.id, seen.monitorId),
+                                eq(monitors.roundAt, seen.roundAt),
+                                gte(monitors.roundDeadline, now),
+                            ),
+                        )
+                        .for("update")) as MonitorRow[];
+                    if (!m) return null;
+                    const left = await tx
+                        .delete(locationChecks)
+                        .where(mine)
+                        .returning({ id: locationChecks.id });
+                    if (left.length === 0) return null;
+                    await tx
+                        .update(monitors)
+                        .set({ broken: { ...m.broken, [l.id]: seen.roundAt } })
+                        .where(eq(monitors.id, m.id));
+                    return seen as { monitorId: string; roundAt: number };
+                }),
+            ) as Effect.Effect<{ monitorId: string; roundAt: number } | null>;
+            if (!row) return;
+            yield* close(row.monitorId, row.roundAt);
         });
 
     const start = (m: MonitorRow, asked = Date.now()) =>
@@ -409,6 +485,13 @@ export function createRounds<J, E, R>(deps: {
                             .limit(1) as Promise<(typeof checks.$inferSelect)[]>,
                 );
                 if (row) return row;
+                // Closed, and nobody answered it: a verdict that is still being saved leaves no deadline.
+                if (
+                    now.roundAt === null &&
+                    (now.roundDeadline ?? 0) >= roundAt &&
+                    brokenAt(now).some(({ at }) => at >= roundAt)
+                )
+                    return "broken" as const;
                 if (Date.now() >= until) return "waiting" as const;
                 yield* Effect.sleep(200);
             }
@@ -463,10 +546,81 @@ export function createRounds<J, E, R>(deps: {
                 );
         });
 
+    /**
+     * Tells of the monitors that nothing checks because the check crashes: once for each until it is checked again.
+     * Those that follow within the hour wait, and are told together. One message goes to each channel of the locations.
+     */
+    const detectBroken = (now: number) =>
+        Effect.gen(function* () {
+            const lost = yield* q(
+                () =>
+                    db
+                        .select()
+                        .from(monitors)
+                        .where(
+                            and(eq(monitors.paused, false), gte(monitors.unanswered, LOST_AFTER)),
+                        ) as Promise<MonitorRow[]>,
+            );
+            const untold = lost.filter(
+                (m) =>
+                    brokenSince(m).length > 0 &&
+                    (m.brokenToldAt === null || m.brokenToldAt <= heardAt(m)),
+            );
+            for (const [orgId, found] of Map.groupBy(untold, (m) => m.orgId)) {
+                const all = yield* list(orgId, now);
+                const online = onlineIds(all);
+                const mine = found.filter((m) => unchecked(m, online, now));
+                const ids = new Set(mine.flatMap((m) => brokenSince(m).map(({ id }) => id)));
+                const places = all.filter((l) => ids.has(l.id));
+                if (places.length === 0) continue;
+                const known = yield* q(
+                    () =>
+                        db
+                            .select({ id: channels.id })
+                            .from(channels)
+                            .where(eq(channels.orgId, orgId)) as Promise<{ id: string }[]>,
+                );
+                // The owners are told for a channel that was deleted, as for none.
+                const tells = (l: LocationView) =>
+                    known.find((c) => c.id === l.channelId)?.id ?? null;
+                yield* Brick.runInTransaction(yield* brickDb, (tx: any) =>
+                    Effect.gen(function* () {
+                        const [last] = yield* tx
+                            .select({ at: max(monitors.brokenToldAt) })
+                            .from(monitors)
+                            .where(eq(monitors.orgId, orgId)) as Effect.Effect<
+                            { at: number | null }[],
+                            Error
+                        >;
+                        if (last?.at && now - Number(last.at) < BROKEN_NOTICE_MS) return;
+                        yield* tx
+                            .update(monitors)
+                            .set({ brokenToldAt: now })
+                            .where(
+                                inArray(
+                                    monitors.id,
+                                    mine.map((m) => m.id),
+                                ),
+                            ) as Effect.Effect<unknown, Error>;
+                        for (const [first] of Map.groupBy(places, tells).values())
+                            yield* Brick.emitEvent(events.checksBroken, {
+                                orgId,
+                                locationId: first!.id,
+                                name: first!.name,
+                                monitors: mine.map((m) => m.name),
+                                locations: places.map((l) => l.name),
+                                at: now,
+                            });
+                    }),
+                );
+            }
+        });
+
     const sweep = (now = Date.now()) =>
         Effect.gen(function* () {
             yield* closeExpired(now);
             yield* detectOffline(now);
+            yield* detectBroken(now);
         });
 
     const lease = (l: typeof locations.$inferSelect, slots: number, now: number) =>
@@ -598,11 +752,13 @@ export function createRounds<J, E, R>(deps: {
                     console.warn(
                         `[uptime] A check broke at ${l.name}: ${JSON.stringify(result.error!.slice(0, 200))}`,
                     );
+                    yield* crashed(l, result.lease, now);
                     continue;
                 }
                 const filled = yield* accept(l.id, result.lease, result, now);
                 if (filled) yield* close(filled.monitorId, filled.roundAt);
             }
+            for (const lease of request.broken ?? []) yield* crashed(l, lease, now);
             const jobs = yield* lease(l, request.slots, now);
             return { status: 200, body: { jobs, waitMs: POLL_MS } } as SyncAnswer;
         });

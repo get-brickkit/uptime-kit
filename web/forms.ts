@@ -534,6 +534,7 @@ export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
         ...now,
         unchecked: m.unchecked && located,
         undecided: m.undecided && located,
+        broken: m.broken.filter((b) => now.locationIds.includes(b.id)),
         target:
             url ||
             (MONITOR_KINDS[row.type].address === "hostPort"

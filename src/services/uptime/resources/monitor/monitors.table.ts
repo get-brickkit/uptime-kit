@@ -87,6 +87,12 @@ export const monitors = pgTable(
         undecidedAt: ms("undecided_at"),
         /** How long it has been undecided, since all answered or enough said up. */
         undecidedMs: integer("undecided_ms").notNull().default(0),
+        /** The round in which the check crashed at a location, by location, until that location answers. */
+        broken: jsonb("broken").$type<Record<string, number>>().notNull().default({}),
+        /** Rounds in a row that no location answered. */
+        unanswered: integer("unanswered").notNull().default(0),
+        /** When the owners were last told that nothing checks it because the check crashes. */
+        brokenToldAt: ms("broken_told_at"),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),

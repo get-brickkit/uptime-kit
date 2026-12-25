@@ -14,8 +14,10 @@ export const MAX_SLOTS = 64;
 const Int = (min: number, max: number) =>
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(min), Schema.isLessThanOrEqualTo(max));
 
+const Lease = Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/));
+
 export const Result = Schema.Struct({
-    lease: Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/)),
+    lease: Lease,
     ok: Schema.Boolean,
     status: Schema.NullOr(Int(0, 999)),
     latencyMs: Int(0, 3_600_000),
@@ -30,6 +32,11 @@ export const SyncRequest = Schema.Struct({
     slots: Int(0, MAX_SLOTS),
     /** Each is read as a `Result` on its own. */
     results: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_SLOTS)),
+    /**
+     * The leases whose check crashed in the worker. Not a kind of `Result`: a server of 0.2.0 would count it as down.
+     * Optional, as servers and workers up to 0.2.1 do not know it. Why it crashed stays in the worker's log.
+     */
+    broken: Schema.optional(Schema.Array(Lease).check(Schema.isMaxLength(MAX_SLOTS))),
 });
 
 /** What only the server uses: it reads the status page of a provider itself. */

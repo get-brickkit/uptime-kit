@@ -9,6 +9,7 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "./channels";
+import { listNames } from "./logic";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
@@ -25,7 +26,13 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
 }
 
 export interface Notice {
-    event: "monitor.down" | "monitor.up" | "location.offline" | "location.online" | "test";
+    event:
+        | "monitor.down"
+        | "monitor.up"
+        | "location.offline"
+        | "location.online"
+        | "location.broken"
+        | "test";
     title: string;
     text: string;
     monitor?: { id: string; name: string; url?: string };
@@ -95,6 +102,7 @@ const statusOf = (notice: Notice) =>
         "monitor.up": "up",
         "location.offline": "offline",
         "location.online": "online",
+        "location.broken": "broken",
         test: "test",
     })[notice.event];
 
@@ -103,7 +111,10 @@ const subjectOf = (notice: Notice) =>
 
 /** The key a notice's incident goes by in PagerDuty and Opsgenie, so an up resolves what a down opened. */
 const dedupKey = (notice: Notice) =>
-    notice.event === "test" ? "uptime-kit:test" : `uptime-kit:${subjectOf(notice)}`;
+    notice.event === "test"
+        ? "uptime-kit:test"
+        : // Of its own: that the location calls again does not repair the check.
+          `uptime-kit:${subjectOf(notice)}${notice.event === "location.broken" ? ":broken" : ""}`;
 
 /** A standard-webhooks signature: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body` under the secret's key. */
 export function signWebhook(secret: string, id: string, timestamp: number, body: string) {
@@ -164,7 +175,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
     const status = statusOf(notice);
-    const down = notice.event === "monitor.down" || notice.event === "location.offline";
+    const down = ["monitor.down", "location.offline", "location.broken"].includes(notice.event);
     const test = notice.event === "test";
     switch (channel.kind) {
         case "webhook": {
@@ -545,6 +556,20 @@ export const offlineNotice = (
     text: `The location ${location.name} stopped calling ${describeDuration(at - since)} ago. The monitors it checks wait for its answer for up to 10 minutes, and then go by their other locations.${
         upgrade ? " It runs another version than the server: upgrade it." : ""
     }`,
+    location,
+    at,
+});
+
+/** Of the monitors that nothing checks, because the check crashes. It says nothing about what they watch. */
+export const brokenNotice = (
+    location: { id: string; name: string },
+    monitors: readonly string[],
+    locations: readonly string[],
+    at: number,
+): Notice => ({
+    event: "location.broken",
+    title: `[NOT CHECKED] ${monitors.length === 1 ? monitors[0] : `${monitors.length} monitors`}`,
+    text: `Nothing checks ${listNames(monitors)} now: the check itself broke at ${listNames(locations)}, and no other location answers. This is a fault in Wakebird and says nothing about what you monitor. The log of the location says why. If the location runs an older version than the server, upgrade it.`,
     location,
     at,
 });

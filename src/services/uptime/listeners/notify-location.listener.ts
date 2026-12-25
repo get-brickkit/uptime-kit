@@ -5,6 +5,7 @@ import {
     APPRISE_LIMIT_MS,
     Mailer,
     Notifier,
+    brokenNotice,
     NotifyFailed,
     offlineNotice,
     onlineNotice,
@@ -17,7 +18,7 @@ import {
     setOwnerMailFailure,
     type Part,
 } from "../../../last-failure";
-import { Db } from "../context";
+import { Db, Smtp } from "../context";
 import { ownersOf } from "../helpers";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
@@ -35,7 +36,7 @@ const REFUSED = ":refused";
  */
 export const notifyLocation = uptime.listener({
     name: "notify-location",
-    on: [events.locationOffline, events.locationOnline],
+    on: [events.locationOffline, events.locationOnline, events.checksBroken],
     maxAttempts: ALERT_ATTEMPTS,
     run: function* (delivery) {
         const db = yield* Db;
@@ -46,6 +47,8 @@ export const notifyLocation = uptime.listener({
             since: number;
             at: number;
             upgrade?: boolean;
+            monitors: string[];
+            locations: string[];
         };
         const back = delivery.name === events.locationOnline.name;
         const [location] = (yield* q(() =>
@@ -67,7 +70,9 @@ export const notifyLocation = uptime.listener({
         const who = { id: location.id, name: p.name };
         const notice = back
             ? onlineNotice(who, p.at)
-            : offlineNotice(who, p.since, p.upgrade === true, p.at);
+            : delivery.name === events.checksBroken.name
+              ? brokenNotice(who, p.monitors, p.locations, p.at)
+              : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
         const once = (key: string, send: Effect.Effect<void, NotifyFailed>) =>
             Effect.gen(function* (): Effect.fn.Return<Part["result"], unknown> {
@@ -137,10 +142,16 @@ export const notifyLocation = uptime.listener({
             }
             const owners = yield* q(() => ownersOf(db, p.orgId));
             const mailer = yield* Mailer;
+            const smtp = yield* Smtp;
+            const configured = yield* q(() => smtp.configured());
             const keyOf = (owner: { id: string }) => `${delivery.deliveryId}:${owner.id}`;
             const parts = yield* keepLastFailure(
                 db,
-                (failure) => setOwnerMailFailure(db, location, failure),
+                (failure) =>
+                    // Without a mail server the mail only goes to the log, which repairs nothing.
+                    failure || configured
+                        ? setOwnerMailFailure(db, location, failure)
+                        : Effect.void,
                 delivery.attempt,
                 owners.map(keyOf),
                 { monitor: null, location: who },

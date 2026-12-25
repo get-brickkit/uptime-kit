@@ -165,7 +165,7 @@ export function nextState(
     return { state: m.state, failures, transition: null };
 }
 
-const listNames = (all: readonly string[]) => {
+export const listNames = (all: readonly string[]) => {
     const names = all.length > 6 ? [...all.slice(0, 5), `${all.length - 5} more`] : all;
     return names.length < 2
         ? names.join("")

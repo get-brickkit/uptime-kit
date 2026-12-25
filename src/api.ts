@@ -55,6 +55,7 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
               locationRule: m.locationRule,
               checked: !m.unchecked,
               decided: !m.undecided,
+              broken: m.broken.map((b) => ({ location: b.name, at: iso(b.at) })),
           }),
     uptime24h: m.uptime24h,
     uptime30d: m.uptime30d,

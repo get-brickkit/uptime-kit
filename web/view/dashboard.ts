@@ -1198,29 +1198,34 @@ const uncheckedReason = (model: Model, m: MonitorView) => {
 
 type Seen = Detail["locations"][number];
 
-const locationList = (h: H, model: Model, list: readonly Seen[]): Html =>
+const locationList = (h: H, model: Model, m: MonitorView, list: readonly Seen[]): Html =>
     section(h, { title: "Each location" }, [
         listCard(
             h,
             "Locations of this monitor",
             list.map((l) => {
                 const status = LOCATION_STATUS[l.status];
+                const broke = m.broken.find((b) => b.id === l.id);
                 return listRow(h, l.id, {
                     title: l.name,
                     meta: [
                         meta(
                             h,
-                            l.last === null
-                                ? "No result in the last 24 hours"
-                                : `${l.last.ok ? formatMs(l.last.latencyMs) : (l.last.error ?? "failed")}, ${ago(model.now, l.last.at)}`,
+                            broke
+                                ? `The check broke, ${ago(model.now, broke.at)}`
+                                : l.last === null
+                                  ? "No result in the last 24 hours"
+                                  : `${l.last.ok ? formatMs(l.last.latencyMs) : (l.last.error ?? "failed")}, ${ago(model.now, l.last.at)}`,
                         ),
                     ],
                     end: [
                         l.status !== "online" && status
                             ? pill(h, status.tone, status.label)
-                            : l.last === null
-                              ? h.empty
-                              : pill(h, l.last.ok ? "up" : "down", l.last.ok ? "Up" : "Down"),
+                            : broke
+                              ? pill(h, "warn", "Check broke")
+                              : l.last === null
+                                ? h.empty
+                                : pill(h, l.last.ok ? "up" : "down", l.last.ok ? "Up" : "Down"),
                     ],
                 });
             }),
@@ -1323,6 +1328,14 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   ],
               )
             : h.empty,
+        m.broken.length > 0 && !m.paused
+            ? h.p(
+                  [h.Class("banner warn"), h.Role("status")],
+                  [
+                      `The check broke at ${m.broken.map((b) => `${b.name} (${dateTime(b.at)})`).join(", ")}. This is a fault in Wakebird, not in what you monitor, so it does not count as a failure. The log of the location says why.`,
+                  ],
+              )
+            : h.empty,
         m.undecided && !m.maintenance
             ? h.p(
                   [h.Class("banner warn"), h.Role("status")],
@@ -1391,7 +1404,9 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                 legend(h, LEGEND_BARS),
             ],
         ),
-        detail && detail.locations.length > 0 ? locationList(h, model, detail.locations) : h.empty,
+        detail && detail.locations.length > 0
+            ? locationList(h, model, m, detail.locations)
+            : h.empty,
         section(h, { title: "Incidents" }, [
             detail ? incidentList(h, model, detail.incidents) : loader(h, "Loading…"),
         ]),

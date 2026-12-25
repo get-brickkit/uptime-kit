@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { member, user } from "../src/auth-schema";
 import { combine, nextState } from "../src/logic";
 import {
+    brokenNotice,
     downNotice,
     Mailer,
     outgoing,
@@ -15,7 +16,15 @@ import {
 } from "../src/notify";
 import { Probe } from "../src/probe";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
-import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
+import {
+    channels,
+    checks,
+    dailyStats,
+    incidents,
+    locationChecks,
+    locations,
+    monitors,
+} from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
 import { countVotes, decide, type Votes } from "../src/votes";
 import { describeDatabase } from "./db";
@@ -1148,6 +1157,238 @@ suite("too few answers", () => {
     });
 });
 
+suite("a check that a location says it broke", () => {
+    const setup = async (fields: Record<string, unknown> = {}) => {
+        const box = mailbox();
+        const made = await start({ mailer: box.layer });
+        const { x, fra, bom } = made;
+        const m = await made.add({ locationIds: [fra.id, bom.id], intervalSec: 86_400, ...fields });
+        const crash = async (l: typeof fra) => {
+            const { jobs } = await l.call();
+            const broken = jobs.map((j) => j.lease);
+            await expectStatus(await l.sync([], { slots: 0, broken }), 200);
+            return broken;
+        };
+        const row = async () =>
+            (await x.db.select().from(monitors).where(eq(monitors.id, m.id)))[0];
+        /** As if the wait after a round that nobody answered were over. */
+        const again = async () => {
+            await x.db.update(monitors).set({ roundDeadline: Date.now() - 301_000 });
+            await x.checkDue();
+        };
+        /** A round that was up everywhere, a day ago, and the next one opened. */
+        const answered = async () => {
+            await x.checkDue();
+            await fra.answer(true);
+            await bom.answer(true);
+            await x.db.update(monitors).set({ lastCheckedAt: Date.now() - 86_400_000 });
+            await x.checkDue();
+        };
+        const told = async () => {
+            await x.sweep();
+            await x.settle();
+            return box.mail.splice(0);
+        };
+        return { ...made, m, crash, row, again, answered, told };
+    };
+
+    it("is on the monitor with the place and the time, is no vote, and goes with its next answer", async () => {
+        const { x, a, fra, bom, view, crash, answered, row, told } = await setup({
+            locationRule: "any",
+        });
+        await answered();
+        const opened = (await row()).roundAt;
+        await crash(fra);
+        expect((await view()).broken).toEqual([{ id: fra.id, name: "Frankfurt", at: opened }]);
+        await bom.answer(true);
+        // Every place that was asked has spoken, so nothing waits for the deadline.
+        expect((await row()).roundAt).toBeNull();
+        expect(await view()).toMatchObject({ state: "up", failures: 0, unchecked: false });
+        expect(await x.rows(incidents)).toEqual([]);
+        expect(await told()).toEqual([]);
+        const key = await a.call("/api/auth/api-key/create", {
+            name: "ci",
+            organizationId: a.orgId,
+        });
+        const api = (await (
+            await x.send("/api/v1/monitors", "GET", undefined, {
+                authorization: `Bearer ${key.key}`,
+            })
+        ).json()) as any;
+        expect(api.monitors[0].broken).toEqual([
+            { location: "Frankfurt", at: new Date(opened).toISOString() },
+        ]);
+
+        const next = async () => {
+            await x.db.update(monitors).set({ lastCheckedAt: 1, undecidedAt: null });
+            await x.checkDue();
+            await bom.answer(true);
+        };
+        // Silence is no answer, and leaves it there.
+        await next();
+        await x.sweep(Date.now() + 30_000);
+        expect((await view()).broken).toHaveLength(1);
+        await next();
+        await fra.answer(true);
+        expect((await view()).broken).toEqual([]);
+    });
+
+    it("counts for its own open lease only, and once", async () => {
+        const { x, fra, bom, crash, row } = await setup();
+        await x.checkDue();
+        const { jobs } = await fra.call();
+        const mine = jobs[0]!.lease;
+        await expectStatus(await bom.sync([], { slots: 0, broken: [mine] }), 200);
+        expect((await row()).broken).toEqual({});
+        await fra.sync([{ lease: mine, ...outcome(true) }], { slots: 0, broken: [mine] });
+        expect((await row()).broken).toEqual({});
+        await bom.call();
+        await x.sweep(Date.now() + 30_000);
+        await fra.sync([], { slots: 0, broken: [mine] });
+        expect((await row()).broken).toEqual({});
+        expect(await crash(bom)).toEqual([]);
+        await expectStatus(await fra.sync([], { broken: ["x"] }), 400);
+    });
+
+    it("is shown for a worker of 0.2.0 too, which sends it as a failure, without the reason", async () => {
+        const { fra, view, answered } = await setup();
+        await answered();
+        await fra.answer(false, { status: null, error: "the check broke: boom" });
+        const seen = await view();
+        expect(seen.broken).toMatchObject([{ name: "Frankfurt" }]);
+        expect(JSON.stringify(seen)).not.toContain("boom");
+    });
+
+    it("answers Check now at once when it broke everywhere", async () => {
+        const { a, m, fra, bom, crash, answered, x } = await setup();
+        await answered();
+        await x.sweep(Date.now() + 30_000);
+        const asked = a.raw("/api/uptime/check", { id: m.id });
+        const got = new Set<string>();
+        for (let i = 0; i < 200 && got.size < 2; i++)
+            for (const l of [fra, bom]) if ((await crash(l)).length > 0) got.add(l.id);
+        const response = await asked;
+        expect(response.status).toBe(400);
+        expect(await response.text()).toContain("The check broke");
+    });
+
+    it("is told to the owners once when it broke everywhere for three tries, and again after an answer in between", async () => {
+        const { x, a, fra, bom, view, crash, again, answered, told } = await setup();
+        await x.db.update(user).set({ email: "owner@example.com" }).where(eq(user.id, a.id));
+        const both = async () => {
+            await crash(fra);
+            await crash(bom);
+        };
+        await answered();
+        for (let i = 0; i < 3; i++) {
+            expect((await view()).unchecked).toBe(false);
+            expect(await told()).toEqual([]);
+            if (i > 0) await again();
+            await both();
+        }
+        expect(await view()).toMatchObject({ state: "up", unchecked: true });
+        const [mail, ...more] = await told();
+        expect(more).toEqual([]);
+        expect(mail).toMatchObject({ to: "owner@example.com", subject: "[NOT CHECKED] site" });
+        expect(mail!.text).toContain("the check itself broke at Frankfurt and Mumbai");
+        await again();
+        await both();
+        expect(await told()).toEqual([]);
+
+        await again();
+        await fra.answer(true);
+        await bom.answer(true);
+        expect(await view()).toMatchObject({ unchecked: false, broken: [] });
+        await x.db.update(monitors).set({
+            lastCheckedAt: Date.now() - 1_200_000,
+            brokenToldAt: Date.now() - 1_800_000,
+        });
+        for (let i = 0; i < 3; i++) {
+            await again();
+            await both();
+        }
+        expect(await view()).toMatchObject({ unchecked: true });
+        // Within the hour of the last message, it waits.
+        expect(await told()).toEqual([]);
+        await x.db.update(monitors).set({ brokenToldAt: Date.now() - 3_700_000 });
+        expect(await told()).toHaveLength(1);
+        expect(await told()).toEqual([]);
+    });
+
+    it("is one message for all monitors, to the channel of the location when it has one", async () => {
+        const { x, a, fra, bom, crash, again, add, told } = await setup();
+        const channel = await a.call("/api/uptime/channel", {
+            name: "ops",
+            kind: "webhook",
+            config: { url: "https://hooks.test/ops" },
+        });
+        await a.call("/api/uptime/save-location", {
+            id: fra.id,
+            name: "Frankfurt",
+            channelId: channel.id,
+        });
+        await add({ name: "shop", locationIds: [fra.id, bom.id] });
+        await x.db.update(monitors).set({ createdAt: 1 });
+        await x.checkDue();
+        for (let i = 0; i < 3; i++) {
+            if (i > 0) await again();
+            await crash(fra);
+            await crash(bom);
+        }
+        expect((await told()).map((mail) => mail.subject)).toEqual(["[NOT CHECKED] 2 monitors"]);
+        expect(x.notifier.sent.map((s) => [s.target, s.notice.event])).toEqual([
+            ["https://hooks.test/ops", "location.broken"],
+        ]);
+        // With the channel gone the owners are told for both, and once.
+        await x.db.delete(channels).where(eq(channels.id, channel.id));
+        await x.db.update(monitors).set({ brokenToldAt: null });
+        expect(await told()).toHaveLength(1);
+        expect(x.notifier.sent[0]!.notice.text).toMatch(
+            /Nothing checks (site and shop|shop and site) now/,
+        );
+    });
+
+    it("names no location that crashed before the last answer and is only silent since", async () => {
+        const { x, fra, bom, crash, again, answered, told } = await setup();
+        await answered();
+        const heard = Date.now() - 86_400_000;
+        await x.db.update(monitors).set({ broken: { [fra.id]: heard - 60_000 } });
+        for (let i = 0; i < 3; i++) {
+            if (i > 0) await again();
+            await crash(bom);
+            await x.db.update(monitors).set({ roundDeadline: 1 });
+            await x.sweep();
+        }
+        const [mail] = await told();
+        expect(mail!.text).toContain("broke at Mumbai,");
+    });
+
+    it("is not told of a monitor that is only silent, but that one shows as not checked after three tries", async () => {
+        const { x, view, again, answered, told } = await setup();
+        await answered();
+        for (let i = 0; i < 3; i++) {
+            expect((await view()).unchecked).toBe(false);
+            if (i > 0) await again();
+            await x.db.update(monitors).set({ roundDeadline: 1 });
+            await x.sweep();
+        }
+        expect(await view()).toMatchObject({ state: "up", unchecked: true, broken: [] });
+        expect(await told()).toEqual([]);
+    });
+
+    it("opens an alert of its own in a pager, which the return of the location does not close", () => {
+        const pager = { kind: "pagerduty" as const, config: { routingKey: "k" } };
+        const who = { id: "l1", name: "Frankfurt" };
+        const sent = [brokenNotice(who, ["shop"], ["Frankfurt"], 1), onlineNotice(who, 2)].map(
+            (notice) => JSON.parse(outgoing(pager, notice)[0]!.body),
+        );
+        expect(sent.map((s) => [s.event_action, s.dedup_key])).toEqual([
+            ["trigger", "uptime-kit:location:l1:broken"],
+            ["resolve", "uptime-kit:location:l1"],
+        ]);
+    });
+});
+
 suite("a location that stops calling", () => {
     it("is told to the owners once, by mail, and again only after it came back", async () => {
         const box = mailbox();
@@ -1265,16 +1506,21 @@ suite("a location that stops calling", () => {
     });
 
     /** One location without a channel, whose owners' mail goes as `answer` says. */
-    const mailing = async (answer: (to: string, tries: number) => NotifyFailed | null) => {
+    const mailing = async (
+        answer: (to: string, tries: number) => NotifyFailed | null | "hangs",
+        options: Parameters<typeof start>[0] = {},
+    ) => {
         const box = { answer, tries: 0 };
         const { x, a, fra, bom } = await start({
             mailer: Layer.succeed(Mailer, {
                 send: ({ to }) =>
                     Effect.suspend(() => {
                         const failed = box.answer(to, ++box.tries);
+                        if (failed === "hangs") return Effect.never;
                         return failed ? Effect.fail(failed) : Effect.void;
                     }),
             }),
+            ...options,
         });
         await x.db.delete(locations).where(eq(locations.id, bom.id));
         const failure = async () =>
@@ -1339,15 +1585,47 @@ suite("a location that stops calling", () => {
             .where(eq(member.userId, other.id));
         await silence();
         expect(box.tries).toBe(3);
-        expect((await failure()).reason).toContain("gone");
+        expect((await failure()).reason).toBe("gone");
         expect(JSON.stringify(await failure())).not.toContain("@");
     });
 
+    it("keeps a final refusal at once, in case the mail to the next owner hangs", async () => {
+        const { x, a, fra, box, failure } = await mailing(
+            (_, tries) => (tries === 1 ? no(true) : "hangs"),
+            {
+                dispatch: { timer: false, maxBackoffMs: 1, claimTimeoutMs: 1500 },
+            },
+        );
+        const other = await x.signUp("busy@example.com");
+        await x.db
+            .update(member)
+            .set({ organizationId: a.orgId })
+            .where(eq(member.userId, other.id));
+        await fra.call();
+        await x.sweep(later());
+        const drained = x.app.events!.drain();
+        for (let i = 0; i < 100 && box.tries < 2; i++) await Bun.sleep(10);
+        expect(box.tries).toBe(2);
+        expect(await failure()).toMatchObject({ reason: "refused" });
+        // The try is cut off. The next one leaves the first owner out and reaches the other.
+        box.answer = () => null;
+        await drained;
+        await x.settle();
+        expect(box.tries).toBe(3);
+        expect(await failure()).toMatchObject({ reason: "refused" });
+    });
+
     it("drops the failure when a channel is chosen, and not when the name is saved", async () => {
-        const { a, fra, failure, silence } = await mailing(() => no(true));
+        const { x, a, fra, failure, silence } = await mailing(() => no(true));
         await silence();
+        const setChannel = (channelId: string) =>
+            x.db.update(locations).set({ channelId }).where(eq(locations.id, fra.id));
         const save = (channelId: string | null) =>
             a.call("/api/uptime/save-location", { id: fra.id, name: "Main", channelId });
+        await save(null);
+        expect(await failure()).toMatchObject({ reason: "refused" });
+        // The channel it had was deleted: the owners were told, and still are.
+        await setChannel("deleted");
         await save(null);
         expect(await failure()).toMatchObject({ reason: "refused" });
         const channel = await a.call("/api/uptime/channel", {
@@ -1377,8 +1655,15 @@ suite("a location that stops calling", () => {
         await expectStatus(await test(), 403);
     });
 
-    it("does not call a test sent when there is no mail server", async () => {
-        const { a, fra } = await start();
+    it("takes no mail for sent when there is no mail server", async () => {
+        const { x, a, fra } = await start();
+        const lastFailure = { at: 1, reason: "refused", monitor: null, location: null };
+        await x.db.update(locations).set({ lastFailure }).where(eq(locations.id, fra.id));
+        await x.sweep(later());
+        await x.settle();
+        const [row] = await x.db.select().from(locations).where(eq(locations.id, fra.id));
+        expect(row.offlineSince).not.toBeNull();
+        expect(row.lastFailure).toEqual(lastFailure);
         expect(await a.call("/api/uptime/test-location-mail", { id: fra.id })).toEqual({
             ok: false,
             error: "No mail server is configured",
