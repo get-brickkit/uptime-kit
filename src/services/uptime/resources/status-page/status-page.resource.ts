@@ -28,10 +28,10 @@ const needsMail = (wanted: unknown, current: string) =>
     Effect.gen(function* () {
         if (wanted === undefined || wanted === "off" || current !== "off") return;
         const smtp = yield* Smtp;
-        if (yield* Effect.promise(() => smtp.configured())) return;
+        if (yield* Effect.promise(() => smtp.ready())) return;
         const { edition } = yield* Settings;
         error.BAD_REQUEST(
-            `Email updates need a mail server. ${edition === "self-hosted" ? "Set one up under Settings, Mail server" : "Set SMTP_URL and MAIL_FROM on the server"}`,
+            `Email updates need a mail server. ${edition === "self-hosted" ? "Set one up under Settings, Mail" : "Set SMTP_URL and MAIL_FROM on the server"}`,
         );
     });
 

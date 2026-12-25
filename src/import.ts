@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
 import { ApiError } from "./api";
+import { normalizeConfig } from "./channels";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
 import { parseGatusConfig } from "./import-gatus";
 import { isSqlite, parseKumaBackup, parseKumaDb } from "./import-kuma";
@@ -12,6 +13,7 @@ import {
     type ImportSource,
     type Plan,
 } from "./import-plan";
+import { storable } from "./logic";
 import { dailyStats } from "./schema";
 import type { Net } from "./ssrf";
 import {
@@ -40,7 +42,21 @@ export interface ImportInput {
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 
+/**
+ * A channel whose settings cannot be saved is skipped with the reason, so the preview says it too. Addresses are not
+ * looked up here: one that is private is refused by the import itself, as for a monitor.
+ */
 export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
+    const plan = await readPlan(input, net);
+    const channels = plan.channels.filter(({ name, kind, config }) => {
+        const { problem } = normalizeConfig(kind, config);
+        if (problem !== null) plan.skipped.push({ kind: "channel", name, reason: problem });
+        return problem === null;
+    });
+    return { ...plan, channels };
+}
+
+async function readPlan(input: ImportInput, net: Net): Promise<Plan> {
     const { source } = input;
     if (source === "checkmate" && input.login) return pullCheckmate(net, input.login);
     const size = input.bytes?.byteLength ?? Buffer.byteLength(input.text ?? "");
@@ -72,7 +88,10 @@ const INTERVAL_NOTE = (min: number) =>
 export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
     const writes = createWriteApi({ db, baseURL });
 
-    return async function applyImport(plan: Plan, ctx: ApplyContext): Promise<ImportReport> {
+    return async function applyImport(read: Plan, ctx: ApplyContext): Promise<ImportReport> {
+        const plan = JSON.parse(JSON.stringify(read), (_, value) =>
+            typeof value === "string" ? storable(value) : value,
+        ) as Plan;
         const { call, orgId } = ctx;
         const report: ImportReport = {
             created: { monitors: 0, channels: 0, pages: 0, windows: 0 },
