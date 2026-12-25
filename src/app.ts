@@ -12,6 +12,7 @@ import { migrate } from "./migrate";
 import { runWorker } from "./worker";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
+import { checkProvider } from "./sso";
 
 // A location runs from the same image and stops here: no database, no open port. It never returns.
 if (process.env.WAKEBIRD_ROLE === "worker") await runWorker();
@@ -27,7 +28,8 @@ const live = appLayer();
 
 const firstUser = Layer.effectDiscard(
     Effect.gen(function* () {
-        const { edition, baseURL } = yield* Settings;
+        const { edition, baseURL, sso } = yield* Settings;
+        void checkProvider(sso);
         if (edition !== "self-hosted") return;
         const auth = yield* Auth;
         const db = yield* Db;

@@ -18,11 +18,35 @@ again="curl -fsSL $SOURCE/install.sh | "
 
 for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_PASSWORD ADMIN_ORG_NAME SMTP_URL MAIL_FROM \
     UPTIME_ALLOW_PRIVATE_TARGETS WAKEBIRD_OFFLINE_AFTER_SEC AUTH_SECRET POSTGRES_PASSWORD BACKUP_S3_BUCKET \
-    BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_ENCRYPTION_KEY; do
+    BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_ENCRYPTION_KEY \
+    BACKUP_KEEP_DAILY BACKUP_KEEP_MONTHLY \
+    OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_NAME OIDC_SCOPES OIDC_TRUST_EMAIL \
+    GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET \
+    SSO_ALLOWED_DOMAINS SSO_DEFAULT_ROLE PASSWORD_SIGN_IN; do
     eval "env_value=\${$key:-}"
     if [ -z "$env_value" ] && [ -f "$ENV_FILE" ]; then
-        env_value=$(sed -n "s/^$key='\(.*\)'$/\1/p" "$ENV_FILE" | tail -n 1)
+        env_line=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1)
+        if printf '%s\n' "$env_line" | grep -q "^['\"]" &&
+            ! printf '%s\n' "$env_line" | grep -qE "^('(\\\\'|[^'])*'|\"([^\"\\]|\\\\.)*\")"; then
+            echo "Write the value of $key in $DIR/$ENV_FILE on one line: its closing quote is missing there." >&2
+            exit 1
+        fi
+        # Compose fills in a $ outside single quotes. The file written below has only single quotes.
+        case $env_line in
+            "'"*) ;;
+            '"'*) env_line=$(printf '%s\n' "$env_line" | sed -E 's/^("([^"\\]|\\.)*").*/\1/') ;;
+            *) env_line=${env_line%%[[:space:]]#*} ;;
+        esac
+        case $env_line in
+            "'"*) ;;
+            *'$'*) echo "Put the value of $key in $DIR/$ENV_FILE in single quotes: it has a \$ in it." >&2; exit 1 ;;
+        esac
+        # A line added by hand may have double quotes, or none and a comment, which Compose leaves out.
+        env_value=$(printf '%s\n' "$env_line" |
+            sed -E -e "s/^'((\\\\'|[^'])*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
+                -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
     fi
+    case $env_value in *"'"* | *\\) echo "Leave out the ' character and a \\ at the end in $key." >&2; exit 1 ;; esac
     eval "$key=\$env_value"
 done
 
@@ -46,7 +70,7 @@ ask() {
         [ -n "$answer" ] && current=$answer
     fi
     case $current in
-        *"'"*) echo "Leave out the ' character." >&2; exit 1 ;;
+        *"'"* | *\\) echo "Leave out the ' character and a \\ at the end." >&2; exit 1 ;;
     esac
     eval "$1=\$current"
 }
@@ -74,7 +98,6 @@ case $BASE_URL in
     *) echo "The address starts with http:// or https://" >&2; exit 1 ;;
 esac
 # The first account is made in the browser. A script can set ADMIN_EMAIL and ADMIN_PASSWORD instead.
-case "$ADMIN_EMAIL$ADMIN_PASSWORD$ADMIN_ORG_NAME" in *"'"*) echo "Leave out the ' character." >&2; exit 1 ;; esac
 if [ -n "$ADMIN_EMAIL" ] && [ -z "$ADMIN_PASSWORD" ]; then
     ADMIN_PASSWORD=$(secret | cut -c1-20)
     made_password=$ADMIN_PASSWORD
@@ -88,7 +111,8 @@ ask SMTP_URL "Mail server, like smtps://user:pass@smtp.example.com:465 (Enter to
 host=${BASE_URL#*://}
 [ -z "$SMTP_URL" ] || ask MAIL_FROM "Send mail from" "Wakebird <alerts@${host%%[:/]*}>"
 private=no
-[ -z "$UPTIME_ALLOW_PRIVATE_TARGETS" ] || private=yes
+# Only 1 turns it on in the app: a 0 or a no written by hand stays off.
+[ "$UPTIME_ALLOW_PRIVATE_TARGETS" != 1 ] || private=yes
 ask private "Monitor addresses on your own network, like 192.168.x.x? yes or no" "$private"
 case $private in y | Y | yes | 1) UPTIME_ALLOW_PRIVATE_TARGETS=1 ;; *) UPTIME_ALLOW_PRIVATE_TARGETS= ;; esac
 
@@ -122,20 +146,48 @@ ADMIN_ORG_NAME='$ADMIN_ORG_NAME'
 SMTP_URL='$SMTP_URL'
 MAIL_FROM='$MAIL_FROM'
 UPTIME_ALLOW_PRIVATE_TARGETS='$UPTIME_ALLOW_PRIVATE_TARGETS'
+# Single sign-on, optional: https://wakebird.dev/docs/sign-in
+OIDC_ISSUER='$OIDC_ISSUER'
+OIDC_CLIENT_ID='$OIDC_CLIENT_ID'
+OIDC_CLIENT_SECRET='$OIDC_CLIENT_SECRET'
+OIDC_NAME='$OIDC_NAME'
+OIDC_SCOPES='$OIDC_SCOPES'
+OIDC_TRUST_EMAIL='$OIDC_TRUST_EMAIL'
+GOOGLE_CLIENT_ID='$GOOGLE_CLIENT_ID'
+GOOGLE_CLIENT_SECRET='$GOOGLE_CLIENT_SECRET'
+GITHUB_CLIENT_ID='$GITHUB_CLIENT_ID'
+GITHUB_CLIENT_SECRET='$GITHUB_CLIENT_SECRET'
+SSO_ALLOWED_DOMAINS='$SSO_ALLOWED_DOMAINS'
+SSO_DEFAULT_ROLE='$SSO_DEFAULT_ROLE'
+PASSWORD_SIGN_IN='$PASSWORD_SIGN_IN'
 # Seconds until a silent location counts as offline. Empty is 60.
 WAKEBIRD_OFFLINE_AFTER_SEC='$WAKEBIRD_OFFLINE_AFTER_SEC'
 # Backups. Without BACKUP_ENCRYPTION_KEY the backups cannot be decrypted: keep a copy of it elsewhere.
 BACKUP_S3_BUCKET='$BACKUP_S3_BUCKET'
 BACKUP_S3_ENDPOINT='$BACKUP_S3_ENDPOINT'
+BACKUP_S3_REGION='$BACKUP_S3_REGION'
 BACKUP_S3_ACCESS_KEY_ID='$BACKUP_S3_ACCESS_KEY_ID'
 BACKUP_S3_SECRET_ACCESS_KEY='$BACKUP_S3_SECRET_ACCESS_KEY'
 BACKUP_ENCRYPTION_KEY='$BACKUP_ENCRYPTION_KEY'
+BACKUP_KEEP_DAILY='$BACKUP_KEEP_DAILY'
+BACKUP_KEEP_MONTHLY='$BACKUP_KEEP_MONTHLY'
 # The image version, like 0.1.0. Empty follows the latest release.
 WAKEBIRD_VERSION='$WAKEBIRD_VERSION'
 EOF
 echo "Saved $DIR/$ENV_FILE."
 
 curl -fsSL "$SOURCE/compose.yml" -o compose.yml.new
+# Until 0.1.5 compose.yml did not pass these on, so a number in .env had no effect.
+counts() {
+    case $2 in '' | *[!0-9]*) return 0 ;; esac
+    if [ "$2" -gt 0 ] && [ "$2" -lt "$3" ] && ! grep -q "$1" compose.yml; then
+        echo "$1=$2 counts from now on: the next backup deletes older ones."
+    fi
+}
+if [ -n "$BACKUP_S3_BUCKET" ] && [ -f compose.yml ]; then
+    counts BACKUP_KEEP_DAILY "$BACKUP_KEEP_DAILY" 30
+    counts BACKUP_KEEP_MONTHLY "$BACKUP_KEEP_MONTHLY" 12
+fi
 mv compose.yml.new compose.yml
 
 start=y
@@ -145,10 +197,15 @@ if $interactive; then
     [ -n "$start" ] || start=y
 fi
 case $start in
-    y | Y | yes) docker compose pull && docker compose up -d ;;
+    y | Y | yes)
+        # Not joined with &&: a pull that fails must stop the script.
+        docker compose pull
+        docker compose up -d ;;
     *)
         echo "Start it later with: cd $folder && docker compose up -d"
-        if [ -n "$ADMIN_EMAIL" ]; then echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+        if [ -n "$ADMIN_EMAIL" ]; then
+            [ "$PASSWORD_SIGN_IN" != off ] || made_password=
+            echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
         else echo "The setup link is then in: docker compose logs app"
         fi
         exit 0 ;;
@@ -168,20 +225,21 @@ until curl --noproxy '*' -fsS "$app/_health" >/dev/null 2>&1; do
 done
 
 # A container that was not restarted still has the link of its first start in the log: ask the app whether it counts.
-instance=$(curl --noproxy '*' -fsS "$app/api/uptime/instance" || true)
+instance=$(curl --noproxy '*' -fsS --retry 3 "$app/api/uptime/instance" 2>/dev/null || true)
 if [ "${instance#*'"setupNeeded":true'}" != "$instance" ]; then
     link=$(docker compose logs app 2>/dev/null | grep -o 'https\{0,1\}://[^ ]*/setup#[A-Za-z0-9_-]*' | tail -n 1)
     echo "Wakebird is running. Create your account at:"
     echo "${link:-the link in: cd $folder && docker compose logs app}"
 else
     echo "Wakebird is running at $BASE_URL"
-    if [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
+    if [ -n "$instance" ] && [ "${instance#*setupNeeded}" = "$instance" ] && [ -z "$ADMIN_EMAIL" ]; then
         echo "This version has no setup page. To make the first account, run this with your email:"
         echo "  ${again}ADMIN_EMAIL=you@example.com sh"
     fi
     if [ -n "${made_password:-}" ] && ! docker compose logs app 2>/dev/null | grep -q 'Created the first user'; then
         echo "There is an account already, so ADMIN_EMAIL was not used."
     elif [ -n "$ADMIN_EMAIL" ]; then
+        [ "$PASSWORD_SIGN_IN" != off ] || made_password=
         echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
     fi
 fi

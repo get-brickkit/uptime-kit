@@ -17,6 +17,7 @@ import { monitors } from "./services/uptime/resources/monitor/monitors.table";
 import { statusPages } from "./services/uptime/resources/status-page/status-pages.table";
 import { statusSubscribers } from "./services/uptime/tables/status-subscribers.table";
 import { cache, uptime } from "./services/uptime/uptime.service";
+import { withProviderLimit } from "./sso";
 
 interface PageHead {
     noindex: boolean;
@@ -103,7 +104,9 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
     mount("/api/auth/*", (request) =>
         Effect.gen(function* () {
             const auth = yield* Auth;
-            return yield* Effect.promise(async () => auth.handler(request));
+            return yield* Effect.promise(() =>
+                withProviderLimit(request, async (r) => auth.handler(r)),
+            );
         }),
     );
     // OAuth discovery for MCP clients, which looks for these at the origin root: the authorization server's and the /mcp resource's.

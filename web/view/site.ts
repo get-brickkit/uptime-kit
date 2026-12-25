@@ -14,6 +14,7 @@ import { badge, dot, problem, isBusy, submitButton, textField, link, type H } fr
 import { icon, type IconName } from "./icons";
 import { KINDS_BY_USE, KIND_NAME, brandIcon } from "./brand-icons";
 import { PLATFORM_NAME, platformIcon, type Platform } from "./platform-icons";
+import { or, passwordsOn, providerButtons, providersOf, ssoProblem } from "./sso";
 
 export const logo = (h: H): Html =>
     h.svg(
@@ -923,6 +924,8 @@ export const signIn = (h: H, model: Model, note?: string): Html =>
         h.div(
             [h.Class("auth-methods")],
             [
+                providerButtons(h, model),
+                ssoProblem(h, model),
                 h.button(
                     [
                         h.Type("button"),
@@ -932,36 +935,49 @@ export const signIn = (h: H, model: Model, note?: string): Html =>
                     ],
                     [icon(h, "passkey"), "Sign in with a passkey"],
                 ),
-                h.p([h.Class("or muted small"), h.AriaHidden(true)], ["or with your password"]),
-                h.form(
-                    [h.Class("form"), h.OnSubmit(Message.SubmittedSignIn())],
-                    [
-                        textField(h, model, {
-                            key: "signin.email",
-                            label: "Email",
-                            type: "email",
-                            required: true,
-                            autocomplete: "email",
-                            wide: true,
-                        }),
-                        textField(h, model, {
-                            key: "signin.password",
-                            label: "Password",
-                            type: "password",
-                            required: true,
-                            autocomplete: "current-password",
-                            wide: true,
-                        }),
-                        link(h, "/forgot-password", "Forgot your password?", "forgot small"),
-                        problem(h, model, "form:signin"),
-                        submitButton(h, "Sign in", isBusy(model, "form:signin")),
-                    ],
-                ),
+                ...(passwordsOn(model)
+                    ? [or(h, "or with your password"), signInForm(h, model)]
+                    : [problem(h, model, "form:signin")]),
             ],
         ),
         model.instance?.signUpOpen === false
-            ? h.span([], ["New here? Ask an admin of this server to invite you."])
-            : h.span([], ["New here? ", link(h, "/signup", "Create an account")]),
+            ? h.span(
+                  [],
+                  [
+                      providersOf(model).length > 0
+                          ? "New here? Continue with your provider, or ask an admin of this server to invite you."
+                          : "New here? Ask an admin of this server to invite you.",
+                  ],
+              )
+            : passwordsOn(model)
+              ? h.span([], ["New here? ", link(h, "/signup", "Create an account")])
+              : h.span([], ["New here? Continue with your provider to make an account."]),
+    );
+
+const signInForm = (h: H, model: Model): Html =>
+    h.form(
+        [h.Class("form"), h.OnSubmit(Message.SubmittedSignIn())],
+        [
+            textField(h, model, {
+                key: "signin.email",
+                label: "Email",
+                type: "email",
+                required: true,
+                autocomplete: "email",
+                wide: true,
+            }),
+            textField(h, model, {
+                key: "signin.password",
+                label: "Password",
+                type: "password",
+                required: true,
+                autocomplete: "current-password",
+                wide: true,
+            }),
+            link(h, "/forgot-password", "Forgot your password?", "forgot small"),
+            problem(h, model, "form:signin"),
+            submitButton(h, "Sign in", isBusy(model, "form:signin")),
+        ],
     );
 
 export const signUp = (h: H, model: Model): Html =>
@@ -972,38 +988,50 @@ export const signUp = (h: H, model: Model): Html =>
         model.instance?.signUpOpen === false
             ? "This server takes new accounts by invitation. Use the address your invitation was sent to."
             : "Start monitoring in a few minutes.",
-        h.form(
-            [h.Class("form"), h.OnSubmit(Message.SubmittedSignUp())],
+        h.div(
+            [h.Class("auth-methods")],
             [
-                textField(h, model, {
-                    key: "signup.name",
-                    label: "Name",
-                    autocomplete: "name",
-                    wide: true,
-                    hint: "Optional",
-                }),
-                textField(h, model, {
-                    key: "signup.email",
-                    label: "Email",
-                    type: "email",
-                    required: true,
-                    autocomplete: "email",
-                    wide: true,
-                }),
-                textField(h, model, {
-                    key: "signup.password",
-                    label: "Password",
-                    type: "password",
-                    required: true,
-                    autocomplete: "new-password",
-                    wide: true,
-                    hint: "At least 8 characters",
-                }),
-                problem(h, model, "form:signup"),
-                submitButton(h, "Create account", isBusy(model, "form:signup")),
+                providerButtons(h, model),
+                ssoProblem(h, model),
+                ...(!passwordsOn(model)
+                    ? []
+                    : [providersOf(model).length > 0 ? or(h) : h.empty, signUpForm(h, model)]),
             ],
         ),
         h.span([], ["Already have an account? ", link(h, "/signin", "Sign in")]),
+    );
+
+const signUpForm = (h: H, model: Model): Html =>
+    h.form(
+        [h.Class("form"), h.OnSubmit(Message.SubmittedSignUp())],
+        [
+            textField(h, model, {
+                key: "signup.name",
+                label: "Name",
+                autocomplete: "name",
+                wide: true,
+                hint: "Optional",
+            }),
+            textField(h, model, {
+                key: "signup.email",
+                label: "Email",
+                type: "email",
+                required: true,
+                autocomplete: "email",
+                wide: true,
+            }),
+            textField(h, model, {
+                key: "signup.password",
+                label: "Password",
+                type: "password",
+                required: true,
+                autocomplete: "new-password",
+                wide: true,
+                hint: "At least 8 characters",
+            }),
+            problem(h, model, "form:signup"),
+            submitButton(h, "Create account", isBusy(model, "form:signup")),
+        ],
     );
 
 export const setup = (h: H, model: Model): Html => {
@@ -1028,6 +1056,7 @@ export const setup = (h: H, model: Model): Html => {
                 checking
                     ? [problem(h, model, "form:setup")]
                     : [
+                          ssoProblem(h, model),
                           h.p([], ["With Docker Compose, run this in the folder of compose.yml:"]),
                           h.div(
                               [h.Class("snippet")],
@@ -1044,30 +1073,45 @@ export const setup = (h: H, model: Model): Html => {
             h.span([], ["The newest link is the one that works. A restart prints a new one."]),
         );
     }
+    const team = field("team", "Team name", {
+        autocomplete: "organization",
+        hint: "Optional. My team if left empty",
+    });
+    const providers =
+        providersOf(model).length === 0 ? [] : [providerButtons(h, model), ssoProblem(h, model)];
     return authShell(
         h,
         model,
         "Create the first account",
         "It owns this server. Invite your team after you sign in.",
-        h.form(
-            [h.Class("form"), h.OnSubmit(Message.SubmittedSetup())],
-            [
-                field("name", "Name", { autocomplete: "name", hint: "Optional" }),
-                field("email", "Email", { type: "email", autocomplete: "email", required: true }),
-                field("password", "Password", {
-                    type: "password",
-                    autocomplete: "new-password",
-                    required: true,
-                    hint: "At least 8 characters",
-                }),
-                field("team", "Team name", {
-                    autocomplete: "organization",
-                    hint: "Optional. My team if left empty",
-                }),
-                problem(h, model, "form:setup"),
-                submitButton(h, "Create account", isBusy(model, "form:setup")),
-            ],
-        ),
+        passwordsOn(model)
+            ? h.div(
+                  [h.Class("auth-methods")],
+                  [
+                      h.form(
+                          [h.Class("form"), h.OnSubmit(Message.SubmittedSetup())],
+                          [
+                              field("name", "Name", { autocomplete: "name", hint: "Optional" }),
+                              field("email", "Email", {
+                                  type: "email",
+                                  autocomplete: "email",
+                                  required: true,
+                              }),
+                              field("password", "Password", {
+                                  type: "password",
+                                  autocomplete: "new-password",
+                                  required: true,
+                                  hint: "At least 8 characters",
+                              }),
+                              team,
+                              problem(h, model, "form:setup"),
+                              submitButton(h, "Create account", isBusy(model, "form:setup")),
+                          ],
+                      ),
+                      ...(providers.length === 0 ? [] : [or(h), ...providers]),
+                  ],
+              )
+            : h.div([h.Class("auth-methods")], [h.div([h.Class("form")], [team]), ...providers]),
         h.span([], ["This link stops working once the account exists."]),
     );
 };
@@ -1101,7 +1145,7 @@ export const resetPassword = (h: H, model: Model): Html =>
         h,
         model,
         "Choose a new password",
-        "Your other sessions are signed out once it is changed.",
+        "Your other sessions and connected agents are signed out once it is changed. If this is the first time you confirm this address, older passkeys are removed too.",
         h.form(
             [h.Class("form"), h.OnSubmit(Message.SubmittedResetPassword())],
             [

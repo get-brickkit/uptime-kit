@@ -8,6 +8,9 @@ import {
     ApplyImport,
     CheckMonitor,
     CheckSetupLink,
+    LinkProvider,
+    LoadAccounts,
+    SignInWithProvider,
     CopyText,
     CreateApiKey,
     CreateFirstAccount,
@@ -73,6 +76,7 @@ import {
 import { hasSetting, isMonitorType } from "./shared/monitor-types";
 import type { Channel, StatusPage } from "./schemas";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { ssoError } from "./view/sso";
 import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
 import { SERVER_LOCATION } from "./shared/locations";
@@ -97,6 +101,22 @@ const clearPrefix = <T>(record: Readonly<Record<string, T>>, ...prefixes: string
         Object.entries(record).filter(([key]) => !prefixes.some((p) => key.startsWith(p))),
     );
 
+/** Linking a provider can fail onto /signin with a reason. The profile page is where that person reads it. */
+const signedInHome = () => {
+    const search = typeof location === "undefined" ? "" : location.search;
+    return ssoError(search) === null ? "/" : `/settings/profile${search}`;
+};
+
+/** What a settings tab shows that belongs to the person, not the team. */
+const tabCommands = (route: AppRoute) => {
+    if (route._tag !== "Settings") return [];
+    const tab = settingsTab(route);
+    return [
+        ...(tab === "security" ? [LoadPasskeys()] : []),
+        ...(tab === "security" || tab === "profile" ? [LoadAccounts()] : []),
+    ];
+};
+
 const reload = (model: Model) => [
     LoadWorkspace(),
     LoadMonitors(),
@@ -104,7 +124,7 @@ const reload = (model: Model) => [
     ...(model.route._tag === "Monitor" ? [LoadDetail({ id: model.route.id })] : []),
     ...(model.route._tag === "Invite" ? [LoadInvite({ id: model.route.id })] : []),
     ...(model.route._tag === "OAuthConsent" ? [LoadOAuthClient()] : []),
-    ...(settingsTab(model.route) === "security" ? [LoadPasskeys()] : []),
+    ...tabCommands(model.route),
     ...(model.route._tag === "StatusPage"
         ? [LoadSubscribers({ pageId: model.route.id }), LoadPagePreview({ pageId: model.route.id })]
         : []),
@@ -121,7 +141,7 @@ const enter = (model: Model, route: AppRoute) => {
     if (route._tag === "Settings")
         return [
             LoadWorkspace(),
-            ...(settingsTab(route) === "security" ? [LoadPasskeys()] : []),
+            ...tabCommands(route),
             ...(settingsTab(route) === "locations" ? [LoadLocations()] : []),
         ];
     if (route._tag === "Invite") return [LoadInvite({ id: route.id })];
@@ -163,6 +183,7 @@ const noOrg = {
     creating: null,
     confirm: null,
     passkeys: null,
+    accounts: null,
     smtp: null,
     invite: null,
     monitors: [],
@@ -237,8 +258,12 @@ const signedOut = (model: Model): Model => ({
     ...noOrg,
     tests: {},
     busy: [],
-    // The setup link is checked while the session loads: its answer is not the session's to drop.
-    errors: withError({ ...model, errors: {} }, "form:setup", model.errors["form:setup"] ?? null),
+    // About the server, not the person: the sign-in page waits for the server unless this says it did not answer,
+    // and the setup link is checked while the session loads.
+    errors: Object.fromEntries(
+        Object.entries(model.errors).filter(([key]) => key === "instance" || key === "form:setup"),
+    ),
+    claimed: false,
 });
 
 /** Several requests can find the session gone, in any order. What the first one said must stay. */
@@ -300,6 +325,8 @@ const confirmed = (c: { kind: string; id: string }): Message => {
             return Message.ClickedConfirmRevoke({ id: c.id });
         case "passkey":
             return Message.ClickedDeletePasskey({ id: c.id });
+        case "account":
+            return Message.ClickedUnlink({ id: c.id });
         case "member":
             return Message.ClickedRemoveMember({ memberId: c.id });
         case "invitation":
@@ -452,7 +479,7 @@ export const update = (model: Model, message: Message): Result =>
                       model: { ...model, session: SESSION.SignedIn, user },
                       commands: [
                           ...reload({ ...model, session: SESSION.SignedIn, user }),
-                          ...(isAuthRoute(model.route) ? [Navigate({ href: "/" })] : []),
+                          ...(isAuthRoute(model.route) ? [Navigate({ href: signedInHome() })] : []),
                       ],
                   },
         SucceededAuth: ({ user }) => ({
@@ -464,7 +491,7 @@ export const update = (model: Model, message: Message): Result =>
                 notice: null,
                 instance: model.instance && { ...model.instance, setupNeeded: false },
                 busy: model.busy.filter((k) => !k.startsWith("form:s")),
-                errors: clearPrefix(model.errors, "form:s"),
+                errors: clearPrefix(model.errors, "form:s", "form:provider"),
                 fields: clearPrefix(model.fields, "signin.", "signup.", "setup."),
             },
             commands: [
@@ -1321,6 +1348,26 @@ export const update = (model: Model, message: Message): Result =>
         SubmittedPassword: () =>
             submit(model, "form:password", "changePassword", passwordPayload(model.fields)),
         ClickedDeletePasskey: ({ id }) => mutate(model, "passkeys:list", "deletePasskey", { id }),
+        ClickedUnlink: ({ id }) => mutate(model, "methods:list", "unlinkAccount", { id }),
+        LoadedAccounts: ({ accounts }) => ({
+            model: { ...model, accounts, errors: withError(model, "methods:list", null) },
+        }),
+        ClickedLinkProvider: ({ id }) => ({
+            model: { ...model, errors: withError(model, "form:provider", null) },
+            commands: [LinkProvider({ provider: id })],
+        }),
+        DismissedClaimed: () => ({ model: { ...model, claimed: false } }),
+        ClickedProvider: ({ id }) => ({
+            model: { ...model, errors: withError(model, "form:provider", null) },
+            commands: [
+                SignInWithProvider({
+                    provider: id,
+                    returnTo: model.returnTo,
+                    selfHosted: model.instance?.edition === "self-hosted",
+                    team: model.fields["setup.team"] ?? "",
+                }),
+            ],
+        }),
         ClickedRevokeOthers: () => mutate(model, "form:sessions", "revokeOthers", {}),
         ChangedMemberRole: ({ memberId, role }) =>
             model.workspace
@@ -1362,6 +1409,7 @@ export const update = (model: Model, message: Message): Result =>
             const leaves = switched || op === "declineInvite";
             const next: Model = {
                 ...(switched ? { ...model, ...noOrg } : model),
+                returnTo: op === "acceptInvite" || op === "declineInvite" ? null : model.returnTo,
                 busy: same(model.busy, scope),
                 errors: withError(model, scope, null),
                 done: DONE[op] ? { ...model.done, [scope]: DONE[op] } : model.done,
@@ -1394,6 +1442,12 @@ export const update = (model: Model, message: Message): Result =>
                         ? []
                         : reload(where ? { ...next, route: AppRoute.Home() } : next)),
                     ...(where ? [Navigate({ href: "/" })] : []),
+                    // Also drops the reason of a refused link from the address: it may have been this method.
+                    ...(op === "unlinkAccount" &&
+                    model.route._tag === "Settings" &&
+                    settingsTab(model.route) === "profile"
+                        ? [Replace({ href: "/settings/profile" })]
+                        : []),
                     ...(test?.commands ?? []),
                 ],
             };
@@ -1429,6 +1483,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     oauthClient: null,
     instance: null,
     returnTo: route._tag === "Invite" ? `/invite/${route.id}` : null,
+    claimed: false,
     fields: {},
     picks: {},
     busy: [],
@@ -1442,9 +1497,17 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
 });
 
 export function screenOf(model: Model): "loading" | "signIn" | AppRoute["_tag"] {
-    const screen = accountScreen(model);
+    let screen = accountScreen(model);
+    // With password sign-in off there is no password to reset.
+    if (
+        model.instance?.passwordSignIn === false &&
+        (screen === "ForgotPassword" || screen === "ResetPassword")
+    )
+        screen = model.session === SESSION.SignedIn ? "Home" : "SignIn";
     // With no account there is nothing to sign in to: every way in shows how to make one.
     const wayIn = screen === "signIn" || screen === "SignIn" || screen === "SignUp";
+    // Until the server has answered, nobody knows which ways in it has.
+    if (wayIn && model.instance === null && model.errors.instance === undefined) return "loading";
     return wayIn && model.instance?.setupNeeded ? "Setup" : screen;
 }
 

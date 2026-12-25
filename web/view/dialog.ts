@@ -84,6 +84,8 @@ const WORDS: Record<string, string> = {
     location: "location",
 };
 
+export const YOUR_PASSWORD = "your password";
+
 const asked = (model: Model) => {
     const c = model.confirm;
     if (c === null) return null;
@@ -94,7 +96,10 @@ const asked = (model: Model) => {
             body: "You will need to sign in again to see your monitors.",
         };
     const verb =
-        c.kind === "member" || c.kind === "subscriber" || c.kind === "location"
+        c.kind === "member" ||
+        c.kind === "subscriber" ||
+        c.kind === "location" ||
+        c.kind === "account"
             ? "Remove"
             : c.kind === "key"
               ? "Revoke"
@@ -112,7 +117,13 @@ const asked = (model: Model) => {
                     ? "Their address is deleted and no more updates go to it."
                     : c.kind === "location"
                       ? "Its token stops working at once. A monitor checked only from it is checked from the server again, or paused if it names a private address the server may not reach."
-                      : "This cannot be undone.";
+                      : c.kind === "account"
+                        ? c.name === YOUR_PASSWORD
+                            ? model.instance?.passwordSignIn === false
+                                ? "Passwords are turned off on this server, so you cannot set a new one."
+                                : "A password reset by email sets a new one."
+                            : "Signing in with it again can link it back. To block it for good, block your account at the provider."
+                        : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }
         : { title: `${verb} ${c.name || (WORDS[c.kind] ?? c.kind)}?`, verb, body };

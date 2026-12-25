@@ -7,6 +7,7 @@ import {
     LoadPublic,
     LoadSession,
     Navigate,
+    readClaimed,
     readCollapsed,
     scrollToHash,
 } from "./commands";
@@ -36,6 +37,7 @@ import {
     signUp,
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
+import { claimedNotice } from "./view/sso";
 import { statusDemo, statusPage, statusPreview } from "./view/status";
 import { PREVIEW_PAGE, PREVIEW_READY, PREVIEW_SEARCH } from "./view/preview-frame";
 import { PublicPage } from "./schemas";
@@ -51,6 +53,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const route = urlToRoute(url);
     const model = {
         ...emptyModel(route, Date.now(), readCollapsed()),
+        claimed: readClaimed(),
         // On a phone the editor's preview starts at the size of a phone.
         fields: (globalThis.innerWidth < 640 ? { "preview.device": "phone" } : {}) as Record<
             string,
@@ -220,6 +223,7 @@ export const view = (model: Model, h: H): Document => {
                 behindMenu(model, h, screen),
                 confirmDialog(h, model),
                 commandMenu(h, model),
+                claimedNotice(h, model),
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||

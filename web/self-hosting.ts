@@ -4,6 +4,8 @@ export const SELF_HOST_MD = `## Sign in and invite your team
 2. Sign-up is closed on a self-hosted server: people join by invitation. Open Settings, Team and invite them by email.
 3. An invited person signs up with the invited address and joins your team as a member or admin.
 
+Your team can also sign in with the accounts it has: OpenID Connect (Authentik, Keycloak and others), Google or GitHub. See [Single sign-on](/docs/sign-in).
+
 ## Set up mail
 
 Without a mail server, invitation and reset links are only written to the log. Owners and admins can enter the server under Settings, Mail and send a test email from there. Or set \`SMTP_URL\` and \`MAIL_FROM\` before starting.
@@ -27,6 +29,8 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | No | For scripted installs: makes the first account at startup, instead of the setup link. Ignored once an account exists. |
 | \`ADMIN_ORG_NAME\` | No | The team's name for that account. My team by default. |
 | \`SMTP_URL\`, \`MAIL_FROM\` | No | A mail server, such as \`smtps://user:pass@smtp.example.com:465\`. Or enter it in the app under Settings, Mail. |
+| \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\`, \`OIDC_NAME\` | No | Sign in with your OpenID Connect provider. For Google, GitHub and who gets in, see [Single sign-on](/docs/sign-in). |
+| \`PASSWORD_SIGN_IN\` | No | \`off\` to allow only a provider or a passkey. |
 | \`UPTIME_ALLOW_PRIVATE_TARGETS\` | No | 1 to monitor addresses on your own network, and to use a mail server on a private address. |
 | \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\`, \`BACKUP_S3_ENDPOINT\` | No | A bucket for a database backup every 6 hours. The endpoint is for R2 or MinIO; leave it out for AWS. |
 | \`BACKUP_ENCRYPTION_KEY\` | No | Encrypts the backups (\`openssl rand -base64 32\`). Keep a copy: without it they cannot be read. |

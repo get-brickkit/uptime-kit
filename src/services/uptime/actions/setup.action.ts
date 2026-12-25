@@ -1,6 +1,13 @@
 import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
-import { createOwner, hasUser, isEmail, isPassword, linkOpens } from "../../../bootstrap";
+import {
+    createOwner,
+    hasUser,
+    isEmail,
+    isPassword,
+    linkDigest,
+    linkOpens,
+} from "../../../bootstrap";
 import { Auth, Db, Settings } from "../context";
 import { uptime } from "../uptime.service";
 
@@ -22,8 +29,8 @@ export const setup = uptime.action({
     output: Schema.Struct({ email: Schema.String }),
     rateLimit: { per: "ip", max: 10, windowMs: 60_000 },
     execute: function* ({ input }) {
-        if ((yield* Settings).edition !== "self-hosted")
-            return yield* new Brick.NotFound({ message: "Not found" });
+        const { edition, sso } = yield* Settings;
+        if (edition !== "self-hosted") return yield* new Brick.NotFound({ message: "Not found" });
         const db = yield* Db;
         const auth = yield* Auth;
         const done = () =>
@@ -35,6 +42,10 @@ export const setup = uptime.action({
         // Looked at before the password is hashed, so a wrong token costs next to nothing. Decided again under the lock.
         if (yield* Effect.promise(() => hasUser(db))) return yield* done();
         if (!(yield* Effect.promise(() => linkOpens(db, input.token)))) return yield* badLink();
+        if (!sso.passwordSignIn)
+            return yield* new Brick.Forbidden({
+                message: "Password sign-in is off. Create the account with your sign-in provider.",
+            });
         const email = input.email.trim().toLowerCase();
         if (email.length > 254 || !isEmail(email))
             return yield* new Brick.BadRequest({ message: "Enter a valid email address" });
@@ -68,7 +79,7 @@ export const setup = uptime.action({
                     name: name || email.split("@")[0]!,
                     team: team || "My team",
                 },
-                input.token,
+                linkDigest(input.token),
             ),
         );
         if (made === "exists") return yield* done();

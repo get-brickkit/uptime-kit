@@ -2,7 +2,13 @@ import { expect, it } from "bun:test";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { account, member, organization, user } from "../src/auth-schema";
-import { bootstrapAdmin, createOwner, issueSetupLink, linkOpens } from "../src/bootstrap";
+import {
+    bootstrapAdmin,
+    createOwner,
+    issueSetupLink,
+    linkDigest,
+    linkOpens,
+} from "../src/bootstrap";
 import { setupLink } from "../src/schema";
 import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { expectStatus, open } from "./helpers";
@@ -201,7 +207,9 @@ describeDatabase("first account setup", () => {
                 ),
         };
         const input = { ...ADA, name: "Ada", team: "Acme" };
-        await expect(createOwner(x.auth, crashing, input, token)).rejects.toThrow("crash");
+        await expect(createOwner(x.auth, crashing, input, linkDigest(token))).rejects.toThrow(
+            "crash",
+        );
         await nothingMade(x);
         expect(await setupNeeded(x)).toBe(true);
         await expectStatus(await post(x, "setup", { token, ...ADA }), 200);

@@ -102,6 +102,15 @@ const url = (pathname: string) => ({
     hash: Option.none(),
 });
 
+const instance = {
+    edition: "cloud",
+    signUpOpen: true,
+    setupNeeded: false,
+    appUrl: "https://app.test",
+    domainSlug: null,
+    passwordSignIn: true,
+    providers: [],
+};
 describe("a visitor who tries too often", () => {
     it("reads how many minutes to wait, in plain words", () => {
         const limited = (retryAfterSeconds: number) =>
@@ -150,6 +159,8 @@ describe("routes and the first screen", () => {
                 setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         };
         expect(screenOf(out)).toBe("Home");
@@ -171,6 +182,8 @@ describe("routes and the first screen", () => {
                 setupNeeded: false,
                 appUrl: "https://app.test",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         };
         expect(screenOf(selfHosted)).toBe("SignIn");
@@ -190,6 +203,8 @@ describe("custom domains", () => {
                     setupNeeded: false,
                     appUrl: "https://app.test",
                     domainSlug: "acme",
+                    passwordSignIn: true,
+                    providers: [],
                 },
             }),
         );
@@ -207,6 +222,8 @@ describe("custom domains", () => {
             setupNeeded: false,
             appUrl: "http://localhost",
             domainSlug: null,
+            passwordSignIn: true,
+            providers: [],
         });
         expect(screenOf(signedIn({ route, instance: instance("cloud") }))).toBe("Landing");
         expect(screenOf(signedIn({ route, instance: instance("self-hosted") }))).toBe("Home");
@@ -575,7 +592,7 @@ describe("a session that ended", () => {
     const said = (m: ModelType) => m.errors["form:signin"];
 
     it("says on the sign-in page that a change was not saved", () => {
-        const m = signedIn({ route: AppRoute.Notifications(), busy: ["form:settings"] });
+        const m = signedIn({ route: AppRoute.Notifications(), busy: ["form:settings"], instance });
         const out = update(m, refused("form:settings", true));
         expect(out.model.session).toBe(SESSION.SignedOut);
         expect(screenOf(out.model)).toBe("signIn");
@@ -1568,7 +1585,9 @@ describe("teams", () => {
         const out = { ...emptyModel(AppRoute.Invite({ id: "i" }), 0), session: SESSION.SignedOut };
         expect(screenOf(out)).toBe("Invite");
         expect(screenOf(emptyModel(AppRoute.Invite({ id: "i" }), 0))).toBe("loading");
-        expect(screenOf({ ...out, route: AppRoute.Settings({ tab: "team" }) })).toBe("signIn");
+        expect(screenOf({ ...out, instance, route: AppRoute.Settings({ tab: "team" }) })).toBe(
+            "signIn",
+        );
     });
 
     it("loads the workspace, then the team of that organization", () => {
@@ -1660,10 +1679,12 @@ describe("teams", () => {
 
     it("declining goes home without reloading, and switching organization reloads the new one's data", () => {
         const decline = update(
-            signedIn({ route: AppRoute.Invite({ id: "i1" }) }),
+            signedIn({ route: AppRoute.Invite({ id: "i1" }), returnTo: "/invite/i1" }),
             Message.SucceededMutation({ op: "declineInvite", scope: "invite:answer" }),
         );
         expect(names(decline)).toEqual(["Navigate"]);
+        // A later sign-in in this tab does not come back to an invitation that is answered.
+        expect(decline.model.returnTo).toBeNull();
         const two = { ...workspace, orgs: [...workspace.orgs, { id: "o2", name: "Acme" }] };
         const model = signedIn({ workspace: two, monitors: [monitor("a")] });
         expect(names(update(model, Message.ChangedOrg({ id: "o1" })))).toEqual([]);
@@ -1687,8 +1708,12 @@ describe("settings pages and the app frame", () => {
     it("loads what each settings tab needs when it opens", () => {
         const open = at("/settings/security", at("/monitors/m1").model);
         expect(open.model.route).toMatchObject({ _tag: "Settings", tab: "security" });
-        expect(names(open)).toEqual(["LoadWorkspace", "LoadPasskeys"]);
-        expect(names(at("/settings/profile", open.model))).toEqual(["LoadWorkspace"]);
+        expect(names(open)).toEqual(["LoadWorkspace", "LoadPasskeys", "LoadAccounts"]);
+        expect(names(at("/settings/profile", open.model))).toEqual([
+            "LoadWorkspace",
+            "LoadAccounts",
+        ]);
+        expect(names(at("/settings/team", open.model))).toEqual(["LoadWorkspace"]);
     });
 
     it("sends /team to the Team tab and treats an unknown tab as the first", () => {
@@ -1808,7 +1833,7 @@ describe("API keys and agents", () => {
         });
         expect(urlToRoute(url("/oauth/consent"))._tag).toBe("OAuthConsent");
         const out = { ...emptyModel(AppRoute.OAuthConsent(), 0), session: SESSION.SignedOut };
-        expect(screenOf(out)).toBe("signIn");
+        expect(screenOf({ ...out, instance })).toBe("signIn");
         expect(screenOf({ ...out, session: SESSION.SignedIn })).toBe("OAuthConsent");
     });
 
@@ -2129,6 +2154,8 @@ describe("first account setup", () => {
         setupNeeded,
         appUrl: "https://app.test",
         domainSlug: null,
+        passwordSignIn: true,
+        providers: [],
     });
     const signedOut = (route: ModelType["route"], setupNeeded: boolean): ModelType => ({
         ...emptyModel(route, 0),

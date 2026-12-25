@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import * as z from "zod";
-import { teamSlug, type Auth } from "./auth";
+import type { Auth } from "./auth";
 import { account, member, organization, user } from "./auth-schema";
 import { setupLink } from "./services/uptime/tables/setup-link.table";
 
@@ -15,12 +15,25 @@ const locked = <T>(db: any, run: (tx: any) => Promise<T>): Promise<T> =>
 export const hasUser = async (db: any): Promise<boolean> =>
     (await db.select({ id: user.id }).from(user).limit(1)).length > 0;
 
-const digest = (token: string) => createHash("sha256").update(token).digest();
-
-export async function linkOpens(db: any, token: string): Promise<boolean> {
-    const [row] = await db.select().from(setupLink);
-    return row !== undefined && timingSafeEqual(Buffer.from(row.tokenHash, "hex"), digest(token));
+export function teamSlug(name: string) {
+    const base = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+    return `${base || "team"}-${randomBytes(4).toString("hex")}`;
 }
+
+export const linkDigest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+async function digestOpens(db: any, digest: string): Promise<boolean> {
+    const [row] = await db.select().from(setupLink);
+    return (
+        row !== undefined &&
+        timingSafeEqual(Buffer.from(row.tokenHash, "hex"), Buffer.from(digest, "hex"))
+    );
+}
+
+export const linkOpens = (db: any, token: string) => digestOpens(db, linkDigest(token));
 
 /** While there is no account, replaces the setup link and prints it. Afterwards it only forgets the old one. */
 export async function issueSetupLink(
@@ -32,9 +45,7 @@ export async function issueSetupLink(
         await tx.delete(setupLink);
         if (await hasUser(tx)) return;
         const token = randomBytes(32).toString("base64url");
-        await tx
-            .insert(setupLink)
-            .values({ id: "setup", tokenHash: digest(token).toString("hex") });
+        await tx.insert(setupLink).values({ id: "setup", tokenHash: linkDigest(token) });
         // Printed before the lock is let go: with several processes the last printed link is the one that works.
         log(
             `[uptime] No account yet. Create the first one at ${baseURL.replace(/\/+$/, "")}/setup#${token}`,
@@ -48,18 +59,22 @@ export const isPassword = (password: string) => password.length >= 8 && password
 
 /**
  * The first account, its team and the membership, in one transaction: a crash leaves none of them.
- * With a `link`, only the current setup link may do it.
+ * With a `link` (the digest of a setup link), only the current setup link may do it.
+ * Without a `password` the address is one a sign-in provider has verified.
  */
 export async function createOwner(
     auth: Auth,
     db: any,
-    input: { email: string; password: string; name: string; team: string },
+    input: { email: string; password?: string; name: string; team: string },
     link?: string,
 ): Promise<"created" | "exists" | "bad-link"> {
-    const password = await (await auth.$context).password.hash(input.password);
+    const password =
+        input.password === undefined
+            ? undefined
+            : await (await auth.$context).password.hash(input.password);
     return locked(db, async (tx) => {
         if (await hasUser(tx)) return "exists";
-        if (link !== undefined && !(await linkOpens(tx, link))) return "bad-link";
+        if (link !== undefined && !(await digestOpens(tx, link))) return "bad-link";
         const createdAt = new Date();
         const userId = crypto.randomUUID();
         const organizationId = crypto.randomUUID();
@@ -67,18 +82,20 @@ export async function createOwner(
             id: userId,
             name: input.name,
             email: input.email.toLowerCase(),
+            emailVerified: password === undefined,
             createdAt,
             updatedAt: createdAt,
         });
-        await tx.insert(account).values({
-            id: crypto.randomUUID(),
-            accountId: userId,
-            providerId: "credential",
-            userId,
-            password,
-            createdAt,
-            updatedAt: createdAt,
-        });
+        if (password !== undefined)
+            await tx.insert(account).values({
+                id: crypto.randomUUID(),
+                accountId: userId,
+                providerId: "credential",
+                userId,
+                password,
+                createdAt,
+                updatedAt: createdAt,
+            });
         await tx.insert(organization).values({
             id: organizationId,
             name: input.team,
