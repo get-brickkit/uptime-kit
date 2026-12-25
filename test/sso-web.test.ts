@@ -189,6 +189,7 @@ describe("the invite dialog", () => {
             session: SESSION.SignedIn,
             user: { id: "u", email: "a@example.com", name: "A" },
             creating: "invite" as const,
+            workspace: { userId: "u", org: { id: "o", name: "O" }, role: "owner", orgs: [] },
         };
         const says = (instance: Parameters<typeof at>[1]) =>
             textOf(at(AppRoute.Settings({ tab: "team" }), instance, signedIn));
