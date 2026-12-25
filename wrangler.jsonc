@@ -1,7 +1,7 @@
 {
     "name": "uptime-kit-site",
     "main": "site/worker.ts",
-    "build": { "command": "bun site/analytics.ts" },
+    "build": { "command": "bun site/analytics.ts && bun site/pages.ts" },
     "compatibility_date": "2026-12-01",
     // uptime.brickkit.dev is the first name; a redirect rule on the zone sends it to the new one.
     "routes": [
