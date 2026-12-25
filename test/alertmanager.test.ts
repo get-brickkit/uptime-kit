@@ -16,7 +16,6 @@ const HOUR = 3_600_000;
 const fixture = (name: string) =>
     Bun.file(`${import.meta.dir}/fixtures/alertmanager/${name}.json`).json() as Promise<any>;
 
-/** One alert as Alertmanager writes it. */
 const alert = (
     name: string,
     extra: {

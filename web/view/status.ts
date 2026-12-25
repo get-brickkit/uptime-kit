@@ -437,13 +437,11 @@ export const demoPage = (now: number): PublicPage => {
     };
 };
 
-/** The frame in the page editor: the page as sent, and nothing until it is. */
 export const statusPreview = (h: H, model: Model): Html =>
     model.framed === null
         ? h.div([h.Class("pub")], [])
         : ready(h, model, "preview", model.framed, { preview: true });
 
-/** The sample page can try on every theme. */
 const themeSwitcher = (h: H, chosen: string): Html =>
     h.div(
         [h.Class("pub-try"), h.Role("group"), h.AriaLabel("Try a theme")],

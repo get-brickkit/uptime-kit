@@ -15,7 +15,6 @@ export const badgeSvg = (label: string, value: string, color: string) => {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${lw + vw}" height="20" role="img" aria-label="${text}"><title>${text}</title><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient><clipPath id="r"><rect width="${lw + vw}" height="20" rx="3" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="${lw}" height="20" fill="#555"/><rect x="${lw}" width="${vw}" height="20" fill="${xml(color)}"/><rect width="${lw + vw}" height="20" fill="url(#s)"/></g><g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11"><text x="${lw / 2}" y="14">${xml(label)}</text><text x="${lw + vw / 2}" y="14">${xml(value)}</text></g></svg>`;
 };
 
-/** A type that is never asked anything (`timed` false) has no response time badge. */
 export const badgeUrls = (baseURL: string, token: string, timed: boolean) => ({
     status: `${baseURL}/badge/${token}/status.svg`,
     uptime24h: `${baseURL}/badge/${token}/uptime/24h.svg`,

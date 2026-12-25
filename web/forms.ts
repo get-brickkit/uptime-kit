@@ -264,7 +264,6 @@ export function channelPayload(fields: Fields, saved?: Channel): Built<Record<st
     return { ok: true, value: saved ? { id: saved.id, data } : { ...data, kind } };
 }
 
-/** The key of the box that takes a saved secret away. It counts only while nothing new is typed. */
 export const removeKey = (name: string) => `channelset.remove.${name}`;
 export const removes = (fields: Fields, name: string) =>
     fields[removeKey(name)] === "yes" && !fields[`channelset.${name}`]?.trim();
@@ -307,7 +306,6 @@ export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     };
 }
 
-/** The page as the editor's fields would leave it: what Save sends and what the preview shows. */
 export function draftOf(page: StatusPage, fields: Fields): StatusPage {
     const get = (name: string, saved: string) => fields[`pageset.${page.id}.${name}`] ?? saved;
     const yes = (name: string, saved: boolean) => get(name, saved ? "yes" : "no") === "yes";

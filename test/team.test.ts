@@ -146,7 +146,6 @@ describeDatabase("teams", () => {
 });
 
 describeDatabase("open invitations of a person who may not invite any more", () => {
-    /** Eve and Ann join with these roles, and everybody invites somebody. */
     const invited = async (eveRole: "admin" | "owner") => {
         const t = await team();
         const eve = await t.x.signUp("eve@example.com");

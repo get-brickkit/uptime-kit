@@ -23,7 +23,6 @@ export const uptimeEvents = {
     }),
     subscriberMail: Schema.Struct({
         subscriberId: Schema.String,
-        /** Null is the confirmation mail. */
         update: Schema.NullOr(
             Schema.Struct({
                 title: Schema.String,

@@ -9,7 +9,6 @@ import type { Target } from "./check";
 export const PROTOCOL = 1;
 export const SYNC_PATH = "/api/worker/sync";
 export const TOKEN_PREFIX = "wbw_";
-/** Checks a worker runs at once, and so the most jobs or results in one call. */
 export const MAX_SLOTS = 64;
 
 const Int = (min: number, max: number) =>

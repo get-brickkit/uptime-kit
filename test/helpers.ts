@@ -99,7 +99,6 @@ export interface Sent {
 export const fakeNotifier = () => {
     const sent: Sent[] = [];
     const failing = new Set<string>();
-    /** Targets whose server takes the request and never answers. */
     const hanging = new Set<string>();
     const layer = Layer.succeed(Notifier, {
         send: (channel, notice) => {
@@ -120,7 +119,7 @@ const closeApps = async (keep?: string) => {
         await made.app.stop();
     }
 };
-// A hook set here only runs for the file that first imports this module, so every `open` also closes what earlier tests left behind.
+// Bun runs this only for the first file that imports this module, so every `open` also closes leftovers.
 afterEach(async () => {
     await closeApps();
 });

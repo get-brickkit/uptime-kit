@@ -863,7 +863,6 @@ describe("forms", () => {
                     degradedIsDown: false,
                 },
             });
-            // Another page has another name and other components.
             const elsewhere = type(chosen, "monitor.new.url", "status.other.test").model;
             const other = { ...PAGE, name: "Other", components: [PAGE.components[0]!] };
             const next = update(
@@ -909,7 +908,6 @@ describe("forms", () => {
                 update(other, Message.LookedAtPage({ url: "status.other.test", page: named })).model
                     .fields["monitor.new.name"],
             ).toBe("Other");
-            // Closed and opened again: the address is still there, and so is the choice.
             const closed = update(picked, Message.ClickedCloseCreate()).model;
             const again = update(closed, Message.ClickedOpenCreate({ kind: "monitor" })).model;
             expect(again.picks["monitor.new.components"]).toEqual(["1"]);
@@ -946,7 +944,6 @@ describe("forms", () => {
             const retyped = type(opened.model, "set.url", "status.pay.test").model;
             const same = Message.LookedAtPage({ url: "status.pay.test", page: PAGE });
             expect(update(retyped, same).model.picks["set.components"]).toEqual(["9"]);
-            // Another address and back: the saved choice is there again.
             const tried = update(
                 type(opened.model, "set.url", "status.other.test").model,
                 Message.LookedAtPage({ url: "status.other.test", page: { ...PAGE, url: "x" } }),

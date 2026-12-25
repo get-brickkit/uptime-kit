@@ -40,7 +40,6 @@ afterEach(() => {
     for (const s of servers.splice(0)) s.stop(true);
 });
 
-/** A server on this machine that plays a provider's status page. */
 function provider(answers: Record<string, Answer>) {
     const seen: string[] = [];
     const server = Bun.serve({
@@ -740,7 +739,6 @@ describeDatabase("a monitor that follows a status page", () => {
         const [day] = await x.db.select().from(dailyStats).where(eq(dailyStats.monitorId, id));
         expect(day).toMatchObject({ total: 1, up: 1 });
 
-        // The page is back, with an outage: that is news, once.
         at.answers[SUMMARY] = summary([component("API", "major_outage")]);
         await sweep(t + 3 * MINUTE);
         await sweep(t + 4 * MINUTE);

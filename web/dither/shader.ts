@@ -27,16 +27,13 @@ export interface ShaderOptions {
     field: string;
     /** Extra uniforms, declared for you by name: numbers become `float`, tuples `vec2` to `vec4`. */
     uniforms?: Readonly<Record<string, ShaderUniformValue>>;
-    /** Threshold matrix. Default `bayer4`. */
     matrix?: DitherMatrix;
     /** Paper (tone 0) and ink (tone 1): CSS colours or custom property names. */
     paper?: string;
     ink?: string;
     /** Cell size in CSS pixels. Default: `--dither-cell` on the host, or 3. */
     cell?: number;
-    /** Time multiplier. Default 1. */
     speed?: number;
-    /** Frame rate cap. Default 30. */
     fps?: number;
     /** The moment shown under reduced motion, in field seconds. Default 0. */
     stillTime?: number;

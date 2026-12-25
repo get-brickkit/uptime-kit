@@ -1,4 +1,3 @@
-/** The status page editor's theme picker, look settings and live preview. */
 import type { Html } from "foldkit/html";
 import { draftOf } from "../forms";
 import { Message, type Model } from "../model";
@@ -15,7 +14,6 @@ import {
 import { PreviewFrame } from "./preview-frame";
 import { problem, rowInput, rowSelect, settingsRow, type H } from "./ui";
 
-/** A theme drawn small, from the same choices and colours as the page. */
 const drawing = (h: H, draft: StatusPage, design: DesignId): Html => {
     const look = lookOf({ ...draft, design });
     const part = (name: string, children: Html[] = []) => h.span([h.Class(name)], children);
@@ -105,7 +103,6 @@ const HISTORY_CHOICES = [
     ["hide", "Hide"],
 ] as const;
 
-/** The settings on top of a theme. */
 export const lookRows = (h: H, model: Model, page: StatusPage): Html[] => {
     const draft = draftOf(page, model.fields);
     const key = (name: string) => `pageset.${page.id}.${name}`;
@@ -201,7 +198,6 @@ export const lookRows = (h: H, model: Model, page: StatusPage): Html[] => {
     ];
 };
 
-/** Two or three buttons, one pressed. */
 export const segmented = (
     h: H,
     label: string,

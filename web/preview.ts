@@ -1,4 +1,3 @@
-/** What the status page editor's preview shows: the saved page, the unsaved settings, and a good or a bad day. */
 import type { PublicPage, StatusPage } from "./schemas";
 import { safeCss } from "./shared/css";
 import { lookSettings } from "./shared/designs";
@@ -14,7 +13,6 @@ const today = (m: Monitor, uptime: number): Monitor => ({
     days: m.days.map((d, i) => (i === m.days.length - 1 ? { ...d, uptime } : d)),
 });
 
-/** Every service up, and nothing going on. */
 const fine = (page: PublicPage): PublicPage => ({
     ...page,
     overall: page.groups.some((g) => g.monitors.length) ? "operational" : "unknown",

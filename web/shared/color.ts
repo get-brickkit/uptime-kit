@@ -1,4 +1,3 @@
-/** A colour as a person or an agent may set it: six hex digits, or empty for none. */
 export const HEX_PATTERN = "^(#[0-9a-fA-F]{6})?$";
 
 export const isHex = (value: string): boolean => /^#[0-9a-fA-F]{6}$/.test(value);
@@ -22,7 +21,7 @@ export const contrast = (a: string, b: string): number => {
     return (hi + 0.05) / (lo + 0.05);
 };
 
-/** Black or white, whichever reads better on this colour. One of them is always 4.5:1 or more. */
+/** One of the two is always 4.5:1 or more. */
 export const onColor = (hex: string): string =>
     contrast(hex, "#ffffff") >= contrast(hex, "#000000") ? "#ffffff" : "#000000";
 

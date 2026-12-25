@@ -11,11 +11,8 @@
 export type DitherMatrix = "bayer2" | "bayer4" | "bayer8";
 
 export interface ThresholdMap {
-    /** Width and height in cells. The map tiles in both directions. */
     readonly size: number;
-    /** Row-major thresholds in (0, 1). */
     readonly thresholds: Float32Array;
-    /** Row-major ranks, 0 to `size * size - 1`. */
     readonly ranks: Uint8Array;
     /** Distinct thresholds, so `steps + 1` levels fill it from paper to ink. */
     readonly steps: number;
@@ -58,12 +55,10 @@ export const getThresholdMap = (matrix: DitherMatrix): ThresholdMap =>
 
 const wrap = (value: number, size: number) => ((Math.floor(value) % size) + size) % size;
 
-/** The threshold in (0, 1) at cell (x, y). Coordinates wrap. */
 export const thresholdAt = (matrix: DitherMatrix, x: number, y: number): number => {
     const map = getThresholdMap(matrix);
     return map.thresholds[wrap(y, map.size) * map.size + wrap(x, map.size)] ?? 0;
 };
 
-/** Whether a cell is inked for a tone in [0, 1]. */
 export const isInked = (matrix: DitherMatrix, x: number, y: number, tone: number): boolean =>
     tone > thresholdAt(matrix, x, y);

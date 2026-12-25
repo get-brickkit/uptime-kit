@@ -115,7 +115,6 @@ async function finish(x: Server, callback: URL, cookie: string) {
     };
 }
 
-/** The whole round trip for whoever `claims` says. */
 async function signIn(
     x: Server,
     claims: Record<string, unknown>,
@@ -127,7 +126,6 @@ async function signIn(
     return finish(x, callback, cookie);
 }
 
-/** Links a provider on the profile page, signed in with `cookie`. */
 async function link(x: Server, cookie: string, claims: Record<string, unknown>) {
     signedInAs(claims);
     const flow = await start(
@@ -139,7 +137,6 @@ async function link(x: Server, cookie: string, claims: Record<string, unknown>) 
     return finish(x, flow.callback, flow.cookie);
 }
 
-/** A sign-in with GitHub, which answers as told here. */
 async function gitHubSignIn(x: Server, email: string, verified: boolean) {
     const real = globalThis.fetch;
     globalThis.fetch = (async (input: any, init?: any) => {
@@ -172,7 +169,6 @@ async function gitHubSignIn(x: Server, email: string, verified: boolean) {
     }
 }
 
-/** A self-hosted server with its owner. */
 async function server(more: Record<string, string> = {}) {
     const sso = ssoFromEnv(env(more));
     const x = await open({
@@ -720,7 +716,6 @@ describeDatabase("the first account with a provider", () => {
         const { x, token } = await fresh();
         signedInAs({ email: "Ada@Example.com", name: "Ada" });
         const flow = await start(x, { additionalData: { team: " Ac\0me " } }, { [SETUP]: token });
-        // What is kept for the way back holds a digest of the link, not the link.
         expect(JSON.stringify(await x.rows(verification))).not.toContain(token);
         const ada = await finish(x, flow.callback, flow.cookie);
         expect(ada.error).toBeNull();
@@ -1331,7 +1326,6 @@ describeDatabase("an account whose address was never proven", () => {
         expect(sessions.map((row) => row.token)).not.toContain(old.token);
         expect(await s.x.rows(passkey)).toHaveLength(0);
         expect(await s.x.rows(oauthRefreshToken)).toHaveLength(0);
-        // She keeps her place on the team, and nobody else lost anything.
         expect(await s.teamsOf(userId)).toMatchObject([{ role: "admin" }]);
         expect(await s.accountsOf(s.owner.id)).toEqual(others);
 

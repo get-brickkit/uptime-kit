@@ -193,7 +193,6 @@ export async function findMonitor(
     return existing;
 }
 
-/** What whoever made a monitor that is called needs, to set up the caller. */
 const howToCall = (type: MonitorType, address: string, monitorId: string) => {
     const { source } = MONITOR_KINDS[type];
     switch (source) {

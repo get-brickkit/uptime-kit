@@ -42,7 +42,6 @@ const KINDS: Record<string, Css> = {
     "k-none": fillStyle("dotted", { cell: BAR, color: TONE }),
 };
 
-/** A lit sphere, drawn once as dots: the tone of each cell of a 28 x 28 grid. */
 const orb = () => {
     const n = 28;
     return toneMask(n, n, (x, y) => {
@@ -107,7 +106,6 @@ export const ditherSheet = (): string => {
     ].join("\n");
 };
 
-/** Put the sheet in the page once. */
 export const installDitherSheet = (): void => {
     if (document.getElementById("dither-sheet")) return;
     const style = document.createElement("style");

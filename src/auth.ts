@@ -378,8 +378,8 @@ function buildAuth(options: AuthOptions) {
 }
 
 /**
- * `buildAuth`, built on first use. The OAuth provider reads and writes the database as it starts, which opens
- * a connection; building lazily keeps merely importing the app (`brick gen client`, `tsc`) from holding the process open.
+ * Built on first use: the OAuth provider opens a database connection as it starts, which would keep a mere import of the
+ * app (`brick gen client`) from ending.
  */
 export function createAuth(options: AuthOptions): Auth {
     let built: Auth | undefined;

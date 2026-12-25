@@ -19,7 +19,6 @@
  * which comes last, wins over a theme the way it always won over Signal.
  */
 
-/* Colours. A theme brings a light and a dark set; the state colours stay the app's. */
 .skin:where([data-skin]) {
     --bg: var(--l-bg);
     --pub-bg: var(--l-bg);
@@ -128,7 +127,6 @@
     border-color: color-mix(in srgb, var(--on-brand) 25%, var(--brand));
 }
 
-/* The owner's choices that every theme takes. */
 .pub:where([data-width="narrow"]) {
     --w: 640px;
 }
@@ -159,7 +157,6 @@
     font-family: var(--serif);
 }
 
-/* What the themes share. */
 .pub:where([data-skin]) {
     padding-top: clamp(24px, 5vw, 56px);
 }
@@ -297,10 +294,7 @@
     white-space: nowrap;
 }
 
-/*
- * Flat bars. A day's state is in its shape as well as its colour: a degraded day is short and an
- * outage is broken in two.
- */
+/* A day's state is in its shape as well as its colour: a degraded day is short, an outage is broken in two. */
 :where(.pub[data-skin]) .day,
 :where(.pub[data-skin]) .swatch {
     background: var(--c);
@@ -324,7 +318,6 @@
     height: 16px;
 }
 
-/* Heading: the logo and the title on one line. */
 .pub:where([data-head="row"]) > .pub-head,
 .pub:where([data-head="large"]) > .pub-head {
     margin-bottom: var(--s-6);
@@ -358,7 +351,6 @@
     border-radius: var(--radius);
 }
 
-/* Heading: centred. */
 .pub:where([data-head="center"]) > .pub-head {
     margin-bottom: var(--s-5);
     text-align: center;
@@ -378,7 +370,6 @@
     margin-inline: auto;
 }
 
-/* Heading: very large, at the left. */
 .pub:where([data-head="large"]) > .pub-head {
     margin-bottom: var(--s-8);
 }
@@ -405,7 +396,6 @@
     font-size: var(--t-md);
 }
 
-/* Heading: a band in the brand colour across the whole page. */
 .pub:where([data-head="band"]) {
     padding-top: 0;
 }
@@ -459,7 +449,6 @@
     color: inherit;
 }
 
-/* Summary: a card with a tinted head and one sentence. */
 :where(.pub[data-summary="card"]) .pub-summary {
     margin-bottom: var(--s-6);
     overflow: hidden;
@@ -484,7 +473,6 @@
     font-weight: 600;
 }
 
-/* Summary: one solid bar. */
 :where(.pub[data-summary="bar"]) .pub-summary {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -537,7 +525,6 @@
     box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.45);
 }
 
-/* Summary: one big shape and a sentence. */
 :where(.pub[data-summary="hero"]) .pub-summary {
     display: grid;
     justify-items: center;
@@ -564,7 +551,6 @@
     font-size: var(--t-md);
 }
 
-/* Summary: a soft box with a fine border. */
 :where(.pub[data-summary="soft"]) .pub-summary {
     display: flex;
     align-items: flex-start;
@@ -588,7 +574,6 @@
     color: var(--muted);
 }
 
-/* Summary: a quiet centred line. */
 :where(.pub[data-summary="line"]) .pub-summary {
     display: flex;
     flex-wrap: wrap;
@@ -606,7 +591,6 @@
     color: var(--muted);
 }
 
-/* Summary: a panel with one chart over every service. */
 :where(.pub[data-summary="chart"]) .pub-summary {
     display: grid;
     gap: var(--s-4);
@@ -623,7 +607,6 @@
     width: 22px;
     height: 22px;
 }
-/* A wash of the accent behind the top of the page. */
 .pub:where([data-summary="chart"]),
 .pub[data-theme]:where([data-summary="chart"]) {
     background-image: radial-gradient(
@@ -646,7 +629,6 @@
     height: 40px;
 }
 
-/* Services: a row's parts, the same wherever they are. */
 :where(.pub[data-skin]) .pub-monitor {
     gap: var(--s-2);
     align-content: start;
@@ -672,7 +654,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* Services: all of them in one card, dense. */
 .pub-onecard {
     overflow: hidden;
     border: 1px solid var(--line);
@@ -705,7 +686,6 @@
     height: 16px;
 }
 
-/* Services: two columns with shared borders. */
 :where(.pub[data-list="grid"] .pub-group) .pub-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -722,7 +702,6 @@
     gap: 1px;
 }
 
-/* Services: a card each, on the left of a wide page. */
 :where(.pub[data-list="tiles"] .pub-group) .pub-list {
     gap: var(--s-2);
     overflow: visible;
@@ -753,7 +732,6 @@
     margin-top: var(--s-2);
 }
 
-/* Services: no cards, fine lines and tall bars. */
 :where(.pub[data-list="hairlines"] .pub-group) .pub-list {
     gap: 0;
     overflow: visible;
@@ -781,7 +759,6 @@
     height: 44px;
 }
 
-/* Services: two columns of names with their state in words. */
 :where(.pub[data-list="words"] .pub-group) .pub-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -823,7 +800,6 @@
     height: 16px;
 }
 
-/* Services: dense columns of names, for many of them. */
 :where(.pub[data-list="dense"]) .pub-group h2 {
     margin-bottom: var(--s-2);
     padding-bottom: var(--s-2);
@@ -858,7 +834,6 @@
     height: 14px;
 }
 
-/* Services: a card for each group, with large squares. */
 :where(.pub[data-list="blocks"] .pub-group) .pub-list > li {
     padding: var(--s-4) var(--s-5);
 }
@@ -879,7 +854,6 @@
     height: 14px;
 }
 
-/* Services: the group's name beside its rows. */
 :where(.pub[data-list="split"]) .pub-group {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
@@ -908,7 +882,6 @@
     height: 24px;
 }
 
-/* A second column for what is happening, on a page wide enough for it. */
 :where(.pub[data-events="aside"]) > main {
     container-type: inline-size;
     width: 100%;
@@ -949,7 +922,6 @@
     }
 }
 
-/* The sample page's theme switcher. */
 .pub-try {
     display: flex;
     flex-wrap: wrap;
@@ -996,7 +968,6 @@
     }
 }
 
-/* The page editor: settings, and the page itself beside them. */
 .page.editor {
     --w-page: 1600px;
 }
@@ -1078,7 +1049,6 @@ p.preview-box {
     }
 }
 
-/* The theme picker. */
 .theme-picker {
     min-width: 0;
     margin: 0 0 var(--s-4);
@@ -1146,7 +1116,6 @@ p.preview-box {
     padding-bottom: var(--s-2);
 }
 
-/* A theme drawn small: the same choices as the page, as blocks. */
 :where(.mini) {
     --pub-bg: #f3f5f8;
 }

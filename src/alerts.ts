@@ -16,7 +16,6 @@ import {
 import { monitorAlerts } from "./services/uptime/tables/monitor-alerts.table";
 
 const HOUR_MS = 3_600_000;
-/** Beyond this many per monitor, the ones that do not fire or do not match are forgotten first. */
 export const MAX_TRACKED = 5000;
 export const MAX_NOTE = 600;
 /** How long a firing notice that followed a resolved one waits for a newer resolved, before it counts. */
@@ -160,10 +159,6 @@ export const applyCall = (
 const held = (m: Held) =>
     and(own(m), isNotNull(monitorAlerts.endsAt), isNull(monitorAlerts.resolvedAt));
 
-/**
- * Held alerts that no newer resolved notice followed are firing. Returns when the next one still held will be
- * ready, or null when none waits.
- */
 export const openHeld = (tx: any, m: Held, now: number) =>
     Effect.gen(function* () {
         yield* (
@@ -185,7 +180,6 @@ export const openHeld = (tx: any, m: Held, now: number) =>
         return next ? next.seenAt + HOLD_MS : null;
     });
 
-/** Forgets firing alerts that have not been repeated in time, and names the ones that counted. */
 export const dropSilent = (tx: any, m: Held & { alertExpiryHours: number }, now: number) =>
     Effect.gen(function* () {
         const dropped = (yield* tx

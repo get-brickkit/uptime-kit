@@ -107,7 +107,6 @@ const signedInHome = () => {
     return ssoError(search) === null ? "/" : `/settings/profile${search}`;
 };
 
-/** What a settings tab shows that belongs to the person, not the team. */
 const tabCommands = (route: AppRoute) => {
     if (route._tag !== "Settings") return [];
     const tab = settingsTab(route);
@@ -168,7 +167,6 @@ const mutate = (model: Model, scope: string, op: string, payload: unknown): Resu
     commands: [RunMutation({ op, scope, payload })],
 });
 
-/** A new monitor starts on the server, whichever way its form is opened. */
 const picksFor = (model: Model, kind: string | null): Model["picks"] =>
     kind === "monitor"
         ? { ...model.picks, "monitor.new.locations": [SERVER_LOCATION] }
@@ -205,10 +203,8 @@ const noOrg = {
     search: emptySearch,
 };
 
-/** The form whose status page address this field changes, by the start of its field names. */
 const lookForm = (key: string) => /^(monitor\.new|set)\.(?:type|url)$/.exec(key)?.[1];
 
-/** Forgets the look at a status page, and the name it gave the new monitor. A name that was typed stays. */
 const withoutLook = (model: Model): Model => ({
     ...model,
     look: null,
@@ -218,7 +214,6 @@ const withoutLook = (model: Model): Model => ({
             : model.fields,
 });
 
-/** After a pause in typing, looks at the address of a provider's status page: is it one that can be followed? */
 const lookWhenTyped = (model: Model, key: string): Result => {
     const form = lookForm(key);
     if (!form) return { model };

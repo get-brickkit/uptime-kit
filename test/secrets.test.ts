@@ -157,7 +157,6 @@ async function channelApp() {
         (await a.call("/api/uptime/channel", { name: "c", kind, config })).id as string;
     const saved = async (id: string) =>
         (await x.rows(channels)).find((c: any) => c.id === id)!.config as Record<string, string>;
-    /** What goes out for a test and for a real down alert. */
     const sends = async (id: string) => {
         seen.length = 0;
         expect(await a.call("/api/uptime/test-channel", { id })).toEqual({ ok: true, error: null });
@@ -704,7 +703,6 @@ async function mailApp() {
     const save = (change: Record<string, unknown> = {}) =>
         admin.raw("/api/uptime/save-smtp-settings", { ...mailServer, ...change }, "PUT");
     const saved = async () => (await x.rows(instanceSettings))[0]!;
-    /** The server and password the mailer uses for the next alert or test. */
     const delivery = async () => {
         const used: { servername: string; port: number; password?: string }[] = [];
         const mailer = createMailer({

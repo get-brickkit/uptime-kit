@@ -17,7 +17,6 @@ export const workspace = uptime.action({
         org: Schema.Struct({ id: Schema.String, name: Schema.String }),
         role: Schema.String,
         orgs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
-        /** Whether this server can send mail. */
         mail: Schema.Boolean,
     }),
     execute: function* () {

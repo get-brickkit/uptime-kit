@@ -18,7 +18,6 @@ const SECRET = "OLD-SECRET-VALUE";
 const OLD = "https://old.example.test";
 const EVIL = "https://evil.example.test";
 
-/** What a channel of this kind holds: all it requires, and its first optional secret. */
 function storedConfig(kind: ChannelKind) {
     const { fields } = CHANNEL_SPECS[kind];
     const optional = fields.find((f) => f.secret && !f.required);
@@ -42,7 +41,6 @@ function storedConfig(kind: ChannelKind) {
     return made.config!;
 }
 
-/** The channel as the browser gets it. */
 const shown = (kind: ChannelKind, config: Record<string, string>): Channel => ({
     id: "c1",
     name: "On call",
@@ -222,7 +220,6 @@ describe("the channel edit form", () => {
         });
         expect(save({ key: "other" }).config).toEqual({ server: OLD, key: "other", tag: "ops" });
         expect(save({ tag: "" }).config).toEqual({ server: OLD, key: SECRET });
-        // A tag typed together with URLs is not dropped in silence.
         expect(save({ urls: "ntfy://topic", tag: "new" }).problem).toContain("tag");
     });
 
@@ -327,7 +324,6 @@ describeDatabase("saving the channel edit form", () => {
                 string
             >;
         const read = async (id: string) => (await (await channel.get(id)).json()) as Channel;
-        /** Opens the form on what the server answers, types, and sends what the form would. */
         const edit = async (id: string, typed: Record<string, string> = {}) => {
             const c = await read(id);
             const fields = Object.fromEntries(

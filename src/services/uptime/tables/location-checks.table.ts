@@ -2,10 +2,7 @@ import { sql } from "drizzle-orm";
 import { boolean, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { id, ms } from "../columns";
 
-/**
- * One location's part in one round of a monitor: the work first, then its result. The id is the lease. The
- * combined result of a round is a row of `checks`.
- */
+/** One location's part in one round. The id is the lease. The combined result is a row of `checks`. */
 export const locationChecks = pgTable(
     "location_checks",
     {

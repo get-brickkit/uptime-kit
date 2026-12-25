@@ -61,13 +61,11 @@ describe("how the database connection is encrypted", () => {
         ["?sslmode=verify-ca", {}, true, "verify-full", false],
         ["?sslrootcert=system", {}, true, "verify-full", false],
         ["", { PGSSLMODE: "verify-full" }, true, "verify-full", false],
-        // Encrypted without a check, as they were.
         ["?ssl=require", {}, "unverified", "require", true],
         ["", { PGSSLMODE: "require" }, "unverified", "require", true],
         ["", { PGSSL: "require" }, "unverified", "require", true],
         // Nothing listens there. No answer is not a no.
         ["?ssl=prefer", {}, "unverified", "prefer", true],
-        // A certificate of their own.
         [`?sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
         [`?sslmode=require&sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
         [`?ssl=verify-full&sslrootcert=${ca}`, {}, "own certificate", "verify-full", false],

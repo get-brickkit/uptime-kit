@@ -1,4 +1,3 @@
-/** The kinds of public status page a monitor can follow, by the name a person knows them by. */
 export const PAGE_KINDS = {
     statuspage: "Atlassian Statuspage",
     instatus: "Instatus",

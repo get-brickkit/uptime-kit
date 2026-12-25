@@ -648,19 +648,17 @@ export const responseChart = (
     );
 };
 
-/** A sample in words: what it answered, and when. */
 const reading = ({ latencyMs, down, t }: ChartPoint): [string, string] => [
     latencyMs === null ? (down ? "Down" : "No answer") : formatMs(latencyMs),
     `${clockTime(t)}${down && latencyMs !== null ? ", some checks failed" : ""}`,
 ];
 
-/** The same, with its parts, for a screen reader. */
+/** For a screen reader. */
 const spoken = (point: ChartPoint): string => {
     const [value, when] = reading(point);
     return [when, value, ...timingWords(point.timing)].join(", ");
 };
 
-/** The strip under the pointer: a line at the sample, a dot on the curve and its numbers. */
 const chartColumn = (h: H, c: ChartGeometry["columns"][number], picked: boolean): Html => {
     const [value, when] = reading(c.point);
     const at = `${((c.x - c.left) / (c.width || 1)) * 100}%`;

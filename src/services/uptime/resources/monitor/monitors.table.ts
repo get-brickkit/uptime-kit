@@ -46,7 +46,6 @@ export const monitors = pgTable(
         pushToken: text("push_token"),
         matchers: text("matchers").notNull().default(""),
         alertExpiryHours: integer("alert_expiry_hours").notNull().default(24),
-        /** The parts of a followed status page that count. Empty is the whole page. */
         components: jsonb("components")
             .$type<{ id: string; name: string }[]>()
             .notNull()
@@ -78,10 +77,9 @@ export const monitors = pgTable(
         failingSince: ms("failing_since"),
         lastCheckedAt: ms("last_checked_at"),
         createdAt: now("created_at"),
-        /** Empty: the server alone, as before there were locations. */
+        /** Empty: the server alone. */
         locationIds: jsonb("location_ids").$type<string[]>().notNull().default([]),
         locationRule: text("location_rule").$type<LocationRule>().notNull().default("most"),
-        /** The round now waiting for its locations, and when it closes without them. */
         roundAt: ms("round_at"),
         roundDeadline: ms("round_deadline"),
         votes: jsonb("votes").$type<Votes>().notNull().default({}),

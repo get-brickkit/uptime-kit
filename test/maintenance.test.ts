@@ -100,7 +100,7 @@ describe("daily windows", () => {
     });
 
     it("lasts its real length on the day the clocks change", () => {
-        // 00:30 for 3 hours in New York on the spring forward day 2024-03-10: 05:30Z to 08:30Z, which the wall clock reads as 00:30 to 04:30.
+        // Spring forward in New York: 00:30 to 04:30 on the wall clock is 3 hours, 05:30Z to 08:30Z.
         const ny = win({ timezone: "America/New_York", startTime: "00:30", durationMin: 180 });
         const [o] = occurrences(ny, utc("2024-03-10T00:00:00"), utc("2024-03-10T12:00:00"));
         expect([o!.startsAt, o!.endsAt]).toEqual([

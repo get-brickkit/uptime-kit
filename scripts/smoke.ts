@@ -55,7 +55,6 @@ try {
         assert.equal(response.status, 200, `${path}: ${await response.clone().text()}`);
         return response;
     };
-    // A fresh install has no account: the log holds the link that makes one.
     const link = (await $`docker logs smoke-app`.text()).match(/\/setup#([\w-]+)/);
     assert.ok(link, "The log has no setup link");
     await post("/api/uptime/setup", { token: link[1], ...login });

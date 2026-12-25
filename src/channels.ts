@@ -109,7 +109,6 @@ const moved = (kind: ChannelKind, input: Record<string, unknown>, keep: ChannelC
         return next !== "" && !samePlace(saved, next, f.secret);
     });
 
-/** What to say to a request that moves a channel and leaves its saved secrets behind. */
 function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: ChannelConfig) {
     const missing = CHANNEL_SPECS[kind].fields.filter(
         (f) =>
@@ -137,7 +136,6 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     return said.join(" ");
 }
 
-/** `null` takes a saved setting away, or puts its default back. */
 function withoutRemoved(
     kind: ChannelKind,
     given: Record<string, unknown>,

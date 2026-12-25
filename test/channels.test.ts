@@ -1140,13 +1140,12 @@ describeDatabase("an Apprise warning on a real alert", () => {
 describeDatabase("migration 0007", () => {
     it("turns each existing channel's target into the config its kind needs, and keeps it sending", async () => {
         const url = new URL(TEST_DATABASE_URL!);
-        // Named after this run's database, so that two runs on one server leave each other alone. Postgres cuts a name at 63 bytes.
+        // Named after this run's database, so two runs on one server do not clash. Postgres cuts a name at 63 bytes.
         const name = `${url.pathname.slice(1).slice(0, 53)}_migration`;
         const admin = new URL(url);
         admin.pathname = "/postgres";
         const root = postgres(admin.toString(), { max: 1 });
-        // The database stays between runs and is emptied here: DROP DATABASE waits for a checkpoint of the whole server,
-        // which on a busy machine takes over a minute.
+        // Emptied, not dropped: DROP DATABASE waits for a checkpoint of the whole server, over a minute on a busy machine.
         const found = await root`SELECT 1 FROM pg_database WHERE datname = ${name}`;
         if (found.length === 0) await root.unsafe(`CREATE DATABASE "${name}"`);
         await root.end();

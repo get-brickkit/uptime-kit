@@ -64,7 +64,6 @@ export const databaseUrl = Config.Redacted("DATABASE_URL").pipe(
     Config.withDefault(Redacted.make(LOCAL_DATABASE)),
 );
 
-/** For every connection to the database: the app's, Brick's and the migrations'. */
 export const tls = await databaseTls(process.env.DATABASE_URL || LOCAL_DATABASE);
 
 export const database = Brick.Database("uptime", {

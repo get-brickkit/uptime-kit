@@ -4,7 +4,6 @@
  */
 export const receiverName = (monitorId: string): string => `wakebird-${monitorId.slice(0, 8)}`;
 
-/** A ready `receivers:` block for alertmanager.yml, to send alerts to a monitor. */
 export const receiversBlock = (url: string, monitorId: string): string => `receivers:
   - name: ${receiverName(monitorId)}
     webhook_configs:

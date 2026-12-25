@@ -740,7 +740,6 @@ suite("updates by email", () => {
             const refused =
                 "the mail server refused the message (554 5.7.1, refused as spam or against its rules)";
 
-            // The server repeats the address and the mail.
             sink.answer.final = "554 5.7.1 <ann@example.com> said BODY-TEXT /subscription/";
             await t.post({ body: "BODY-TEXT" });
             expect(await mailed()).toEqual([["dead", 1, refused]]);

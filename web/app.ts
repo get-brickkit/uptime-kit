@@ -54,7 +54,6 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const model = {
         ...emptyModel(route, Date.now(), readCollapsed()),
         claimed: readClaimed(),
-        // On a phone the editor's preview starts at the size of a phone.
         fields: (globalThis.innerWidth < 640 ? { "preview.device": "phone" } : {}) as Record<
             string,
             string
@@ -81,7 +80,6 @@ const decodePreview = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Struct({ page: PublicPage, now: Schema.Number })),
 );
 
-/** Ctrl+K in the preview frame opens the menu of the editor around it. */
 const passShortcut = (event: KeyboardEvent) => {
     const message = shortcut(event, inTextField(event));
     if (message === null) return;
@@ -90,7 +88,6 @@ const passShortcut = (event: KeyboardEvent) => {
         window.parent.postMessage({ type: PREVIEW_SEARCH }, location.origin);
 };
 
-/** Pages the editor sends to the preview frame. Only the window that framed it, on this origin. */
 const fromEditor = Stream.callback<Message>((queue) =>
     Effect.acquireRelease(
         Effect.sync(() => {

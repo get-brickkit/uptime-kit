@@ -2868,7 +2868,6 @@ ui-menu-item.danger {
 .pub {
     --pub-bg: #f3f5f8;
     --w: 740px;
-    /* A long word breaks rather than widen the page or be cut off. */
     overflow-wrap: anywhere;
     min-height: 100vh;
     background: var(--pub-bg);

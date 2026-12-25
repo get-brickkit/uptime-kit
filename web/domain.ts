@@ -133,13 +133,10 @@ export interface ChartPoint {
 
 /** Every position is a percentage of the plot, from its left and top edges, so one drawing fits any width. */
 export interface ChartGeometry {
-    /** An SVG path in a 100 x 100 box. */
     line: string;
     /** The area under the line, as the points of a CSS `polygon()`. */
     area: string;
-    /** One column per sample, wide enough to touch its neighbours. */
     columns: { x: number; y: number | null; left: number; width: number; point: ChartPoint }[];
-    /** Time with failed checks. Samples in a row are one span. */
     downs: { left: number; width: number }[];
     yTicks: { y: number; label: string }[];
     xTicks: { x: number; label: string }[];
@@ -149,7 +146,6 @@ const DAY = 24 * 3_600_000;
 /** What one sample covers. It is `BUCKET` in src/queries.ts. */
 const SAMPLE = 10 * 60_000;
 
-/** The smallest of 1, 2, 5 or 10 times a power of ten that puts `top` within four steps. */
 const niceStep = (top: number): number => {
     const power = 10 ** Math.floor(Math.log10(top / 4));
     return power * ([1, 2, 5].find((m) => m * power * 4 >= top) ?? 10);
@@ -302,7 +298,6 @@ export const BADGES = [
     ["Response time", "response-time"],
 ] as const;
 
-/** What an owner is told before turning badges on: which figures then become public. */
 export const badgeInvitation = (type: MonitorType): string =>
     `Show this monitor's ${MONITOR_KINDS[type].source === "alerts" ? "status and uptime" : "status, uptime and response time"} as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on.`;
 

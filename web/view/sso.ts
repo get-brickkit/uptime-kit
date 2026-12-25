@@ -36,7 +36,6 @@ export const ssoError = (search: string, passwords = true): string | null => {
         : "That sign-in did not work. Try again, or ask the person who runs this server.";
 };
 
-/** What the provider's way back, or the button, has to say. */
 export const ssoProblem = (h: H, model: Model): Html => {
     const text =
         model.errors["form:provider"] ??
@@ -57,7 +56,6 @@ export const providerButtons = (h: H, model: Model): Html =>
               ),
           );
 
-/** Once, on whichever page the way back from the provider ends. */
 export const claimedNotice = (h: H, model: Model): Html =>
     model.claimed && model.session === SESSION.SignedIn
         ? h.div(
