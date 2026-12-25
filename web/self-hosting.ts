@@ -137,13 +137,31 @@ Make sure the proxy passes the visitor's address in \`x-forwarded-for\`, so the 
 
 ## Upgrading
 
-Run the install command again. It keeps your answers and secrets, fetches the latest compose file, pulls the new image and restarts. Migrations run on every start and are safe to repeat. Or, in \`~/wakebird\`:
+The install command replaces \`compose.yml\`, and it removes the lines it does not know from \`.env\`. Keep your own changes in \`compose.override.yml\`, which it leaves alone.
+
+If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers first. A \`compose.yml\` from before 0.2.0 does not pass them to the app. Once the new one does, the next backup deletes the older backups beyond them, and they cannot be brought back.
+
+Run the install command again:
 
 \`\`\`bash
-docker compose pull && docker compose up -d
+curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
+It keeps your answers and secrets, fetches the latest \`compose.yml\`, pulls the new image and restarts. If you installed in another folder, put the same \`WAKEBIRD_DIR\` before \`sh\`. Migrations run on every start and are safe to repeat.
+
+Do not upgrade with \`docker compose pull\` alone. It brings the new image but keeps the old \`compose.yml\`, and that file names every setting the app gets. With one from before 0.2.0, the settings for sign-in with a provider and for how many backups to keep do nothing, even when they are in \`.env\`.
+
 It follows the latest release. To stay on one, set \`WAKEBIRD_VERSION\` in \`~/wakebird/.env\`, such as \`WAKEBIRD_VERSION='0.1.4'\`, or pass it to the install command: \`curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=0.1.4 sh\`. Running the install command again keeps it. The [changelog](https://wakebird.dev/changelog) lists the versions and what to do before you upgrade to each one.
+
+### Your own compose file
+
+The install command replaces \`compose.yml\` in its folder. Put your own changes in \`compose.override.yml\` next to it: Docker Compose reads both, and the install command leaves that file alone. Write the values for it in that file too, not in \`.env\`.
+
+If you wrote your own compose file, or copied ours to another place, do this at each upgrade:
+
+1. Compare it with the [current compose file](https://wakebird.dev/compose.yml). Copy what is new under \`environment\` of the \`app\` service. Keep your volume and database names as they are.
+2. If you set \`BACKUP_KEEP_DAILY\` or \`BACKUP_KEEP_MONTHLY\`, check the numbers. Once your file passes them to the app, the next backup deletes the older backups beyond them, and they cannot be brought back.
+3. In the folder of the file, run \`docker compose pull\`, then \`docker compose up -d\`.
 
 ### From Uptime Kit
 

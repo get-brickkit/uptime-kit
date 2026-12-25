@@ -26,7 +26,7 @@ On a server with Docker:
 curl -fsSL https://wakebird.dev/install.sh | sh
 ```
 
-The script asks for your address and an optional mail server, then starts Wakebird and Postgres. It prints a setup link: open it to create your account. To upgrade, run it again.
+The script asks for your address and an optional mail server, then starts Wakebird and Postgres. It prints a setup link: open it to create your account. To upgrade, run it again: `docker compose pull` alone keeps the old compose file, and new settings then do nothing.
 
 There are guides for [Docker](https://wakebird.dev/guides/deploy-docker), [Coolify](https://wakebird.dev/guides/deploy-coolify), [Dokploy](https://wakebird.dev/guides/deploy-dokploy), [Openship](https://wakebird.dev/guides/deploy-openship), [Railway](https://wakebird.dev/guides/deploy-railway) and [Render](https://wakebird.dev/guides/deploy-render).
 
