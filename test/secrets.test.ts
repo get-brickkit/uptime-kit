@@ -307,8 +307,11 @@ async function atOnce(table: string, id: string, requests: (() => Promise<Respon
     }
 }
 
-async function monitorApp(headers = [{ name: "Authorization", value: SECRET }]) {
-    const x = await open();
+async function monitorApp(
+    headers = [{ name: "Authorization", value: SECRET }],
+    options: Parameters<typeof open>[0] = {},
+) {
+    const x = await open(options);
     const a = await x.signUp();
     const monitor = crudOf(a, "monitor");
     const { id } = await x.addMonitor(a, { url: `${OLD}/health`, headers });
@@ -506,6 +509,33 @@ describe.skipIf(!hasDatabase)("two updates at once", () => {
         ]);
         expect(answers.map((r) => r.status)).toEqual([200, 400]);
         expect((await saved()).url).toBe(`${OLD}/health`);
+    });
+
+    it("a slow lookup of a new address does not lock the monitor against its checks", async () => {
+        const lookup = Promise.withResolvers<void>();
+        const asked = Promise.withResolvers<void>();
+        const { monitor, id } = await monitorApp([], {
+            net: {
+                resolve: async (host) => {
+                    if (host === "slow.example.test") {
+                        asked.resolve();
+                        await lookup.promise;
+                    }
+                    return ["93.184.216.34"];
+                },
+                allowed: () => true,
+            },
+        });
+        const update = monitor.update(id, { url: "https://slow.example.test/" });
+        await asked.promise;
+        const sql = postgres(TEST_DATABASE_URL!, { max: 1 });
+        try {
+            await sql.begin((tx) => tx`SELECT 1 FROM monitors WHERE id = ${id} FOR UPDATE NOWAIT`);
+        } finally {
+            lookup.resolve();
+            await sql.end();
+        }
+        await expectStatus(await update, 200);
     });
 
     it("a mail server change cannot slip past a password being saved", async () => {

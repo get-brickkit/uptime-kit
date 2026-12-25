@@ -296,12 +296,21 @@ export const monitor = Brick.crud(uptime, {
         },
         beforeUpdate: function* ({ id, data, tx }) {
             const org = (yield* Actor).org.id;
-            const [row]: (typeof monitors.$inferSelect)[] = yield* tx
-                .select()
-                .from(monitors)
-                .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)))
-                // Another update must not change the address or the headers between this read and the write.
-                .for("update");
+            const current = () =>
+                tx
+                    .select()
+                    .from(monitors)
+                    .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
+            const [seen]: (typeof monitors.$inferSelect)[] = yield* current();
+            if (!seen) return;
+            const { net } = yield* Network;
+            const problem = yield* Effect.promise(() =>
+                monitorProblem(net, { ...seen, ...data } as Shape),
+            );
+            if (problem) error.BAD_REQUEST(problem);
+            // Locked after the DNS lookup, which can be slow and would hold back this monitor's checks. Until the
+            // write, another update must not change the address or the headers read here.
+            const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
             const given = data.headers as { name: string; value: string }[] | undefined;
             const kept = (name: string) =>
@@ -323,11 +332,6 @@ export const monitor = Brick.crud(uptime, {
                     name: h.name,
                     value: h.value || kept(h.name),
                 }));
-            const { net } = yield* Network;
-            const problem = yield* Effect.promise(() =>
-                monitorProblem(net, { ...row, ...data } as Shape),
-            );
-            if (problem) error.BAD_REQUEST(problem);
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (
