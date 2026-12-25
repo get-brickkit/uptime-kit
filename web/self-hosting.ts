@@ -1,8 +1,10 @@
 export const SELF_HOST_MD = `## Sign in and invite your team
 
-1. Open \`BASE_URL\` and sign in with \`ADMIN_EMAIL\`.
+1. On a new server, open the setup link from the log. It looks like \`BASE_URL/setup#…\`. Enter your name, email, password and team name. You are signed in as the owner.
 2. Sign-up is closed on a self-hosted server: people join by invitation. Open Settings, Team and invite them by email.
 3. An invited person signs up with the invited address and joins your team as a member or admin.
+
+Your team can also sign in with the accounts it has: OpenID Connect (Authentik, Keycloak and others), Google or GitHub. See [Single sign-on](/docs/sign-in).
 
 ## Set up mail
 
@@ -25,9 +27,11 @@ The install script writes these to \`~/wakebird/.env\`. On a platform, set them 
 | \`AUTH_SECRET\` | Yes | 32 or more random characters. It signs sessions and seals the saved mail password, so keep it with your backups. |
 | \`BASE_URL\` | Yes, unless \`http://localhost:8080\` | The address you open in the browser. Sign-in is refused from any other origin. Use the https:// address of your proxy. |
 | \`DATABASE_URL\` | On a platform | Your Postgres. The \`compose.yml\` of the install script sets it to its own database, and ignores a value in \`.env\`. For one on another machine, add \`?sslmode=verify-full\`: see [encrypt the database connection](/docs/configuration#encrypt-the-database-connection). |
-| \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | First run | The first account, made when there is none. Ignored afterwards: change the password in the app. |
-| \`ADMIN_ORG_NAME\` | No | The first team's name. My team by default. |
+| \`ADMIN_EMAIL\`, \`ADMIN_PASSWORD\` | No | For scripted installs: makes the first account at startup, instead of the setup link. Ignored once an account exists. |
+| \`ADMIN_ORG_NAME\` | No | The team's name for that account. My team by default. |
 | \`SMTP_URL\`, \`MAIL_FROM\` | No | A mail server, such as \`smtps://user:pass@smtp.example.com:465\`. Or enter it in the app under Settings, Mail. |
+| \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\`, \`OIDC_NAME\` | No | Sign in with your OpenID Connect provider. For Google, GitHub and who gets in, see [Single sign-on](/docs/sign-in). |
+| \`PASSWORD_SIGN_IN\` | No | \`off\` to allow only a provider or a passkey. |
 | \`UPTIME_ALLOW_PRIVATE_TARGETS\` | No | 1 to monitor addresses on your own network, and to use a mail server on a private address. |
 | \`BACKUP_S3_BUCKET\`, \`BACKUP_S3_ACCESS_KEY_ID\`, \`BACKUP_S3_SECRET_ACCESS_KEY\`, \`BACKUP_S3_ENDPOINT\` | No | A bucket for a database backup every 6 hours. The endpoint is for R2 or MinIO; leave it out for AWS. |
 | \`BACKUP_ENCRYPTION_KEY\` | No | Encrypts the backups (\`openssl rand -base64 32\`). Keep a copy: without it they cannot be read. |
@@ -85,11 +89,25 @@ On the server, run:
 curl -fsSL https://wakebird.dev/install.sh | sh
 \`\`\`
 
-It asks for the address you will open, your email and password, and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image and starts the app with Postgres 17 on a named volume. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
+It asks for the address you will open and an optional mail server. It makes the secrets itself and saves everything in \`~/wakebird\`: \`compose.yml\` and \`.env\` (readable only by you). Then it pulls the image, starts the app with Postgres 17 on a named volume, and prints a setup link. Open it to create your account. Run it again to change an answer: it keeps the secrets, so nobody is signed out.
 
-Set \`WAKEBIRD_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`ADMIN_EMAIL\` and \`BASE_URL\`.
+Set \`WAKEBIRD_DIR\` to install somewhere else. Without a terminal it takes every answer from the environment, such as \`BASE_URL\`. A script that needs the account too can set \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`. Put variables before \`sh\`, not before \`curl\`, or the script does not see them:
 
-On start the container applies the database migrations, creates the first account from \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\`, then serves the app and its API on port 8080.
+\`\`\`bash
+curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_DIR=/srv/wakebird ADMIN_EMAIL=you@example.com sh
+\`\`\`
+
+On start the container applies the database migrations, then serves the app and its API on port 8080.
+
+## Create your account
+
+While there is no account, each start writes a new setup link to the log. To read it again, run this in \`~/wakebird\`:
+
+\`\`\`bash
+docker compose logs app | grep /setup
+\`\`\`
+
+The link holds a one-time token. Anyone who has it can create the first account, so do not share it. The newest link is the one that works, and it stops working once the account exists.
 
 ## Put HTTPS in front
 

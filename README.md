@@ -26,7 +26,7 @@ On a server with Docker:
 curl -fsSL https://wakebird.dev/install.sh | sh
 ```
 
-The script asks for your address, an admin login and an optional mail server, then starts Wakebird and Postgres. To upgrade, run it again.
+The script asks for your address and an optional mail server, then starts Wakebird and Postgres. It prints a setup link: open it to create your account. To upgrade, run it again.
 
 There are guides for [Docker](https://wakebird.dev/guides/deploy-docker), [Coolify](https://wakebird.dev/guides/deploy-coolify), [Dokploy](https://wakebird.dev/guides/deploy-dokploy), [Openship](https://wakebird.dev/guides/deploy-openship), [Railway](https://wakebird.dev/guides/deploy-railway) and [Render](https://wakebird.dev/guides/deploy-render).
 
@@ -57,7 +57,7 @@ Give Wakebird your `kuma.db`. It brings over your monitors, alerts, status pages
 - **Alerts:** Slack, Discord, Teams, Telegram, email, PagerDuty, ntfy, webhooks and 8 more, one of which is [Apprise](https://github.com/caronc/apprise) with its own long list of services. You get one alert per outage and one when it ends.
 - **Status pages:** ten themes with your brand colour, your own domain, a password if you want one, incident updates, email subscribers, an RSS feed and 90 days of history.
 - **Maintenance windows:** once, daily, weekly or monthly, in your time zone. Planned work does not count as downtime.
-- **Teams:** invitations, roles, passkeys and API keys.
+- **Teams:** invitations, roles, passkeys, API keys, and [single sign-on](https://wakebird.dev/docs/sign-in) with OpenID Connect, Google or GitHub.
 - **Keyboard:** Ctrl+K or Cmd+K finds any monitor or page and runs common actions.
 - **Backups:** every 6 hours to S3 or R2, encrypted when you set a key.
 

@@ -30,7 +30,15 @@ const textOf = (model: ModelType): { title: string; text: string } => {
 const out = (route: AppRoute): ModelType => ({
     ...emptyModel(route, 0),
     session: SESSION.SignedOut,
-    instance: { edition: "cloud", signUpOpen: true, appUrl: "https://app.test", domainSlug: null },
+    instance: {
+        edition: "cloud",
+        signUpOpen: true,
+        setupNeeded: false,
+        appUrl: "https://app.test",
+        domainSlug: null,
+        passwordSignIn: true,
+        providers: [],
+    },
 });
 
 describe("docs", () => {
@@ -78,6 +86,14 @@ describe("docs", () => {
         expect(mcp).toContain(
             "claude mcp add --transport http wakebird https://uptime.example.com/mcp",
         );
+    });
+
+    it("warn about what survives a new link, and a person who was removed", () => {
+        expect(docBySlug("sign-in")!.md).toContain(
+            "If someone else made your account or knows its password, reset the password first.",
+        );
+        for (const slug of ["sign-in", "teams"])
+            expect(docBySlug(slug)!.md).toContain("check the pending invitations");
     });
 
     it("are linked from the bar and the footer", () => {

@@ -32,7 +32,15 @@ const textOf = (model: ModelType): { title: string; text: string } => {
 const out = (route: AppRoute, extra: Partial<ModelType> = {}): ModelType => ({
     ...emptyModel(route, 0),
     session: SESSION.SignedOut,
-    instance: { edition: "cloud", signUpOpen: true, appUrl: "https://app.test", domainSlug: null },
+    instance: {
+        edition: "cloud",
+        signUpOpen: true,
+        setupNeeded: false,
+        appUrl: "https://app.test",
+        domainSlug: null,
+        passwordSignIn: true,
+        providers: [],
+    },
     ...extra,
 });
 const owner = (extra: Partial<ModelType> = {}): ModelType => ({
@@ -137,8 +145,11 @@ describe("guides", () => {
             instance: {
                 edition: "self-hosted",
                 signUpOpen: false,
+                setupNeeded: false,
                 appUrl: "https://s",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [],
             },
         });
         expect(screenOf(self)).toBe("Guides");

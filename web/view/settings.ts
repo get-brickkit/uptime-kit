@@ -4,8 +4,10 @@ import { smtpMoved } from "../forms";
 import { Message, type Model } from "../model";
 import { settingsTab, type SettingsTab } from "../route";
 import { apiKeysPanel } from "./api-keys";
+import { YOUR_PASSWORD } from "./dialog";
 import { locationsPanel } from "./locations";
 import { isAdmin, shell, tabLabel } from "./shell";
+import { passwordsOn, providersOf, ssoProblem } from "./sso";
 import { teamPanel } from "./team";
 import {
     button,
@@ -26,6 +28,77 @@ import {
     textField,
     type H,
 } from "./ui";
+
+const methods = (h: H, model: Model): Html => {
+    const providers = providersOf(model);
+    const accounts = model.accounts ?? [];
+    if (providers.length === 0) return h.empty;
+    const linkedTo = (p: (typeof providers)[number], a: (typeof accounts)[number]) =>
+        p.id === a.providerId && (!p.issuer || a.accountId.startsWith(`${p.issuer} `));
+    const nameOf = (providerId: string) =>
+        providerId === "credential"
+            ? "Password"
+            : (providers.find((p) => p.id === providerId)?.name ?? providerId);
+    return section(
+        h,
+        {
+            title: "Sign-in methods",
+            description: "What you can sign in with, besides passkeys.",
+        },
+        [
+            model.accounts === null
+                ? model.errors["methods:list"]
+                    ? h.empty
+                    : h.p([h.Class("muted"), h.Role("status")], ["Loading…"])
+                : listCard(
+                      h,
+                      "Sign-in methods",
+                      accounts.map((a) =>
+                          listRow(h, a.id, {
+                              title: nameOf(a.providerId),
+                              meta: (
+                                  a.providerId === "credential"
+                                      ? passwordsOn(model)
+                                      : providers.some((p) => linkedTo(p, a))
+                              )
+                                  ? []
+                                  : [meta(h, "No longer works on this server")],
+                              end:
+                                  accounts.length > 1
+                                      ? [
+                                            rowMenu(h, `Actions for ${nameOf(a.providerId)}`, [
+                                                {
+                                                    label: "Remove",
+                                                    danger: true,
+                                                    message: Message.ClickedAskDelete({
+                                                        kind: "account",
+                                                        id: a.id,
+                                                        name:
+                                                            a.providerId === "credential"
+                                                                ? YOUR_PASSWORD
+                                                                : nameOf(a.providerId),
+                                                    }),
+                                                },
+                                            ]),
+                                        ]
+                                      : [],
+                          }),
+                      ),
+                      h.empty,
+                  ),
+            problem(h, model, "methods:list"),
+            ssoProblem(h, model),
+            formFooter(h, [
+                h.span([h.Class("grow")], []),
+                ...(model.accounts === null ? [] : providers)
+                    .filter((p) => !accounts.some((a) => linkedTo(p, a)))
+                    .map((p) =>
+                        button(h, `Link ${p.name}`, Message.ClickedLinkProvider({ id: p.id })),
+                    ),
+            ]),
+        ],
+    );
+};
 
 const profile = (h: H, model: Model): Html => {
     const input = (
@@ -77,6 +150,7 @@ const profile = (h: H, model: Model): Html => {
                     ]),
                 ],
             ),
+            methods(h, model),
         ],
     );
 };
@@ -190,8 +264,15 @@ const sessions = (h: H, model: Model): Html =>
         saved(h, model, "form:sessions"),
     ]);
 
-const security = (h: H, model: Model): Html =>
-    h.div([h.Class("panel-stack")], [passkeys(h, model), password(h, model), sessions(h, model)]);
+const security = (h: H, model: Model): Html => {
+    // Someone who only ever signed in with a provider has no password to change.
+    const hasPassword =
+        passwordsOn(model) && (model.accounts?.some((a) => a.providerId === "credential") ?? true);
+    return h.div(
+        [h.Class("panel-stack")],
+        [passkeys(h, model), hasPassword ? password(h, model) : h.empty, sessions(h, model)],
+    );
+};
 
 const mail = (h: H, model: Model): Html => {
     const current = model.smtp;

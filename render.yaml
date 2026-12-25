@@ -13,11 +13,6 @@ services:
           property: connectionString
       - key: AUTH_SECRET
         generateValue: true
-      # Asked for once, when the Blueprint is created: the first account.
-      - key: ADMIN_EMAIL
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
 databases:
   - name: uptime-kit-db
     plan: basic-256mb

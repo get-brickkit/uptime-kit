@@ -13,6 +13,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { authSecret, createAuth, createTeam } from "../src/auth";
 import { member, user } from "../src/auth-schema";
+import { createOwner } from "../src/bootstrap";
 import * as tables from "../src/db-schema";
 import { channels, checks, dailyStats, incidents, monitors, statusPages } from "../src/schema";
 
@@ -105,11 +106,11 @@ export async function seed(databaseUrl: string, options: DemoOptions = {}) {
             sendMail: async () => {},
         });
         let [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, DEMO_EMAIL));
-        me ??= (
-            await auth.bootstrapping(() =>
-                auth.api.signUpEmail({ body: { email: DEMO_EMAIL, password, name: "demo" } }),
-            )
-        ).user;
+        if (!me) {
+            const first = { email: DEMO_EMAIL, password, name: "demo", team: "Acme" };
+            await createOwner(auth, db, first);
+            [me] = await db.select({ id: user.id }).from(user);
+        }
         const context = await auth.$context;
         await context.internalAdapter.updatePassword(me.id, await context.password.hash(password));
         const teamOf = () =>

@@ -15,11 +15,26 @@ services:
       # The origin you open the page at: it is the only origin Better Auth trusts.
       BASE_URL: ${BASE_URL:-http://localhost:8080}
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to 32 or more random characters}
+      # Optional. Without them the log prints a link that creates the first account in the browser.
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_ORG_NAME: ${ADMIN_ORG_NAME:-My team}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Single sign-on, optional: https://wakebird.dev/docs/sign-in
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-}
+      OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      SSO_ALLOWED_DOMAINS: ${SSO_ALLOWED_DOMAINS:-}
+      SSO_DEFAULT_ROLE: ${SSO_DEFAULT_ROLE:-}
+      PASSWORD_SIGN_IN: ${PASSWORD_SIGN_IN:-}
       UPTIME_ALLOW_PRIVATE_TARGETS: ${UPTIME_ALLOW_PRIVATE_TARGETS:-}
       WAKEBIRD_OFFLINE_AFTER_SEC: ${WAKEBIRD_OFFLINE_AFTER_SEC:-}
       BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
@@ -28,6 +43,8 @@ services:
       BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
       BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-}
   db:
     image: postgres:17
     restart: unless-stopped

@@ -30,11 +30,15 @@ const LEFT_OUT: Record<string, RegExp> = {
 
 /** Modules with a smaller equal: from the package itself, or written here for the settings we use. */
 const INSTEAD: [filter: RegExp, source: string][] = [
-    // No social provider is set up. The list only names the known ones: any string is valid with it or without it.
+    // Single sign-on offers these two of better-auth's 35 or so. Any string is valid in the list, with it or without it.
     [
         /\/@better-auth\/core\/dist\/social-providers\/index\.mjs$/,
         `import * as z from "zod";
-         export const socialProviders = {}, socialProviderList = [], SocialProviderListEnum = z.enum([]).or(z.string());`,
+         import { github } from "./github.mjs";
+         import { getGooglePublicKey, google, isGoogleHostedDomainAllowed, verifyGoogleIdToken } from "./google.mjs";
+         export { getGooglePublicKey, github, google, isGoogleHostedDomainAllowed, verifyGoogleIdToken };
+         export const socialProviders = { github, google }, socialProviderList = Object.keys(socialProviders);
+         export const SocialProviderListEnum = z.enum(socialProviderList).or(z.string());`,
     ],
     // Off unless an app turns it on.
     [

@@ -2,10 +2,12 @@ import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
 import { createLazy, type Document, type Html } from "foldkit/html";
 import {
+    CheckSetupLink,
     LoadInstance,
     LoadPublic,
     LoadSession,
     Navigate,
+    readClaimed,
     readCollapsed,
     scrollToHash,
 } from "./commands";
@@ -30,10 +32,12 @@ import {
     loading,
     notFound,
     resetPassword,
+    setup,
     signIn,
     signUp,
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
+import { claimedNotice } from "./view/sso";
 import { statusDemo, statusPage, statusPreview } from "./view/status";
 import { PREVIEW_PAGE, PREVIEW_READY, PREVIEW_SEARCH } from "./view/preview-frame";
 import { PublicPage } from "./schemas";
@@ -49,6 +53,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const route = urlToRoute(url);
     const model = {
         ...emptyModel(route, Date.now(), readCollapsed()),
+        claimed: readClaimed(),
         // On a phone the editor's preview starts at the size of a phone.
         fields: (globalThis.innerWidth < 640 ? { "preview.device": "phone" } : {}) as Record<
             string,
@@ -58,7 +63,15 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     if (route._tag === "Status") return { model, commands: [LoadPublic({ slug: route.slug })] };
     // The frame draws what the editor sends it and asks the server for nothing.
     if (route._tag === "Preview") return { model };
-    return { model, commands: [LoadSession(), LoadInstance(), ...scrollToHash(url)] };
+    return {
+        model,
+        commands: [
+            LoadSession(),
+            LoadInstance(),
+            ...(route._tag === "Setup" ? [CheckSetupLink()] : []),
+            ...scrollToHash(url),
+        ],
+    };
 };
 
 export const refreshEvery = (model: Model): number =>
@@ -156,6 +169,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     OAuthConsent: "Allow access",
     SignIn: "Sign in",
     SignUp: "Create account",
+    Setup: "Set up",
     ForgotPassword: "Reset password",
     ResetPassword: "New password",
 };
@@ -209,6 +223,7 @@ export const view = (model: Model, h: H): Document => {
                 behindMenu(model, h, screen),
                 confirmDialog(h, model),
                 commandMenu(h, model),
+                claimedNotice(h, model),
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||
@@ -235,6 +250,8 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return signIn(h, model);
         case "SignUp":
             return signUp(h, model);
+        case "Setup":
+            return setup(h, model);
         case "ForgotPassword":
             return forgotPassword(h, model);
         case "ResetPassword":

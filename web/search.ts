@@ -88,7 +88,10 @@ const mainPages = (model: Model): Row[] => [
     page("Maintenance", "/maintenance"),
     page("Notifications", "/notifications"),
     ...settingsTabsFor(model).map((t) =>
-        page(tabLabel(t), `/settings/${t}`, "Settings", ["Settings"]),
+        page(tabLabel(t), `/settings/${t}`, "Settings", [
+            "Settings",
+            ...(t === "profile" && model.instance?.providers.length ? ["Sign-in methods"] : []),
+        ]),
     ),
     page("Docs", "/docs"),
 ];

@@ -1,4 +1,5 @@
 import { requireMcpAuth } from "@better-auth/mcp";
+import { and, eq } from "drizzle-orm";
 import {
     ApiError,
     authenticateKey,
@@ -10,7 +11,25 @@ import {
     type ReadApi,
 } from "./api";
 import { MCP_SCOPE, MCP_WRITE_SCOPE, mcpResource, type Auth } from "./auth";
+import { oauthConsent } from "./auth-schema";
 import { mcpCallers } from "./services/uptime/actor";
+
+const consented = async (
+    db: any,
+    claims: { sub?: unknown; client_id?: unknown; iat?: unknown },
+) => {
+    const [consent] = await db
+        .select({ at: oauthConsent.createdAt })
+        .from(oauthConsent)
+        .where(
+            and(
+                eq(oauthConsent.userId, String(claims.sub)),
+                eq(oauthConsent.clientId, String(claims.client_id)),
+            ),
+        )
+        .limit(1);
+    return consent !== undefined && Math.floor(consent.at.getTime() / 1000) <= Number(claims.iat);
+};
 
 const KEY_PREFIX = "uk_";
 const refuse = (cause: unknown) => {
@@ -70,6 +89,11 @@ export function createApiRoutes({
     const withToken = requireMcpAuth(
         auth,
         async (request, claims) => {
+            // The token is signed and read without the database. It ends with the consent that it was made for.
+            if (!(await consented(db, claims)))
+                return errorResponse(401, "unauthorized", "Connect this agent again", {
+                    "www-authenticate": 'Bearer realm="wakebird", error="invalid_token"',
+                });
             const orgId = typeof claims.sub === "string" ? await firstOrgOf(db, claims.sub) : null;
             const scopes = String(claims.scope ?? "").split(" ");
             return orgId

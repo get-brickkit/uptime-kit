@@ -202,10 +202,15 @@ describe("the Ctrl+K menu", () => {
             instance: {
                 edition: "self-hosted",
                 signUpOpen: false,
+                setupNeeded: false,
                 appUrl: "",
                 domainSlug: null,
+                passwordSignIn: true,
+                providers: [{ id: "oidc", name: "Acme ID" }],
             },
         });
+        expect(found(typed("sign-in", as("member")))).toContain("Profile");
+        expect(found(typed("sign-in"))).not.toContain("Profile");
         expect(found(typed("mail", as("member")))).not.toContain("Mail");
         expect(found(typed("mail", as("admin")))).toContain("Mail");
     });
