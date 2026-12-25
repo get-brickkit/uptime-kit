@@ -103,7 +103,7 @@ const asked = (model: Model) => {
         c.kind === "key"
             ? "Anything using this key stops working at once."
             : c.kind === "member"
-              ? "They lose access to this team's monitors, channels and status pages."
+              ? "They lose access to this team's monitors, channels and status pages. Invitations they sent and nobody accepted yet end too."
               : c.kind === "invitation"
                 ? "The invitation link stops working."
                 : c.kind === "monitor"
