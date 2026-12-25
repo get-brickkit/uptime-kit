@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { Context, Data, Effect, Layer } from "effect";
+import { Clock, Context, Data, Effect, Layer } from "effect";
 import { SIGNING_FIELD } from "../web/shared/channel-kinds";
 import {
     appriseUrls,
@@ -365,18 +365,38 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
         ),
     );
 
+/** How many of a channel's Apprise URLs are sent at once, and how long they all have together. */
+export const APPRISE_AT_ONCE = 5;
+export const APPRISE_LIMIT_MS = 15_000;
+
+/** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
+export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
+    const late = Effect.fail(
+        new NotifyFailed({
+            reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
+        }),
+    );
+    return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        now < deadline
+            ? Effect.timeoutOrElse(send, { duration: deadline - now, orElse: () => late })
+            : late,
+    );
+};
+
 /** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
 const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
-    Effect.forEach(
-        outs,
-        (out, i) =>
-            post(net, request, out).pipe(
-                Effect.as(null),
-                Effect.catchTag("NotifyFailed", (e) =>
-                    Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.forEach(
+            outs,
+            (out, i) =>
+                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
+                    Effect.as(null),
+                    Effect.catchTag("NotifyFailed", (e) =>
+                        Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+                    ),
                 ),
-            ),
-        { concurrency: 5 },
+            { concurrency: APPRISE_AT_ONCE },
+        ),
     ).pipe(
         Effect.flatMap((results) => {
             const failed = results.filter((reason) => reason !== null);
