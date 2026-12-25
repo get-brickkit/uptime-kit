@@ -20,7 +20,14 @@ import { alias } from "drizzle-orm/pg-core";
 import { Effect, Schema } from "effect";
 import { isLocated } from "../web/shared/locations";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
-import { meanLatency, meanTiming, Timing, TIMING_PARTS, timingOf } from "../web/shared/timing";
+import {
+    meanLatency,
+    meanTiming,
+    SAMPLE_MS,
+    Timing,
+    TIMING_PARTS,
+    timingOf,
+} from "../web/shared/timing";
 import {
     DAY_MS,
     inMaintenance,
@@ -281,8 +288,6 @@ const quietAt = (ws: Window[], now: number) => {
     return (id: string) => ids.has(id);
 };
 
-const BUCKET = 10 * 60_000;
-
 type Seen = {
     checkedAt: number;
     ok: boolean;
@@ -293,14 +298,14 @@ type Seen = {
 function seriesOf(rows: readonly Seen[], since: number) {
     const buckets = new Map<number, { ok: Seen[]; failed: Seen[]; down: boolean }>();
     for (const r of rows) {
-        const key = Math.floor((r.checkedAt - since) / BUCKET);
+        const key = Math.floor((r.checkedAt - since) / SAMPLE_MS);
         const b = buckets.get(key) ?? { ok: [], failed: [], down: false };
         (r.ok ? b.ok : b.failed).push(r);
         if (!r.ok && !r.maintenance) b.down = true;
         buckets.set(key, b);
     }
     return [...buckets].map(([key, b]) => ({
-        t: since + key * BUCKET,
+        t: since + key * SAMPLE_MS,
         latencyMs: b.ok.length ? meanLatency(b.ok) : null,
         down: b.down,
         timing: meanTiming(b.ok.length ? b.ok : b.failed),
@@ -692,7 +697,7 @@ export function createQueries(db: any) {
                       .orderBy(desc(incidents.startedAt))) as (typeof incidents.$inferSelect)[]),
         );
 
-    const unknownOf = (open: readonly (typeof incidents.$inferSelect)[]) => {
+    const downOnlyUnreadable = (open: readonly (typeof incidents.$inferSelect)[]) => {
         // The newest comes first, so it is the last one written here.
         const newest = new Map([...open].reverse().map((i) => [i.monitorId, i]));
         return new Set(
@@ -773,7 +778,7 @@ export function createQueries(db: any) {
             );
             const byId = new Map(rows.map((m) => [m.id, m]));
             const quiet = quietAt(ws, now);
-            const unknown = unknownOf(open);
+            const unknown = downOnlyUnreadable(open);
             const lost = yield* uncheckedOf(page.orgId, rows, now);
             const groups = page.groups.map((g) => ({
                 name: g.name,
@@ -991,7 +996,7 @@ export function createQueries(db: any) {
                     m,
                     quietAt(ws, now),
                     yield* uncheckedOf(m.orgId, [m], now),
-                    unknownOf(open),
+                    downOnlyUnreadable(open),
                 ),
                 uptime24h: uptimePct(Number(day!.up), Number(day!.total)),
                 uptime7d: uptimePct(week.up, week.total),

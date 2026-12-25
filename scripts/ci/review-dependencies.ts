@@ -81,14 +81,12 @@ const licenceOf = ({ license, licenses }: { license?: unknown; licenses?: unknow
     return names.join(" OR ") || "none";
 };
 
-/** The files that differ from the base, under the given git paths. */
 async function changed(...paths: string[]) {
     const names = await $`git diff --name-only --no-renames -z ${base} HEAD -- ${paths}`
         .quiet()
         .text();
     return names.split("\0").filter(Boolean);
 }
-/** Says which versions of the package bun.lock has, for a patch that names another one. */
 function versionsOf(id: string) {
     const name = id.replace(/(.)@.*/, "$1");
     const versions = [...idsOf(after)].map(splitId).filter((one) => one.name === name);
@@ -202,8 +200,7 @@ for (const name of manifest.trustedDependencies ?? [])
             `${name} may run its install script. Give the reason in scripts/ci/review-dependencies.ts.`,
         );
 
-// Every rule that this pull request makes weaker for the ones after it.
-const more = (now: string[] = [], then: string[] = []) =>
+const addedSince = (now: string[] = [], then: string[] = []) =>
     now.filter((name) => !then.includes(name));
 if (minAge < (installBefore.minimumReleaseAge ?? 0))
     report(
@@ -211,10 +208,13 @@ if (minAge < (installBefore.minimumReleaseAge ?? 0))
         "bunfig.toml",
         `Versions wait ${minAge / 86_400} days now. It was ${installBefore.minimumReleaseAge! / 86_400}.`,
     );
-const early = more(install.minimumReleaseAgeExcludes, installBefore.minimumReleaseAgeExcludes);
+const early = addedSince(
+    install.minimumReleaseAgeExcludes,
+    installBefore.minimumReleaseAgeExcludes,
+);
 if (early.length)
     report("warning", "bunfig.toml", `New versions no longer wait for: ${early.join(", ")}.`);
-const trusted = more(manifest.trustedDependencies, manifestBefore.trustedDependencies);
+const trusted = addedSince(manifest.trustedDependencies, manifestBefore.trustedDependencies);
 if (trusted.length)
     report("warning", "package.json", `May now run an install script: ${trusted.join(", ")}.`);
 const sources = ({ registry, scopes }: NonNullable<Bunfig["install"]>) =>

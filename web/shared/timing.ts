@@ -12,6 +12,9 @@ export const Timing = Schema.Struct({
 });
 export type Timing = typeof Timing.Type;
 
+/** What one point of a day's chart covers. */
+export const SAMPLE_MS = 10 * 60_000;
+
 /** In the order they happen. */
 export const TIMING_PARTS = [
     ["dnsMs", "DNS"],

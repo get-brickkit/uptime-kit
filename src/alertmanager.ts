@@ -117,7 +117,7 @@ const inEngine = (value: string) =>
         char === undefined ? pair : `\\u{${char.charCodeAt(0).toString(16)}}`,
     );
 
-const NOT_HERE: readonly (readonly [RegExp, string])[] = [
+const RE2_ONLY_SYNTAX: readonly (readonly [RegExp, string])[] = [
     [/\[\[:/, "Write \\p{L}, \\d or a range such as [a-z], not a class such as [[:alpha:]]"],
     [/\\[pP](?!\{)/, "Write a Unicode class with braces, as \\p{L}"],
     [/\\[Az]/, "The whole value is matched already, so leave out \\A and \\z"],
@@ -136,7 +136,7 @@ const regexProblem = (value: string): string | null => {
     } catch (cause) {
         const plain = value.replaceAll("\\\\", "");
         const why =
-            NOT_HERE.find(([syntax]) => syntax.test(plain))?.[1] ?? (cause as Error).message;
+            RE2_ONLY_SYNTAX.find(([syntax]) => syntax.test(plain))?.[1] ?? (cause as Error).message;
         return `"${value.slice(0, 60)}" is not a regular expression Wakebird can run. ${why}`;
     }
 };

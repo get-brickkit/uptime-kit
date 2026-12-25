@@ -1,7 +1,7 @@
 import { MONITOR_KINDS, type MonitorType } from "./shared/monitor-types";
 import type { MonitorView } from "./schemas";
 import { isUnreadable } from "./shared/status-page";
-import type { Timing } from "./shared/timing";
+import { SAMPLE_MS, type Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
 
@@ -143,8 +143,6 @@ export interface ChartGeometry {
 }
 
 const DAY = 24 * 3_600_000;
-/** What one sample covers. It is `BUCKET` in src/queries.ts. */
-const SAMPLE = 10 * 60_000;
 
 const niceStep = (top: number): number => {
     const power = 10 ** Math.floor(Math.log10(top / 4));
@@ -186,8 +184,8 @@ export function chartGeometry(series: readonly ChartPoint[], now: number): Chart
     for (const [i, p] of series.entries()) {
         if (!p.down) continue;
         // The sample before decides, not the time between them: an hourly monitor has an hour between samples.
-        if (series[i - 1]?.down) downs[downs.length - 1]!.to = p.t + SAMPLE;
-        else downs.push({ from: p.t, to: p.t + SAMPLE });
+        if (series[i - 1]?.down) downs[downs.length - 1]!.to = p.t + SAMPLE_MS;
+        else downs.push({ from: p.t, to: p.t + SAMPLE_MS });
     }
 
     const xTicks: { x: number; label: string }[] = [];

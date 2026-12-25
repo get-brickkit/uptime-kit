@@ -156,7 +156,6 @@ function storageState(response: Response, baseURL: string, now: number) {
 }
 
 const MONITORS = [
-    // id, name, type, address, group, usual latency (ms), interval (s), state
     ["demo-m1", "Website", "http", "https://acme.example", "App", 118, 60, "up"],
     ["demo-m2", "API", "http", "https://api.acme.example/health", "App", 64, 30, "up"],
     ["demo-m3", "Checkout", "http", "https://checkout.acme.example/health", "App", 212, 30, "down"],
@@ -176,12 +175,10 @@ const MONITORS = [
     ["demo-m8", "DNS", "dns", "acme.example", "Infrastructure", 14, 60, "up"],
 ] as const;
 
-/** Failed checks in the last 24 hours, counted back from now. */
-const failed = (id: string, g: number) =>
-    (id === "demo-m3" && (g <= 8 || (g >= 1310 && g <= 1322))) ||
-    (id === "demo-m2" && g >= 700 && g <= 703);
+const failedInLastDay = (id: string, checksAgo: number) =>
+    (id === "demo-m3" && (checksAgo <= 8 || (checksAgo >= 1310 && checksAgo <= 1322))) ||
+    (id === "demo-m2" && checksAgo >= 700 && checksAgo <= 703);
 
-/** Failed checks on earlier days, as [monitor, days ago, how many]. */
 const BAD_DAYS = [
     ["demo-m3", 0, 40],
     ["demo-m3", 17, 91],
@@ -217,7 +214,6 @@ async function writeSample(db: any, orgId: string, now: number) {
         },
     ]);
 
-    // The same sample on every run.
     let seedValue = 42;
     const random = () => (seedValue = (seedValue * 48_271) % 2_147_483_647) / 2_147_483_647;
 
@@ -241,7 +237,7 @@ async function writeSample(db: any, orgId: string, now: number) {
             channelIds: ["demo-c1", "demo-c2"],
         });
         const rows = Array.from({ length: DAY / 1000 / interval }, (_, g) => {
-            const ok = !failed(id, g);
+            const ok = !failedInLastDay(id, g);
             const wave = 0.18 * Math.sin(g / 211) + 0.12 * Math.sin(g / 37);
             const spike = random() < 0.012 ? 1.6 : 0;
             return {
@@ -264,13 +260,14 @@ async function writeSample(db: any, orgId: string, now: number) {
             Array.from({ length: 90 }, (_, ago) => {
                 const day = new Date(now - ago * DAY).toISOString().slice(0, 10);
                 const total = DAY / 1000 / interval;
-                const bad = BAD_DAYS.find(([m, d]) => m === id && d === ago)?.[2] ?? 0;
+                const [, , failedChecks = 0] =
+                    BAD_DAYS.find(([monitor, daysAgo]) => monitor === id && daysAgo === ago) ?? [];
                 return {
                     id: `${id}:${day}`,
                     monitorId: id,
                     day,
                     total,
-                    up: total - bad,
+                    up: total - failedChecks,
                     latencySum: total * base,
                 };
             }),

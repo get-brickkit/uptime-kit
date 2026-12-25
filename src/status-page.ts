@@ -19,7 +19,7 @@ const MAX_NOTICES = 50;
 const MAX_NAME = 100;
 const MAX_REASON = 200;
 const ASK_EVERY_MS = ASK_EVERY_SEC * 1000;
-const FORGET_MS = 60 * ASK_EVERY_MS;
+const KEEP_KIND_MS = 60 * ASK_EVERY_MS;
 
 /** "outage" is Wakebird's only word for down. "none": the page says nothing, as for a paused monitor. */
 export type Status =
@@ -498,7 +498,7 @@ export function createPageReader(net: Net) {
     const ask = (key: string, address: URL, now: number): Asked => {
         // An answer can be large, so it is held no longer than it can be given again.
         for (const [old, { at }] of asked) if (now - at >= 2 * ASK_EVERY_MS) asked.delete(old);
-        for (const [old, { at }] of kinds) if (now - at > FORGET_MS) kinds.delete(old);
+        for (const [old, { at }] of kinds) if (now - at > KEEP_KIND_MS) kinds.delete(old);
         const started = performance.now();
         const entry: Asked = {
             at: now,
