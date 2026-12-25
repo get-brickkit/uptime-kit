@@ -300,7 +300,14 @@ export const Act = Command.define("ActOnMonitor", {
     execute: ({ act, id, name, who }) => {
         const finished = (text: string, failed = false, unauthorized = false) =>
             Message.GotSearch({
-                message: SearchMessage.Finished({ monitorId: id, who, text, failed, unauthorized }),
+                message: SearchMessage.Finished({
+                    act,
+                    monitorId: id,
+                    who,
+                    text,
+                    failed,
+                    unauthorized,
+                }),
             });
         return Effect.tryPromise(async () => {
             if (act === "check") {
@@ -422,14 +429,25 @@ export function searchUpdate(
             }
         },
         Settled: () => ({ model: to({ settling: false }) }),
-        Finished: ({ monitorId, who, text, failed, unauthorized }) => {
-            const freed = { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) };
-            // It may answer after a sign-out or a change of team: that reader must not see it.
-            if (who !== whoIs(model)) return { model: freed };
+        Finished: ({ act, monitorId, who, text, failed, unauthorized }) => {
+            // A pause marks nothing busy, and a check of the same monitor may still run.
+            const freed =
+                act === "check"
+                    ? { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) }
+                    : model;
+            // It may answer after a sign-out or a change of team: that reader must not see it. Another request can
+            // have found the session gone first, and the sign-in page still has to say that this was not saved.
+            const ended = unauthorized && model.session === SESSION.SignedOut;
+            if (who !== whoIs(model) && !ended) return { model: freed };
             if (unauthorized)
                 return update(
                     model,
-                    Message.FailedRequest({ scope: "search", error: text, unauthorized }),
+                    Message.FailedRequest({
+                        scope: "search",
+                        error: text,
+                        unauthorized,
+                        change: act !== "check",
+                    }),
                 );
             return {
                 model: to({ said: { text, failed } }, freed),
@@ -477,19 +495,19 @@ export const shortcut = (e: Key, inTextField: boolean, apple = APPLE): SearchMes
             : SearchMessage.PressedShortcut()
         : null;
 
+export const inTextField = ({ target }: Event): boolean =>
+    target instanceof Element &&
+    target.closest("textarea, input:not(#search-input), [contenteditable]") !== null;
+
 export const shortcutStream = (): Stream.Stream<Message> =>
     Dom.streamFromEventFilterMapPreventDefault({
         target: () => document,
         type: "keydown",
         filterMapEvent: (event) => {
-            const field =
-                event.target instanceof Element &&
-                event.target.closest("textarea, input:not(#search-input), [contenteditable]") !==
-                    null;
             const inMenu = event.target instanceof Element && event.target.id === "search-input";
             const message = event.defaultPrevented
                 ? null
-                : ((inMenu ? enterKey(event) : null) ?? shortcut(event, field));
+                : ((inMenu ? enterKey(event) : null) ?? shortcut(event, inTextField(event)));
             return message ? Option.some(Message.GotSearch({ message })) : Option.none();
         },
     });

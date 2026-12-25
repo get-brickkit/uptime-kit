@@ -5,7 +5,7 @@ import { SEVERITIES } from "../../../../schema";
 import { statusPages } from "../status-page/status-pages.table";
 import { statusPosts } from "./status-posts.table";
 import { Actor } from "../../actor";
-import { error, oneOf, inOrg } from "../../shared";
+import { dropUnset, error, oneOf, inOrg } from "../../shared";
 import { uptime } from "../../uptime.service";
 
 export const statusPost = Brick.crud(uptime, {
@@ -46,6 +46,9 @@ export const statusPost = Brick.crud(uptime, {
                 .from(statusPages)
                 .where(and(eq(statusPages.id, String(data.pageId)), eq(statusPages.orgId, org)));
             if (page.length === 0) error.NOT_FOUND("No such status page");
+        },
+        beforeUpdate: function* ({ data }) {
+            dropUnset(data);
         },
     },
 });

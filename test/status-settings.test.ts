@@ -3,9 +3,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { badgeContent, badgeSvg } from "../src/badges";
+import { encryptSecret } from "../src/mail";
 import { rssFeed, safeCss, unlockToken, unlocked, xml } from "../src/pages";
+import { instanceSettings, statusPages } from "../src/schema";
 import { DEFAULT_LOOK, DESIGNS, DESIGN_IDS } from "../web/shared/designs";
-import { describeDatabase } from "./db";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, open as openApp, type Account } from "./helpers";
 
 const suite = describeDatabase;
@@ -209,6 +211,38 @@ suite("status page settings", () => {
         await expectStatus(await preview(b), 404);
         await expectStatus(await preview(null), 401);
     });
+
+    for (const [settings, smtpPasswordEnc] of [
+        ["working", ""],
+        // As after a changed AUTH_SECRET.
+        ["unreadable", encryptSecret("another secret".repeat(3), "hunter2")],
+    ] as const)
+        it(`previews the subscribe form as visitors see it, with ${settings} mail settings`, async () => {
+            const first = await open();
+            const a = await first.signUp();
+            const { page } = await pageWith(first, a);
+            await first.db.update(statusPages).set({ emailUpdates: "all" });
+            await first.db.insert(instanceSettings).values({
+                id: "instance",
+                smtpHost: "mail.test",
+                mailFrom: "status@acme.test",
+                smtpPasswordEnc,
+                updatedAt: Date.now(),
+                updatedBy: "",
+            });
+            const x = await open({
+                edition: "self-hosted",
+                mailer: undefined,
+                databaseUrl: TEST_DATABASE_URL!,
+            });
+            const visitor = await status(x);
+            const path = `/api/uptime/preview-status-page?id=${page.id}`;
+            const preview = await x.send(path, "GET", undefined, { cookie: a.cookie });
+            for (const shown of [visitor, preview]) {
+                await expectStatus(shown.clone(), 200);
+                expect(((await shown.json()) as any).subscribe).toBe(settings === "working");
+            }
+        });
 
     it("cleans custom CSS when it is saved", async () => {
         const x = await open();

@@ -65,6 +65,14 @@ export const ownIds = (
         return rows.length === list.length;
     });
 
+/**
+ * Brick hands a `null` that a field does not take to the hooks as `undefined`, and an update of nothing else fails in
+ * the database. Without the key Brick answers 400 itself.
+ */
+export const dropUnset = (data: Record<string, unknown>) => {
+    for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
+};
+
 export const refusal = async <A>(run: () => Promise<A>) =>
     run().then(
         (value) => ({ ok: true as const, value }),
