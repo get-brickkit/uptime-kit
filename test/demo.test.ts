@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { eq, like } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -36,15 +36,55 @@ describeDatabase("the demo data", () => {
             await sql.end();
         }
     };
+    // The name holds the second it was made, so that a later run can remove what a killed one left.
+    const guardName = (kind: "demo" | "prod", second = Math.floor(Date.now() / 1000)) =>
+        `wakebird_guard_${second}_${randomBytes(4).toString("hex")}_${kind}`;
+    // Only names that guardName makes, and only over an hour old: another database may start the same way.
+    const isLeftover = (name: string) => {
+        const second = /^wakebird_guard_([0-9]{10})_[0-9a-f]{8}_(demo|prod)$/.exec(name)?.[1];
+        return second !== undefined && Number(second) < Date.now() / 1000 - 3600;
+    };
+    const removeLeftovers = async () => {
+        const rows = await query("postgres", "SELECT datname FROM pg_database");
+        const old = rows.map((row) => row.datname as string).filter(isLeftover);
+        // Without FORCE a database in use is refused, and another run may have dropped it already.
+        await Promise.all(
+            old.map((name) => query("postgres", `DROP DATABASE ${name}`).catch(() => {})),
+        );
+    };
+    beforeAll(removeLeftovers, DATABASE_TIMEOUT_MS);
     // Noted as the creation starts, so that a test that times out in the middle of one still leaves nothing behind.
     const fresh = (kind: "demo" | "prod") => {
         // A test that timed out runs on, and must not make a database after the cleanup.
         if (over) return new Promise<never>(() => {});
-        const name = `wakebird_guard_${randomBytes(4).toString("hex")}_${kind}`;
+        const name = guardName(kind);
         const created = query("postgres", `CREATE DATABASE ${name}`).then(() => name);
         made.push(created);
         return created;
     };
+    it("removes a database that a killed run left over an hour ago, and no newer one", async () => {
+        const left = guardName("demo", 1_000_000_000);
+        await query("postgres", `CREATE DATABASE ${left}`);
+        const recent = await fresh("demo");
+        await removeLeftovers();
+        const names = (await query("postgres", "SELECT datname FROM pg_database")).map(
+            (row) => row.datname,
+        );
+        expect([names.includes(left), names.includes(recent)]).toEqual([false, true]);
+        // Only asked about, not made: nothing would ever remove databases with these names.
+        const others = [
+            "wakebird_guard_1000000000_mine_keep",
+            "wakebird_guard_1000000000_0a1b2c3d_demo_keep",
+            "wakebird_guard_0a1b2c3d_demo",
+        ];
+        expect([left, recent, ...others].map(isLeftover)).toEqual([
+            true,
+            false,
+            false,
+            false,
+            false,
+        ]);
+    });
     // All at once: each drop waits for a checkpoint of the server, and drops that wait together share one.
     afterAll(async () => {
         over = true;
