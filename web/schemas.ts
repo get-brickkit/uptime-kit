@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Timing } from "./shared/timing";
 
 const NullNumber = Schema.NullOr(Schema.Number);
 
@@ -147,8 +148,15 @@ const Day = Schema.Struct({ day: Schema.String, uptime: NullNumber });
 
 export const Detail = Schema.Struct({
     series: Schema.Array(
-        Schema.Struct({ t: Schema.Number, latencyMs: NullNumber, down: Schema.Boolean }),
+        Schema.Struct({
+            t: Schema.Number,
+            latencyMs: NullNumber,
+            down: Schema.Boolean,
+            timing: Schema.NullOr(Timing),
+        }),
     ),
+    timing: Schema.NullOr(Timing),
+    avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Day),
     incidents: Schema.Array(
         Schema.Struct({

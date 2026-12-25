@@ -1,0 +1,183 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "f1c92bf2-4d3b-40ac-a115-721f7557b1d9",
+  "prevIds": [
+    "53c28f17-0600-4af2-98ee-3d3fbd393c30"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "checks",
+        "dns_ms"
+      ],
+      "writes": [
+        "s|col|public.checks.dns_ms",
+        "n|col|public.checks.dns_ms",
+        "e|col|public.checks.dns_ms"
+      ],
+      "reads": [
+        "n|tbl|public.checks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "checks",
+        "connect_ms"
+      ],
+      "writes": [
+        "s|col|public.checks.connect_ms",
+        "n|col|public.checks.connect_ms",
+        "e|col|public.checks.connect_ms"
+      ],
+      "reads": [
+        "n|tbl|public.checks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "checks",
+        "tls_ms"
+      ],
+      "writes": [
+        "s|col|public.checks.tls_ms",
+        "n|col|public.checks.tls_ms",
+        "e|col|public.checks.tls_ms"
+      ],
+      "reads": [
+        "n|tbl|public.checks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "checks",
+        "wait_ms"
+      ],
+      "writes": [
+        "s|col|public.checks.wait_ms",
+        "n|col|public.checks.wait_ms",
+        "e|col|public.checks.wait_ms"
+      ],
+      "reads": [
+        "n|tbl|public.checks",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "checks",
+        "download_ms"
+      ],
+      "writes": [
+        "s|col|public.checks.download_ms",
+        "n|col|public.checks.download_ms",
+        "e|col|public.checks.download_ms"
+      ],
+      "reads": [
+        "n|tbl|public.checks",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checks",
+        "name": "dns_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checks",
+        "name": "connect_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checks",
+        "name": "tls_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checks",
+        "name": "wait_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checks",
+        "name": "download_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

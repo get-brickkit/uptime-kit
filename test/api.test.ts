@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { apikey } from "../src/auth-schema";
-import { incidents } from "../src/schema";
+import { checks, incidents } from "../src/schema";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, open, type Account } from "./helpers";
 
@@ -226,6 +226,89 @@ describe.skipIf(!hasDatabase)("REST API", () => {
                 (m: any) => m.name,
             ),
         ).toEqual(["b-site"]);
+    });
+
+    it("says where the time goes: the last check, and the average of the checks that measured it", async () => {
+        const { x, a, mine, keyA } = await twoOrgs();
+        const read = async () => (await get(x, `/api/v1/monitors/${mine.id}`, keyA)).json();
+        const check = () => a.call("/api/uptime/check", { id: mine.id });
+        // As a check from before the parts were recorded.
+        await check();
+        expect(await read()).toMatchObject({ avgTiming: null, lastCheck: { timing: null } });
+
+        const rest = { connectMs: 2, tlsMs: null, downloadMs: null };
+        x.world.timing = { ...rest, dnsMs: 3, waitMs: 6 };
+        await check();
+        x.world.timing = { ...rest, dnsMs: 4, waitMs: 9 };
+        await check();
+        const detail = await read();
+        expect(detail.lastCheck.timing).toEqual({ ...rest, dnsMs: 4, waitMs: 9 });
+        expect(detail.avgTiming).toEqual({ ...rest, dnsMs: 3, waitMs: 7 });
+        const { data } = await tool(x, keyA, "get_monitor", { id: mine.id });
+        expect(data.avgTiming).toEqual(detail.avgTiming);
+        expect(data.lastCheck.timing).toEqual(detail.lastCheck.timing);
+
+        const chart = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
+        expect(chart.timing).toEqual(detail.avgTiming);
+        expect(chart.series.at(-1).timing).toEqual(detail.avgTiming);
+
+        // A point's parts go with its total, which counts maintenance. The 24 hour average does not.
+        await x.db.update(checks).set({ maintenance: true }).where(eq(checks.dnsMs, 4));
+        const after = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
+        expect(after.timing).toEqual({ ...rest, dnsMs: 3, waitMs: 6 });
+        expect(after.series.at(-1).timing).toEqual(chart.series.at(-1).timing);
+    });
+
+    it("averages the parts over the same checks as the response time, so they never add up to more", async () => {
+        const { x, a, mine, keyA } = await twoOrgs();
+        const none = { dnsMs: null, connectMs: null, tlsMs: null };
+        const check = async (latencyMs: number, timing: typeof x.world.timing) => {
+            Object.assign(x.world, { latencyMs, timing });
+            await a.call("/api/uptime/check", { id: mine.id });
+        };
+        // As a check from before the parts were recorded: in neither average.
+        await check(1000, null);
+        for (let i = 0; i < 3; i++) await check(12, { ...none, waitMs: 10, downloadMs: null });
+        await check(112, { ...none, waitMs: 31, downloadMs: 75 });
+
+        const detail = await (await get(x, `/api/v1/monitors/${mine.id}`, keyA)).json();
+        expect(detail.avgResponseMs).toBe(37);
+        expect(detail.avgTiming).toEqual({ ...none, waitMs: 15, downloadMs: 18 });
+        const chart = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
+        expect(chart.series.at(-1)).toMatchObject({ latencyMs: 37, timing: detail.avgTiming });
+    });
+
+    it("shows the parts of a monitor that fails for being slow, and says they are of failed checks", async () => {
+        const { x, a, keyA } = await twoOrgs();
+        const slow = await x.addMonitor(a, { url: "https://slow.test/", maxResponseMs: 100 });
+        const timing = { dnsMs: 1, connectMs: 2, tlsMs: 3, waitMs: 140, downloadMs: null };
+        const check = () => a.call("/api/uptime/check", { id: slow.id });
+        const read = async () => (await get(x, `/api/v1/monitors/${slow.id}`, keyA)).json();
+        const chart = () => a.call(`/api/uptime/monitor-detail?id=${slow.id}`, undefined, "GET");
+
+        Object.assign(x.world, { latencyMs: 150, timing });
+        await check();
+        expect(await read()).toMatchObject({
+            avgResponseMs: null,
+            avgTiming: timing,
+            avgTimingOf: "failed",
+            lastCheck: { ok: false, timing },
+        });
+        expect((await chart()).series.at(-1)).toMatchObject({
+            latencyMs: null,
+            down: true,
+            timing,
+        });
+
+        const quick = { ...timing, waitMs: 5 };
+        Object.assign(x.world, { latencyMs: 20, timing: quick });
+        await check();
+        expect(await read()).toMatchObject({
+            avgResponseMs: 20,
+            avgTiming: quick,
+            avgTimingOf: "successful",
+        });
+        expect((await chart()).series.at(-1)).toMatchObject({ latencyMs: 20, timing: quick });
     });
 
     it("gives one monitor with its checks, and 404 for another organization's", async () => {
