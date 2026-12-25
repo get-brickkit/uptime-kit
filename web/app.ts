@@ -1,7 +1,14 @@
 import { Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
 import type { Document } from "foldkit/html";
-import { LoadInstance, LoadPublic, LoadSession, Navigate, readCollapsed } from "./commands";
+import {
+    LoadInstance,
+    LoadPublic,
+    LoadSession,
+    Navigate,
+    readCollapsed,
+    scrollToHash,
+} from "./commands";
 import { docBySlug } from "./docs";
 import { guideBySlug } from "./guides";
 import { Message, Model, SESSION } from "./model";
@@ -11,6 +18,7 @@ import { maintenance, notifications, statusPageEditor, statusPages } from "./vie
 import { home, monitor } from "./view/dashboard";
 import { settingsPage } from "./view/settings";
 import { builtWith } from "./view/built-with";
+import { changelog } from "./view/changelog";
 import { DEPLOY_PREFIX, SELF_HOST_SLUG, guide, guideIndex } from "./view/guides";
 import { deployBySlug } from "./deploy";
 import { doc, docsIndex } from "./view/docs";
@@ -37,7 +45,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const model = emptyModel(route, Date.now(), readCollapsed());
     return route._tag === "Status"
         ? { model, commands: [LoadPublic({ slug: route.slug })] }
-        : { model, commands: [LoadSession(), LoadInstance()] };
+        : { model, commands: [LoadSession(), LoadInstance(), ...scrollToHash(url)] };
 };
 
 export const refreshEvery = (model: Model): number =>
@@ -64,6 +72,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     Landing: null,
     Status: null,
     Demo: "Sample status page",
+    Changelog: "Changelog",
     NotFound: "Page not found",
     Home: "Monitors",
     Monitor: "Monitor",
@@ -125,6 +134,7 @@ export const view = (model: Model, h: H): Document => {
                 screen === "Guides" ||
                 screen === "Docs" ||
                 screen === "Doc" ||
+                screen === "Changelog" ||
                 screen === "Status" ||
                 screen === "Demo" ||
                 (screen === "Home" && model.session !== SESSION.SignedIn)
@@ -153,6 +163,8 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return statusPage(h, model);
         case "Demo":
             return statusDemo(h, model);
+        case "Changelog":
+            return changelog(h, model);
         case "Notifications":
             return notifications(h, model);
         case "StatusPages":
