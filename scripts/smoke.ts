@@ -246,6 +246,25 @@ try {
         assert.ok(backup!.length > 20_000, `The backup has only ${backup!.length} bytes`);
     });
 
+    await step("stop while a mail server says nothing, and lose no mail", async () => {
+        mail.silent = true;
+        const asked = mail.asked;
+        await visitor.call("subscribe", { slug: "smoke", email: "reader@example.com" });
+        await until("the mail to be on its way", () => mail.asked > asked);
+        assert.equal(await app!.stop(), 0, "The exit code. 137: Docker would have killed it.");
+        mail.silent = false;
+        await place.sql("update brick_outbox set available_at = now()");
+        app = await place.start(build, env);
+        await until("the mail", () => mail.mails.some((m) => m.includes("To: reader@example.com")));
+        const waiting = "select count(*) from brick_outbox where status in ('pending', 'claimed')";
+        await until(
+            "a second copy, if there is one",
+            async () => (await place.sql(waiting)).trim() === "0",
+        );
+    });
+
+    const mails = mail.mails.filter((m) => m.includes("To: reader@example.com"));
+    assert.equal(mails.length, 1, "The subscriber got the mail more than once");
     console.log("The build works.");
 } catch (error) {
     console.error(await app?.log(), await worker?.log());
