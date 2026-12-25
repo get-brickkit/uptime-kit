@@ -370,7 +370,7 @@ It must match exactly, so set \`BASE_URL\` to the address you open in the browse
 On a self-hosted server a provider does not open the door by itself. These people get in:
 
 - Someone who already has an account with the same email address, and is on a team.
-- Someone with a pending invitation for that address. They join the team at once, with the role of the invitation.
+- Someone with a pending invitation for that address. A new person joins the team at once, with the role of the invitation. Someone who already has an account opens the invitation and accepts it.
 - Someone whose address is in a domain you list in \`SSO_ALLOWED_DOMAINS\`. They join the first team as \`SSO_DEFAULT_ROLE\`. Only the exact domain counts: \`example.com\` does not cover \`sub.example.com\`.
 
 Everyone else reads "Ask an admin of this server to invite you". Removing someone from the team is final: an allowed domain does not put them back. To let them in again, invite them.

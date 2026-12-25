@@ -157,6 +157,12 @@ describe("install.sh", () => {
         expect((await install({}, dir)).env).toContain("OIDC_CLIENT_SECRET='a$b'");
     });
 
+    it("prints no password that the server would refuse", async () => {
+        instance = { setupNeeded: false };
+        const { out } = await install({ ADMIN_EMAIL: "ada@example.com", PASSWORD_SIGN_IN: "off" });
+        expect(out).toMatch(/Sign in as ada@example\.com$/m);
+    });
+
     it("passes every sign-in setting through to the app", () => {
         const read = (path: string) => readFileSync(join(root, path), "utf8");
         const keys = new Set(read("src/sso.ts").match(/(?<=")(OIDC|SSO|PASSWORD)_[A-Z_]+(?=")/g)!);

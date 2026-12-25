@@ -33,7 +33,7 @@ for key in WAKEBIRD_VERSION UPTIME_KIT_VERSION BASE_URL PORT ADMIN_EMAIL ADMIN_P
         esac
         # A line added by hand may have double quotes, or none and a comment, which Compose leaves out.
         env_value=$(printf '%s\n' "$env_line" |
-            sed -E -e "s/^'([^']*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
+            sed -E -e "s/^'((\\\\'|[^'])*)'.*/\1/" -e t -e 's/^"(([^"\\]|\\.)*)".*/\1/' -e 't unescape' \
                 -e 's/[[:space:]]+(#.*)?$//' -e b -e ':unescape' -e 's/\\(["\\])/\1/g')
     fi
     case $env_value in *"'"*) echo "Leave out the ' character in $key." >&2; exit 1 ;; esac
@@ -202,6 +202,7 @@ else
         echo "This version has no setup page. To make the first account, run this with your email:"
         echo "  ${again}ADMIN_EMAIL=you@example.com sh"
     fi
+    [ "$PASSWORD_SIGN_IN" != off ] || made_password=
     [ -z "$ADMIN_EMAIL" ] || echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
 fi
 echo "To upgrade, run the install command again."

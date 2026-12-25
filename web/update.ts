@@ -1016,6 +1016,7 @@ export const update = (model: Model, message: Message): Result =>
             const leaves = switched || op === "declineInvite";
             const next: Model = {
                 ...(switched ? { ...model, ...noOrg } : model),
+                returnTo: op === "acceptInvite" || op === "declineInvite" ? null : model.returnTo,
                 busy: same(model.busy, scope),
                 errors: withError(model, scope, null),
                 done: DONE[op] ? { ...model.done, [scope]: DONE[op] } : model.done,

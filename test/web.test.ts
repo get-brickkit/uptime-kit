@@ -1198,6 +1198,8 @@ describe("teams", () => {
             Message.SucceededMutation({ op: "declineInvite", scope: "invite:answer" }),
         );
         expect(names(decline)).toEqual(["Navigate"]);
+        // A later sign-in in this tab does not come back to an invitation that is answered.
+        expect(decline.model.returnTo).toBeNull();
         const two = { ...workspace, orgs: [...workspace.orgs, { id: "o2", name: "Acme" }] };
         const model = signedIn({ workspace: two, monitors: [monitor("a")] });
         expect(names(update(model, Message.ChangedOrg({ id: "o1" })))).toEqual([]);
