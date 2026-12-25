@@ -38,7 +38,10 @@
         "drizzle-orm": "1.0.0-rc.6",
         "effect": "4.2.2",
         "foldkit": "0.171.0",
+        "fresh": "npm:react@19.3.0-canary-0572957b-20261221",
+        "lodash": "4.17.15",
         "marked": "18.2.1",
+        "mupdf": "1.26.4",
         "nodemailer": "10.6.3",
         "postgres": "^4.1.1",
         "reflect-metadata": "0.2.2"

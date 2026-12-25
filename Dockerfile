@@ -11,8 +11,7 @@ FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34
 # The ping monitor runs the system ping binary (no raw sockets in Bun); Docker's default ping_group_range lets it run
 # unprivileged. pg_dump (Postgres 17 client) makes the backups when S3 or R2 credentials are set. The executable needs
 # the C++ runtime.
-RUN apk upgrade --no-cache \
- && apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
+RUN apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
  && adduser -D -u 1000 uptime
 WORKDIR /app
 COPY --from=build /src/.tmp-build/server ./wakebird
