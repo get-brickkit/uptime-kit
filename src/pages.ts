@@ -1,17 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+export { safeCss } from "../web/shared/css";
+
 export const MAX_CSS_BYTES = 10 * 1024;
 export const MAX_FOOTER = 500;
 export const LOGO_PATTERN = "^(https://[^\\s\"'<>\\\\]{1,1980})?$";
-
-export const safeCss = (css: string): string =>
-    css
-        .replace(/\\[0-9a-f]{1,6}\s?/gi, "")
-        .replaceAll("\\", "")
-        .replace(/<\/?\s*style/gi, "")
-        .replace(/@import\b[^;]*;?/gi, "")
-        .replace(/url\(\s*(['"]?)\s*(?:https?:|\/\/)[^)]*\)/gi, "url()")
-        .replace(/(?:-webkit-)?image-set\(/gi, "not-image-set(");
 
 export const UNLOCK_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -37,10 +30,22 @@ export const unlocked = (
 ) => {
     const [exp, mac] = (token ?? "").split(".");
     if (!exp || !mac || !(Number(exp) > now)) return false;
-    const want = Buffer.from(sign(secret, page, Number(exp)));
-    const got = Buffer.from(mac);
-    return want.length === got.length && timingSafeEqual(want, got);
+    return sameText(sign(secret, page, Number(exp)), mac);
 };
+
+export const sameText = (a: string, b: string) => {
+    const [x, y] = [Buffer.from(a), Buffer.from(b)];
+    return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** The public address of a status page: its own domain once that is verified. */
+export const pageLink = (
+    baseURL: string,
+    page: { slug: string; domain: string | null; domainVerifiedAt: number | null },
+) =>
+    page.domain && page.domainVerifiedAt
+        ? `https://${page.domain}`
+        : `${baseURL}/status/${page.slug}`;
 
 export const xml = (text: string) =>
     text.replace(
@@ -53,6 +58,8 @@ export interface FeedItem {
     title: string;
     body: string;
     at: number;
+    /** The item's own address, when it has one; the page's otherwise. */
+    link?: string;
 }
 
 export const rssFeed = (
@@ -67,7 +74,7 @@ export const rssFeed = (
 ${items
     .map(
         (i) =>
-            `<item><title>${xml(i.title)}</title><link>${xml(page.link)}</link><guid isPermaLink="false">${xml(i.id)}</guid><pubDate>${new Date(i.at).toUTCString()}</pubDate><description>${xml(i.body)}</description></item>`,
+            `<item><title>${xml(i.title)}</title><link>${xml(i.link ?? page.link)}</link><guid isPermaLink="false">${xml(i.id)}</guid><pubDate>${new Date(i.at).toUTCString()}</pubDate><description>${xml(i.body)}</description></item>`,
     )
     .join("\n")}
 </channel></rss>

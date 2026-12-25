@@ -8,6 +8,7 @@ import {
     parseBackupKey,
     pgEnv,
 } from "../src/backup";
+import { describeDatabase } from "./db";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const canDump = Boolean(databaseUrl && Bun.which("pg_dump"));
@@ -77,7 +78,9 @@ describe("backups", () => {
     });
 
     it("keep the password off the command line", () => {
-        expect(pgEnv("postgresql://up:p%40ss@db:6543/uptime_kit?sslmode=require")).toEqual({
+        expect(
+            pgEnv("postgresql://up:p%40ss@db:6543/uptime_kit", { PGSSLMODE: "require" }),
+        ).toEqual({
             PGHOST: "db",
             PGPORT: "6543",
             PGUSER: "up",
@@ -85,23 +88,6 @@ describe("backups", () => {
             PGDATABASE: "uptime_kit",
             PGSSLMODE: "require",
         });
-    });
-
-    it("gives pg_dump a root certificate when the server has to verify the database's", () => {
-        const ssl = (mode: string, env = {}) => {
-            const { PGSSLMODE, PGSSLROOTCERT } = pgEnv(
-                `postgresql://u:p@db/app?sslmode=${mode}`,
-                env,
-            );
-            return [PGSSLMODE, PGSSLROOTCERT];
-        };
-        expect(ssl("verify-full")).toEqual(["verify-full", "system"]);
-        expect(ssl("verify-ca")).toEqual(["verify-full", "system"]);
-        const own = { NODE_EXTRA_CA_CERTS: "/certs/db.pem" };
-        expect(ssl("verify-full", own)).toEqual(["verify-full", "/certs/db.pem"]);
-        expect(pgEnv("postgresql://u:p@db/app?sslmode=require", own)).not.toHaveProperty(
-            "PGSSLROOTCERT",
-        );
     });
 
     it("keep the newest of each of the last days and months", () => {
@@ -125,6 +111,15 @@ describe("backups", () => {
         expect(parseBackupKey(KEY)).toHaveLength(32);
     });
 
+    it.skipIf(!Bun.which("pg_dump"))("upload nothing when the dump fails", async () => {
+        await expect(backupDatabase("postgresql://u:p@localhost:1/nothing", env())).rejects.toThrow(
+            "pg_dump failed",
+        );
+        expect(objects.size).toBe(0);
+    });
+});
+
+describeDatabase("backups of the database", () => {
     it.skipIf(!canDump)("upload a pg_dump and prune old ones", async () => {
         const old = backupName(new Date("2026-01-01T00:00:00Z"), false);
         objects.set(old, new Uint8Array([1]));
@@ -143,12 +138,5 @@ describe("backups", () => {
         const plain = decryptBackup(parseBackupKey(KEY), objects.get(name)!);
         expect(plain.subarray(0, 5).toString()).toBe("PGDMP");
         expect(() => decryptBackup(parseBackupKey("b".repeat(64)), objects.get(name)!)).toThrow();
-    });
-
-    it.skipIf(!Bun.which("pg_dump"))("upload nothing when the dump fails", async () => {
-        await expect(backupDatabase("postgresql://u:p@localhost:1/nothing", env())).rejects.toThrow(
-            "pg_dump failed",
-        );
-        expect(objects.size).toBe(0);
     });
 });

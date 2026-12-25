@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Effect, Exit, Redacted, Scope } from "effect";
 import { aliased, replaced } from "../scripts/leave-out";
 import { user } from "../src/auth-schema";
-import { openDatabase, withSslMode } from "../src/pg";
+import { databaseTls, openDatabase } from "../src/pg";
 import { TEST_DATABASE_URL, hasDatabase, prepareDatabase } from "./db";
 
 describe("what the build leaves out", () => {
@@ -29,26 +30,55 @@ describe("what the build leaves out", () => {
     });
 });
 
-describe("the database address", () => {
-    const at = (query: string, env = {}) =>
-        new URL(withSslMode(`postgresql://u:p%40ss@db:5432/app${query}`, env)).searchParams.get(
-            "sslmode",
+describe("how the database connection is encrypted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "wakebird-tls-"));
+    const ca = join(dir, "ca.pem");
+    writeFileSync(ca, "a certificate");
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const of = async (query: string, env = {}) => {
+        const { ssl, pgDump, warning } = await databaseTls(
+            `postgresql://u:p@127.0.0.1:1/app${query}`,
+            env,
         );
-    it("keeps the connection encrypted for every setting that asked for it before", () => {
-        expect(at("?ssl=true")).toBe("require");
-        expect(at("?ssl=1")).toBe("require");
-        expect(at("?ssl=verify-full")).toBe("verify-full");
-        expect(at("", { PGSSLMODE: "require" })).toBe("require");
-        expect(at("", { PGSSL: "true" })).toBe("require");
+        const how =
+            ssl === undefined || typeof ssl === "boolean"
+                ? ssl
+                : ssl.rejectUnauthorized === false
+                  ? "unverified"
+                  : `${ssl.ca ? "own" : "public"} certificate${ssl.checkServerIdentity ? ", any name" : ""}`;
+        return [how, pgDump.PGSSLMODE, Boolean(warning)];
+    };
+    it.each([
+        ["", {}, undefined, undefined, false],
+        ["?ssl=false", { PGSSLMODE: "require" }, false, "disable", false],
+        ["?sslmode=disable", {}, false, "disable", false],
+        // The driver reads these itself, and verifies.
+        ["?sslmode=require", {}, undefined, "require", false],
+        ["?sslmode=prefer", {}, undefined, "prefer", false],
+        ["?ssl=true", {}, true, "verify-full", false],
+        ["?ssl=verify-full", {}, true, "verify-full", false],
+        ["?sslmode=verify-ca", {}, true, "verify-full", false],
+        ["?sslrootcert=system", {}, true, "verify-full", false],
+        ["", { PGSSLMODE: "verify-full" }, true, "verify-full", false],
+        // Encrypted without a check, as they were.
+        ["?ssl=require", {}, "unverified", "require", true],
+        ["", { PGSSLMODE: "require" }, "unverified", "require", true],
+        ["", { PGSSL: "require" }, "unverified", "require", true],
+        // Nothing listens there, so nothing offers TLS.
+        ["?ssl=prefer", {}, false, "prefer", false],
+        // A certificate of their own.
+        [`?sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
+        [`?sslmode=require&sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
+        [`?ssl=verify-full&sslrootcert=${ca}`, {}, "own certificate", "verify-full", false],
+        [`?sslcert=${ca}&sslkey=${ca}`, {}, "unverified", "require", true],
+    ])("%s with %p", async (query, env, how, mode, warns) => {
+        expect(await of(query, env)).toEqual([how, mode, warns]);
     });
-    it("leaves alone an address that says it, or that asks for nothing", () => {
-        expect(at("?sslmode=prefer&ssl=true", { PGSSLMODE: "require" })).toBe("prefer");
-        expect(at("?ssl=false", { PGSSLMODE: "require" })).toBeNull();
-        expect(at("")).toBeNull();
-        expect(withSslMode("not an address", {})).toBe("not an address");
-        expect(withSslMode("postgresql://u:p%40ss@db/app?ssl=true", {})).toStartWith(
-            "postgresql://u:p%40ss@db/app?",
-        );
+    it("does not repeat a broken address, which holds the password", async () => {
+        const error = await databaseTls("postgresql://u:s3cret#x@db:port/app").catch((e) => e);
+        expect(error.message).toContain("DATABASE_URL is not a valid address");
+        expect(Bun.inspect(error)).not.toContain("s3cret@");
+        expect(String(error.message)).not.toContain("s3cret");
     });
 });
 
@@ -79,5 +109,57 @@ describe.skipIf(!hasDatabase)("the app's database", () => {
         const change = (id: string) => db.update(user).set({ name: "Ann" }).where(eq(user.id, id));
         expect((await change("ann")).rowCount).toBe(1);
         expect((await change("nobody")).rowCount).toBe(0);
+    });
+
+    const person = (id: string) => ({
+        id,
+        name: id,
+        email: `${id}@example.com`,
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+    });
+    const has = async (id: string) =>
+        (await db.select({ id: user.id }).from(user).where(eq(user.id, id))).length > 0;
+
+    it("keeps all of a transaction or none, and gives its result", async () => {
+        const result = await db.transaction(async (tx: any) => {
+            await tx.insert(user).values(person("kept"));
+            return "done";
+        });
+        expect(result).toBe("done");
+        expect(await has("kept")).toBe(true);
+        const failed = db.transaction(async (tx: any) => {
+            await tx.insert(user).values(person("lost"));
+            throw new Error("changed my mind");
+        });
+        await expect(failed).rejects.toThrow("changed my mind");
+        expect(await has("lost")).toBe(false);
+        // The connection is clean again, more often than there are connections.
+        for (let i = 0; i < 5; i++) expect(await has("kept")).toBe(true);
+    });
+
+    it("holds a lock to the end of the transaction, on its one connection", async () => {
+        const order: string[] = [];
+        const locked = (name: string) =>
+            db.transaction(async (tx: any) => {
+                await tx.execute(sql`select pg_advisory_xact_lock(hashtext('wakebird:test'))`);
+                order.push(`${name} in`);
+                await tx.execute(sql`select pg_sleep(0.1)`);
+                order.push(`${name} out`);
+            });
+        await Promise.all([locked("a"), locked("b")]);
+        expect(order[1]).toBe(order[0]!.replace("in", "out"));
+        expect(order).toHaveLength(4);
+    });
+
+    it("takes a new connection when the server ended the one of a transaction", async () => {
+        const cut = db.transaction(async (tx: any) => {
+            await tx.execute(sql`SET LOCAL idle_in_transaction_session_timeout = 100`);
+            await tx.insert(user).values(person("cut"));
+            await Bun.sleep(400);
+        });
+        await expect(cut).rejects.toThrow();
+        for (let i = 0; i < 4; i++) expect(await has("cut")).toBe(false);
     });
 });

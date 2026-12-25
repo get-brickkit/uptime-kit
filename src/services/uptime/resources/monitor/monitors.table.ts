@@ -40,7 +40,17 @@ export const monitors = pgTable(
         jsonExpected: text("json_expected").notNull().default(""),
         dnsType: text("dns_type").$type<(typeof DNS_TYPES)[number]>().notNull().default("A"),
         dnsServer: text("dns_server").notNull().default(""),
+        /** The secret in the address of a monitor that is called, not probed. */
         pushToken: text("push_token"),
+        matchers: text("matchers").notNull().default(""),
+        alertExpiryHours: integer("alert_expiry_hours").notNull().default(24),
+        /** The parts of a followed status page that count. Empty is the whole page. */
+        components: jsonb("components")
+            .$type<{ id: string; name: string }[]>()
+            .notNull()
+            .default([]),
+        degradedIsDown: boolean("degraded_is_down").notNull().default(false),
+        alertLastCallAt: ms("alert_last_call_at"),
         badgeToken: text("badge_token"),
         retryIntervalSec: integer("retry_interval_sec").notNull().default(0),
         resendMinutes: integer("resend_minutes").notNull().default(0),

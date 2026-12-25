@@ -1,4 +1,6 @@
+import { MONITOR_KINDS, type MonitorType } from "./shared/monitor-types";
 import type { MonitorView } from "./schemas";
+import { isUnreadable } from "./shared/status-page";
 import type { Timing } from "./shared/timing";
 
 export type Tone = "up" | "down" | "warn" | "maintenance" | "idle";
@@ -12,7 +14,10 @@ export function statusOf(m: MonitorView, checking = false): Status {
     if (checking) return { tone: "idle", label: "Checking" };
     if (m.maintenance) return { tone: "maintenance", label: "Maintenance" };
     if (m.paused) return { tone: "idle", label: "Paused" };
-    if (m.state === "down") return { tone: "down", label: "Down" };
+    if (m.state === "down")
+        return isUnreadable(m.last?.error)
+            ? { tone: "warn", label: "No answer" }
+            : { tone: "down", label: "Down" };
     if (m.state === "pending" && m.last === null) return { tone: "idle", label: "Waiting" };
     if (m.failures > 0) return { tone: "warn", label: `Retrying ${m.failures}/${m.retries}` };
     if (m.state === "pending") return { tone: "warn", label: "Retrying" };
@@ -38,14 +43,26 @@ export function summarize(monitors: readonly MonitorView[]): { tone: Tone; text:
     return { tone: "up", text: "All systems operational" };
 }
 
+export type Bucket = "up" | "down" | "waiting" | "maintenance" | "paused";
+
+/** Where a monitor is counted: the cards and the list filter both go by this. In the order of `statusOf`. */
+export const bucketOf = (m: MonitorView): Bucket => {
+    if (m.maintenance) return "maintenance";
+    if (m.paused) return "paused";
+    if (m.state === "down") return "down";
+    return m.state === "pending" ? "waiting" : "up";
+};
+
 export function stats(monitors: readonly MonitorView[]) {
     const live = monitors.filter((m) => !m.paused && !m.maintenance);
     const lat = live.flatMap((m) => (m.avgLatencyMs === null ? [] : [m.avgLatencyMs]));
     const up = live.flatMap((m) => (m.uptime24h === null ? [] : [m.uptime24h]));
+    const count = (bucket: Bucket) => monitors.filter((m) => bucketOf(m) === bucket).length;
     return {
         total: monitors.length,
-        up: live.filter((m) => m.state === "up").length,
-        down: live.filter((m) => m.state === "down").length,
+        up: count("up"),
+        down: count("down"),
+        waiting: count("waiting"),
         avgLatencyMs: lat.length ? Math.round(lat.reduce((a, b) => a + b, 0) / lat.length) : null,
         uptime24h: up.length
             ? Math.round((up.reduce((a, b) => a + b, 0) / up.length) * 100) / 100
@@ -262,8 +279,13 @@ export const BADGES = [
     ["Response time", "response-time"],
 ] as const;
 
-export function badgeSnippets(origin: string, token: string, name: string) {
-    return BADGES.map(([title, path]) => {
+/** What an owner is told before turning badges on: which figures then become public. */
+export const badgeInvitation = (type: MonitorType): string =>
+    `Show this monitor's ${MONITOR_KINDS[type].source === "alerts" ? "status and uptime" : "status, uptime and response time"} as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on.`;
+
+export function badgeSnippets(origin: string, token: string, name: string, type: MonitorType) {
+    const timed = MONITOR_KINDS[type].source !== "alerts";
+    return BADGES.filter(([, path]) => timed || path !== "response-time").map(([title, path]) => {
         const url = `${origin}/badge/${token}/${path}.svg`;
         return {
             title,

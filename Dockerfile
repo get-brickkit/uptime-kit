@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM oven/bun:1.5-alpine AS build
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS build
 WORKDIR /src
 COPY package.json bun.lock ./
 COPY patches ./patches
@@ -10,11 +10,12 @@ ARG RECORD_START=
 # One executable, compiled ahead of time. It holds no JavaScript interpreter, so code made from a string does not run.
 RUN bun run build && node_modules/.bin/brick build --outdir .tmp-build
 
-FROM alpine:3.22
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 # The ping monitor runs the system ping binary (no raw sockets in Bun); Docker's default ping_group_range lets it run
 # unprivileged. pg_dump (Postgres 17 client) makes the backups when S3 or R2 credentials are set. The executable needs
 # the C++ runtime.
-RUN apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
+RUN apk upgrade --no-cache \
+ && apk add --no-cache iputils-ping postgresql17-client libstdc++ libgcc \
  && adduser -D -u 1000 uptime
 WORKDIR /app
 COPY --from=build /src/.tmp-build/server ./wakebird

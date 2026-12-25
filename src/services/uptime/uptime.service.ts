@@ -4,7 +4,7 @@ import { Config, Effect, Redacted } from "effect";
 import { uptimeEvents } from "../../events";
 import { pickOrg } from "../../logic";
 import { Mailer, Notifier } from "../../notify";
-import { withSslMode } from "../../pg";
+import { databaseTls } from "../../pg";
 import { Probe } from "../../probe";
 import { Actor, mcpCallers } from "./actor";
 import {
@@ -39,11 +39,13 @@ import { oauthClientAssertion } from "./tables/oauth-client-assertion.table";
 import { monitors } from "./resources/monitor/monitors.table";
 import { checks } from "./tables/checks.table";
 import { dailyStats } from "./tables/daily-stats.table";
+import { monitorAlerts } from "./tables/monitor-alerts.table";
 import { incidents } from "./resources/incident/incidents.table";
 import { channels } from "./resources/channel/channels.table";
 import { notificationLog } from "./tables/notification-log.table";
 import { statusPages } from "./resources/status-page/status-pages.table";
 import { statusPosts } from "./resources/status-post/status-posts.table";
+import { statusSubscribers } from "./tables/status-subscribers.table";
 import { maintenance } from "./resources/maintenance/maintenance.table";
 import { instanceSettings } from "./tables/instance-settings.table";
 import { outbox } from "./tables/outbox.table";
@@ -53,13 +55,18 @@ export const cache = Brick.Storage({
     driver: process.env.REDIS_URL ? Brick.redis() : Brick.memory(),
 });
 
+const LOCAL_DATABASE = "postgresql://localhost:5432/uptime_kit";
+
 export const databaseUrl = Config.Redacted("DATABASE_URL").pipe(
-    Config.withDefault(Redacted.make("postgresql://localhost:5432/uptime_kit")),
-    Config.map((url) => Redacted.make(withSslMode(Redacted.value(url)))),
+    Config.withDefault(Redacted.make(LOCAL_DATABASE)),
 );
+
+/** For every connection to the database: the app's, Brick's and the migrations'. */
+export const tls = await databaseTls(process.env.DATABASE_URL || LOCAL_DATABASE);
 
 export const database = Brick.Database("uptime", {
     postgres: databaseUrl,
+    ssl: tls.ssl,
     max: 10,
     tables: {
         user,
@@ -82,11 +89,13 @@ export const database = Brick.Database("uptime", {
         monitors,
         checks,
         dailyStats,
+        monitorAlerts,
         incidents,
         channels,
         notificationLog,
         statusPages,
         statusPosts,
+        statusSubscribers,
         maintenance,
         instanceSettings,
         outbox,

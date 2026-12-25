@@ -79,6 +79,7 @@ export const marketingBar = (h: H, model: Model): Html =>
                 [
                     link(h, "/docs", "Docs", "nav-link wide-only"),
                     link(h, "/guides", "Guides", "nav-link wide-only"),
+                    link(h, "/changelog", "Changelog", "nav-link wide-only"),
                     ...(model.session === SESSION.SignedIn
                         ? [link(h, "/", "Open dashboard", "btn primary")]
                         : model.instance?.edition === "self-hosted"
@@ -403,8 +404,8 @@ const BENTO: readonly (readonly [string, string, string, (h: H) => Html, string?
 const FEATURES: readonly (readonly [IconName, string, string])[] = [
     [
         "monitors",
-        "Seven kinds of check",
-        "HTTP(S) with keyword and JSON checks, TCP, ping, DNS, WebSocket, push heartbeats and certificate expiry.",
+        "Nine kinds of monitor",
+        "HTTP(S) with keyword and JSON checks, TCP, ping, DNS, WebSocket, push heartbeats, certificate expiry, Prometheus Alertmanager and the status pages of your providers.",
     ],
     [
         "check",
@@ -489,13 +490,14 @@ export const siteFooter = (h: H): Html =>
                 [
                     brand(h),
                     h.nav(
-                        [h.Class("lp-foot-links"), h.AriaLabel("Guides")],
+                        [h.Class("lp-foot-links"), h.AriaLabel("Site")],
                         [
                             link(h, "/docs", "Docs"),
                             link(h, "/guides/uptime-kuma", "From Uptime Kuma"),
                             link(h, "/guides/gatus", "From Gatus"),
                             link(h, "/guides/checkmate", "From Checkmate"),
                             link(h, "/guides/self-hosting", "Self-hosting"),
+                            link(h, "/changelog", "Changelog"),
                         ],
                     ),
                 ],
@@ -659,6 +661,12 @@ export const landing = (h: H, model: Model): Html =>
                                                 ],
                                             ),
                                             h.li([], ["A test button on every channel."]),
+                                            h.li(
+                                                [],
+                                                [
+                                                    "Run an Apprise API server? One channel reaches the services Apprise supports.",
+                                                ],
+                                            ),
                                         ],
                                     ),
                                 ],

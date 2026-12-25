@@ -6,7 +6,7 @@ import { MAINTENANCE_KINDS } from "../../../../schema";
 import { maintenance } from "./maintenance.table";
 import { monitors } from "../monitor/monitors.table";
 import { Actor } from "../../actor";
-import { error, oneOf, Ids, inOrg, ownIds } from "../../shared";
+import { dropUnset, error, oneOf, Ids, inOrg, ownIds } from "../../shared";
 import { uptime } from "../../uptime.service";
 
 const MaybeDate = Schema.NullOr(Schema.String.check(Schema.isMaxLength(10)));
@@ -91,6 +91,7 @@ export const maintenanceResource = Brick.crud(uptime, {
                 error.BAD_REQUEST("Unknown monitor");
         },
         beforeUpdate: function* ({ id, data, tx }) {
+            dropUnset(data);
             const org = (yield* Actor).org.id;
             const [row]: (typeof maintenance.$inferSelect)[] = yield* tx
                 .select()

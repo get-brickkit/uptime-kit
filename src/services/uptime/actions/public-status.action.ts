@@ -1,9 +1,10 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { safeCss, unlocked } from "../../../pages";
 import { PublicPage } from "../../../queries";
+import { lookSettings } from "../../../../web/shared/designs";
 import { SLUG } from "../shared";
-import { Queries, Settings } from "../context";
+import { Queries, Settings, Smtp } from "../context";
 import { uptime } from "../uptime.service";
 
 export const publicStatus = uptime.action({
@@ -35,13 +36,18 @@ export const publicStatus = uptime.action({
                 footer: row.footer,
                 customCss: safeCss(row.customCss),
                 theme: row.theme,
+                look: lookSettings(row),
                 locked: true,
+                subscribe: false,
                 overall: "unknown" as const,
                 groups: [],
                 incidents: [],
                 maintenance: [],
                 posts: [],
             };
-        return yield* queries.publicPage(row);
+        const page = yield* queries.publicPage(row);
+        const smtp = yield* Smtp;
+        const mail = page.subscribe && (yield* Effect.promise(() => smtp.ready()));
+        return { ...page, subscribe: mail };
     },
 });

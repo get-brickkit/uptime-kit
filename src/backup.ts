@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { databaseTls } from "./pg";
 
 type Env = Record<string, string | undefined>;
 
@@ -55,28 +56,16 @@ export function backupsToPrune(names: readonly string[], keep: { daily: number; 
     return newestFirst.filter((name) => !kept.has(name));
 }
 
-/**
- * The password goes in PGPASSWORD, not on the command line where `ps` shows it. pg_dump does not know which certificates
- * the server trusts, and without a root certificate it refuses to verify any.
- */
-export function pgEnv(url: string, env: Env = process.env): Record<string, string> {
+/** The password goes in PGPASSWORD, not on the command line where `ps` shows it. */
+export function pgEnv(url: string, tls: Record<string, string> = {}): Record<string, string> {
     const u = new URL(url);
-    const sslmode = u.searchParams.get("sslmode");
     return {
         PGHOST: decodeURIComponent(u.hostname),
         PGPORT: u.port || "5432",
         PGUSER: decodeURIComponent(u.username),
         PGPASSWORD: decodeURIComponent(u.password),
         PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
-        ...(sslmode?.startsWith("verify-")
-            ? {
-                  // The server checks the host name for both, and libpq takes `system` only with verify-full.
-                  PGSSLMODE: "verify-full",
-                  PGSSLROOTCERT: env.NODE_EXTRA_CA_CERTS || "system",
-              }
-            : sslmode
-              ? { PGSSLMODE: sslmode }
-              : {}),
+        ...tls,
     };
 }
 
@@ -103,9 +92,13 @@ export async function backupDatabase(databaseUrl: string, env: Env = process.env
     const path = join(tmpdir(), `wakebird-${at.getTime()}.dump`);
     const name = backupName(at, key !== null);
     try {
+        const { pgDump } = await databaseTls(databaseUrl, env);
         const dump = Bun.spawn(
             ["pg_dump", "--format=custom", "--no-owner", "--no-password", "--file", path],
-            { env: { PATH: process.env.PATH ?? "", ...pgEnv(databaseUrl, env) }, stderr: "pipe" },
+            {
+                env: { PATH: process.env.PATH ?? "", ...pgEnv(databaseUrl, pgDump) },
+                stderr: "pipe",
+            },
         );
         if ((await dump.exited) !== 0)
             throw new Error(

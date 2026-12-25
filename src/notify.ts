@@ -1,12 +1,28 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { Context, Data, Effect, Layer } from "effect";
+import { Clock, Context, Data, Effect, Layer } from "effect";
 import { SIGNING_FIELD } from "../web/shared/channel-kinds";
-import { parseHeaderLines, renderTemplate, type ChannelConfig, type ChannelKind } from "./channels";
+import { isUnreadable } from "../web/shared/status-page";
+import {
+    appriseUrls,
+    parseHeaderLines,
+    renderTemplate,
+    type ChannelConfig,
+    type ChannelKind,
+} from "./channels";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
-}> {}
+    /** A `once` mail that the server took in and never answered for. */
+    readonly maybeSent?: boolean;
+    /** The mail server refused the recipient or the message with a 5xx: another try gets the same answer. */
+    readonly permanent?: boolean;
+}> {
+    // What Brick stores in the outbox and writes to the log.
+    override get message() {
+        return this.reason;
+    }
+}
 
 export interface Notice {
     event: "monitor.down" | "monitor.up" | "test";
@@ -14,12 +30,19 @@ export interface Notice {
     text: string;
     monitor?: { id: string; name: string; url?: string };
     at: number;
+    /** A down that was already told, sent again while the monitor stays down. */
+    reminder?: boolean;
+    /** Takes the place of an earlier down notice, which may have been acknowledged. */
+    replaces?: boolean;
 }
 
 export interface Mail {
     to: string;
     subject: string;
     text: string;
+    headers?: Record<string, string>;
+    /** Better lost than twice: wait long for the server's last answer, and say when it may have the mail. */
+    once?: boolean;
 }
 
 export class Mailer extends Context.Service<
@@ -33,6 +56,8 @@ export const MailerConsole = Layer.succeed(Mailer, {
 });
 
 export interface ChannelTarget {
+    /** Only for the log. */
+    name?: string;
     kind: ChannelKind;
     config: ChannelConfig;
 }
@@ -52,6 +77,10 @@ export interface Outgoing {
     method: "POST" | "PUT";
     headers: Record<string, string>;
     body: string;
+    /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
+    verify?: (status: number, body: string) => string | null;
+    /** How long to wait for the answer, when 10 seconds is too short. */
+    timeoutMs?: number;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -76,6 +105,54 @@ export function signWebhook(secret: string, id: string, timestamp: number, body:
 }
 export const newSigningSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
 
+const APPRISE_ANSWERS: Record<number, string> = {
+    204: "nothing is saved under that key",
+    400: "Apprise refused the URL or the tag",
+    401: "the login is missing or wrong",
+    403: "the server does not allow this",
+    404: "no configuration under that key, or not an Apprise API server",
+    424: "a service failed, or no tag matched",
+};
+
+/**
+ * The warnings of Apprise 2.4.0 after which a test still passes. Any other warning or error fails it: too many say
+ * that an entry was skipped to list those instead.
+ */
+const APPRISE_HARMLESS =
+    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state)|Unsupported (format|overflow mode) specified|The specified Bark sound .* was not found|Attempt \d+\/\d+ for .* failed; trying again|(Discord|Revolt|Fluxer) rate limiting in effect|Matrix server requested we throttle back \d)|payload trimmed to stay within/;
+
+/**
+ * Apprise answers 200 when it skips an entry it cannot read, and only logs it. A retry cannot repair a saved entry and
+ * would send the alert again to every service that works, so an alert counts as sent and the warning goes to the log.
+ * A test fails on it, because then a person is looking. Apprise's lines hold URLs, so none of them is passed on.
+ */
+const appriseAnswer = (test: boolean, name: string) => (status: number, body: string) => {
+    if (status !== 200) {
+        const why = APPRISE_ANSWERS[status];
+        return `answered HTTP ${status}${why ? `: ${why}` : ""}`;
+    }
+    let answer: { error?: unknown; details?: unknown } | null = null;
+    try {
+        answer = JSON.parse(body);
+    } catch {}
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+        return "answered HTTP 200, but not as an Apprise API server does";
+    const warned =
+        Array.isArray(answer.details) &&
+        answer.details.some(
+            (line) =>
+                /^(WARNING|ERROR|CRITICAL)$/.test(String(line?.[0])) &&
+                !(test && line[0] === "WARNING" && APPRISE_HARMLESS.test(String(line[2]))),
+        );
+    if (answer.error || (test && warned))
+        return "answered HTTP 200, but Apprise reported an error or skipped an entry";
+    if (warned)
+        console.warn(
+            `[notify] channel "${name}": Apprise took the alert and also logged a warning. Send a test to the channel: it fails if the warning needs a fix.`,
+        );
+    return null;
+};
+
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
@@ -93,7 +170,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                       message: notice.text,
                       time: new Date(notice.at).toISOString(),
                   })
-                : JSON.stringify(notice);
+                : JSON.stringify({ ...notice, reminder: undefined, replaces: undefined });
             const headers: Record<string, string> = { ...JSON_HEADERS };
             for (const [name, value] of parseHeaderLines(c.headers ?? "") ?? [])
                 headers[name.toLowerCase()] = value;
@@ -166,7 +243,14 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 event_action: "resolve",
                 dedup_key: key,
             });
-            return down ? [trigger] : test ? [trigger, resolve] : [resolve];
+            // The key stays the same, and an alert that is open does not page again. So the old one is closed first.
+            return down
+                ? notice.replaces
+                    ? [resolve, trigger]
+                    : [trigger]
+                : test
+                  ? [trigger, resolve]
+                  : [resolve];
         }
         case "pushover": {
             const priority = Number(c.priority ?? "0");
@@ -247,40 +331,129 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 { note: notice.text },
                 auth,
             );
-            return down ? [create] : test ? [create, close] : [close];
+            return down
+                ? notice.replaces
+                    ? [close, create]
+                    : [create]
+                : test
+                  ? [create, close]
+                  : [close];
+        }
+        case "apprise": {
+            const message = {
+                title: notice.title,
+                body: notice.text,
+                type: test ? "info" : !down ? "success" : notice.reminder ? "warning" : "failure",
+                format: "text",
+            };
+            const headers = {
+                accept: "application/json",
+                "x-apprise-log-level": "warning",
+                ...(c.login
+                    ? { authorization: `Basic ${Buffer.from(c.login).toString("base64")}` }
+                    : {}),
+            };
+            const send = (path: string, body: unknown): Outgoing => ({
+                ...json(`${c.server}${path}`, body, headers),
+                verify: appriseAnswer(test, channel.name ?? "Apprise"),
+                timeoutMs: APPRISE_LIMIT_MS,
+            });
+            // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
+            return c.key
+                ? [send(`/notify/${c.key}`, { ...message, ...(c.tag ? { tag: c.tag } : {}) })]
+                : appriseUrls(c.urls ?? "").map((urls) => send("/notify", { ...message, urls }));
         }
         case "email":
             return [];
     }
 }
 
-type Requester = (net: Net, url: string, options: RequestOptions) => Promise<{ status: number }>;
+type Requester = (
+    net: Net,
+    url: string,
+    options: RequestOptions,
+) => Promise<{ status: number; body?: string }>;
 
-const post = (net: Net, request: Requester, out: Outgoing) =>
-    Effect.tryPromise({
+const post = (net: Net, request: Requester, out: Outgoing) => {
+    const limit = out.timeoutMs ?? 10_000;
+    return Effect.tryPromise({
         try: async (signal) => {
             const answer = await request(net, out.url, {
                 method: out.method,
                 body: out.body,
                 headers: out.headers,
+                readBody: out.verify !== undefined,
                 signal,
             });
-            if (answer.status < 200 || answer.status > 299)
-                throw new Error(`answered HTTP ${answer.status}`);
+            const problem = out.verify
+                ? out.verify(answer.status, answer.body ?? "")
+                : answer.status < 200 || answer.status > 299
+                  ? `answered HTTP ${answer.status}`
+                  : null;
+            if (problem) throw new Error(problem);
         },
-        catch: (cause) =>
-            new NotifyFailed({
+        catch: (cause) => {
+            if (
+                cause instanceof TargetRefused ||
+                (cause instanceof Error && cause.message.startsWith("answered"))
+            )
+                return new NotifyFailed({ reason: cause.message });
+            // The error's own words can hold the address or a header. Its code cannot.
+            const code = (cause as { code?: unknown }).code;
+            return new NotifyFailed({
                 reason:
-                    cause instanceof TargetRefused ||
-                    (cause instanceof Error && cause.message.startsWith("answered"))
-                        ? cause.message
+                    typeof code === "string"
+                        ? `the request failed (${code})`
                         : "the request failed",
-            }),
+            });
+        },
     }).pipe(
-        Effect.timeout(10_000),
+        Effect.timeout(limit),
         Effect.catchTag("TimeoutError", () =>
-            Effect.fail(new NotifyFailed({ reason: "timed out after 10s" })),
+            Effect.fail(new NotifyFailed({ reason: `timed out after ${limit / 1000}s` })),
         ),
+    );
+};
+
+/** How many of a channel's Apprise URLs are sent at once, and how long they all have together. */
+export const APPRISE_AT_ONCE = 5;
+export const APPRISE_LIMIT_MS = 15_000;
+
+/** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
+export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
+    const late = Effect.fail(
+        new NotifyFailed({
+            reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
+        }),
+    );
+    return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        now < deadline
+            ? Effect.timeoutOrElse(send, { duration: deadline - now, orElse: () => late })
+            : late,
+    );
+};
+
+/** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
+const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.forEach(
+            outs,
+            (out, i) =>
+                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
+                    Effect.as(null),
+                    Effect.catchTag("NotifyFailed", (e) =>
+                        Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+                    ),
+                ),
+            { concurrency: APPRISE_AT_ONCE },
+        ),
+    ).pipe(
+        Effect.flatMap((results) => {
+            const failed = results.filter((reason) => reason !== null);
+            return failed.length
+                ? Effect.fail(new NotifyFailed({ reason: failed.join("; ") }))
+                : Effect.void;
+        }),
     );
 
 export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
@@ -296,16 +469,18 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               subject: notice.title,
                               text: notice.text,
                           })
-                        : Effect.forEach(
-                              outgoing(channel, notice),
-                              (out) => post(net, request, out),
-                              { discard: true },
-                          ),
+                        : channel.kind === "apprise"
+                          ? postAll(net, request, outgoing(channel, notice))
+                          : Effect.forEach(
+                                outgoing(channel, notice),
+                                (out) => post(net, request, out),
+                                { discard: true },
+                            ),
             };
         }),
     );
 
-const duration = (ms: number) => {
+export const describeDuration = (ms: number) => {
     const minutes = Math.round(ms / 60_000);
     if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
     if (minutes < 120) return `${minutes} min`;
@@ -316,10 +491,19 @@ export const downNotice = (
     monitor: { id: string; name: string; url?: string },
     reason: string,
     at: number,
+    reminder = false,
 ): Notice => ({
+    ...(reminder ? { reminder } : {}),
     event: "monitor.down",
-    title: `[DOWN] ${monitor.name}`,
-    text: `${monitor.name} is down: ${reason}`,
+    ...(isUnreadable(reason)
+        ? {
+              title: `[NO ANSWER] ${monitor.name}`,
+              text: `${monitor.name}: ${reason}. This does not mean that the service is down.`,
+          }
+        : {
+              title: `[DOWN] ${monitor.name}`,
+              text: `${monitor.name} is down: ${reason}`,
+          }),
     monitor,
     at,
 });
@@ -328,17 +512,20 @@ export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
+    { note = "", reason = "" }: { note?: string; reason?: string } = {},
 ): Notice => ({
     event: "monitor.up",
     title: `[UP] ${monitor.name}`,
-    text: `${monitor.name} is back up after ${duration(durationMs)}.`,
+    text: isUnreadable(reason)
+        ? `${monitor.name}: the status page can be read again after ${describeDuration(durationMs)}, and reports no outage.`
+        : `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
     monitor,
     at,
 });
 
 export const testNotice = (at: number): Notice => ({
     event: "test",
-    title: "[TEST] Brick uptime",
+    title: "[TEST] Wakebird",
     text: "This is a test notification. If you can read it, the channel works.",
     at,
 });

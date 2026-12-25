@@ -1,7 +1,10 @@
+import { Option } from "effect";
 import type { Html } from "foldkit/html";
 import {
     ago,
+    badgeInvitation,
     badgeSnippets,
+    bucketOf,
     dateTime,
     formatDuration,
     formatMs,
@@ -9,10 +12,26 @@ import {
     stats,
     statusOf,
     summarize,
+    type Bucket,
 } from "../domain";
+import { touchesHost } from "../forms";
+import { receiverName, receiversBlock } from "../shared/alertmanager";
+import { samePlace } from "../shared/address";
 import { MIN_INTERVAL_SEC } from "../shared/logic";
 import { Message, type Model } from "../model";
 import type { MonitorView } from "../schemas";
+import { isUnreadable, READABLE_KINDS } from "../shared/status-page";
+import {
+    asksOnDemand,
+    hasSetting,
+    isMonitorType,
+    MONITOR_KINDS,
+    MONITOR_TYPES,
+    secretUrl,
+    unhandled,
+    type MonitorSetting,
+    type MonitorType,
+} from "../shared/monitor-types";
 import { legend, loader } from "./dither";
 import { dialog } from "./dialog";
 import { icon } from "./icons";
@@ -62,7 +81,7 @@ const downBanner = (h: H, model: Model): Html => {
 const headline = (h: H, model: Model): Html => {
     const t = stats(model.monitors);
     return kpiStrip(h, [
-        stat(h, "Up", String(t.up)),
+        stat(h, "Up", String(t.up), t.waiting > 0 ? `${t.waiting} waiting` : undefined),
         stat(h, "Down", String(t.down)),
         stat(h, "Uptime, 24 h", formatPct(t.uptime24h)),
         stat(h, "Avg response", formatMs(t.avgLatencyMs)),
@@ -114,19 +133,24 @@ const row = (h: H, model: Model, m: MonitorView) => {
             h.span([h.Class(`status tone-${status.tone}`)], [dot(h, status.tone), status.label]),
             heartbeatBar(h, m, 30),
             h.span([h.Class("num")], [formatPct(m.uptime24h)]),
-            h.span([h.Class("num muted")], [m.last?.ok ? formatMs(m.last.latencyMs) : "n/a"]),
+            h.span(
+                [h.Class("num muted")],
+                [
+                    MONITOR_KINDS[m.type].source !== "alerts" && m.last?.ok
+                        ? formatMs(m.last.latencyMs)
+                        : "n/a",
+                ],
+            ),
         ],
     };
 };
-
-type Bucket = "up" | "down" | "paused";
-const bucket = (m: MonitorView): Bucket =>
-    m.paused ? "paused" : m.state === "down" && !m.maintenance ? "down" : "up";
 
 const BUCKETS: readonly (readonly [Bucket | "", string])[] = [
     ["", "All"],
     ["up", "Up"],
     ["down", "Down"],
+    ["waiting", "Waiting"],
+    ["maintenance", "Maintenance"],
     ["paused", "Paused"],
 ];
 
@@ -150,29 +174,25 @@ const toolbar = (h: H, model: Model, tags: readonly string[]): Html => {
             ),
             h.div(
                 [h.Class("seg"), h.Role("group"), h.AriaLabel("Filter by status")],
-                BUCKETS.map(([value, label]) =>
-                    h.button(
-                        [
-                            h.Type("button"),
-                            h.AriaPressed(String(status === value)),
-                            h.OnClick(Message.UpdatedField({ key: "filter.status", value })),
-                        ],
-                        [
-                            label,
-                            h.span(
-                                [],
-                                [
-                                    String(
-                                        value === ""
-                                            ? model.monitors.length
-                                            : model.monitors.filter((m) => bucket(m) === value)
-                                                  .length,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                ),
+                BUCKETS.flatMap(([value, label]) => {
+                    const count =
+                        value === ""
+                            ? model.monitors.length
+                            : model.monitors.filter((m) => bucketOf(m) === value).length;
+                    // These two pass by themselves, so they are offered only while something is in them.
+                    const passing = value === "waiting" || value === "maintenance";
+                    if (passing && count === 0 && status !== value) return [];
+                    return [
+                        h.button(
+                            [
+                                h.Type("button"),
+                                h.AriaPressed(String(status === value)),
+                                h.OnClick(Message.UpdatedField({ key: "filter.status", value })),
+                            ],
+                            [label, h.span([], [String(count)])],
+                        ),
+                    ];
+                }),
             ),
             tags.length === 0
                 ? h.empty
@@ -194,7 +214,7 @@ const groupedBoard = (h: H, model: Model): Html => {
     const shown = model.monitors.filter(
         (m) =>
             (tag === "" || m.tags.some((x) => x.name === tag)) &&
-            (status === "" || bucket(m) === status) &&
+            (status === "" || bucketOf(m) === status) &&
             (q === "" || `${m.name} ${m.target}`.toLowerCase().includes(q)),
     );
     const groups = [...new Set(shown.map((m) => m.group))].sort((a, b) =>
@@ -285,15 +305,7 @@ const list = (h: H, model: Model): Html => {
     );
 };
 
-const TYPES = [
-    ["http", "Website or API (HTTP)"],
-    ["tcp", "TCP port"],
-    ["cert", "Certificate expiry (HTTPS)"],
-    ["ping", "Ping (ICMP)"],
-    ["dns", "DNS record"],
-    ["websocket", "WebSocket"],
-    ["push", "Heartbeat (push)"],
-] as const;
+const TYPES = MONITOR_TYPES.map((type) => [type, MONITOR_KINDS[type].label] as const);
 
 const YES_NO = [
     ["false", "No"],
@@ -303,11 +315,84 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((x) => [x,
 const JSON_OPS = ["==", "!=", "contains", "<", ">", "regex"].map((x) => [x, x] as const);
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS"].map((x) => [x, x] as const);
 
-export const pushUrl = (token: string) =>
-    `${typeof location === "undefined" ? "https://uptime.example.com" : location.origin}/api/push/${token}`;
-
 const origin = () =>
     typeof location === "undefined" ? "https://uptime.example.com" : location.origin;
+
+const copyable = (
+    h: H,
+    model: Model,
+    id: string,
+    title: string,
+    text: string,
+    aria: string,
+): Html =>
+    h.div(
+        [h.Class("snippet")],
+        [
+            h.div(
+                [h.Class("snippet-head")],
+                [
+                    h.span([h.Class("muted small")], [title]),
+                    button(
+                        h,
+                        model.done[`copy:${id}`] ?? "Copy",
+                        Message.ClickedCopy({ id, text }),
+                        { aria },
+                    ),
+                ],
+            ),
+            h.pre([h.Class("snippet-body")], [h.code([], [text])]),
+        ],
+    );
+
+/** The address a monitor is called on, and what to paste to have it called. */
+const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html => {
+    const url = m.pushToken === "" ? null : secretUrl(origin(), m.type, m.pushToken);
+    const { source } = MONITOR_KINDS[m.type];
+    if (url === null || source === "probe" || source === "page") return h.empty;
+    switch (source) {
+        case "heartbeat":
+            return section(
+                h,
+                {
+                    title: "Push address",
+                    level,
+                    description: `Call it at least every ${m.intervalSec} seconds with GET or POST. Add ?status=down&msg=... to report a failure.`,
+                },
+                [copyable(h, model, `push:${m.id}`, "Push URL", url, "Copy the push URL")],
+            );
+        case "alerts":
+            return section(
+                h,
+                {
+                    title: "Webhook address",
+                    level,
+                    description: `Add this to alertmanager.yml and route alerts to ${receiverName(m.id)}. If the file already has receivers:, add only the - name: entry under it, indented like the others. The address is a secret.`,
+                },
+                [
+                    copyable(h, model, `hook:${m.id}`, "Webhook URL", url, "Copy the webhook URL"),
+                    copyable(
+                        h,
+                        model,
+                        `receivers:${m.id}`,
+                        "alertmanager.yml",
+                        receiversBlock(url, m.id),
+                        "Copy the receivers block",
+                    ),
+                    h.p(
+                        [h.Class("muted small")],
+                        [
+                            m.alertLastCallAt === null
+                                ? "Nothing received yet. Alertmanager calls only when it has an alert to send."
+                                : `Last call ${ago(model.now, m.alertLastCallAt)}.`,
+                        ],
+                    ),
+                ],
+            );
+        default:
+            return unhandled(source);
+    }
+};
 
 const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
     section(
@@ -317,13 +402,13 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
             level: 3,
             description:
                 m.badgeToken === ""
-                    ? "Show this monitor's status, uptime and response time as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on."
-                    : "Anyone with these addresses sees this monitor's status, uptime and average response time, and nothing else. Add ?label=Text to change the left side.",
+                    ? badgeInvitation(m.type)
+                    : "Anyone with these addresses sees what the images show about this monitor, and nothing else. Add ?label=Text to change the left side.",
         },
         [
             ...(m.badgeToken === ""
                 ? []
-                : badgeSnippets(origin(), m.badgeToken, m.name).flatMap((b) => [
+                : badgeSnippets(origin(), m.badgeToken, m.name, m.type).flatMap((b) => [
                       h.p([h.Class("badge-img")], [h.img([h.Src(b.url), h.Alt(b.title)])]),
                       ...(["markdown", "html"] as const).map((kind) =>
                           h.div(
@@ -387,19 +472,172 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
 const channelChoices = (model: Model) =>
     model.channels.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` }));
 
+const LIST_WITHOUT_FILTER = 12;
+
+/** What came of looking at the status page typed above, and its components to choose from. */
+const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Html => {
+    const { look } = model;
+    const key = `${prefix}.components`;
+    const chosen = model.picks[key] ?? [];
+    const page = look?.page ?? null;
+    const listed = page?.components ?? [];
+    const strict = model.fields[`${prefix}.degradedIsDown`] === "true";
+    const problem = strict ? page?.degraded : page?.problem;
+    const chosenDown = listed.some(
+        (c) => chosen.includes(c.id) && (c.down === "yes" || (strict && c.down === "degraded")),
+    );
+    // The saved choice shows even while the page gives no answer, or no longer lists it.
+    const missing = (saved?.components ?? []).filter(
+        (c) => chosen.includes(c.id) && !listed.some((x) => x.id === c.id),
+    );
+    const all = [
+        ...missing.map((c) => ({
+            id: c.id,
+            name: c.name,
+            group: page ? "no longer on the page" : "",
+            status: "",
+            down: "no" as const,
+        })),
+        ...listed,
+    ];
+    const searchable = all.length > LIST_WITHOUT_FILTER;
+    const q = searchable
+        ? (model.fields[`${prefix}.componentFilter`] ?? "").trim().toLowerCase()
+        : "";
+    const filtered = all.filter((c) => `${c.name} ${c.group}`.toLowerCase().includes(q));
+    const said = !look
+        ? [h.span([h.Class("muted")], [`Works with ${READABLE_KINDS}.`])]
+        : look.error !== null
+          ? [look.error]
+          : page === null
+            ? [h.span([h.Class("muted")], ["Looking at the page…"])]
+            : [
+                  h.span(
+                      [],
+                      [
+                          h.strong([], [page.name]),
+                          `, a page made with ${page.kind}. `,
+                          problem ? `Right now: ${problem}.` : "It reports no outage right now.",
+                      ],
+                  ),
+              ];
+    return h.div(
+        [h.Class("stack page-look")],
+        [
+            h.p([h.Class(look?.error ? "small problem" : "small"), h.Role("status")], said),
+            // Said before it is saved: a page with many parts nearly always has one in trouble.
+            !saved && (chosen.length === 0 ? problem : chosenDown)
+                ? h.p(
+                      [h.Class("banner warn"), h.Role("status")],
+                      [
+                          all.length === 0 || chosen.length > 0
+                              ? "This monitor would be down as soon as you save it."
+                              : "This monitor would be down as soon as you save it. Choose the components you use.",
+                      ],
+                  )
+                : h.empty,
+            all.length === 0
+                ? h.empty
+                : h.fieldset(
+                      [h.Class("checks")],
+                      [
+                          h.legend([], ["Only these components"]),
+                          h.p(
+                              [h.Class("hint")],
+                              [
+                                  chosen.length === 0
+                                      ? "None chosen: the monitor follows the whole page, and is down when any part has an outage."
+                                      : `${chosen.length} chosen. The rest of the page does not count.`,
+                              ],
+                          ),
+                          searchable
+                              ? h.input([
+                                    h.Type("search"),
+                                    h.Value(model.fields[`${prefix}.componentFilter`] ?? ""),
+                                    h.Placeholder(`Search ${all.length} components`),
+                                    h.AriaLabel("Search components"),
+                                    // Enter would send the form this field is in.
+                                    h.OnKeyDownPreventDefault((key) =>
+                                        key === "Enter"
+                                            ? Option.some(Message.CompletedNavigate())
+                                            : Option.none(),
+                                    ),
+                                    h.OnInput((value) =>
+                                        Message.UpdatedField({
+                                            key: `${prefix}.componentFilter`,
+                                            value,
+                                        }),
+                                    ),
+                                ])
+                              : h.empty,
+                          h.div(
+                              [h.Class("check-grid component-list")],
+                              filtered.length === 0
+                                  ? [h.p([h.Class("muted small")], ["No component matches"])]
+                                  : filtered.map((c) =>
+                                        h.keyed("label")(
+                                            c.id,
+                                            [h.Class("check")],
+                                            [
+                                                h.input([
+                                                    h.Type("checkbox"),
+                                                    h.Checked(chosen.includes(c.id)),
+                                                    h.OnChange(() =>
+                                                        Message.ToggledPick({ key, value: c.id }),
+                                                    ),
+                                                ]),
+                                                h.span(
+                                                    [],
+                                                    [
+                                                        c.name,
+                                                        ...[c.group, c.status]
+                                                            .filter((x) => x && x !== "Operational")
+                                                            .map((x) =>
+                                                                h.span(
+                                                                    [h.Class("muted small")],
+                                                                    [` · ${x}`],
+                                                                ),
+                                                            ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                          ),
+                      ],
+                  ),
+        ],
+    );
+};
+
 const monitorFields = (
     h: H,
     model: Model,
     prefix: string,
-    type: string,
+    type: MonitorType,
     creating: boolean,
+    saved?: MonitorView,
 ): Html => {
     const f = (name: string) => `${prefix}.${name}`;
     const grid = (title: string, fields: readonly Html[]): Html =>
         fields.length === 0
             ? h.empty
             : section(h, { title, level: 3 }, [h.div([h.Class("fields")], [...fields])]);
-    const http = type === "http";
+    const kind = MONITOR_KINDS[type];
+    const { address, source } = kind;
+    const has = (setting: MonitorSetting) => hasSetting(type, setting);
+    const url = model.fields[f("url")]?.trim() ?? "";
+    const movesHeaders =
+        has("request") &&
+        saved !== undefined &&
+        saved.headerNames.length > 0 &&
+        URL.canParse(url) &&
+        !samePlace(saved.target, url);
+    const movesHost =
+        has("request") &&
+        saved !== undefined &&
+        model.fields[f("headers")] !== undefined &&
+        touchesHost(saved.headerNames, model.fields[f("headers")]!);
     const basics = [
         textField(h, model, {
             key: f("name"),
@@ -417,7 +655,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(["tcp", "ping", "dns"].includes(type)
+        ...(address === "host" || address === "hostPort"
             ? [
                   textField(h, model, {
                       key: f("host"),
@@ -428,7 +666,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "tcp"
+        ...(address === "hostPort"
             ? [
                   textField(h, model, {
                       key: f("port"),
@@ -439,26 +677,41 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(["http", "cert", "websocket"].includes(type)
+        ...(kind.address === "url"
             ? [
                   textField(h, model, {
                       key: f("url"),
                       label: "Address",
-                      type: "url",
-                      placeholder:
-                          type === "cert"
-                              ? "https://example.com"
-                              : type === "websocket"
-                                ? "wss://example.com/socket"
-                                : "https://example.com/health",
+                      // A status page's address may be typed without https://, which a url field refuses.
+                      type: has("statusPage") ? "text" : "url",
+                      placeholder: kind.example,
                       required: creating,
                       wide: true,
                       mono: true,
-                      hint: creating ? undefined : "Leave empty to keep the current address",
+                      hint: creating
+                          ? undefined
+                          : movesHeaders
+                            ? "Another server: type the header values again under Advanced. The saved ones are not sent there."
+                            : "Leave empty to keep the current address",
                   }),
               ]
             : []),
-        ...(http
+        ...(has("statusPage")
+            ? [
+                  pageFields(h, model, prefix, saved),
+                  selectField(h, model, {
+                      key: f("degradedIsDown"),
+                      label: "Degraded performance counts as",
+                      choices: [
+                          ["false", "up"],
+                          ["true", "down"],
+                      ],
+                      fallback: "false",
+                      hint: "Partial and major outages are down. Maintenance is not",
+                  }),
+              ]
+            : []),
+        ...(has("request")
             ? [
                   selectField(h, model, {
                       key: f("method"),
@@ -475,7 +728,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "dns"
+        ...(has("dnsRecord")
             ? [
                   selectField(h, model, {
                       key: f("dnsType"),
@@ -492,7 +745,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "cert"
+        ...(has("certWarn")
             ? [
                   textField(h, model, {
                       key: f("certWarn"),
@@ -503,43 +756,79 @@ const monitorFields = (
                   }),
               ]
             : []),
+        ...(source === "alerts"
+            ? [
+                  textArea(
+                      h,
+                      model,
+                      f("matchers"),
+                      "Only these alerts (matchers)",
+                      'severity=critical, service=~"api|web"',
+                      { mono: true, rows: 2, hint: "Empty counts every alert" },
+                  ),
+                  textField(h, model, {
+                      key: f("alertExpiry"),
+                      label: "Drop a silent alert after (hours)",
+                      type: "number",
+                      placeholder: "24",
+                      hint: "With no repeat and no resolved notice. Keep it above repeat_interval",
+                  }),
+              ]
+            : []),
     ];
-    const schedule = [
-        textField(h, model, {
-            key: f("interval"),
-            label: type === "push" ? "Expect a push every (seconds)" : "Check every (seconds)",
-            type: "number",
-            placeholder: "60",
-            hint: `At least ${MIN_INTERVAL_SEC}`,
-        }),
-        ...(type === "push"
+    // Nothing is scheduled for a monitor that only hears what it is told.
+    const schedule =
+        source === "alerts"
             ? []
             : [
                   textField(h, model, {
-                      key: f("timeout"),
-                      label: "Timeout (seconds)",
+                      key: f("interval"),
+                      label:
+                          source === "heartbeat"
+                              ? "Expect a push every (seconds)"
+                              : "Check every (seconds)",
                       type: "number",
-                      placeholder: "10",
+                      placeholder: "60",
+                      hint:
+                          source === "page"
+                              ? "A page is asked once a minute at most"
+                              : `At least ${MIN_INTERVAL_SEC}`,
                   }),
-              ]),
-        textField(h, model, {
-            key: f("retries"),
-            label: "Retries before down",
-            type: "number",
-            placeholder: "1",
-        }),
-        textField(h, model, {
-            key: f("retryInterval"),
-            label: "Retry every (seconds)",
-            type: "number",
-            placeholder: "0",
-            hint: "While retrying. 0 waits 20 seconds",
-        }),
-    ];
+                  ...(!asksOnDemand(type)
+                      ? []
+                      : [
+                            textField(h, model, {
+                                key: f("timeout"),
+                                label: "Timeout (seconds)",
+                                type: "number",
+                                placeholder: "10",
+                            }),
+                        ]),
+                  textField(h, model, {
+                      key: f("retries"),
+                      label: "Retries before down",
+                      type: "number",
+                      placeholder: "1",
+                  }),
+                  textField(h, model, {
+                      key: f("retryInterval"),
+                      label: "Retry every (seconds)",
+                      type: "number",
+                      placeholder: "0",
+                      hint:
+                          source === "page"
+                              ? "While retrying. At least a minute, whatever is set"
+                              : "While retrying. 0 waits 20 seconds",
+                  }),
+              ];
     const request = [
-        ...(http
+        ...(has("request")
             ? [
-                  textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ..."),
+                  textArea(h, model, f("headers"), "Request headers", "Authorization: Bearer ...", {
+                      hint: movesHost
+                          ? "Another Host header asks for another site: type the other header values again, and the address if it holds a key."
+                          : undefined,
+                  }),
                   textArea(h, model, f("body"), "Request body", "optional"),
                   selectField(h, model, {
                       key: f("followRedirects"),
@@ -552,7 +841,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(http || type === "websocket"
+        ...(has("ignoreTls")
             ? [
                   selectField(h, model, {
                       key: f("ignoreTls"),
@@ -564,7 +853,7 @@ const monitorFields = (
             : []),
     ];
     const responseChecks = [
-        ...(http
+        ...(has("keyword") && has("request")
             ? [
                   textField(h, model, {
                       key: f("keyword"),
@@ -580,6 +869,10 @@ const monitorFields = (
                       ],
                       fallback: "include",
                   }),
+              ]
+            : []),
+        ...(has("json")
+            ? [
                   textField(h, model, {
                       key: f("jsonPath"),
                       label: "JSON path",
@@ -600,7 +893,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "dns"
+        ...(has("keyword") && has("dnsRecord")
             ? [
                   textField(h, model, {
                       key: f("keyword"),
@@ -609,7 +902,7 @@ const monitorFields = (
                   }),
               ]
             : []),
-        ...(type === "push" || type === "cert"
+        ...(!has("maxResponse")
             ? []
             : [
                   textField(h, model, {
@@ -620,7 +913,7 @@ const monitorFields = (
                       hint: "0 is off",
                   }),
               ]),
-        ...(type === "push"
+        ...(source !== "probe"
             ? []
             : [
                   selectField(h, model, {
@@ -682,11 +975,15 @@ const monitorFields = (
 };
 
 const addDialog = (h: H, model: Model): Html => {
-    const type = model.fields["monitor.new.type"] || "http";
+    const chosen = model.fields["monitor.new.type"] ?? "";
+    const type = isMonitorType(chosen) ? chosen : "http";
     return dialog(h, {
         open: model.creating === "monitor",
         title: "Add a monitor",
-        description: "The first check runs within seconds.",
+        description:
+            MONITOR_KINDS[type].source === "alerts"
+                ? "Once added, its page shows the webhook address and the block for alertmanager.yml."
+                : "The first check runs within seconds.",
         size: "lg",
         onClose: Message.ClickedCloseCreate(),
         onSubmit: Message.SubmittedNewMonitor(),
@@ -713,6 +1010,7 @@ const incidentList = (
         resolvedAt: number | null;
         durationMs: number | null;
         reason: string;
+        note: string;
     }[],
 ): Html =>
     listCard(
@@ -729,6 +1027,7 @@ const incidentList = (
                             : `lasted ${formatDuration(i.durationMs ?? 0)}`,
                     ),
                     ...(i.reason ? [meta(h, i.reason)] : []),
+                    ...(i.note ? [meta(h, i.note)] : []),
                 ],
                 end: [
                     pill(
@@ -754,7 +1053,10 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
             model.editing !== m.id
                 ? []
                 : [
-                      monitorFields(h, model, "set", m.type, false),
+                      monitorFields(h, model, "set", m.type, false, m),
+                      MONITOR_KINDS[m.type].source === "alerts"
+                          ? callCard(h, model, m, 3)
+                          : h.empty,
                       badgesCard(h, model, m),
                       problem(h, model, "form:settings"),
                   ],
@@ -774,7 +1076,7 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
 const detailActions = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const checking = isBusy(model, `check:${m.id}`);
     return [
-        m.type === "push"
+        !asksOnDemand(m.type)
             ? h.empty
             : button(h, checking ? "Checking" : "Check now", Message.ClickedCheck({ id: m.id }), {
                   variant: "primary",
@@ -805,6 +1107,47 @@ const LEGEND_BARS = [
     ["none", "No data"],
 ] as const;
 
+const responseStats = (h: H, model: Model, m: MonitorView): Html[] => [
+    stat(h, "Avg response", formatMs(m.avgLatencyMs)),
+    m.type === "cert"
+        ? stat(
+              h,
+              "Certificate",
+              m.last?.certDaysLeft == null ? "n/a" : `${m.last.certDaysLeft} days left`,
+              `warns under ${m.certWarnDays} days`,
+          )
+        : stat(
+              h,
+              "Current response",
+              m.last?.ok ? formatMs(m.last.latencyMs) : "n/a",
+              m.last ? `checked ${ago(model.now, m.last.at)}` : "not checked yet",
+          ),
+];
+
+const followsCard = (h: H, m: MonitorView): Html =>
+    !hasSetting(m.type, "statusPage")
+        ? h.empty
+        : section(h, { title: "Follows", variant: "card" }, [
+              h.p(
+                  [],
+                  [
+                      m.components.length === 0
+                          ? "The whole page at "
+                          : `${m.components.map((c) => c.name).join(", ")} on `,
+                      h.a(
+                          [h.Href(m.target), h.Target("_blank"), h.Rel("noopener noreferrer")],
+                          [m.target.replace(/^https?:\/\/|\/$/g, "")],
+                      ),
+                  ],
+              ),
+              h.p(
+                  [h.Class("muted small")],
+                  [
+                      `Down when the provider reports ${m.degradedIsDown ? "degraded performance, " : ""}a partial or a major outage. The page is asked once a minute at most.`,
+                  ],
+              ),
+          ]);
+
 const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
     const detail = model.detail?.id === m.id ? model.detail.data : null;
     return [
@@ -812,9 +1155,11 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
         problem(h, model, "form:list"),
         m.state === "down" && m.downSince !== null
             ? h.p(
-                  [h.Class("banner problem")],
+                  [h.Class(`banner ${isUnreadable(m.last?.error) ? "warn" : "problem"}`)],
                   [
-                      `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
+                      isUnreadable(m.last?.error)
+                          ? `${m.last!.error}. This does not mean that the service is down.`
+                          : `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
                   ],
               )
             : m.failures > 0 && !m.maintenance
@@ -843,70 +1188,27 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   ],
               )
             : h.empty,
-        m.type === "push" && m.pushToken !== ""
-            ? section(
-                  h,
-                  {
-                      title: "Push address",
-                      description: `Call it at least every ${m.intervalSec} seconds with GET or POST. Add ?status=down&msg=... to report a failure.`,
-                  },
-                  [
-                      h.div(
-                          [h.Class("snippet")],
-                          [
-                              h.div(
-                                  [h.Class("snippet-head")],
-                                  [
-                                      h.span([h.Class("muted small")], ["Push URL"]),
-                                      button(
-                                          h,
-                                          model.done[`copy:push:${m.id}`] ?? "Copy",
-                                          Message.ClickedCopy({
-                                              id: `push:${m.id}`,
-                                              text: pushUrl(m.pushToken),
-                                          }),
-                                          { aria: "Copy the push URL" },
-                                      ),
-                                  ],
-                              ),
-                              h.pre(
-                                  [h.Class("snippet-body")],
-                                  [h.code([], [pushUrl(m.pushToken)])],
-                              ),
-                          ],
-                      ),
-                  ],
-              )
-            : h.empty,
+        callCard(h, model, m),
+        followsCard(h, m),
         kpiStrip(h, [
             stat(h, "Uptime, 24 h", formatPct(m.uptime24h)),
             stat(h, "Uptime, 30 days", formatPct(m.uptime30d)),
-            stat(h, "Avg response", formatMs(m.avgLatencyMs)),
-            m.type === "cert"
-                ? stat(
-                      h,
-                      "Certificate",
-                      m.last?.certDaysLeft == null ? "n/a" : `${m.last.certDaysLeft} days left`,
-                      `warns under ${m.certWarnDays} days`,
-                  )
-                : stat(
-                      h,
-                      "Current response",
-                      m.last?.ok ? formatMs(m.last.latencyMs) : "n/a",
-                      m.last ? `checked ${ago(model.now, m.last.at)}` : "not checked yet",
-                  ),
+            ...(MONITOR_KINDS[m.type].source === "alerts" ? [] : responseStats(h, model, m)),
         ]),
-        section(h, { title: "Response time", variant: "card" }, [
-            detail
-                ? responseChart(h, detail.series, model.now)
-                : model.errors[`detail:${m.id}`]
-                  ? h.p(
-                        [h.Class("problem"), h.Role("alert")],
-                        [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
-                    )
-                  : loader(h, "Loading chart…"),
-            timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
-        ]),
+        MONITOR_KINDS[m.type].source === "alerts"
+            ? // No chart to say it in, so a failed load says it here.
+              problem(h, model, `detail:${m.id}`)
+            : section(h, { title: "Response time", variant: "card" }, [
+                  detail
+                      ? responseChart(h, detail.series, model.now, model.fields, `chart:${m.id}`)
+                      : model.errors[`detail:${m.id}`]
+                        ? h.p(
+                              [h.Class("problem"), h.Role("alert")],
+                              [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
+                          )
+                        : loader(h, "Loading chart…"),
+                  timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
+              ]),
         h.div(
             [h.Class("stack")],
             [

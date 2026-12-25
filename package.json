@@ -56,7 +56,8 @@
         "vite": "^8.3.8"
     },
     "overrides": {
-        "@better-auth/oauth-provider": "1.7.27"
+        "@better-auth/oauth-provider": "1.7.27",
+        "postcss-selector-parser": "6.1.6"
     },
     "patchedDependencies": {
         "@better-auth/core@1.7.27": "patches/@better-auth%2Fcore@1.7.27.patch",
@@ -66,5 +67,6 @@
         "jose@6.2.18": "patches/jose@6.2.18.patch",
         "reflect-metadata@0.2.2": "patches/reflect-metadata@0.2.2.patch",
         "zod@4.6.7": "patches/zod@4.6.7.patch"
-    }
+    },
+    "trustedDependencies": []
 }

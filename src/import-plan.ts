@@ -1,4 +1,5 @@
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
+import { isFraming } from "../web/shared/address";
 import type { MaintenanceKind, PageTheme } from "./schema";
 import type { MonitorSpec } from "./writes";
 
@@ -140,7 +141,7 @@ export function headerList(
     const pairs: [string, string][] = Array.isArray(raw)
         ? raw.map((h) => [str(h?.name ?? h?.key), str(h?.value)] as [string, string])
         : Object.entries(objectOf(raw)).map(([k, v]) => [k, str(v)] as [string, string]);
-    const ok = pairs.filter(([name]) => HEADER_NAME.test(name));
+    const ok = pairs.filter(([name]) => HEADER_NAME.test(name) && !isFraming(name));
     if (ok.length < pairs.length)
         warn(plan, `${monitor}: a header with a name Wakebird cannot send was dropped`);
     if (ok.length > 20) warn(plan, `${monitor}: only the first 20 headers were kept`);

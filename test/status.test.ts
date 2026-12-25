@@ -1,11 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { DAY_MS } from "../src/logic";
 import { statusPosts } from "../src/schema";
-import { hasDatabase } from "./db";
+import { DEFAULT_LOOK } from "../web/shared/designs";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 const keysOf = (value: unknown): Set<string> => {
     const keys = new Set<string>();
@@ -103,7 +104,8 @@ suite("the public status page", () => {
             "owner@example.com",
             "private-host",
             "api-host",
-            "8443",
+            // With the colon: the digits alone turn up in timestamps and ids.
+            ":8443",
             "SECRET",
             "user",
             "pw",
@@ -145,6 +147,10 @@ suite("the public status page", () => {
             "theme",
             "locked",
             "certDaysLeft",
+            "subscribe",
+            "uptime30d",
+            "look",
+            ...Object.keys(DEFAULT_LOOK),
         ]);
         expect([...keysOf(JSON.parse(text))].filter((k) => !allowed.has(k))).toEqual([]);
     });

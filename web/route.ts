@@ -28,6 +28,8 @@ export const AppRoute = defineRouteUnion({
     OAuthConsent: {},
     Status: { slug: Schema.String },
     Demo: {},
+    Changelog: {},
+    Preview: {},
     Import: {},
     Guides: {},
     Guide: { slug: Schema.String },
@@ -72,7 +74,9 @@ export const oauthConsentRouter = pipe(
     mapTo(AppRoute.OAuthConsent),
 );
 export const statusRouter = pipe(literal("status"), slash(string("slug")), mapTo(AppRoute.Status));
+export const previewRouter = pipe(literal("preview"), mapTo(AppRoute.Preview));
 export const demoRouter = pipe(literal("demo"), mapTo(AppRoute.Demo));
+export const changelogRouter = pipe(literal("changelog"), mapTo(AppRoute.Changelog));
 export const importRouter = pipe(literal("import"), mapTo(AppRoute.Import));
 export const guideRouter = pipe(literal("guides"), slash(string("slug")), mapTo(AppRoute.Guide));
 export const guidesRouter = pipe(literal("guides"), mapTo(AppRoute.Guides));
@@ -98,6 +102,8 @@ export const urlToRoute = parseUrlWithFallback(
         oauthConsentRouter,
         statusRouter,
         demoRouter,
+        changelogRouter,
+        previewRouter,
         importRouter,
         guideRouter,
         guidesRouter,
