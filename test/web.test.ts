@@ -2149,6 +2149,15 @@ describe("first account setup", () => {
         expect(screenOf(signedOut(AppRoute.Status({ slug: "s" }), true))).toBe("Status");
     });
 
+    it("still says that the link could not be checked when the session answers later", () => {
+        const failed = update(
+            { ...emptyModel(AppRoute.Setup(), 0), instance: server(true) },
+            Message.FailedRequest({ scope: "form:setup", error: "No answer", unauthorized: false }),
+        ).model;
+        const later = update(failed, Message.LoadedSession({ user: null })).model;
+        expect(later.errors["form:setup"]).toBe("No answer");
+    });
+
     it("leaves /setup for sign-in once there is an account", () => {
         const result = update(
             { ...emptyModel(AppRoute.Setup(), 0), session: SESSION.SignedOut },

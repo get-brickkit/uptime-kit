@@ -8,6 +8,7 @@ const LINK = "http://localhost:8080/setup#";
 
 // The app the script waits for and asks, and a `docker` that only prints the log.
 let instance: object = {};
+const CREATED = "[uptime] Created the first user ada@example.com";
 let server: ReturnType<typeof Bun.serve>;
 let bin: string;
 const made: string[] = [];
@@ -32,7 +33,8 @@ beforeAll(() => {
 case "$*" in
     "compose logs app")
         echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}old-token"
-        echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}new_Token-1" ;;
+        echo "app-1  | [uptime] No account yet. Create the first one at ${LINK}new_Token-1"
+        echo "app-1  | $APP_LOG" ;;
 esac
 `,
     );
@@ -106,9 +108,16 @@ describe("install.sh", () => {
 
     it("makes a password for a script that sets only the email", async () => {
         instance = { setupNeeded: false };
-        const { out, env } = await install({ ADMIN_EMAIL: "ada@example.com" });
+        const { out, env } = await install({ ADMIN_EMAIL: "ada@example.com", APP_LOG: CREATED });
         const password = /^ADMIN_PASSWORD='(.{20})'$/m.exec(env)?.[1];
         expect(out).toContain(`Sign in as ada@example.com with the password ${password}`);
+    });
+
+    it("prints no made-up password when there was an account already", async () => {
+        instance = { setupNeeded: false };
+        const { out } = await install({ ADMIN_EMAIL: "ada@example.com" });
+        expect(out).toContain("There is an account already");
+        expect(out).not.toContain("with the password");
     });
 
     it("waits for the app when PORT names an address and a proxy is set", async () => {

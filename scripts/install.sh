@@ -146,7 +146,12 @@ if $interactive; then
 fi
 case $start in
     y | Y | yes) docker compose pull && docker compose up -d ;;
-    *) echo "Start it later with: cd $folder && docker compose up -d. The setup link is then in: docker compose logs app"; exit 0 ;;
+    *)
+        echo "Start it later with: cd $folder && docker compose up -d"
+        if [ -n "$ADMIN_EMAIL" ]; then echo "Then sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+        else echo "The setup link is then in: docker compose logs app"
+        fi
+        exit 0 ;;
 esac
 
 echo
@@ -174,6 +179,10 @@ else
         echo "This version has no setup page. To make the first account, run this with your email:"
         echo "  ${again}ADMIN_EMAIL=you@example.com sh"
     fi
-    [ -z "$ADMIN_EMAIL" ] || echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+    if [ -n "${made_password:-}" ] && ! docker compose logs app 2>/dev/null | grep -q 'Created the first user'; then
+        echo "There is an account already, so ADMIN_EMAIL was not used."
+    elif [ -n "$ADMIN_EMAIL" ]; then
+        echo "Sign in as $ADMIN_EMAIL${made_password:+ with the password $made_password}"
+    fi
 fi
 echo "To upgrade, run the install command again."

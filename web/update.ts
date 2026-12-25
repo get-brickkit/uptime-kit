@@ -237,7 +237,8 @@ const signedOut = (model: Model): Model => ({
     ...noOrg,
     tests: {},
     busy: [],
-    errors: {},
+    // The setup link is checked while the session loads: its answer is not the session's to drop.
+    errors: withError({ ...model, errors: {} }, "form:setup", model.errors["form:setup"] ?? null),
 });
 
 /** Several requests can find the session gone, in any order. What the first one said must stay. */
