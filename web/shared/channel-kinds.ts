@@ -196,3 +196,9 @@ export const PUBLIC_FIELDS: ReadonlySet<string> = new Set(
 );
 
 export const SIGNING_FIELD = "secret";
+
+/** A setting's name inside a sentence: its label without the notes, as in "access token". */
+export const inWords = (f: FieldSpec): string => {
+    const label = f.label.split(/[,(]/)[0]!.trim();
+    return /^[A-Z][a-z]/.test(label) ? `${label[0]!.toLowerCase()}${label.slice(1)}` : label;
+};

@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect";
 import { Command, Dom, Navigation } from "foldkit";
 import { contract } from "../_brick/contract";
 import { Message } from "./model";
-import { ApiKey, Passkey } from "./schemas";
+import { ApiKey, Passkey, type Channel } from "./schemas";
 
 export const api = () => createBrickClient({ baseUrl: location.origin, contract });
 
@@ -442,7 +442,8 @@ export const LoadAdmin = Command.define("LoadAdmin", {
     ).pipe(
         Effect.map(([channels, pages, posts, windows]) =>
             Message.LoadedAdmin({
-                channels: channels.items,
+                // Only a write may hold null: it takes a setting away.
+                channels: channels.items as readonly Channel[],
                 pages: pages.items,
                 posts: posts.items,
                 windows: windows.items,
@@ -599,6 +600,8 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     updateMonitor: ({ id, data }) => api().uptime.monitor.update({ id, data }),
     deleteMonitor: ({ id }) => api().uptime.monitor.delete({ id }),
     createChannel: (p) => api().uptime.channel.create(p),
+    updateChannel: ({ id, data }) => api().uptime.channel.update({ id, data }),
+    saveAndTestChannel: ({ id, data }) => api().uptime.channel.update({ id, data }),
     deleteChannel: ({ id }) => api().uptime.channel.delete({ id }),
     createPage: (p) => api().uptime.statusPage.create(p),
     updatePage: ({ id, data }) => api().uptime.statusPage.update({ id, data }),

@@ -2,17 +2,18 @@ import {
     CHANNEL_SPECS,
     PUBLIC_FIELDS,
     SIGNING_FIELD,
+    inWords,
     type ChannelConfig,
     type ChannelKind,
 } from "../web/shared/channel-kinds";
-import { samePlace } from "../web/shared/address";
+import { isFraming, samePlace } from "../web/shared/address";
 import { redactUrl } from "./logic";
 
 export type { ChannelConfig, ChannelKind };
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
-const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection"]);
+const FORBIDDEN_HEADERS = new Set(["host", "connection"]);
 
 export const maskEmail = (value: string) => {
     const at = value.lastIndexOf("@");
@@ -25,7 +26,8 @@ export function parseHeaderLines(text: string): [string, string][] | null {
         if (line.trim() === "") continue;
         const colon = line.indexOf(":");
         const name = colon < 0 ? "" : line.slice(0, colon).trim();
-        if (!HEADER_NAME.test(name) || FORBIDDEN_HEADERS.has(name.toLowerCase())) return null;
+        if (!HEADER_NAME.test(name) || isFraming(name) || FORBIDDEN_HEADERS.has(name.toLowerCase()))
+            return null;
         out.push([name, line.slice(colon + 1).trim()]);
     }
     return out.length > 20 ? null : out;
@@ -84,20 +86,35 @@ function bringAgain(kind: ChannelKind, input: Record<string, unknown>, keep: Cha
     );
     const said: string[] = [];
     if (missing.length > 0) {
-        const names = missing.map((f) => {
-            const label = f.label.split(/[,(]/)[0]!.trim();
-            return `the ${label[0]!.toLowerCase()}${label.slice(1)}`;
-        });
+        const names = missing.map((f) => `the ${inWords(f)}`);
         const what = kind === "webhook" ? "address" : "server address";
         said.push(`Enter ${names.join(" and ")} again: the ${what} changed.`);
         const optional = missing.filter((f) => !f.required).map((f) => `"${f.name}": ""`);
-        if (optional.length > 0) said.push(`To save without, send ${optional.join(" and ")}.`);
+        if (optional.length > 0)
+            said.push(`Or remove what is optional (in the API, send ${optional.join(" and ")}).`);
     }
     if (kind === "webhook" && keep[SIGNING_FIELD] && input[SIGNING_FIELD] !== "")
         said.push(
-            `The signing secret cannot move to another address: send "${SIGNING_FIELD}": "" and make a new one after saving.`,
+            `The signing secret cannot move to another address: remove it (in the API, send "${SIGNING_FIELD}": "") and make a new one after saving.`,
         );
     return said.join(" ");
+}
+
+/** `null` takes a saved setting away, or puts its default back. An empty or missing one keeps what is saved. */
+function withoutRemoved(
+    kind: ChannelKind,
+    given: Record<string, unknown>,
+    saved: ChannelConfig,
+): [Record<string, unknown>, ChannelConfig] {
+    const input = { ...given };
+    const keep = { ...saved };
+    for (const name of Object.keys(given).filter((n) => given[n] === null)) {
+        const fallback = CHANNEL_SPECS[kind].fields.find((f) => f.name === name)?.fallback;
+        input[name] = fallback ?? "";
+        // With a default the saved value stays, to be compared with: a default server is another server.
+        if (fallback === undefined) delete keep[name];
+    }
+    return [input, keep];
 }
 
 export function normalizeConfig(
@@ -105,6 +122,7 @@ export function normalizeConfig(
     input: Record<string, unknown>,
     keep: ChannelConfig = {},
 ): { config: ChannelConfig; problem: null } | { config: null; problem: string } {
+    [input, keep] = withoutRemoved(kind, input, keep);
     const config: ChannelConfig = {};
     for (const f of CHANNEL_SPECS[kind].fields) {
         let value = String(input[f.name] ?? "").trim();
