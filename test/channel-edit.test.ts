@@ -175,6 +175,42 @@ describe("the channel edit form", () => {
         });
     });
 
+    for (const [way, saved, words] of [
+        ["a key", { key: SECRET, tag: "ops" }, "configuration key"],
+        [
+            "a list of URLs",
+            { urls: `json://one.test/${SECRET}\njson://two.test/${SECRET}` },
+            "Apprise URLs",
+        ],
+    ] as const)
+        it(`apprise with ${way}: kept as it is, asked again for a new server, only the login removable`, () => {
+            const config = { server: OLD, ...saved, login: `me:${SECRET}` };
+            const c = shown("apprise", config);
+            expect(normalizeConfig("apprise", sent(c), config)).toEqual({ config, problem: null });
+            expect(drawn(opened(c)).match(/Remove the saved [a-zA-Z ]+/g)).toEqual([
+                "Remove the saved login",
+            ]);
+            const moved = drawn(opened(c, { server: EVIL }));
+            expect(moved).toContain(`Another server: type the ${words} and the login again.`);
+            expect(moved).toContain("The server address changed, so enter this again.");
+            expect(
+                normalizeConfig("apprise", sent(c, { server: EVIL }), config).problem,
+            ).toStartWith(`Enter the ${words} and the login again`);
+        });
+
+    it("apprise: typing the other way to send replaces the saved one, also on a new server", () => {
+        const config = { server: OLD, key: SECRET };
+        const c = shown("apprise", config);
+        const typed = { server: EVIL, urls: "ntfy://topic" };
+        const switched = drawn(opened(c, typed));
+        expect(switched).toContain("Removed when you save.");
+        expect(switched).not.toContain("Another server");
+        expect(normalizeConfig("apprise", sent(c, typed), config).config).toEqual({
+            server: EVIL,
+            urls: "ntfy://topic",
+        });
+    });
+
     it("keeps what was typed when the save fails, and shows the error", () => {
         const m = save(opened(ntfy, { token: "typed" })).model;
         expect(m.busy).toEqual(["channelset:c1"]);
