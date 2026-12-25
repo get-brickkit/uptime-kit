@@ -62,7 +62,7 @@ export const claimedNotice = (h: H, model: Model): Html =>
                   h.p(
                       [],
                       [
-                          h.strong([], ["This account is now yours alone."]),
+                          h.strong([], ["This account is now yours."]),
                           " Nobody had proven that its email address was theirs, so its old password, passkeys, sessions and connected agents were removed. If they were yours, add your passkeys and agents again.",
                       ],
                   ),
