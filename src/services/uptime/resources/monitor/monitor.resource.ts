@@ -384,6 +384,12 @@ export const monitor = Brick.crud(uptime, {
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
+            // Its last location may be gone since, and the server may not reach every address a location may.
+            if (
+                data.locationIds === undefined &&
+                row.locationIds.join() !== seen.locationIds.join()
+            )
+                error.BAD_REQUEST("The monitor's locations changed just now. Save again.");
             const given = data.headers as Header[] | undefined;
             // A blank value keeps the saved one. The second of a repeated name keeps the second, and so on.
             const headers = given?.map((h, i) => {

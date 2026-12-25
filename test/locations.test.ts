@@ -1203,6 +1203,25 @@ suite("private addresses", () => {
         await expectStatus(await make([fra.id]), 200);
     });
 
+    it("may not be saved while the monitor's last location is being removed", async () => {
+        const net = fakeNet({ "nas.test": ["93.184.216.34"] }, () => true);
+        const { x, a, fra } = await start({ net });
+        const m = await x.addMonitor(a, { locationIds: [fra.id] });
+        const resolve = net.resolve;
+        // The lookup is the slow part of a save, so the location goes meanwhile.
+        net.resolve = async (host) => {
+            net.resolve = resolve;
+            await a.call("/api/uptime/remove-location", { id: fra.id });
+            return resolve(host);
+        };
+        await expectStatus(
+            await crudOf(a, "monitor").update(m.id, { url: "https://nas.test/" }),
+            400,
+        );
+        const [row] = (await x.rows(monitors)) as any[];
+        expect(row).toMatchObject({ url: "https://site.test/", locationIds: [] });
+    });
+
     it("pauses such a monitor when its last location goes, and does not call it down", async () => {
         const net = fakeNet({}, (address) => !isRefusedAddress(address));
         const { x, a, fra } = await start({ net });

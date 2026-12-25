@@ -170,7 +170,8 @@ const MAX_REASON = 1000;
 
 /**
  * One verdict from what each location saw, or null while the `silent` ones, who have a vote and gave no answer,
- * could still change it. "Most" is more than half. Figures come from the locations on the verdict's side.
+ * could still change it. "Most" is more than half. Figures come from the locations on the verdict's
+ * side, but the certificate's days are the lowest that any location saw.
  */
 export function combine(
     rule: LocationRule,
