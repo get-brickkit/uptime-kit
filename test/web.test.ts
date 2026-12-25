@@ -24,6 +24,7 @@ import {
 import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { responseChart } from "../web/view/ui";
+import { monitor as monitorPage } from "../web/view/dashboard";
 import type { MonitorView, StatusPage } from "../web/schemas";
 
 const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => ({
@@ -1637,6 +1638,18 @@ describe("status page settings, passwords and badges", () => {
             ).toMatchObject({
                 args: { op: "setMonitorBadges", payload: { id: "m", enabled, rotate } },
             });
+    });
+
+    it("heads the address card of a monitor's page like the sections beside it", () => {
+        const heading = (type: "push" | "alertmanager", title: string) => {
+            const model = signedIn({ monitors: [monitor("m", { type, pushToken: "t" })] });
+            const drawn = JSON.stringify(monitorPage(Html.inertHtml as never, model, "m"));
+            return drawn.match(
+                new RegExp(`"sel":"(h\\d)","data":\\{\\},"children":\\[\\{"text":"${title}"`),
+            )?.[1];
+        };
+        expect(heading("push", "Push address")).toBe("h2");
+        expect(heading("alertmanager", "Webhook address")).toBe("h2");
     });
 
     it("says before badges are on that response time becomes public, where there is one", () => {

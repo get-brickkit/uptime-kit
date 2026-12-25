@@ -341,7 +341,7 @@ const copyable = (
     );
 
 /** The address a monitor is called on, and what to paste to have it called. */
-const callCard = (h: H, model: Model, m: MonitorView): Html => {
+const callCard = (h: H, model: Model, m: MonitorView, level: 2 | 3 = 2): Html => {
     const url = m.pushToken === "" ? null : secretUrl(origin(), m.type, m.pushToken);
     const { source } = MONITOR_KINDS[m.type];
     if (url === null || source === "probe") return h.empty;
@@ -351,7 +351,7 @@ const callCard = (h: H, model: Model, m: MonitorView): Html => {
                 h,
                 {
                     title: "Push address",
-                    level: 3,
+                    level,
                     description: `Call it at least every ${m.intervalSec} seconds with GET or POST. Add ?status=down&msg=... to report a failure.`,
                 },
                 [copyable(h, model, `push:${m.id}`, "Push URL", url, "Copy the push URL")],
@@ -361,7 +361,7 @@ const callCard = (h: H, model: Model, m: MonitorView): Html => {
                 h,
                 {
                     title: "Webhook address",
-                    level: 3,
+                    level,
                     description:
                         "Add this receiver to alertmanager.yml and send it alerts with a route. The address is a secret.",
                 },
@@ -869,7 +869,9 @@ const settingsDialog_ = (h: H, model: Model, m: MonitorView): Html =>
                 ? []
                 : [
                       monitorFields(h, model, "set", m.type, false),
-                      MONITOR_KINDS[m.type].source === "alerts" ? callCard(h, model, m) : h.empty,
+                      MONITOR_KINDS[m.type].source === "alerts"
+                          ? callCard(h, model, m, 3)
+                          : h.empty,
                       badgesCard(h, model, m),
                       problem(h, model, "form:settings"),
                   ],
