@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { and, eq } from "drizzle-orm";
 import { MAX_PATTERN } from "../../../../regex";
 import { MIN_INTERVAL_SEC } from "../../../../../web/shared/logic";
+import { isHost, samePlace } from "../../../../../web/shared/address";
 import { parseStatusCodes, redactUrl } from "../../../../logic";
 import { DNS_TYPES, HTTP_METHODS, JSON_OPS, MONITOR_TYPES } from "../../../../schema";
 import { channels } from "../channel/channels.table";
@@ -16,6 +17,12 @@ import { Actor } from "../../actor";
 import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
+
+type Header = { name: string; value: string };
+const hostsIn = (headers: readonly Header[]) =>
+    JSON.stringify(headers.filter((h) => isHost(h.name)).map((h) => h.value.trim().toLowerCase()));
+
+const hasQuery = (url: string) => URL.canParse(url) && new URL(url).search !== "";
 
 type Shape = {
     type: string;
@@ -295,26 +302,46 @@ export const monitor = Brick.crud(uptime, {
         },
         beforeUpdate: function* ({ id, data, tx }) {
             const org = (yield* Actor).org.id;
-            const [row]: (typeof monitors.$inferSelect)[] = yield* tx
-                .select()
-                .from(monitors)
-                .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
-            if (!row) return;
-            if (data.headers !== undefined)
-                data.headers = (data.headers as { name: string; value: string }[]).map((h) => ({
-                    name: h.name,
-                    value:
-                        h.value !== ""
-                            ? h.value
-                            : (row.headers.find(
-                                  (old) => old.name.toLowerCase() === h.name.toLowerCase(),
-                              )?.value ?? ""),
-                }));
+            const current = () =>
+                tx
+                    .select()
+                    .from(monitors)
+                    .where(and(eq(monitors.id, String(id)), eq(monitors.orgId, org)));
+            const [seen]: (typeof monitors.$inferSelect)[] = yield* current();
+            if (!seen) return;
             const { net } = yield* Network;
             const problem = yield* Effect.promise(() =>
-                monitorProblem(net, { ...row, ...data } as Shape),
+                monitorProblem(net, { ...seen, ...data } as Shape),
             );
             if (problem) error.BAD_REQUEST(problem);
+            // Locked after the DNS lookup, which can be slow and would hold back this monitor's checks. Until the
+            // write, another update must not change the address or the headers read here.
+            const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
+            if (!row) return;
+            const given = data.headers as Header[] | undefined;
+            // A blank value keeps the saved one. The second of a repeated name keeps the second, and so on.
+            const headers = given?.map((h, i) => {
+                const same = (other: Header) => other.name.toLowerCase() === h.name.toLowerCase();
+                const saved = row.headers.filter(same)[given.slice(0, i).filter(same).length];
+                return { name: h.name, value: h.value || (saved?.value ?? "") };
+            });
+            const changed =
+                data.url !== undefined && !samePlace(row.url, String(data.url))
+                    ? "the server address changed"
+                    : headers && hostsIn(headers) !== hostsIn(row.headers)
+                      ? "the Host header changed"
+                      : null;
+            const carried = given
+                ? given.some((h, i) => h.value === "" && headers![i]!.value !== "")
+                : row.headers.some((h) => h.value !== "");
+            // A saved query is write-only like a header value, and stays in the request while the address does.
+            const query = data.url === undefined && hasQuery(row.url);
+            const again = [carried && "the header values", query && "the address"].filter(Boolean);
+            if (row.type === "http" && changed && again.length > 0)
+                error.BAD_REQUEST(
+                    `Enter ${again.join(" and ")} again: ${changed}.${carried ? " Remove a header to save without it" : ""}`,
+                );
+            if (headers) data.headers = headers;
             if (data.intervalSec !== undefined && Number(data.intervalSec) < MIN_INTERVAL_SEC)
                 error.BAD_REQUEST(`Checks run at most every ${MIN_INTERVAL_SEC} seconds`);
             if (
