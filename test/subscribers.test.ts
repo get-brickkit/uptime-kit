@@ -847,7 +847,7 @@ suite("updates by email", () => {
             attempts: 20,
             lastError: expect.stringContaining("The stored SMTP password cannot be read"),
         });
-    }, 30_000);
+    });
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {
         const t = await setup();
