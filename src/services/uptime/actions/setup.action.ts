@@ -4,7 +4,8 @@ import { createOwner, hasUser, isEmail, isPassword, linkOpens } from "../../../b
 import { Auth, Db, Settings } from "../context";
 import { uptime } from "../uptime.service";
 
-const short = Schema.String.check(Schema.isMaxLength(100));
+// Far above what each field takes, so that `execute` says what is wrong in plain words, not the schema.
+const text = Schema.String.check(Schema.isMaxLength(10_000));
 
 export const setup = uptime.action({
     name: "setup",
@@ -12,11 +13,11 @@ export const setup = uptime.action({
         "Create the first account and its team. Needs the token of the setup link from the server's log, and works once.",
     public: true,
     input: Schema.Struct({
-        token: Brick.Sensitive(short),
-        email: Schema.String.check(Schema.isMaxLength(254)),
-        password: Brick.Sensitive(Schema.String.check(Schema.isMaxLength(200))),
-        name: Schema.optional(short),
-        team: Schema.optional(short),
+        token: Brick.Sensitive(Schema.String.check(Schema.isMaxLength(100))),
+        email: text,
+        password: Brick.Sensitive(text),
+        name: Schema.optional(text),
+        team: Schema.optional(text),
     }),
     output: Schema.Struct({ email: Schema.String }),
     rateLimit: { per: "ip", max: 10, windowMs: 60_000 },
@@ -35,12 +36,28 @@ export const setup = uptime.action({
         if (yield* Effect.promise(() => hasUser(db))) return yield* done();
         if (!(yield* Effect.promise(() => linkOpens(db, input.token)))) return yield* badLink();
         const email = input.email.trim().toLowerCase();
-        if (!isEmail(email))
+        if (email.length > 254 || !isEmail(email))
             return yield* new Brick.BadRequest({ message: "Enter a valid email address" });
         if (!isPassword(input.password))
             return yield* new Brick.BadRequest({
                 message: "Use a password of 8 to 128 characters",
             });
+        const name = input.name?.trim() ?? "";
+        const team = input.team?.trim() ?? "";
+        for (const [field, value] of [
+            ["name", name],
+            ["team name", team],
+        ] as const) {
+            if (value.length > 100)
+                return yield* new Brick.BadRequest({
+                    message: `Use a ${field} of 100 characters or less`,
+                });
+            // Postgres stores no null character in text: without this the insert answers 500.
+            if (value.includes("\0"))
+                return yield* new Brick.BadRequest({
+                    message: `The ${field} has a character that cannot be saved`,
+                });
+        }
         const made = yield* Effect.promise(() =>
             createOwner(
                 auth,
@@ -48,8 +65,8 @@ export const setup = uptime.action({
                 {
                     email,
                     password: input.password,
-                    name: input.name?.trim() || email.split("@")[0]!,
-                    team: input.team?.trim() || "My team",
+                    name: name || email.split("@")[0]!,
+                    team: team || "My team",
                 },
                 input.token,
             ),

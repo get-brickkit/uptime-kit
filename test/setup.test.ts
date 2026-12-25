@@ -132,6 +132,27 @@ describe.skipIf(!hasDatabase)("first account setup", () => {
         await nothingMade(x);
     });
 
+    it("says in plain words what is wrong with a field", async () => {
+        const { x, issue } = await fresh();
+        const token = await issue();
+        const good = { token, email: "a@b.co", password: ADA.password };
+        const long = "a".repeat(150);
+        for (const [fields, message] of [
+            [{ name: long }, "Use a name of 100 characters or less"],
+            [{ team: long }, "Use a team name of 100 characters or less"],
+            [{ email: `${"a".repeat(300)}@b.co` }, "Enter a valid email address"],
+            [{ password: "p".repeat(500) }, "Use a password of 8 to 128 characters"],
+            [{ name: "A\u0000da" }, "The name has a character that cannot be saved"],
+            [{ team: "Ac\u0000me" }, "The team name has a character that cannot be saved"],
+            [{ email: "a\u0000@b.co" }, "Enter a valid email address"],
+        ] as const) {
+            const answer = await post(x, "setup", { ...good, ...fields });
+            expect(await answer.json()).toMatchObject({ message });
+            expect(answer.status).toBe(400);
+        }
+        await nothingMade(x);
+    });
+
     it("limits tries from one address", async () => {
         const { x, issue } = await fresh();
         await issue();

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -111,8 +111,56 @@ describe("install.sh", () => {
         expect(out).toContain(`Sign in as ada@example.com with the password ${password}`);
     });
 
-    it("says what to do with an image that has no setup page", async () => {
+    it("waits for the app when PORT names an address and a proxy is set", async () => {
+        instance = { setupNeeded: true };
+        const { out, env } = await install({
+            PORT: `127.0.0.1:${server.port}`,
+            http_proxy: "http://127.0.0.1:1",
+        });
+        expect(out).toContain(`${LINK}new_Token-1`);
+        expect(env).toContain(`BASE_URL='http://localhost:${server.port}'`);
+    });
+
+    // The line it prints is run as it is: a variable in front of curl would never reach the script.
+    const printedCommand = async (output: string, dir: string) => {
+        const command = /^ *(curl .* sh)$/m.exec(output)![1]!;
+        const child = Bun.spawn(["sh", "-c", command], {
+            env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, PORT: String(server.port) },
+            detached: true,
+            stdin: "ignore",
+            stdout: "pipe",
+        });
+        expect(await child.exited).toBe(0);
+        return readFileSync(join(dir, "custom/.env"), "utf8");
+    };
+    it("prints a whole command to an install pinned to the old name", async () => {
+        const child = Bun.spawn(["sh", join(root, "scripts/install.sh")], {
+            env: { PATH: process.env.PATH!, HOME: tmp(), UPTIME_KIT_VERSION: "0.1.3" },
+            stdin: "ignore",
+            stderr: "pipe",
+        });
+        expect(await child.exited).toBe(1);
+        expect(await new Response(child.stderr).text()).toContain(
+            "curl -fsSL https://wakebird.dev/install.sh | WAKEBIRD_VERSION=latest sh",
+        );
+    });
+
+    /** What the site serves: the script next to compose.yml. */
+    const site = () => {
+        const dir = tmp();
+        copyFileSync(join(root, "scripts/install.sh"), join(dir, "install.sh"));
+        copyFileSync(join(root, "docker/compose.yml"), join(dir, "compose.yml"));
+        return `file://${dir}`;
+    };
+
+    it("prints a command that works for an image with no setup page", async () => {
         instance = { edition: "self-hosted" };
-        expect((await install()).out).toContain("run this again with ADMIN_EMAIL=");
+        const home = tmp();
+        const url = site();
+        const first = await install({ WAKEBIRD_URL: url, HOME: home }, join(home, "custom"));
+        // The command carries the folder; the URL is the test's own, so it goes in the same way.
+        const env = await printedCommand(first.out.replace("| ", `| WAKEBIRD_URL='${url}' `), home);
+        expect(env).toContain("ADMIN_EMAIL='you@example.com'");
+        expect(env).toBe(readFileSync(join(home, "custom/.env"), "utf8"));
     });
 });
