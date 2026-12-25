@@ -20,7 +20,7 @@ import {
     settingsFields,
     smtpPayload,
 } from "../web/forms";
-import { badgeSnippets, certNote } from "../web/domain";
+import { badgeInvitation, badgeSnippets, certNote } from "../web/domain";
 import { pageSettingsPayload } from "../web/forms";
 import { responseChart } from "../web/view/ui";
 import type { MonitorView, StatusPage } from "../web/schemas";
@@ -1601,6 +1601,12 @@ describe("status page settings, passwords and badges", () => {
             ).toMatchObject({
                 args: { op: "setMonitorBadges", payload: { id: "m", enabled, rotate } },
             });
+    });
+
+    it("says before badges are on that response time becomes public, where there is one", () => {
+        expect(badgeInvitation("http")).toContain("status, uptime and response time");
+        expect(badgeInvitation("alertmanager")).toContain("status and uptime");
+        expect(badgeInvitation("alertmanager")).not.toContain("response");
     });
 
     it("offers no response time badge for alerts, which are never asked anything", () => {

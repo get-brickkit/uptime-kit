@@ -1,6 +1,7 @@
 import type { Html } from "foldkit/html";
 import {
     ago,
+    badgeInvitation,
     badgeSnippets,
     bucketOf,
     dateTime,
@@ -397,7 +398,7 @@ const badgesCard = (h: H, model: Model, m: MonitorView): Html =>
             level: 3,
             description:
                 m.badgeToken === ""
-                    ? "Show this monitor's status and uptime as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on."
+                    ? badgeInvitation(m.type)
                     : "Anyone with these addresses sees what the images show about this monitor, and nothing else. Add ?label=Text to change the left side.",
         },
         [

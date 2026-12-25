@@ -275,6 +275,10 @@ export const BADGES = [
     ["Response time", "response-time"],
 ] as const;
 
+/** What an owner is told before turning badges on: which figures then become public. */
+export const badgeInvitation = (type: MonitorType): string =>
+    `Show this monitor's ${MONITOR_KINDS[type].source === "alerts" ? "status and uptime" : "status, uptime and response time"} as images on a README or a site. Anyone with the address can see them, so they are off until you turn them on.`;
+
 export function badgeSnippets(origin: string, token: string, name: string, type: MonitorType) {
     const timed = MONITOR_KINDS[type].source !== "alerts";
     return BADGES.filter(([, path]) => timed || path !== "response-time").map(([title, path]) => {
