@@ -34,13 +34,21 @@ jobs:
             echo "CHANGELOG_NOTES"
           } >> "$GITHUB_OUTPUT"
 
-  image:
+  # Each platform builds on its own kind of machine. Under emulation the arm64 build took 5 minutes, not 20 seconds.
+  build:
     needs: changelog
     if: needs.changelog.outputs.version != ''
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -48,21 +56,37 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
+          # No tag yet: the image job tags both platforms together.
+          outputs: type=image,name=ghcr.io/get-brickkit/wakebird,push-by-digest=true,name-canonical=true,push=true
           # docker/build-push-action adds provenance and SBOM manifests by default, each a separate digest.
           provenance: false
           sbom: false
-          # The first name too, so an install that still names it keeps getting updates.
-          tags: |
-            ghcr.io/get-brickkit/wakebird:latest
-            ghcr.io/get-brickkit/wakebird:${{ needs.changelog.outputs.version }}
-            ghcr.io/get-brickkit/uptime-kit:latest
-            ghcr.io/get-brickkit/uptime-kit:${{ needs.changelog.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - id: digest
+        run: echo "${{ matrix.arch }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: [changelog, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          VERSION: ${{ needs.changelog.outputs.version }}
+          AMD64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.amd64 }}
+          ARM64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.arm64 }}
+        # The first name too, so an install that still names it keeps getting updates.
+        run: |
+          for name in wakebird uptime-kit; do
+            docker buildx imagetools create "$AMD64" "$ARM64" \
+              -t "ghcr.io/get-brickkit/$name:$VERSION" -t "ghcr.io/get-brickkit/$name:latest"
+          done
 
   release:
     needs: [changelog, image]
