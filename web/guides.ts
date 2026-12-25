@@ -87,6 +87,8 @@ export const GUIDES: readonly Guide[] = [
                 "no",
             ],
             ["Real browser monitor, proxies, hardware agents", "Not available", "no"],
+            ["Sign-in: basic and bearer token", "An Authorization header", "yes"],
+            ["Sign-in: client certificate (mTLS), OAuth2, NTLM", "Not available", "no"],
             ["Heartbeat history", "90 days of daily uptime (kuma.db only)", "partly"],
         ],
         exporting: [
@@ -100,13 +102,16 @@ export const GUIDES: readonly Guide[] = [
             {
                 title: "Uptime Kuma 1.x or 2.x: the database",
                 steps: [
-                    "Stop the container for a clean copy, or also copy kuma.db-wal next to it.",
+                    "Stop the container first. While it runs, the newest changes are in a second file, so a copy of kuma.db misses them.",
                     "Copy data/kuma.db out of it. Version 2 has no backup export, so this is the way there.",
                 ],
                 code: "docker stop uptime-kuma\ndocker cp uptime-kuma:/app/data/kuma.db .\ndocker start uptime-kuma",
             },
         ],
-        importing: COMMON_STEPS("Uptime Kuma", "upload the backup JSON or kuma.db (up to 50 MB)"),
+        importing: COMMON_STEPS(
+            "Uptime Kuma",
+            "upload the backup JSON (up to 5 MB) or kuma.db (up to 50 MB)",
+        ),
         carries: [
             "Monitors of the supported types, with intervals, retries, status codes, keywords, JSON queries, headers, tags and groups.",
             "Notification channels with their settings, linked to the monitors that used them.",
@@ -116,8 +121,13 @@ export const GUIDES: readonly Guide[] = [
         leaves: [
             "Unsupported monitor and notification types are listed in the preview with the reason.",
             "Individual heartbeats, response time history and past incidents. Daily uptime carries over, per-check detail does not.",
-            "Email settings: Wakebird sends mail from its own server, so only the recipient is kept.",
-            "A custom webhook body, status page logos, certificate alerts (add a certificate monitor).",
+            "Sign-in with a client certificate, OAuth2 or NTLM, and proxies. The monitor is imported without them, so it may report down until you change it.",
+            "Email settings: Wakebird sends mail from its own server, so only the first recipient is kept.",
+            "Custom message texts and webhook bodies, status page logos, certificate alerts (add a certificate monitor).",
+            "Status pages that are not published: anyone could open them in Wakebird.",
+            "A maintenance window that Uptime Kuma does not show on a status page, when Wakebird would: it shows a window on every page with one of its monitors.",
+            "The Uptime Kuma login, its API keys and its general settings.",
+            "The preview names each monitor, channel and page that loses something.",
             "Checks run at most every 20 seconds: faster monitors are slowed to that.",
         ],
         mcp: 'Ask your agent: "import my Uptime Kuma backup". It reads the JSON, shows a dry run first, then imports. A kuma.db is too large for a message: use the Import page.',
@@ -185,7 +195,7 @@ export const GUIDES: readonly Guide[] = [
                 title: "Your config file",
                 steps: [
                     "Find the config.yaml (or the file the GATUS_CONFIG_PATH variable names).",
-                    "If it uses ${VARIABLES} for secrets, they are kept as written and flagged: fill in the real values after the import.",
+                    "If it uses ${VARIABLES} for secrets, the preview names them. A channel or monitor whose address is not valid without the real value is left out: add it by hand. Everything else is kept as written: fill in the real values after the import.",
                 ],
                 code: "docker cp gatus:/config/config.yaml .",
             },
@@ -198,6 +208,7 @@ export const GUIDES: readonly Guide[] = [
         ],
         leaves: [
             "Endpoints with a scheme Wakebird cannot check are listed as left out.",
+            "Client settings such as OAuth2, a proxy or an SSH tunnel: the preview names the endpoints. Alert overrides for a group: it names the provider and the groups.",
             'Conditions with no equivalent are dropped with a warning. An exact body match becomes "contains".',
             "Gatus stores no history that can be read from the config, so charts start empty.",
             "Checks run at most every 20 seconds, so a 10 second interval is slowed to that.",
@@ -276,6 +287,9 @@ export const GUIDES: readonly Guide[] = [
         leaves: [
             "Docker, PageSpeed, hardware and game monitors are listed as left out.",
             "Check history and incidents.",
+            "Proxies, checks from other places, status page logos, and the names of tags and groups when Checkmate does not give them. The preview names the monitors.",
+            "Status pages that are not published: anyone could open them in Wakebird.",
+            "Maintenance windows for monitors on a status page. Checkmate does not show their titles and times to visitors, and Wakebird does.",
             "Repeating maintenance other than daily and weekly.",
         ],
         mcp: 'Ask your agent: "import my Checkmate monitors" and give it the export file\'s text. It shows a dry run, then imports once you agree. The login pull is on the Import page.',

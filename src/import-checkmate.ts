@@ -1,9 +1,15 @@
+import { isIP } from "node:net";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
+    Losses,
+    NOT_COMPARED,
+    NOT_PUBLISHED,
     bool,
     clamp,
+    eachRow,
     emptyPlan,
+    headerList,
     isObject,
     str,
     tagColor,
@@ -11,6 +17,7 @@ import {
     warn,
     type Plan,
 } from "./import-plan";
+import { MAX_PATTERN } from "./regex";
 import { DNS_TYPES } from "./schema";
 import { guardedRequest, type Net } from "./ssrf";
 import { slugOf, type MonitorSpec } from "./writes";
@@ -33,6 +40,9 @@ const NOT_SUPPORTED: Record<string, string> = {
     game: "game server monitors are not supported",
     grpc: "gRPC monitors are not supported",
 };
+
+/** With a user name, the token field holds the password. */
+const hasNtfyLogin = (n: Obj) => n.ntfyAuthType === "basic" || str(n.ntfyUsername) !== "";
 
 function channel(n: Obj): { kind: ChannelKind; config: ChannelConfig } | string {
     const type = str(n.type)
@@ -72,7 +82,7 @@ function channel(n: Obj): { kind: ChannelKind; config: ChannelConfig } | string 
             return need("ntfy", {
                 server: address || "https://ntfy.sh",
                 topic: str(n.topic),
-                ...(str(n.accessToken) ? { token: str(n.accessToken) } : {}),
+                ...(str(n.accessToken) && !hasNtfyLogin(n) ? { token: str(n.accessToken) } : {}),
             });
         default:
             return `${str(n.type) || "this"} notifications are not supported`;
@@ -85,162 +95,298 @@ const MATCH: Record<string, "==" | "contains" | "regex"> = {
     regex: "regex",
 };
 
+/** How Checkmate names a row in another list. The names of tags and groups are not in what it gives out. */
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
+
+function monitorLosses(losses: Losses, name: string, m: Obj, type: string) {
+    const add = (kind: string, when: unknown, detail?: string) => {
+        if (when) losses.add(kind, name, detail);
+    };
+    add(
+        "These monitors used a proxy. Wakebird connects to them directly",
+        str(m.proxyId) || m.proxyMode === "custom",
+    );
+    add("Checks from other places were not copied. Add locations in Wakebird", m.geoCheckEnabled);
+    add(
+        "Checkmate waited for a share of failed checks. Set retries on these monitors instead",
+        (toNumber(m.statusWindowSize) ?? 5) !== 5 ||
+            (toNumber(m.statusWindowThreshold) ?? 60) !== 60,
+    );
+    if (type !== "http") return;
+    add(
+        "The sign-in token is not in what Checkmate gave, so add an Authorization header",
+        m.secretSet && !str(m.secret),
+    );
+    add(
+        "The request headers are not in what Checkmate gave, so add them again",
+        Array.isArray(m.headerKeys) && m.headerKeys.length > 0 && !Array.isArray(m.headers),
+    );
+}
+
 export function parseCheckmate(data: CheckmateData): Plan {
     const plan = emptyPlan("checkmate");
-    for (const raw of data.notifications ?? []) {
-        if (!isObject(raw)) continue;
-        const name = str(raw.notificationName ?? raw.name) || str(raw.type) || "Notification";
-        const made = channel(raw);
-        if (typeof made === "string") plan.skipped.push({ kind: "channel", name, reason: made });
-        else
-            plan.channels.push({
-                ref: `n:${idOf(raw)}`,
-                name: name.slice(0, 100),
-                sendOnRecovery: true,
-                ...made,
-            });
-    }
-    for (const [i, m] of data.monitors.entries()) {
-        if (!isObject(m)) continue;
-        const name = str(m.name) || str(m.url) || `Monitor ${i + 1}`;
-        const type = str(m.type).toLowerCase();
-        const skip = (reason: string) => plan.skipped.push({ kind: "monitor", name, reason });
-        const target = str(m.url).trim();
-        const spec: MonitorSpec = {
-            name: name.slice(0, 100),
-            intervalSec: clamp(Math.round((toNumber(m.interval) ?? 60_000) / 1000), 20, 86_400),
-        };
-        const description = str(m.description);
-        if (description) spec.description = description.slice(0, 500);
-        const group = str(m.group);
-        if (group) spec.group = group.slice(0, 60);
-        const tags = (Array.isArray(m.tags) ? m.tags : [])
-            .map((t: unknown) => (isObject(t) ? str(t.name) : str(t)))
-            .filter(Boolean)
-            .slice(0, 10)
-            .map((t: string) => ({ name: t.slice(0, 30), color: tagColor("") }));
-        if (tags.length) spec.tags = tags;
+    const losses = new Losses(plan);
+    eachRow(
+        losses,
+        "channel",
+        data.notifications,
+        (raw) => raw.notificationName ?? raw.name,
+        (raw) => {
+            const name = str(raw.notificationName ?? raw.name) || str(raw.type) || "Notification";
+            const made = channel(raw);
+            if (typeof made === "string")
+                plan.skipped.push({ kind: "channel", name, reason: made });
+            else {
+                if (made.kind === "ntfy" && hasNtfyLogin(raw))
+                    losses.add(
+                        "Channel settings that were not copied",
+                        name,
+                        "user name and password",
+                    );
+                plan.channels.push({
+                    ref: `n:${idOf(raw)}`,
+                    name: losses.cut(name, 100, name, "name"),
+                    sendOnRecovery: true,
+                    ...made,
+                });
+            }
+        },
+    );
+    eachRow(
+        losses,
+        "monitor",
+        data.monitors,
+        (m) => m.name,
+        (m, i) => {
+            const name = str(m.name) || `Monitor ${i + 1}`;
+            const type = str(m.type).toLowerCase();
+            const skip = (reason: string) =>
+                void plan.skipped.push({ kind: "monitor", name, reason });
+            const target = str(m.url).trim();
+            const spec: MonitorSpec = { name: losses.cut(name, 100, name, "name") };
 
-        if (type === "http") {
-            spec.type = "http";
-            spec.url = target;
-            const method = str(m.method).toUpperCase();
-            if (method) spec.method = method as never;
-            if (bool(m.ignoreTlsErrors)) spec.ignoreTls = true;
-            const extra = (Array.isArray(m.customUpCodes) ? m.customUpCodes : [])
-                .map((c: unknown) => Number(c))
-                .filter((c: number) => Number.isInteger(c) && c >= 100 && c <= 599);
-            if (extra.length) spec.acceptedStatus = ["200-299", ...extra].join(",");
-            if (bool(m.useAdvancedMatching) && str(m.expectedValue)) {
-                const op = MATCH[str(m.matchMethod)] ?? "==";
-                if (str(m.jsonPath)) {
-                    spec.jsonPath = str(m.jsonPath).slice(0, 200);
-                    spec.jsonOp = op;
-                    spec.jsonExpected = str(m.expectedValue).slice(0, 500);
-                } else {
-                    spec.keyword = str(m.expectedValue).slice(0, 200);
-                    spec.keywordMode = "include";
-                    if (op !== "contains")
-                        warn(
-                            plan,
-                            `${name}: matching the whole response was approximated as "contains".`,
+            if (type === "http") {
+                spec.type = "http";
+                spec.url = target;
+                const method = str(m.method).toUpperCase();
+                if (method) spec.method = method;
+                if (bool(m.ignoreTlsErrors)) spec.ignoreTls = true;
+                const wanted = Array.isArray(m.customUpCodes) ? m.customUpCodes : [];
+                const extra = wanted
+                    .map((c: unknown) => Number(c))
+                    .filter((c: number) => Number.isInteger(c) && c >= 100 && c <= 599);
+                if (extra.length < wanted.length)
+                    losses.add("An accepted status code that is not one was dropped", name);
+                if (extra.length) spec.acceptedStatus = ["200-299", ...extra].join(",");
+                const secret = str(m.secret).trim();
+                const headers = headerList(
+                    losses,
+                    name,
+                    m.headers,
+                    secret ? [{ name: "Authorization", value: `Bearer ${secret}` }] : [],
+                );
+                if (headers.length) spec.headers = headers;
+                if (bool(m.useAdvancedMatching) && str(m.expectedValue)) {
+                    const op = MATCH[str(m.matchMethod)] ?? "==";
+                    const pattern = op === "regex" ? str(m.expectedValue) : "";
+                    const isTooLong =
+                        str(m.jsonPath).length > 200 ||
+                        (str(m.jsonPath) !== "" && str(m.expectedValue).length > 500);
+                    if (
+                        isTooLong ||
+                        (pattern && (!str(m.jsonPath) || pattern.length > MAX_PATTERN))
+                    )
+                        losses.add(
+                            NOT_COMPARED,
+                            name,
+                            isTooLong ? "too long" : "a regular expression",
                         );
+                    else if (str(m.jsonPath)) {
+                        spec.jsonPath = str(m.jsonPath);
+                        spec.jsonOp = op;
+                        spec.jsonExpected = str(m.expectedValue);
+                    } else {
+                        spec.keyword = losses.cut(str(m.expectedValue), 200, name, "keyword");
+                        spec.keywordMode = "include";
+                        if (op !== "contains")
+                            losses.add(
+                                'Matching the whole response became "contains". Check these',
+                                name,
+                            );
+                    }
                 }
-            }
-        } else if (type === "ping") {
-            spec.type = "ping";
-            spec.url = target;
-        } else if (type === "port") spec.url = `tcp://${target}:${toNumber(m.port) ?? 0}`;
-        else if (type === "dns") {
-            const record = str(m.dnsRecordType) || "A";
-            if (!(DNS_TYPES as readonly string[]).includes(record)) {
-                skip(`${record} DNS records are not supported`);
-                continue;
-            }
-            spec.type = "dns";
-            spec.url = target;
-            spec.dnsType = record as (typeof DNS_TYPES)[number];
-            if (/^[\d.]+$|:/.test(str(m.dnsServer))) spec.dnsServer = str(m.dnsServer);
-        } else if (type === "heartbeat") spec.type = "push";
-        else if (type === "websocket") {
-            spec.type = "websocket";
-            spec.url = target;
-        } else {
-            skip(NOT_SUPPORTED[type] ?? `${type || "this kind of"} monitors are not supported`);
-            continue;
-        }
-        plan.monitors.push({
-            ref: `m:${idOf(m) || i}`,
-            spec,
-            paused: m.isActive === false,
-            channelRefs: (Array.isArray(m.notifications) ? m.notifications : []).map(
-                (n: unknown) => `n:${idOf(n)}`,
-            ),
-        });
-    }
-    if (plan.monitors.some((m) => m.spec.type === "push"))
-        warn(plan, "Heartbeat monitors got new push URLs: point each job at its new address.");
+            } else if (type === "ping") {
+                spec.type = "ping";
+                spec.url = target;
+            } else if (type === "port") spec.url = `tcp://${target}:${toNumber(m.port) ?? 0}`;
+            else if (type === "dns") {
+                const record = str(m.dnsRecordType) || "A";
+                if (!(DNS_TYPES as readonly string[]).includes(record))
+                    return skip(`${record} DNS records are not supported`);
+                spec.type = "dns";
+                spec.url = target;
+                spec.dnsType = record as (typeof DNS_TYPES)[number];
+                const server = str(m.dnsServer).replace(/^([\d.]+):\d+$/, "$1");
+                if (isIP(server)) spec.dnsServer = server;
+                else if (server)
+                    losses.add(
+                        "The resolver has a name and not an IP address. Wakebird asks its own resolver",
+                        name,
+                    );
+            } else if (type === "heartbeat") {
+                spec.type = "push";
+                losses.add(
+                    "Heartbeat monitors get new push URLs. Point each job at its new address after the import",
+                    name,
+                );
+            } else if (type === "websocket") {
+                spec.type = "websocket";
+                spec.url = target;
+            } else
+                return skip(
+                    NOT_SUPPORTED[type] ?? `${type || "this kind of"} monitors are not supported`,
+                );
+
+            spec.intervalSec = Math.round(
+                losses.fit(
+                    (toNumber(m.interval) ?? 60_000) / 1000,
+                    20,
+                    86_400,
+                    name,
+                    "seconds between checks",
+                ),
+            );
+            const description = losses.cut(str(m.description), 500, name, "description");
+            if (description) spec.description = description;
+            const group = str(m.group);
+            if (group && !OBJECT_ID.test(group))
+                spec.group = losses.cut(group, 60, name, "group name");
+            else if (group || str(m.groupId))
+                losses.add(
+                    "Checkmate does not give the name of the group, so it was left out",
+                    name,
+                );
+            const tagNames = (Array.isArray(m.tags) ? m.tags : [])
+                .map((t: unknown) => (isObject(t) ? str(t.name) : str(t)))
+                .filter(Boolean);
+            const tags = tagNames.filter((t: string) => !OBJECT_ID.test(t));
+            if (tags.length < tagNames.length)
+                losses.add(
+                    "Checkmate does not give the names of tags, so they were left out",
+                    name,
+                );
+            if (tags.length > 10) losses.add("Only the first 10 tags were kept", name);
+            if (tags.length)
+                spec.tags = tags.slice(0, 10).map((t: string) => ({
+                    name: losses.cut(t, 30, name, "a tag"),
+                    color: tagColor(""),
+                }));
+            monitorLosses(losses, name, m, type);
+            plan.monitors.push({
+                ref: `m:${idOf(m) || i}`,
+                spec,
+                paused: m.isActive === false,
+                channelRefs: (Array.isArray(m.notifications) ? m.notifications : []).map(
+                    (n: unknown) => `n:${idOf(n)}`,
+                ),
+            });
+        },
+    );
 
     const known = new Set(plan.monitors.map((m) => m.ref));
-    for (const raw of data.statusPages ?? []) {
-        if (!isObject(raw)) continue;
-        const title = str(raw.companyName ?? raw.title ?? raw.name) || "Status";
-        const refs = (Array.isArray(raw.monitors) ? raw.monitors : [])
+    const refsOf = (list: unknown) =>
+        (Array.isArray(list) ? list : [])
             .map((m: unknown) => `m:${idOf(m)}`)
             .filter((r: string) => known.has(r));
+    const titleOf = (raw: Obj) => str(raw.companyName ?? raw.title ?? raw.name);
+    eachRow(losses, "page", data.statusPages, titleOf, (raw) => {
+        const title = titleOf(raw) || "Status";
+        if (raw.isPublished === false) {
+            plan.skipped.push({
+                kind: "page",
+                name: title,
+                reason: NOT_PUBLISHED,
+            });
+            return;
+        }
+        if (isObject(raw.logo))
+            losses.add("The logo was not copied. Set its address on the status page", title);
+        const settings = {
+            color: !["", "#4169E1"].includes(str(raw.color)),
+            theme: !["", "refined"].includes(str(raw.theme)),
+            "time zone": !["", "Etc/UTC", "UTC"].includes(str(raw.timezone)),
+            "hiding charts": raw.showCharts === false,
+            "hiding uptime": raw.showUptimePercentage === false,
+            "hardware details": raw.showInfrastructure === true,
+            "sign-in link": raw.showAdminLoginLink === true,
+        };
+        for (const [what, isLost] of Object.entries(settings))
+            if (isLost) losses.add("Status page settings that were not copied", title, what);
+        const refs = refsOf(raw.monitors);
+        if (refs.length === 0 && Array.isArray(raw.monitors) && raw.monitors.length > 0) {
+            const reason = "none of its monitors can be imported";
+            plan.skipped.push({ kind: "page", name: title, reason });
+            return;
+        }
+        const css = str(raw.customCSS);
         plan.statusPages.push({
-            title: title.slice(0, 120),
+            title: losses.cut(title, 120, title, "title"),
             slug: slugOf(str(raw.url) || title),
-            description: str(raw.subtitle ?? raw.description).slice(0, 1000),
+            description: losses.cut(
+                str(raw.subtitle ?? raw.description),
+                1000,
+                title,
+                "description",
+            ),
+            theme: (["light", "dark"] as const).find((x) => x === str(raw.themeMode)) ?? "auto",
+            ...(css ? { customCss: losses.css(css, title) } : {}),
+            ...(str(raw.customDomain) ? { domain: str(raw.customDomain) } : {}),
             groups: refs.length ? [{ name: "Services", monitorRefs: refs }] : [],
         });
-    }
-    for (const raw of data.maintenance ?? []) {
-        if (!isObject(raw)) continue;
-        const title = str(raw.name ?? raw.title) || "Maintenance";
-        const start = Date.parse(str(raw.start));
-        const end = Date.parse(str(raw.end));
-        const repeat = toNumber(raw.repeat) ?? 0;
-        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-            plan.skipped.push({
-                kind: "window",
-                name: title,
-                reason: "it has no valid start and end",
-            });
-            continue;
-        }
-        const base = {
-            title: title.slice(0, 200),
-            active: raw.active !== false,
-            monitorRefs: (Array.isArray(raw.monitors) ? raw.monitors : [])
-                .map((m: unknown) => `m:${idOf(m)}`)
-                .filter((r: string) => known.has(r)),
-        };
-        const at = new Date(start);
-        const repeating = {
-            startTime: `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`,
-            durationMin: clamp(Math.round((end - start) / 60_000), 1, 10_080),
-            timezone: "UTC",
-            activeFrom: at.toISOString().slice(0, 10),
-        };
-        if (repeat === 0)
-            plan.maintenance.push({ ...base, kind: "once", startsAt: start, endsAt: end });
-        else if (repeat === 86_400_000)
-            plan.maintenance.push({ ...base, ...repeating, kind: "daily" });
-        else if (repeat === 604_800_000)
-            plan.maintenance.push({
-                ...base,
-                ...repeating,
-                kind: "weekly",
-                weekdays: [at.getUTCDay()],
-            });
-        else
-            plan.skipped.push({
-                kind: "window",
-                name: title,
-                reason: "only daily and weekly repetition is supported",
-            });
-    }
+    });
+    eachRow(
+        losses,
+        "window",
+        data.maintenance,
+        (raw) => raw.name ?? raw.title,
+        (raw) => {
+            const title = str(raw.name ?? raw.title) || "Maintenance";
+            const skip = (reason: string) =>
+                void plan.skipped.push({ kind: "window", name: title, reason });
+            const start = Date.parse(str(raw.start));
+            const end = Date.parse(str(raw.end));
+            const repeat = toNumber(raw.repeat) ?? 0;
+            if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
+                return skip("it has no valid start and end");
+            const base = {
+                title: losses.cut(title, 200, title, "title"),
+                active: raw.active !== false,
+                monitorRefs: refsOf(raw.monitorIds ?? raw.monitors),
+            };
+            const at = new Date(start);
+            const repeating = {
+                startTime: `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`,
+                durationMin: clamp(Math.round((end - start) / 60_000), 1, 10_080),
+                timezone: "UTC",
+                activeFrom: at.toISOString().slice(0, 10),
+            };
+            if (repeat !== 0 && repeat !== 86_400_000 && repeat !== 604_800_000)
+                return skip("only daily and weekly repetition is supported");
+            if (base.monitorRefs.length === 0) return skip("none of its monitors can be imported");
+            if (repeat === 0)
+                plan.maintenance.push({ ...base, kind: "once", startsAt: start, endsAt: end });
+            else if (repeat === 86_400_000)
+                plan.maintenance.push({ ...base, ...repeating, kind: "daily" });
+            else
+                plan.maintenance.push({
+                    ...base,
+                    ...repeating,
+                    kind: "weekly",
+                    weekdays: [at.getUTCDay()],
+                });
+        },
+    );
+    losses.report();
     return plan;
 }
 
@@ -251,7 +397,12 @@ export function parseCheckmateExport(json: unknown): Plan {
         throw new ImportError(
             "This is not a Checkmate export: it has no list of monitors. Use the monitors export (Export > JSON).",
         );
-    return parseCheckmate({ monitors: list });
+    const plan = parseCheckmate({ monitors: list });
+    warn(
+        plan,
+        "An export holds only monitors. Read them from your running Checkmate to bring notifications, status pages and maintenance too.",
+    );
+    return plan;
 }
 
 const parseJson = (text: string): unknown => {

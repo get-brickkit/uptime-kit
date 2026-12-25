@@ -1,9 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
-import { MIN_INTERVAL_SEC } from "../web/shared/logic";
-import { MONITOR_KINDS, secretUrl, type MonitorType } from "../web/shared/monitor-types";
+import { secretUrl, type MonitorType } from "../web/shared/monitor-types";
 import { ApiError } from "./api";
-import { normalizeConfig } from "./channels";
+import {
+    checkPlan,
+    comparePlan,
+    existingMonitors,
+    monitorInput,
+    pageInput,
+    windowInput,
+} from "./import-check";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
 import { parseGatusConfig } from "./import-gatus";
 import { isSqlite, parseKumaBackup, parseKumaDb } from "./import-kuma";
@@ -17,15 +23,7 @@ import {
 import { storable } from "./logic";
 import { dailyStats } from "./schema";
 import type { Net } from "./ssrf";
-import {
-    createWriteApi,
-    findChannel,
-    findMonitor,
-    message,
-    monitorFields,
-    statusOf,
-    type Call,
-} from "./writes";
+import { createWriteApi, findChannel, message, statusOf, type Call } from "./writes";
 
 export { ImportError, SOURCES } from "./import-plan";
 export type { ImportReport, ImportSource, Plan } from "./import-plan";
@@ -43,19 +41,14 @@ export interface ImportInput {
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 
-/**
- * A channel whose settings cannot be saved is skipped with the reason, so the preview says it too. Addresses are not
- * looked up here: one that is private is refused by the import itself, as for a monitor.
- */
-export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
-    const plan = await readPlan(input, net);
-    const channels = plan.channels.filter(({ name, kind, config }) => {
-        const { problem } = normalizeConfig(kind, config);
-        if (problem !== null) plan.skipped.push({ kind: "channel", name, reason: problem });
-        return problem === null;
-    });
-    return { ...plan, channels };
-}
+const cleaned = (plan: Plan) =>
+    JSON.parse(JSON.stringify(plan), (_, value) =>
+        typeof value === "string" ? storable(value) : value,
+    ) as Plan;
+
+/** The plan holds only what can be created: the rest is left out with the reason, so the preview says it too. */
+export const parseImport = async (input: ImportInput, net: Net): Promise<Plan> =>
+    checkPlan(cleaned(await readPlan(input, net)), net);
 
 async function readPlan(input: ImportInput, net: Net): Promise<Plan> {
     const { source } = input;
@@ -83,16 +76,10 @@ export interface ApplyContext {
     orgId: string;
 }
 
-const INTERVAL_NOTE = (min: number) =>
-    `Some monitors checked more often than every ${min} seconds. They were slowed to that.`;
-
 export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
     const writes = createWriteApi({ db, baseURL });
 
-    return async function applyImport(read: Plan, ctx: ApplyContext): Promise<ImportReport> {
-        const plan = JSON.parse(JSON.stringify(read), (_, value) =>
-            typeof value === "string" ? storable(value) : value,
-        ) as Plan;
+    return async function applyImport(plan: Plan, ctx: ApplyContext): Promise<ImportReport> {
         const { call, orgId } = ctx;
         const report: ImportReport = {
             created: { monitors: 0, channels: 0, pages: 0, windows: 0 },
@@ -105,6 +92,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
         const fail = (kind: string, name: string, cause: unknown) =>
             report.errors.push({ kind, name, error: message(cause) });
 
+        const there = await existingMonitors(db, orgId, plan);
         const channelIds = new Map<string, string>();
         for (const c of plan.channels) {
             try {
@@ -133,14 +121,13 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
 
         const monitorIds = new Map<string, string>();
         const fresh = new Set<string>();
-        let slowed = false;
         for (const m of plan.monitors) {
             const name = m.spec.name ?? "Monitor";
             try {
-                const fields = monitorFields(m.spec);
-                const existing = await findMonitor(db, orgId, fields);
+                const fields: Record<string, unknown> = monitorInput(m);
+                const existing = there.get(m.ref);
                 const type = (fields.type ?? "http") as MonitorType;
-                if (existing && MONITOR_KINDS[type].address !== "secret") {
+                if (existing) {
                     monitorIds.set(m.ref, existing.id);
                     report.skipped.push({
                         kind: "monitor",
@@ -149,58 +136,40 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                     });
                     continue;
                 }
-                const wanted = (fields.intervalSec as number | undefined) ?? 60;
-                if (wanted < MIN_INTERVAL_SEC) slowed = true;
                 const linked = m.channelRefs
                     .map((ref) => channelIds.get(ref))
                     .filter((id): id is string => id !== undefined);
-                const made = await call("monitor.create", {
+                const created = await call("monitor.create", {
                     ...fields,
-                    intervalSec: Math.max(wanted, MIN_INTERVAL_SEC),
-                    ...(m.paused ? { paused: true } : {}),
                     ...(linked.length ? { channelIds: [...new Set(linked)] } : {}),
                 });
-                monitorIds.set(m.ref, made.id);
+                monitorIds.set(m.ref, created.id);
                 fresh.add(m.ref);
                 report.created.monitors++;
-                const address = made.pushToken ? secretUrl(baseURL, type, made.pushToken) : null;
+                const address = created.pushToken
+                    ? secretUrl(baseURL, type, created.pushToken)
+                    : null;
                 if (address) report.pushUrls.push({ name, url: address });
             } catch (cause) {
                 fail("monitor", name, cause);
             }
         }
-        if (slowed) report.warnings.push(INTERVAL_NOTE(MIN_INTERVAL_SEC));
 
+        const idsOf = (refs: readonly string[]) => [
+            ...new Set(refs.flatMap((ref) => monitorIds.get(ref) ?? [])),
+        ];
         for (const p of plan.statusPages) {
             try {
-                const groups = p.groups
-                    .map((g) => ({
-                        name: g.name,
-                        monitorIds: [
-                            ...new Set(
-                                g.monitorRefs
-                                    .map((r) => monitorIds.get(r))
-                                    .filter((id): id is string => id !== undefined),
-                            ),
-                        ],
-                    }))
-                    .filter((g) => g.monitorIds.length > 0);
-                const data = {
-                    title: p.title,
-                    description: p.description ?? "",
-                    groups,
-                    ...(p.theme ? { theme: p.theme } : {}),
-                    ...(p.footer ? { footer: p.footer } : {}),
-                    ...(p.customCss ? { customCss: p.customCss } : {}),
-                    ...(p.noindex ? { noindex: true } : {}),
-                    ...(p.logoUrl ? { logoUrl: p.logoUrl } : {}),
-                };
+                const data = pageInput(p, idsOf);
                 let made;
                 try {
                     made = await writes.pages.create(call, { ...data, slug: p.slug });
                 } catch (cause) {
                     if (p.slug === undefined || statusOf(cause) !== 409) throw cause;
                     made = await writes.pages.create(call, data);
+                    report.warnings.push(
+                        `${p.title}: the address /status/${p.slug} is taken, so the page is at /status/${made.slug}.`,
+                    );
                 }
                 report.created.pages++;
                 if (p.domain) {
@@ -227,13 +196,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
 
         for (const w of plan.maintenance) {
             try {
-                const ids = [
-                    ...new Set(
-                        w.monitorRefs
-                            .map((r) => monitorIds.get(r))
-                            .filter((id): id is string => id !== undefined),
-                    ),
-                ];
+                const ids = idsOf(w.monitorRefs);
                 if (ids.length === 0) {
                     report.skipped.push({
                         kind: "window",
@@ -242,11 +205,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                     });
                     continue;
                 }
-                const { monitorRefs: _refs, ...rest } = w;
-                await call("maintenance.create", {
-                    ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)),
-                    monitorIds: ids,
-                });
+                await call("maintenance.create", windowInput(w, ids));
                 report.created.windows++;
             } catch (cause) {
                 fail("window", w.title, cause);
@@ -299,8 +258,10 @@ export function createImporter({
 }) {
     const apply = createApplier({ db, baseURL });
     const key = (orgId: string, token: string) => `import:${orgId}:${token}`;
+    const parse = async (orgId: string, input: ImportInput) =>
+        comparePlan(db, orgId, await parseImport(input, net));
     return {
-        parse: (input: ImportInput) => parseImport(input, net),
+        parse,
         apply,
         preview: async (orgId: string, input: ImportInput) => {
             const plan = await parseImport(input, net);
@@ -308,7 +269,7 @@ export function createImporter({
             await Effect.runPromise(
                 store.put(key(orgId, token), JSON.stringify(plan), PLAN_TTL_MS),
             );
-            return { token, ...previewOf(plan) };
+            return { token, ...previewOf(await comparePlan(db, orgId, plan)) };
         },
         confirm: async (ctx: ApplyContext, token: string) => {
             const kept = await Effect.runPromise(store.get(key(ctx.orgId, token)));
@@ -319,7 +280,8 @@ export function createImporter({
                     "That preview has expired. Upload the file again.",
                 );
             await Effect.runPromise(store.delete(key(ctx.orgId, token)));
-            return apply(JSON.parse(kept) as Plan, ctx);
+            // Monitors, pages and windows may have changed since the preview.
+            return apply(await comparePlan(db, ctx.orgId, JSON.parse(kept) as Plan), ctx);
         },
     };
 }

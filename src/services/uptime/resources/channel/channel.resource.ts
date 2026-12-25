@@ -17,7 +17,7 @@ import { dropUnset, error, oneOf, inOrg } from "../../shared";
 import { Network } from "../../context";
 import { uptime } from "../../uptime.service";
 
-const channelConfig = async (
+export const channelConfig = async (
     net: Net,
     kind: ChannelKind,
     input: unknown,

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import * as Brick from "@brickkit/core";
 import { eq } from "drizzle-orm";
@@ -296,3 +297,19 @@ export const crudOf = (account: Account, resource: string) => ({
         account.raw(`/api/uptime/${resource}/${id}`, { data }, "PATCH"),
     remove: (id: string) => account.raw(`/api/uptime/${resource}/${id}`, undefined, "DELETE"),
 });
+
+/** A `kuma.db` with these rows. The names of the tables and columns are Uptime Kuma's own. */
+export function dbOf(tables: Record<string, Record<string, unknown>[]>): Uint8Array {
+    const db = new Database(":memory:");
+    for (const [table, rows] of Object.entries(tables)) {
+        const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+        db.run(`CREATE TABLE "${table}" (${columns.map((c) => `"${c}"`).join(", ")})`);
+        const insert = db.prepare(
+            `INSERT INTO "${table}" VALUES (${columns.map(() => "?").join(", ")})`,
+        );
+        for (const r of rows) insert.run(...columns.map((c) => (r[c] ?? null) as never));
+    }
+    const bytes = db.serialize();
+    db.close();
+    return bytes;
+}

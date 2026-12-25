@@ -4,7 +4,7 @@ import * as Brick from "@brickkit/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { ApiError } from "../../api";
-import { ImportError } from "../../import";
+import { ImportError } from "../../import-plan";
 import { channels } from "./resources/channel/channels.table";
 import { monitors } from "./resources/monitor/monitors.table";
 import { Actor } from "./actor";

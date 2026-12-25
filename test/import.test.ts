@@ -113,6 +113,13 @@ function kumaDb(version: 1 | 2): Uint8Array<ArrayBuffer> {
         "INSERT INTO monitor_maintenance (maintenance_id, monitor_id) VALUES (1, 2), (2, 2), (2, 3)",
     );
 
+    db.run(
+        "CREATE TABLE maintenance_status_page (id INTEGER PRIMARY KEY, maintenance_id INTEGER, status_page_id INTEGER)",
+    );
+    db.run(
+        "INSERT INTO maintenance_status_page (maintenance_id, status_page_id) VALUES (1, 1), (2, 1)",
+    );
+
     const beat = db.prepare(
         "INSERT INTO heartbeat (important, monitor_id, status, time, ping) VALUES (0, ?, ?, ?, ?)",
     );
@@ -207,9 +214,8 @@ describe("Uptime Kuma backup", () => {
             expect(s.reason).not.toContain("SECRETTOKEN");
         }
         expect(made.warnings).toContain(
-            "n1: the custom title was not copied. Wakebird titles its own alerts.",
+            "Channel settings that were not copied: n1 (custom title), n2 (custom headers in the URL)",
         );
-        expect(made.warnings).toContain("n2: the custom headers in its URL were not copied.");
         expect(made.warnings.join()).not.toContain("HDRSECRET");
     });
 
@@ -350,7 +356,7 @@ describe("Gatus config", () => {
             method: "POST",
             body: '{"ping":true}',
             headers: [{ name: "Authorization", value: "Bearer abc" }],
-            acceptedStatus: "200-299",
+            acceptedStatus: "100-299",
             keyword: "pong",
             keywordMode: "include",
             intervalSec: 30,
@@ -651,7 +657,7 @@ describeDatabase("importing", () => {
         const report = await ann.call("/api/uptime/import-apply", { token });
         expect(report.errors).toEqual([]);
         expect(await x.rows(monitors)).toMatchObject([
-            { name: "Website", tags: [{ name: `${"x".repeat(29)}\ufffd` }] },
+            { name: "Website", tags: [{ name: "x".repeat(29) }] },
         ]);
     });
 
@@ -678,12 +684,13 @@ describeDatabase("importing", () => {
         ).toHaveLength(2);
     });
 
-    it("applies Gatus: a placeholder URL is reported as an error and the rest goes on, with the weekly window and its interval", async () => {
+    it("applies Gatus: a placeholder URL is left out before the import and the rest goes on, with the weekly window and its interval", async () => {
         const x = await open();
         const ann = await x.signUp();
         const p = await previewOf(x, ann, { source: "gatus", text: fixture("gatus.yaml") });
         const report = await ann.call("/api/uptime/import-apply", { token: p.token });
-        expect(report.errors.map((e: any) => `${e.kind}:${e.name}`)).toEqual(["channel:Discord"]);
+        expect(p.skipped.map((s: any) => `${s.kind}:${s.name}`)).toContain("channel:Discord");
+        expect(report.errors).toEqual([]);
         expect(report.created).toMatchObject({ channels: 2, windows: 1 });
         const windows = await x.rows(maintenance);
         expect(windows[0]).toMatchObject({
@@ -752,6 +759,41 @@ describeDatabase("importing", () => {
         const again = await apply(ann);
         expect(again.created.monitors).toBe(0);
         expect(await x.rows(dailyStats)).toHaveLength(4);
+    });
+
+    it("creates both when two monitors of one file watch the same target, and says when a page moved", async () => {
+        const x = await open();
+        const [ann, bob] = [await x.signUp(), await x.signUp()];
+        const text = JSON.stringify({
+            monitorList: [
+                { id: 1, name: "Up", type: "http", url: "https://site.example.com/" },
+                {
+                    id: 2,
+                    name: "Says hello",
+                    type: "keyword",
+                    keyword: "hello",
+                    url: "https://site.example.com/",
+                },
+            ],
+        });
+        const run = async () => {
+            const { token } = await previewOf(x, ann, { source: "uptime-kuma", text });
+            return ann.call("/api/uptime/import-apply", { token });
+        };
+        expect((await run()).created.monitors).toBe(2);
+        const again = await run();
+        expect(again.created.monitors).toBe(0);
+        expect(again.skipped).toHaveLength(2);
+
+        const file = { name: "kuma.db", bytes: kumaDb(1) };
+        const reports = [];
+        for (const who of [ann, bob]) {
+            const { token } = await previewOf(x, who, { source: "uptime-kuma" }, file);
+            reports.push(await who.call("/api/uptime/import-apply", { token }));
+        }
+        const moved = /Acme status: the address \/status\/main is taken, so the page is at /;
+        expect(reports[0].warnings.some((w: string) => moved.test(w))).toBe(false);
+        expect(reports[1].warnings.some((w: string) => moved.test(w))).toBe(true);
     });
 
     it("lets a member preview but not apply", async () => {
@@ -831,6 +873,14 @@ describeDatabase("importing", () => {
                                 repeat: 604_800_000,
                                 monitors: ["66a000000000000000000001"],
                             },
+                            {
+                                name: "Nightly",
+                                active: true,
+                                start: "2026-08-01T01:00:00Z",
+                                end: "2026-08-01T03:00:00Z",
+                                repeat: 604_800_000,
+                                monitorIds: ["66a000000000000000000002"],
+                            },
                         ],
                     });
                 return new Response("missing", { status: 404 });
@@ -846,6 +896,12 @@ describeDatabase("importing", () => {
                 password: "hunter2-hunter2",
             });
             expect(p.counts).toMatchObject({ monitors: 2, channels: 1, pages: 1, windows: 1 });
+            // Checkmate's page does not show the title and times of a window. Wakebird's would.
+            expect(p.skipped).toContainEqual({
+                kind: "window",
+                name: "Patch",
+                reason: "it would show on the status page Example, where it was not public",
+            });
             expect(seen[0]).toMatchObject({ path: "/api/v1/auth/login" });
             expect(JSON.parse(seen[0]!.body)).toEqual({
                 email: "me@example.com",
@@ -920,7 +976,7 @@ describeDatabase("importing", () => {
             content: fixture("gatus.yaml"),
             dryRun: true,
         });
-        expect(dry.data).toMatchObject({ dryRun: true, counts: { monitors: 8, channels: 3 } });
+        expect(dry.data).toMatchObject({ dryRun: true, counts: { monitors: 8, channels: 2 } });
         expect(dry.text).not.toContain("hooks.slack.com");
         expect(await x.rows(monitors)).toHaveLength(0);
         const done = await tool(x, key, "import_config", {
