@@ -218,6 +218,17 @@ describe("the channel edit form", () => {
             Message.SucceededMutation({ op: "updateChannel", scope: "channelset:c1" }),
         ).model;
         expect([late.editing, late.fields["channelset.name"]]).toEqual(["c2", "Second"]);
+        const monitor = Message.SucceededMutation({ op: "updateMonitor", scope: "form:list" });
+        expect(update(second, monitor).model.editing).toBe("c2");
+    });
+
+    it("does not open again on the old values while it still saves", () => {
+        const closed = update(save(opened(ntfy)).model, Message.ClickedCancelEdit()).model;
+        const early = update(closed, Message.ClickedEditChannel({ id: "c1" })).model;
+        expect(early.editing).toBeNull();
+        const done = Message.SucceededMutation({ op: "updateChannel", scope: "channelset:c1" });
+        const later = update(update(early, done).model, Message.ClickedEditChannel({ id: "c1" }));
+        expect(later.model.editing).toBe("c1");
     });
 });
 

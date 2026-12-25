@@ -804,7 +804,8 @@ export const update = (model: Model, message: Message): Result =>
         },
         ClickedEditChannel: ({ id }) => {
             const c = model.channels.find((x) => x.id === id);
-            return c
+            // While it still saves, the list holds the old values, and the answer would close the form.
+            return c && !model.busy.includes(`channelset:${id}`)
                 ? {
                       model: {
                           ...model,
@@ -1068,7 +1069,9 @@ export const update = (model: Model, message: Message): Result =>
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
                 editing:
-                    op === "updateMonitor" || (channelId !== null && !elsewhere)
+                    (op === "updateMonitor" &&
+                        !model.channels.some((c) => c.id === model.editing)) ||
+                    (channelId !== null && !elsewhere)
                         ? null
                         : model.editing,
                 tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
