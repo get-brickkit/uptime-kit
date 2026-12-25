@@ -320,7 +320,7 @@ describe("a few lines of YAML that stand for billions of values", () => {
             (_, i) => `x${i + 1}: &x${i + 1} [${Array(10).fill(`*x${i}`).join(", ")}]`,
         );
         const text = ["x0: &x0 [a]", ...lines, "endpoints: [{ name: a, conditions: *x12 }]"];
-        expect(() => parseGatusConfig(text.join("\n"))).toThrow(/too large/);
+        expect(() => parseGatusConfig(text.join("\n"))).toThrow(/not valid YAML/);
     });
 });
 

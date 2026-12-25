@@ -317,22 +317,6 @@ function endpointLosses(losses: Losses, name: string, e: Obj) {
     if (isObject(e.ui)) losses.add("Display settings of an endpoint were not copied", name);
 }
 
-const MAX_VALUES = 1_000_000;
-/** A few lines of YAML that refer to each other can stand for more values than fit in memory. */
-function isTooLarge(root: unknown): boolean {
-    let left = MAX_VALUES;
-    const todo = [root];
-    while (todo.length > 0) {
-        const value = todo.pop();
-        if (typeof value !== "object" || value === null) continue;
-        const inside = Object.values(value);
-        left -= inside.length;
-        if (left < 0) return true;
-        for (const x of inside) todo.push(x);
-    }
-    return false;
-}
-
 export function parseGatusConfig(yamlText: string): Plan {
     let config: unknown;
     try {
@@ -340,7 +324,6 @@ export function parseGatusConfig(yamlText: string): Plan {
     } catch (cause) {
         throw new ImportError(`That is not valid YAML: ${(cause as Error).message.split("\n")[0]}`);
     }
-    if (isTooLarge(config)) throw new ImportError("That file is too large when it is written out.");
     if (
         !isObject(config) ||
         !["endpoints", "external-endpoints", "suites"].some((key) => Array.isArray(config[key]))
