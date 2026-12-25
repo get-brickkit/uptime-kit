@@ -1,6 +1,7 @@
 import { and, asc, between, desc, eq, gte, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
+import { averaged, meanTiming, Timing, TIMING_PARTS, timingOf } from "../web/shared/timing";
 import { DAY_MS, isActive, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import {
@@ -71,6 +72,7 @@ export const MonitorView = Schema.Struct({
             certDaysLeft: Num,
             error: Schema.NullOr(Schema.String),
             at: Schema.Number,
+            timing: Schema.NullOr(Timing),
         }),
     ),
     heartbeats: Schema.Array(Heartbeat),
@@ -85,7 +87,18 @@ export const Overview = Schema.Struct({
 });
 
 export const Detail = Schema.Struct({
-    series: Schema.Array(Schema.Struct({ t: Schema.Number, latencyMs: Num, down: Schema.Boolean })),
+    series: Schema.Array(
+        Schema.Struct({
+            t: Schema.Number,
+            latencyMs: Num,
+            down: Schema.Boolean,
+            timing: Schema.NullOr(Timing),
+        }),
+    ),
+    /** The average of each part over the last 24 hours. */
+    timing: Schema.NullOr(Timing),
+    /** Which checks `timing` is of: the failed ones only when none succeeded. */
+    avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
     incidents: Schema.Array(
         Schema.Struct({
@@ -162,7 +175,24 @@ type Beat = [
     status: number | null,
     certDaysLeft: number | null,
     error: string | null,
+    parts: Parts,
 ];
+
+/** A check's timing without its names, in the order of `TIMING_PARTS`. */
+type Parts = (number | null)[];
+type CompactCheck = [
+    checkedAt: number,
+    ok: boolean,
+    maintenance: boolean,
+    latencyMs: number,
+    parts: Parts,
+];
+const timingParts = sql`json_build_array(${sql.join(
+    TIMING_PARTS.map(([part]) => checks[part]),
+    sql`, `,
+)})`;
+const namedParts = (parts: Parts) =>
+    Object.fromEntries(TIMING_PARTS.map(([part], i) => [part, parts[i] ?? null])) as Timing;
 
 /** The monitors under maintenance at `now`. Works out each window once, however many monitors ask. */
 const quietAt = (ws: Window[], now: number) => {
@@ -221,10 +251,14 @@ export function createQueries(db: any) {
             total: 0,
         });
 
+    // The same choice as `averaged`, in SQL.
+    const measured = sql`coalesce(${checks.dnsMs}, ${checks.connectMs}, ${checks.tlsMs}, ${checks.waitMs}, ${checks.downloadMs}) is not null`;
     const dayFigures = {
         total: sql<string>`count(*)`.as("day_total"),
         up: sql<string>`count(*) filter (where ${checks.ok})`.as("day_up"),
-        latency: sql<string | null>`avg(${checks.latencyMs}) filter (where ${checks.ok})`.as(
+        latency: sql<
+            string | null
+        >`coalesce(avg(${checks.latencyMs}) filter (where ${checks.ok} and ${measured}), avg(${checks.latencyMs}) filter (where ${checks.ok}))`.as(
             "day_latency",
         ),
     };
@@ -248,6 +282,7 @@ export function createQueries(db: any) {
                     status: checks.status,
                     certDaysLeft: checks.certDaysLeft,
                     error: checks.error,
+                    parts: timingParts.as("parts"),
                 })
                 .from(checks)
                 .where(eq(checks.monitorId, monitors.id))
@@ -256,7 +291,7 @@ export function createQueries(db: any) {
                 .as("latest");
             const beats = db
                 .select({
-                    list: sql`coalesce(json_agg(json_build_array(${latest.ok}, ${latest.latencyMs}, ${latest.checkedAt}, ${latest.maintenance}, ${latest.status}, ${latest.certDaysLeft}, ${latest.error}) order by ${latest.checkedAt} desc), '[]')`.as(
+                    list: sql`coalesce(json_agg(json_build_array(${latest.ok}, ${latest.latencyMs}, ${latest.checkedAt}, ${latest.maintenance}, ${latest.status}, ${latest.certDaysLeft}, ${latest.error}, ${latest.parts}) order by ${latest.checkedAt} desc), '[]')`.as(
                         "list",
                     ),
                 })
@@ -352,6 +387,7 @@ export function createQueries(db: any) {
                       certDaysLeft: last[5],
                       error: last[6],
                       at: last[2],
+                      timing: timingOf((part) => namedParts(last[7])[part]),
                   }
                 : null,
             heartbeats: beats
@@ -380,34 +416,19 @@ export function createQueries(db: any) {
             if (!own) return null;
             const since = now - DAY_MS;
             const BUCKET = 10 * 60_000;
-            const buckets = db
-                .select({
-                    key: sql`(${checks.checkedAt} - ${since}::bigint) / ${BUCKET}::bigint`.as(
-                        "key",
-                    ),
-                    sum: sql`coalesce(sum(${checks.latencyMs}) filter (where ${checks.ok}), 0)`.as(
-                        "sum",
-                    ),
-                    n: sql`count(*) filter (where ${checks.ok})`.as("n"),
-                    down: sql`bool_or(not ${checks.ok} and not ${checks.maintenance})`.as("down"),
-                })
-                .from(checks)
-                .where(and(eq(checks.monitorId, id), gte(checks.checkedAt, since)))
-                .groupBy(sql`1`)
-                .as("buckets");
+            const compact = json(
+                sql`coalesce(json_agg(json_build_array(${checks.checkedAt}, ${checks.ok}, ${checks.maintenance}, ${checks.latencyMs}, ${timingParts}) order by ${checks.checkedAt}), '[]')`,
+            );
             const [[found], dailyOf, list] = yield* Effect.all(
                 [
                     q(
                         () =>
                             db
-                                .select({
-                                    list: json(
-                                        sql`coalesce(json_agg(json_build_array(${buckets.key}, ${buckets.sum}, ${buckets.n}, ${buckets.down}) order by ${buckets.key}), '[]')`,
-                                    ),
-                                })
-                                .from(buckets) as Promise<
-                                { list: [key: number, sum: number, n: number, down: boolean][] }[]
-                            >,
+                                .select({ list: compact })
+                                .from(checks)
+                                .where(
+                                    and(eq(checks.monitorId, id), gte(checks.checkedAt, since)),
+                                ) as Promise<{ list: CompactCheck[] }[]>,
                     ),
                     daily([id], now, 30),
                     q(
@@ -422,17 +443,48 @@ export function createQueries(db: any) {
                 ],
                 { concurrency: "unbounded" },
             );
-            const series = found!.list.map(([key, total, n, down]) => ({
-                t: since + key * BUCKET,
-                latencyMs: n === 0 ? null : Math.round(total / n),
-                down,
+            const rows = found!.list.map(([checkedAt, ok, maintenance, latencyMs, parts]) => ({
+                checkedAt,
+                ok,
+                maintenance,
+                latencyMs,
+                ...namedParts(parts),
             }));
+            type Check = (typeof rows)[number];
+            const buckets = new Map<number, { ok: Check[]; failed: Check[]; down: boolean }>();
+            for (const r of rows) {
+                const key = Math.floor((r.checkedAt - since) / BUCKET);
+                const b = buckets.get(key) ?? { ok: [], failed: [], down: false };
+                (r.ok ? b.ok : b.failed).push(r);
+                if (!r.ok && !r.maintenance) b.down = true;
+                buckets.set(key, b);
+            }
+            const series = [...buckets].map(([key, b]) => {
+                const timed = averaged(b.ok);
+                return {
+                    t: since + key * BUCKET,
+                    latencyMs: timed.length
+                        ? Math.round(timed.reduce((sum, r) => sum + r.latencyMs, 0) / timed.length)
+                        : null,
+                    down: b.down,
+                    timing: meanTiming(b.ok.length ? b.ok : b.failed),
+                };
+            });
+            const counted = rows.filter((r) => !r.maintenance);
+            const good = counted.filter((r) => r.ok);
+            const timing = meanTiming(good.length ? good : counted);
             const days = dailyOf(id).map((d) => ({
                 day: d.day,
                 uptime: uptimePct(d.up, d.total),
             }));
             return {
                 series,
+                timing,
+                avgTimingOf: timing
+                    ? good.length
+                        ? ("successful" as const)
+                        : ("failed" as const)
+                    : null,
                 days,
                 incidents: list.map((i) => ({
                     id: i.id,
