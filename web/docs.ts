@@ -338,7 +338,7 @@ If the server asks for a password, enter the login as \`user:password\`.
 
 A down is sent as \`failure\`, a reminder as \`warning\`, a recovery as \`success\` and a test as \`info\`.
 
-A send fails when any service fails. When some services got the alert and others failed, Wakebird tries up to 8 times, which takes about 2 minutes. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
+A send fails when any service fails. When some services got the alert and others failed, Wakebird tries up to 8 times, which takes about 2 minutes. With a configuration key, it also tries only 8 times when the Apprise server does not answer in time, because some services may have the alert. The Apprise URLs of one channel have 15 seconds together. With Apprise URLs, a retry goes only to the URLs that failed. With a configuration key, the Apprise server does the sending, so a retry goes to every service again: a service that works can get the same alert several times while another is broken.
 
 Apprise can also deliver a notice and warn that it skipped an entry of your setup. Such an alert counts as sent, because sending it again cannot repair the setup: Wakebird only writes a line to its log. **Send test** fails on that warning, so send one after every change. With Apprise URLs, Apprise does not report a bad target inside a URL, such as the second topic in \`ntfy://host/good/bad.topic!\`: the test passes. With a configuration key, the test fails on it.
 
