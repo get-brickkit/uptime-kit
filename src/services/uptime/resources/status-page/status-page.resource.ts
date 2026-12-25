@@ -37,6 +37,23 @@ const needsMail = (wanted: unknown, current: string) =>
         );
     });
 
+/** Brick reads `null` as a setting left out, so an update of nothing but nulls arrives here empty. */
+const needsChange = (data: Record<string, unknown>) => {
+    if (Object.values(data).some((value) => value !== undefined)) return;
+    const lists = {
+        theme: PAGE_THEMES,
+        design: DESIGN_IDS,
+        corners: CORNERS,
+        width: WIDTHS,
+        history: HISTORY,
+    };
+    error.BAD_REQUEST(
+        `Nothing to change. Leave a setting out instead of sending null. ${Object.entries(lists)
+            .map(([name, values]) => `${name} is one of: ${values.join(", ")}.`)
+            .join(" ")}`,
+    );
+};
+
 export const statusPage = Brick.crud(uptime, {
     name: "statusPage",
     table: statusPages,
@@ -123,6 +140,7 @@ export const statusPage = Brick.crud(uptime, {
         },
         beforeUpdate: function* ({ id, data, tx }) {
             const org = (yield* Actor).org.id;
+            needsChange(data);
             cleanCss(data);
             if (data.slug !== undefined) {
                 const taken = (yield* tx

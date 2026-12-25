@@ -14,8 +14,8 @@
 }
 
 /*
- * Every rule here is as strong as the one Signal has for the same part, and no stronger: what
- * tells the themes apart is inside :where(), which counts for nothing. So an owner's custom CSS,
+ * Every rule here is as strong as one class and one element, like Signal's own, and no stronger
+ * (test/designs.test.ts counts): the rest is inside :where(), which counts for nothing. So an owner's custom CSS,
  * which comes last, wins over a theme the way it always won over Signal.
  */
 
@@ -82,12 +82,16 @@
     --accent: var(--l-accent);
     --up: var(--l-up);
     --on-up: var(--l-on-up);
+    --fill: var(--l-fill);
+    --on-fill: var(--l-on-fill);
 }
 @media (prefers-color-scheme: dark) {
     .skin:where([data-brand]) {
         --accent: var(--d-accent);
         --up: var(--d-up);
         --on-up: var(--d-on-up);
+        --fill: var(--d-fill);
+        --on-fill: var(--d-on-fill);
     }
 }
 /* As strong as the rule in style.css that sets the green of a page that is always light or dark. */
@@ -95,25 +99,33 @@
     --accent: var(--l-accent);
     --up: var(--l-up);
     --on-up: var(--l-on-up);
+    --fill: var(--l-fill);
+    --on-fill: var(--l-on-fill);
 }
 .skin[data-brand][data-theme="dark"] {
     --accent: var(--d-accent);
     --up: var(--d-up);
     --on-up: var(--d-on-up);
+    --fill: var(--d-fill);
+    --on-fill: var(--d-on-fill);
 }
 .skin:where([data-brand]) {
     --btn-ink: var(--brand);
     --on-ink: var(--on-brand);
 }
 /* Only when the brand stands for "Operational": the green keeps the tint it has. */
-.skin:where([data-up]) .tone-up {
+:where(.skin[data-up]) .tone-up {
     --cbg: color-mix(in srgb, var(--up) 5%, var(--surface));
 }
-:where(.pub[data-up]) .pub-banner.tone-up {
+:where(.pub[data-up]) .pub-banner:where(.tone-up) {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--up) 30%, transparent);
 }
 .pub:where([data-brand]) {
     box-shadow: inset 0 3px 0 var(--brand);
+}
+/* An edge, for a brand colour close to the page's. As strong as the button's own rule. */
+.pub:where([data-brand]) .btn:where(.primary) {
+    border-color: color-mix(in srgb, var(--on-brand) 25%, var(--brand));
 }
 
 /* The owner's choices that every theme takes. */
@@ -142,7 +154,8 @@
     --mono: var(--font);
     font-family: var(--font);
 }
-:where(.pub[data-type="serif"]) :is(h1, h2, .pub-summary strong) {
+:where(.pub[data-type="serif"]) :is(h1, h2),
+:where(.pub[data-type="serif"] .pub-summary) strong {
     font-family: var(--serif);
 }
 
@@ -156,6 +169,10 @@
 :where(.pub[data-skin]) .tone-maintenance,
 :where(.pub[data-skin]) .tone-idle {
     --cbg: color-mix(in srgb, var(--c) 5%, var(--surface));
+}
+/* The app's grey is too weak on a badge's tint. */
+:where(.pub[data-skin]) .tone-idle {
+    --c: var(--muted);
 }
 :where(.pub[data-skin]) .pub-section {
     margin-bottom: var(--s-8);
@@ -196,20 +213,14 @@
 :where(.pub[data-skin]) li.pub-incident {
     background: color-mix(in srgb, var(--down) 7%, var(--surface));
 }
-:where(.pub[data-skin]) li.pub-incident.maintenance {
+:where(.pub[data-skin]) li.pub-incident:where(.maintenance) {
     background: color-mix(in srgb, var(--maintenance) 7%, var(--surface));
 }
-:where(.pub[data-skin] .pub-events) .pub-list:has(.pub-incident) {
+:where(.pub[data-skin] .pub-events) .pub-list:where(:has(.pub-incident)) {
     border-color: color-mix(in srgb, var(--down) 35%, var(--line));
 }
-:where(.pub[data-skin] .pub-events) .pub-list:has(.maintenance) {
+:where(.pub[data-skin] .pub-events) .pub-list:where(:has(.maintenance)) {
     border-color: color-mix(in srgb, var(--maintenance) 35%, var(--line));
-}
-:where(.pub[data-events="aside"] .pub-aside) .pub-list > li.pub-incident {
-    border-color: color-mix(in srgb, var(--down) 45%, var(--line));
-}
-:where(.pub[data-events="aside"] .pub-aside) .pub-list > li.pub-incident.maintenance {
-    border-color: color-mix(in srgb, var(--maintenance) 45%, var(--line));
 }
 .pub-group-head {
     display: flex;
@@ -221,13 +232,15 @@
 :where(.pub[data-skin]) .pub-post strong {
     font-weight: 600;
 }
-.pub:where([data-skin]) > .pub-foot {
+.pub:where([data-skin]) > footer {
     margin-top: var(--s-8);
+}
+:where(.pub[data-skin]) .pub-foot {
     padding-top: var(--s-5);
     border-top: 1px solid var(--line);
 }
 /* On its own tint like a problem: green text is too weak on some of the page colours. */
-:where(.pub[data-skin]) .pub-subscribe + .done {
+:where(.pub[data-skin] .pub-subscribe) + .done {
     padding: var(--s-2) var(--s-3);
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--up) 5%, var(--surface));
@@ -269,7 +282,7 @@
     stroke: var(--c);
     stroke-width: 2;
 }
-.legend .pub-mark {
+:where(.legend) .pub-mark {
     width: 13px;
     height: 13px;
 }
@@ -327,13 +340,12 @@
     font-size: 22px;
     font-weight: 650;
     letter-spacing: -0.02em;
-    overflow-wrap: anywhere;
 }
 :where(.pub[data-type="serif"]) .pub-brand h1 {
     font-size: clamp(28px, 4vw, 36px);
     font-weight: 600;
 }
-:where(.pub[data-skin]) .pub-brand .pub-logo {
+:where(.pub[data-skin] .pub-brand) .pub-logo {
     max-height: 32px;
     margin: 0;
 }
@@ -405,6 +417,7 @@
     margin: 0 calc(-1 * var(--gutter)) var(--s-8);
     overflow: hidden;
     background: var(--band);
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--on-band) 15%, transparent);
     color: var(--on-band);
     text-align: center;
 }
@@ -414,7 +427,7 @@
     height: 100%;
 }
 /* A scrim between the picture and the words, so the title reads on any picture. */
-:where(.pub[data-head="band"]) .pub-cover ~ .pub-head-in {
+:where(.pub[data-head="band"] .pub-cover) ~ .pub-head-in {
     background: rgb(0 0 0 / 0.55);
     color: #fff;
 }
@@ -431,7 +444,6 @@
     font-size: clamp(26px, 4.5vw, 40px);
     font-weight: 700;
     letter-spacing: -0.02em;
-    overflow-wrap: anywhere;
 }
 :where(.pub[data-head="band"]) .pub-logo {
     max-height: 72px;
@@ -442,7 +454,7 @@
     font-size: 18px;
     font-weight: 600;
 }
-:where(.pub[data-head="band"]) .pub-head .muted {
+:where(.pub[data-head="band"] .pub-head) .muted {
     max-width: 60ch;
     color: inherit;
 }
@@ -485,18 +497,18 @@
     color: var(--on-state);
     font-size: 17px;
 }
-:where(.pub[data-summary="bar"]) .pub-summary.tone-up {
+:where(.pub[data-summary="bar"]) .pub-summary:where(.tone-up) {
     color: var(--on-up, var(--on-state));
 }
-:where(.pub[data-summary="bar"]) .pub-summary .pub-mark {
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark {
     width: 20px;
     height: 20px;
     fill: currentColor;
 }
-:where(.pub[data-summary="bar"]) .pub-summary .pub-mark-glyph {
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark-glyph {
     stroke: var(--c);
 }
-:where(.pub[data-summary="bar"]) .pub-summary .pub-mark-ring {
+:where(.pub[data-summary="bar"] .pub-summary) .pub-mark-ring {
     stroke: currentColor;
 }
 .pub-summary-note {
@@ -505,47 +517,21 @@
     grid-column: 2;
     font-size: var(--t-base);
 }
-/* A theme that fills its bar with the brand colour while all is well. */
-:where(.pub[data-fill][data-summary="bar"]) .pub-summary.tone-up {
-    background: var(--l-fill);
-    color: var(--l-on-fill);
+/* A theme that fills its bar with the brand colour while all is well. The edge keeps a colour close to the page's in sight. */
+:where(.pub[data-fill]) .pub-summary:where(.tone-up) {
+    background: var(--fill);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-fill) 25%, transparent);
+    color: var(--on-fill);
 }
-:where(.pub[data-fill][data-summary="bar"]) .pub-summary.tone-up .pub-mark-glyph {
-    stroke: var(--l-fill);
-}
-@media (prefers-color-scheme: dark) {
-    :where(.pub[data-fill][data-summary="bar"]) .pub-summary.tone-up {
-        background: var(--d-fill);
-        color: var(--d-on-fill);
-    }
-    :where(.pub[data-fill][data-summary="bar"]) .pub-summary.tone-up .pub-mark-glyph {
-        stroke: var(--d-fill);
-    }
-}
-:where(.pub[data-fill][data-theme="light"][data-summary="bar"]) .pub-summary.tone-up {
-    background: var(--l-fill);
-    color: var(--l-on-fill);
-}
-:where(.pub[data-fill][data-theme="light"][data-summary="bar"])
-    .pub-summary.tone-up
-    .pub-mark-glyph {
-    stroke: var(--l-fill);
-}
-:where(.pub[data-fill][data-theme="dark"][data-summary="bar"]) .pub-summary.tone-up {
-    background: var(--d-fill);
-    color: var(--d-on-fill);
-}
-:where(.pub[data-fill][data-theme="dark"][data-summary="bar"])
-    .pub-summary.tone-up
-    .pub-mark-glyph {
-    stroke: var(--d-fill);
+:where(.pub[data-fill] .pub-summary.tone-up) .pub-mark-glyph {
+    stroke: var(--fill);
 }
 /* Over a header image the bar sits on the picture's lower edge. */
-:where(.pub[data-head="row"][data-summary="bar"])
-    .pub-head:has(.pub-cover):has(+ main > .pub-summary) {
+.pub:where([data-head="row"][data-summary="bar"])
+    > .pub-head:where(:has(.pub-cover):has(+ main > .pub-summary)) {
     margin-bottom: 0;
 }
-:where(.pub[data-head="row"][data-summary="bar"]) .pub-head:has(.pub-cover) + main > .pub-summary {
+:where(.pub[data-head="row"][data-summary="bar"] .pub-head:has(.pub-cover) + main) > .pub-summary {
     position: relative;
     margin: -28px var(--s-5) var(--s-8);
     box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.45);
@@ -559,11 +545,11 @@
     padding: var(--s-8) 0 48px;
     text-align: center;
 }
-:where(.pub[data-summary="hero"]) .pub-summary .pub-mark {
+:where(.pub[data-summary="hero"] .pub-summary) .pub-mark {
     width: 72px;
     height: 72px;
 }
-:where(.pub[data-summary="hero"]) .pub-summary .pub-mark-glyph {
+:where(.pub[data-summary="hero"] .pub-summary) .pub-mark-glyph {
     stroke-width: 1.6;
 }
 :where(.pub[data-summary="hero"]) .pub-summary h2 {
@@ -589,7 +575,7 @@
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--c) 7%, var(--bg));
 }
-:where(.pub[data-summary="soft"]) .pub-summary .pub-mark {
+:where(.pub[data-summary="soft"] .pub-summary) .pub-mark {
     width: 24px;
     height: 24px;
 }
@@ -633,7 +619,7 @@
 :where(.pub[data-summary="chart"]) .pub-summary-head {
     font-size: var(--t-lg);
 }
-:where(.pub[data-summary="chart"]) .pub-summary-head .pub-mark {
+:where(.pub[data-summary="chart"] .pub-summary-head) .pub-mark {
     width: 22px;
     height: 22px;
 }
@@ -656,7 +642,7 @@
     justify-content: space-between;
     gap: var(--s-1) var(--s-4);
 }
-:where(.pub[data-skin]) .pub-overall .days {
+:where(.pub[data-skin] .pub-overall) .days {
     height: 40px;
 }
 
@@ -672,7 +658,6 @@
 }
 .pub-name {
     min-width: 0;
-    overflow-wrap: anywhere;
 }
 .pub-end {
     display: flex;
@@ -700,7 +685,7 @@
     font-size: var(--t-xs);
     font-weight: 600;
 }
-.pub-onecard h3 ~ h3 {
+:where(.pub-onecard h3) ~ h3 {
     border-top: 1px solid var(--line);
 }
 :where(.pub[data-list="card"] .pub-onecard) .pub-list {
@@ -727,13 +712,13 @@
 :where(.pub[data-list="grid"] .pub-group) .pub-list > li {
     padding: var(--s-4) var(--s-4) var(--s-3);
 }
-:where(.pub[data-list="grid"] .pub-group) .pub-list > li:last-child:nth-child(odd) {
+:where(.pub[data-list="grid"] .pub-group) .pub-list > li:where(:last-child:nth-child(odd)) {
     grid-column: 1 / -1;
 }
 :where(.pub[data-list="grid"]) .days {
     height: 30px;
 }
-:where(.pub[data-list="grid"]) .pub-section .days {
+:where(.pub[data-list="grid"] .pub-section) .days {
     gap: 1px;
 }
 
@@ -752,7 +737,7 @@
 :where(.pub[data-list="tiles"]) .pub-monitor {
     gap: var(--s-1);
 }
-:where(.pub[data-list="tiles"]) .pub-monitor.is-down {
+:where(.pub[data-list="tiles"] .pub-group) .pub-list > li:where(.is-down) {
     border-color: color-mix(in srgb, var(--down) 55%, var(--line));
 }
 .pub-under {
@@ -763,7 +748,7 @@
 :where(.pub[data-list="tiles"]) .pub-under {
     padding-left: 24px;
 }
-:where(.pub[data-list="tiles"]) .days {
+:where(.pub[data-list="tiles"] .pub-group) .days {
     height: 22px;
     margin-top: var(--s-2);
 }
@@ -795,9 +780,6 @@
 :where(.pub[data-list="hairlines"]) .days {
     height: 44px;
 }
-:where(.pub[data-list="hairlines"]) .pub-word.tone-up {
-    color: var(--accent);
-}
 
 /* Services: two columns of names with their state in words. */
 :where(.pub[data-list="words"] .pub-group) .pub-list {
@@ -806,7 +788,7 @@
 :where(.pub[data-list="words"] .pub-group) .pub-list > li {
     padding: var(--s-4) var(--s-5);
 }
-:where(.pub[data-list="words"] .pub-group) .pub-list > li:last-child:nth-child(odd) {
+:where(.pub[data-list="words"] .pub-group) .pub-list > li:where(:last-child:nth-child(odd)) {
     grid-column: 1 / -1;
 }
 :where(.pub[data-list="words"]) .pub-monitor {
@@ -825,14 +807,14 @@
     grid-row: 1 / 3;
     align-self: center;
 }
-:where(.pub[data-list="words"]) .pub-end .pub-mark {
+:where(.pub[data-list="words"] .pub-end) .pub-mark {
     width: 20px;
     height: 20px;
 }
 :where(.pub[data-list="words"]) .pub-under {
     grid-column: 1;
 }
-:where(.pub[data-list="words"]) .pub-under .tone-up {
+:where(.pub[data-list="words"] .pub-under) .pub-word:where(.tone-up) {
     color: var(--muted);
     font-weight: 400;
 }
@@ -869,7 +851,7 @@
 :where(.pub[data-list="dense"]) .pub-monitor strong {
     font-weight: 400;
 }
-:where(.pub[data-list="dense"]) .pub-monitor:not(.is-up) strong {
+:where(.pub[data-list="dense"]) .pub-monitor:where(:not(.is-up)) strong {
     font-weight: 600;
 }
 :where(.pub[data-list="dense"]) .days {
@@ -910,7 +892,6 @@
     padding-top: var(--s-3);
     font-size: 22px;
     letter-spacing: -0.02em;
-    overflow-wrap: anywhere;
 }
 :where(.pub[data-list="split"] .pub-group) .pub-list {
     align-content: start;
@@ -948,7 +929,13 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
-:where(.pub[data-events="aside"]) .pub-aside .pub-post-head {
+:where(.pub[data-events="aside"] .pub-aside) .pub-list > li:where(.pub-incident) {
+    border-color: color-mix(in srgb, var(--down) 45%, var(--line));
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-list > li:where(.maintenance) {
+    border-color: color-mix(in srgb, var(--maintenance) 45%, var(--line));
+}
+:where(.pub[data-events="aside"] .pub-aside) .pub-post-head {
     flex-wrap: wrap;
 }
 @container (max-width: 719px) {
@@ -957,7 +944,7 @@
         gap: 0;
     }
     /* On a bad day what is wrong comes first. */
-    .pub-aside:has(.pub-incident:not(.maintenance)) {
+    :where(.pub-aside:has(.pub-incident:not(.maintenance))) {
         order: -1;
     }
 }
@@ -1261,12 +1248,7 @@ p.preview-box {
     background: var(--surface);
 }
 .mini[data-fill] .m-sum {
-    background: var(--l-fill);
-}
-@media (prefers-color-scheme: dark) {
-    .mini[data-fill] .m-sum {
-        background: var(--d-fill);
-    }
+    background: var(--fill);
 }
 .mini[data-summary="hero"] .m-sum {
     flex-direction: column;

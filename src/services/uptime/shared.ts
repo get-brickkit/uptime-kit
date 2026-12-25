@@ -20,7 +20,9 @@ export const BrandColor = Schema.String.check(
 );
 /** An https address of an image for a public page, or empty. */
 export const ImageUrl = Schema.String.check(
-    Schema.isPattern(new RegExp(LOGO_PATTERN)),
+    Schema.isPattern(new RegExp(LOGO_PATTERN), {
+        expected: "an https address of an image, or an empty string for none",
+    }),
     Schema.isMaxLength(2000),
 );
 

@@ -156,6 +156,14 @@ suite("status page settings", () => {
             { headerUrl: 'https://x.test/"onerror=1' },
         ])
             await expectStatus(await pages.update(plain.id, bad), 400);
+        const image = await (await pages.update(plain.id, { headerUrl: "http://x.test/a" })).text();
+        expect(image).toContain("an https address of an image");
+        expect(image).not.toContain("^(https");
+        for (const setting of ["design", "theme", "brandColor", "title"]) {
+            const nothing = await pages.update(plain.id, { [setting]: null });
+            await expectStatus(nothing.clone(), 400);
+            expect(await nothing.text()).toContain(`design is one of: ${DESIGN_IDS.join(", ")}.`);
+        }
         const look = {
             design: "banner",
             brandColor: "#7c3aed",
@@ -547,6 +555,11 @@ suite("MCP page settings and badges", () => {
         const unknown = await rpc(x, key, "update_status_page", { slug: "t", design: "neon" });
         expect(unknown.isError).toBe(true);
         for (const design of DESIGN_IDS) expect(unknown.data).toContain(design);
+        const none = await rpc(x, key, "update_status_page", { slug: "t", design: null });
+        expect(none.isError).toBe(true);
+        expect(none.data).toContain(DESIGN_IDS.join(", "));
+        const image = await rpc(x, key, "update_status_page", { slug: "t", headerUrl: "http://x" });
+        expect(image.data).toContain("an https address of an image");
         const colour = await rpc(x, key, "update_status_page", { slug: "t", brandColor: "orange" });
         expect(colour).toMatchObject({ isError: true });
         expect(colour.data).toContain("hex");

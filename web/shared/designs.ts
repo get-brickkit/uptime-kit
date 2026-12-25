@@ -518,12 +518,10 @@ export function lookOf(settings: LookSettings): Look {
         colors["--band"] = brand || design.light.accent;
         colors["--on-band"] = onColor(brand || design.light.accent);
     }
-    if (design.fill) {
-        attributes.fill = "set";
+    if (design.fill && brand !== "") {
+        attributes.fill = "brand";
         for (const mode of MODES) {
-            const { accent } = design[mode];
-            const fill =
-                brand === "" ? accent : brandIsCalm(brand, mode) ? brand : STATE_COLORS[mode].up;
+            const fill = brandIsCalm(brand, mode) ? brand : STATE_COLORS[mode].up;
             colors[`--${mode[0]}-fill`] = fill;
             colors[`--${mode[0]}-on-fill`] = onColor(fill);
         }

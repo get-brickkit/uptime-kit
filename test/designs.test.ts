@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Html } from "foldkit";
 import { emptyModel, update, view, AppRoute, Message } from "../web/app";
 import { pageSettingsPayload } from "../web/forms";
@@ -32,6 +34,50 @@ const mix = (a: string, share: number, b: string) =>
         )
         .join("")}`;
 
+const sheet = (name: string) =>
+    [
+        ...readFileSync(join(import.meta.dir, `../web/${name}.css`), "utf8")
+            .replace(/\/\*[\s\S]*?\*\//g, "")
+            .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+    ].flatMap(([, selectors, body]) =>
+        selectors!
+            .split(/,(?![^(]*\))/)
+            .map((s) => ({ selector: s.trim().replace(/\s+/g, " "), body: body! })),
+    );
+const rules = [...sheet("style"), ...sheet("themes")];
+
+/** How many classes and attributes a selector counts for: what is in :where() counts for none. */
+const classes = (selector: string) => {
+    let s = selector;
+    for (let at = s.indexOf(":where("); at >= 0; at = s.indexOf(":where(")) {
+        let end = at + 7;
+        for (let depth = 1; depth > 0; end++) depth += s[end] === "(" ? 1 : s[end] === ")" ? -1 : 0;
+        s = s.slice(0, at) + s.slice(end);
+    }
+    s = s.replace(/:is\(([^,)]*)[^)]*\)/g, "$1").replace(/:(has|not)\(/g, " ");
+    return (s.match(/\.[\w-]+|\[[^\]]+\]|(?<!:):[\w-]+/g) ?? []).length;
+};
+
+describe("the themes' sheet", () => {
+    it("is no stronger than Signal's, so that custom CSS wins over a theme too", () => {
+        expect(classes(":where(.a .b:has(.c)) .d > li:where(.e)")).toBe(1);
+        expect(classes(".a:is(.b, .c):has(.d)")).toBe(3);
+        // Each of these answers a rule of style.css that is as strong.
+        const answers = [
+            /^\.skin\[data-brand\]\[data-theme="(light|dark)"\]$/,
+            /^\.pub:where\(.*\)(:where\(.*\))? > \.pub-head(:where\(.*\))?$/,
+            /^\.pub\[data-theme\]:where\(/,
+            /:is\(\.pub-incident, \.pub-post\)$/,
+            /\.btn:where\(\.primary\)$/,
+        ];
+        const strong = sheet("themes")
+            .filter(({ selector }) => /pub|skin/.test(selector) && !/pub-try/.test(selector))
+            .filter(({ selector }) => classes(selector) > 1)
+            .filter(({ selector }) => !answers.some((known) => known.test(selector)));
+        expect(strong.map(({ selector }) => selector)).toEqual([]);
+    });
+});
+
 describe("the themes", () => {
     it("are ten, and Signal is what a page has until it chooses", () => {
         expect(DESIGN_IDS).toHaveLength(10);
@@ -49,6 +95,10 @@ describe("the themes", () => {
                     for (const text of [p.ink, p.muted, p.accent])
                         expect(contrast(text, under)).toBeGreaterThanOrEqual(4.5);
                 if (DESIGNS[id].app) return;
+                // The grey tag of a notice, on its own tint.
+                expect(contrast(p.muted, mix(p.muted, 0.05, p.surface))).toBeGreaterThanOrEqual(
+                    4.5,
+                );
                 for (const state of Object.values(states)) {
                     // The word, and the mark drawn with the surface's colour in it.
                     expect(contrast(state, p.surface)).toBeGreaterThanOrEqual(4.5);
@@ -128,12 +178,45 @@ describe("a brand colour", () => {
             brandNotes({ ...DEFAULT_LOOK, brandColor: "#ea580c", brandUp: true }).join(),
         ).toContain("stays green in both modes");
         expect(Object.keys(orange.colors).join()).not.toMatch(/warn|down|maintenance/);
-        // Ribbon fills its bar with the brand while all is well, and never with a warning colour.
+    });
+
+    it("in no theme gives Operational and Outage one colour, and colours Operational only when asked", () => {
+        for (const design of DESIGN_IDS)
+            for (const [m, mode] of [
+                ["l", "light"],
+                ["d", "dark"],
+            ] as const) {
+                const { up, down } = STATE_COLORS[mode];
+                for (const red of [STATE_COLORS.light.down, STATE_COLORS.dark.down, "#ff0000"])
+                    for (const brandUp of [false, true]) {
+                        const { colors } = look(red, { design, brandUp });
+                        expect(colors[`--${m}-up`]).toBe(up);
+                        expect(colors[`--${m}-fill`] ?? up).toBe(up);
+                        expect(up as string).not.toBe(down);
+                    }
+                const allowed = brandReadsAsUp("#7c3aed", mode, DESIGNS[design][mode].surface);
+                expect(look("#7c3aed", { design }).colors[`--${m}-up`]).toBe(up);
+                expect(look("#7c3aed", { design, brandUp: true }).colors[`--${m}-up`]).toBe(
+                    allowed ? "#7c3aed" : up,
+                );
+            }
+        // The sheets give the word that colour and no other: never the accent, which is any brand.
+        for (const { selector, body } of rules)
+            if (/tone-up|pub-word|pub-state/.test(selector) && !selector.includes("data-fill"))
+                expect({ selector, body }).toEqual({
+                    selector,
+                    body: expect.not.stringMatching(/(^|[\s;])(color|--c):[^;]*--(accent|brand)/),
+                });
+    });
+
+    it("fills Ribbon's bar while all is well, and never with a warning colour", () => {
         const ribbon = { design: "ribbon" };
         expect(look("#7c3aed", ribbon).colors["--l-fill"]).toBe("#7c3aed");
         // An area with white text on it, so it need not be readable as text itself.
         expect(look("#2563eb", ribbon).colors["--d-fill"]).toBe("#2563eb");
         expect(look("#dc2626", ribbon).colors["--l-fill"]).toBe(STATE_COLORS.light.up);
+        // Without a brand colour the bar is the green of every other theme.
+        expect(lookOf({ ...DEFAULT_LOOK, ...ribbon }).attributes.fill).toBeUndefined();
     });
 });
 

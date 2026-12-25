@@ -2818,9 +2818,11 @@ ui-menu-item.danger {
 .pub {
     --pub-bg: #f3f5f8;
     --w: 740px;
+    /* A long word breaks rather than widen the page or be cut off. */
+    overflow-wrap: anywhere;
     min-height: 100vh;
     background: var(--pub-bg);
-    /* Never less than 80px below the footer, or the fixed badge covers its last lines on a phone. */
+    /* Never less than 80px below the footer: the badge sits there. */
     padding: clamp(48px, 8vw, 96px) var(--gutter) max(clamp(48px, 8vw, 96px), 80px);
 }
 @media (prefers-color-scheme: dark) {
@@ -3377,6 +3379,13 @@ ui-menu-item.danger {
     transition:
         border-color 0.15s ease,
         transform 0.15s ease;
+}
+/* At the end of a status page, not over it: it must not cover what a service's state is. */
+div:has(> .pub) {
+    position: relative;
+}
+.pub ~ .built-with {
+    position: absolute;
 }
 .built-with:hover {
     border-color: #444a56;
