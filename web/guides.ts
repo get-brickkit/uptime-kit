@@ -121,6 +121,7 @@ export const GUIDES: readonly Guide[] = [
             "Sign-in with a client certificate, OAuth2 or NTLM, and proxies. The monitor is imported without them, so it may report down until you change it.",
             "Email settings: Wakebird sends mail from its own server, so only the first recipient is kept.",
             "Custom message texts and webhook bodies, status page logos, certificate alerts (add a certificate monitor).",
+            "Status pages that are not published: anyone could open them in Wakebird.",
             "The Uptime Kuma login, its API keys and its general settings.",
             "The preview names each monitor, channel and page that loses something.",
             "Checks run no more often than the plan's minimum: faster monitors are slowed to it and the report says so.",
@@ -203,7 +204,7 @@ export const GUIDES: readonly Guide[] = [
         ],
         leaves: [
             "Endpoints with a scheme Wakebird cannot check are listed as left out.",
-            "Client settings such as OAuth2, a proxy or an SSH tunnel, and alert overrides for a group. The preview names the endpoints.",
+            "Client settings such as OAuth2, a proxy or an SSH tunnel: the preview names the endpoints. Alert overrides for a group: it names the provider and the groups.",
             'Conditions with no equivalent are dropped with a warning. An exact body match becomes "contains".',
             "Gatus stores no history that can be read from the config, so charts start empty.",
             "Checks run no more often than the plan's minimum, so a 10 second interval is slowed to it.",

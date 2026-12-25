@@ -15,6 +15,7 @@ import {
     warn,
     type Plan,
 } from "./import-plan";
+import { MAX_PATTERN } from "./regex";
 import { DNS_TYPES } from "./schema";
 import { guardedRequest, type Net } from "./ssrf";
 import { slugOf, type MonitorSpec } from "./writes";
@@ -175,7 +176,13 @@ export function parseCheckmate(data: CheckmateData): Plan {
                 if (headers.length) spec.headers = headers;
                 if (bool(m.useAdvancedMatching) && str(m.expectedValue)) {
                     const op = MATCH[str(m.matchMethod)] ?? "==";
-                    if (str(m.jsonPath)) {
+                    const pattern = op === "regex" ? str(m.expectedValue) : "";
+                    if (pattern && (!str(m.jsonPath) || pattern.length > MAX_PATTERN))
+                        losses.add(
+                            "The regular expression cannot be used on this answer, so the answer is not compared",
+                            name,
+                        );
+                    else if (str(m.jsonPath)) {
                         spec.jsonPath = losses.cut(str(m.jsonPath), 200, name, "JSON path");
                         spec.jsonOp = op;
                         spec.jsonExpected = losses.cut(

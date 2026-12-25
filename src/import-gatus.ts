@@ -210,8 +210,14 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
             }
             const core = pat?.replace(/^\*+|\*+$/g, "") ?? unwrap(right);
             const parts = pat === null ? [core] : core.split("*");
-            if (parts.length > 1 || (pat === null && spec.type !== "dns")) change();
-            const longest = parts.sort((a, b) => b.length - a.length)[0]!;
+            const longest = parts.toSorted((a, b) => b.length - a.length)[0]!;
+            // Without one of its parts, a text that must be absent would refuse more answers than before.
+            if (longest === "" || (op === "!=" && parts.length > 1)) {
+                drop();
+                continue;
+            }
+            const isLoose = pat !== null && pat.startsWith("*") && pat.endsWith("*");
+            if (parts.length > 1 || (!isLoose && (pat !== null || spec.type !== "dns"))) change();
             spec.keyword = losses.cut(longest, 200, name, "keyword");
             spec.keywordMode = op === "==" ? "include" : "exclude";
         } else if (/^\[BODY\][.[]/i.test(left) && isHttp) {
@@ -388,7 +394,7 @@ export function parseGatusConfig(yamlText: string): Plan {
             if (setting("description")) losses.add("Alert texts were not copied", name);
             if (setting("minimum-reminder-interval"))
                 losses.add("Reminders were not copied. Set them on the monitor", name);
-            if ((toNumber(setting("success-threshold")) ?? 2) !== 2)
+            if ((toNumber(setting("success-threshold")) ?? 2) > 2)
                 losses.add("Wakebird reports a recovery after the first good check", name);
         }
         return {
@@ -480,7 +486,7 @@ export function parseGatusConfig(yamlText: string): Plan {
 
             if (e.enabled === false)
                 losses.add("Disabled in Gatus, so these are imported paused", label);
-            for (const text of [url, str(e.body), JSON.stringify(e.headers ?? {})])
+            for (const text of [url, str(e.body), JSON.stringify([e.headers, e.conditions])])
                 if (ENV.test(text))
                     losses.add(
                         "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put the real value in after the import",

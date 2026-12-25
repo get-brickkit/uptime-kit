@@ -454,6 +454,37 @@ suites: nope
         expect(skipped(plan)).toEqual(["monitor:Every suite:the list could not be read"]);
     });
 
+    it("Gatus: keeps a usable body condition after one that says nothing, and names what became looser", () => {
+        const plan = parseGatusConfig(`
+endpoints:
+  - { name: later, url: "https://a.example.com", conditions: ['[BODY] != ""', "[BODY] == pat(*ok*)"] }
+  - { name: parts, url: "https://b.example.com", conditions: ["[BODY] != pat(*error*code*)"] }
+  - { name: start, url: "https://c.example.com", conditions: ["[BODY] == pat(ok*)", "[BODY].v == \${VERSION}"] }
+`);
+        expect(plan.monitors.map((m) => m.spec.keyword)).toEqual(["ok", undefined, "ok"]);
+        expect(warned(plan, "Conditions that Wakebird cannot check")).toBe(
+            "later ([BODY]), parts ([BODY])",
+        );
+        expect(warned(plan, "Conditions were replaced")).toBe("start ([BODY])");
+        expect(warned(plan, "Monitors with a ${...} placeholder")).toBe("start");
+    });
+
+    it("Checkmate: does not look for a regular expression as if it were text", () => {
+        const plan = parseCheckmateExport([
+            {
+                id: "1",
+                name: "Api",
+                type: "http",
+                url: "https://api.example.com",
+                useAdvancedMatching: true,
+                matchMethod: "regex",
+                expectedValue: "^ok.*$",
+            },
+        ]);
+        expect(plan.monitors[0]!.spec.keyword).toBeUndefined();
+        expect(warned(plan, "The regular expression cannot be used")).toBe("Api");
+    });
+
     it("Uptime Kuma: reads a long JSON path at once, and cuts CSS by its bytes", () => {
         const query = (id: number, jsonPath: string) => site(id, { type: "json-query", jsonPath });
         const started = performance.now();

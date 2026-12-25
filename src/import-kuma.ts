@@ -433,13 +433,14 @@ function familyOf(monitors: unknown) {
         return parent?.type === "group" ? parent : undefined;
     };
     const above = (m: Row): Row[] => {
-        const list: Row[] = [];
-        for (let p = parentOf(m); p && !list.includes(p); p = parentOf(p)) list.push(p);
-        return list;
+        const seen = new Set<Row>();
+        for (let p = parentOf(m); p && !seen.has(p); p = parentOf(p)) seen.add(p);
+        return [...seen];
     };
     return {
         parentOf,
         above,
+        monitors: rows.filter((m) => m.type !== "group"),
         groups: rows.filter((m) => m.type === "group"),
         isGroup: (id: unknown) => byId.get(String(id))?.type === "group",
         nameOf: (id: unknown) => {
@@ -498,6 +499,9 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
     });
 
     const imported = new Set(plan.monitors.map((m) => m.ref));
+    const usedGroups = new Set(
+        family.monitors.filter((m) => imported.has(`m:${m.id}`)).flatMap(family.above),
+    );
     for (const g of family.groups) {
         const name = nameOf(g);
         const parent = family.parentOf(g);
@@ -514,7 +518,7 @@ function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
             );
         if (text(g, "description") || (Array.isArray(g.tags) && g.tags.length > 0))
             losses.add("The description and tags of a group were not copied", name);
-        if (!family.within(g.id).some((m) => imported.has(`m:${m.id}`)))
+        if (!usedGroups.has(g))
             plan.skipped.push({
                 kind: "monitor",
                 name,
@@ -714,7 +718,7 @@ function readMonitor(
 }
 
 function jsonQuery(losses: Losses, name: string, m: Row, spec: MonitorSpec) {
-    const path = text(m, "jsonPath", "json_path");
+    const path = text(m, "jsonPath", "json_path") || "$";
     if (!SIMPLE_PATH.test(path))
         losses.add(
             "The JSON query is an expression, and Wakebird reads a plain path such as data.items[0].status. Check these",
@@ -1073,10 +1077,12 @@ function readKumaDb(db: Database, now: number): Plan {
                 latencySum: Math.max(0, Math.round(lat)),
             });
     };
+    let isUnread = false;
     const days = (sql: string): Row[] => {
         try {
             return db.query(sql).all(since) as Row[];
         } catch {
+            isUnread = true;
             warn(plan, "Some of the history could not be read and was left out.");
             return [];
         }
@@ -1104,7 +1110,7 @@ function readKumaDb(db: Database, now: number): Plan {
                  FROM heartbeat WHERE time >= ? GROUP BY monitor_id, day`,
         ))
             add(r.monitor_id, r.day, r.total, r.up, r.lat);
-    if (plan.history.length === 0 && plan.monitors.length > 0)
+    if (!isUnread && plan.history.length === 0 && plan.monitors.length > 0)
         warn(
             plan,
             "This database has no heartbeats from the last 90 days, so no history was carried over.",
