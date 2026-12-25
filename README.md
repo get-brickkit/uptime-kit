@@ -101,6 +101,8 @@ bun run db:migrate
 bun run dev            # API on :4000, page on :5179
 ```
 
+To run it as a server does, without Vite: `bun run build`, then `bun run start` (API and page on one port, and it applies `drizzle/` first).
+
 Tests use a database of their own, which they empty before each test:
 
 ```sh
