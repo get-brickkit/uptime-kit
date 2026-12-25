@@ -4,7 +4,9 @@ import { ApiError, type ReadApi } from "./api";
 import { MCP_WRITE_SCOPE } from "./auth";
 import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
-import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
+import { MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
+import { CORNERS, DESIGNS, DESIGN_IDS, HISTORY, WIDTHS } from "../web/shared/designs";
+import { BrandColor, ImageUrl, oneOf } from "./services/uptime/shared";
 import {
     CHANNEL_KINDS,
     DNS_TYPES,
@@ -19,6 +21,8 @@ import { Actor } from "./services/uptime/actor";
 import { callAs } from "./services/uptime/call";
 import { Importer, Reads, Settings, Writes } from "./services/uptime/context";
 
+export { oneOf };
+
 export const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
 export const id = (what: string) =>
     Schema.String.check(Schema.isMaxLength(100)).annotate({ description: what });
@@ -26,7 +30,6 @@ export const ids = (description: string) =>
     Schema.Array(Schema.String.check(Schema.isMaxLength(100)))
         .check(Schema.isMaxLength(100))
         .annotate({ description });
-export const oneOf = (values: readonly string[]) => Schema.Literals(values);
 
 export const CHANNEL_HELP = CHANNEL_KINDS.map(
     (kind) =>
@@ -191,10 +194,9 @@ export const GROUPS = Schema.optional(
 );
 export const PAGE_SETTINGS = {
     logoUrl: Schema.optional(
-        Schema.String.check(
-            Schema.isPattern(new RegExp(LOGO_PATTERN)),
-            Schema.isMaxLength(2000),
-        ).annotate({ description: "An https address of a logo for the header. Empty for none" }),
+        ImageUrl.annotate({
+            description: "An https address of a logo for the header. Empty for none",
+        }),
     ),
     footer: Schema.optional(
         Schema.String.check(Schema.isMaxLength(MAX_FOOTER)).annotate({
@@ -207,7 +209,38 @@ export const PAGE_SETTINGS = {
                 "CSS for the public page, up to 10 KB. @import, remote url() and backslash escapes are removed",
         }),
     ),
-    theme: Schema.optional(oneOf(PAGE_THEMES)),
+    theme: Schema.optional(
+        oneOf(PAGE_THEMES).annotate({
+            description: "Light, dark, or auto to follow the visitor's system",
+        }),
+    ),
+    design: Schema.optional(
+        oneOf(DESIGN_IDS).annotate({
+            description: `The page's theme, its whole layout. ${DESIGN_IDS.map((id) => `${id}: ${DESIGNS[id].about}`).join(" ")}`,
+        }),
+    ),
+    brandColor: Schema.optional(
+        BrandColor.annotate({
+            description:
+                "The brand colour as six hex digits, such as #7c3aed. An empty string removes it. Text on it is chosen for you",
+        }),
+    ),
+    brandUp: Schema.optional(
+        Schema.Boolean.annotate({
+            description:
+                "Show Operational in the brand colour instead of green. Ignored where the colour looks like a warning",
+        }),
+    ),
+    corners: Schema.optional(oneOf(CORNERS)),
+    width: Schema.optional(oneOf(WIDTHS)),
+    history: Schema.optional(
+        oneOf(HISTORY).annotate({ description: "Show or hide the daily history" }),
+    ),
+    headerUrl: Schema.optional(
+        ImageUrl.annotate({
+            description: `An https address of a header image, used by these themes: ${DESIGN_IDS.filter((id) => DESIGNS[id].image).join(", ")}. Empty for none`,
+        }),
+    ),
     showCertExpiry: Schema.optional(
         Schema.Boolean.annotate({
             description: "Show the days left on certificates of cert monitors",

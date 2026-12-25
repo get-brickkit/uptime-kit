@@ -208,6 +208,13 @@ export const StatusPage = Schema.Struct({
     noindex: Schema.Boolean,
     locked: Schema.Boolean,
     emailUpdates: Schema.String,
+    design: Schema.String,
+    brandColor: Schema.String,
+    brandUp: Schema.Boolean,
+    corners: Schema.String,
+    width: Schema.String,
+    history: Schema.String,
+    headerUrl: Schema.String,
 });
 export type StatusPage = typeof StatusPage.Type;
 
@@ -265,6 +272,15 @@ export const PublicPage = Schema.Struct({
     footer: Schema.String,
     customCss: Schema.String,
     theme: Schema.String,
+    look: Schema.Struct({
+        design: Schema.String,
+        brandColor: Schema.String,
+        brandUp: Schema.Boolean,
+        corners: Schema.String,
+        width: Schema.String,
+        history: Schema.String,
+        headerUrl: Schema.String,
+    }),
     locked: Schema.Boolean,
     subscribe: Schema.Boolean,
     overall: Schema.String,
@@ -276,6 +292,7 @@ export const PublicPage = Schema.Struct({
                     name: Schema.String,
                     state: Schema.String,
                     uptime90d: NullNumber,
+                    uptime30d: NullNumber,
                     certDaysLeft: NullNumber,
                     days: Schema.Array(Day),
                 }),

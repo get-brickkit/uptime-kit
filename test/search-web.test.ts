@@ -4,6 +4,7 @@ import { Option } from "effect";
 import { Message, SESSION, emptyModel, update, type ModelType } from "../web/app";
 import { AppRoute } from "../web/route";
 import type { MonitorView, StatusPage } from "../web/schemas";
+import { DEFAULT_LOOK } from "../web/shared/designs";
 import { canSearch, enterKey, LIMIT, results, shortcut } from "../web/search";
 import { SearchMessage, type SearchMessage as Sent } from "../web/search-model";
 import { commandMenu } from "../web/view/search";
@@ -75,6 +76,7 @@ const statusPage = (title: string): StatusPage => ({
     noindex: false,
     locked: false,
     emailUpdates: "off",
+    ...DEFAULT_LOOK,
 });
 
 const signedIn = (extra: Partial<ModelType> = {}): ModelType => ({
