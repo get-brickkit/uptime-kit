@@ -162,7 +162,8 @@ export const SignInWithProvider = Command.define("SignInWithProvider", {
             const here = location.pathname;
             const setup = here === "/setup";
             const agent = oauthQuery();
-            const back = returnTo ?? (["/signin", "/signup", "/setup"].includes(here) ? "/" : here);
+            const wayIn = ["/", "/signin", "/signup", "/setup"].includes(here);
+            const back = wayIn ? (returnTo ?? "/") : here;
             return authRequest(
                 "sign-in/social",
                 {

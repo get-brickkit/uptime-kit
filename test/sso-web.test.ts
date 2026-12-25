@@ -40,6 +40,17 @@ const at = (
     ...more,
 });
 
+const withSearch = (search: string, run: () => void) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", { value: { search }, configurable: true });
+    try {
+        run();
+    } finally {
+        if (before) Object.defineProperty(globalThis, "location", before);
+        else delete (globalThis as { location?: unknown }).location;
+    }
+};
+
 const PAGES = [
     at(AppRoute.SignIn()),
     at(AppRoute.SignUp(), { edition: "cloud", signUpOpen: true }),
@@ -87,18 +98,24 @@ describe("provider buttons", () => {
 
 describe("what a failed sign-in says", () => {
     it("is on the sign-in page, and on the setup page that takes its place", () => {
-        const before = Object.getOwnPropertyDescriptor(globalThis, "location");
-        const location = { search: "?error=access_denied" };
-        Object.defineProperty(globalThis, "location", { value: location, configurable: true });
-        try {
+        withSearch("?error=access_denied", () => {
             for (const setupNeeded of [false, true]) {
                 const text = textOf(at(AppRoute.SignIn(), { setupNeeded }));
                 expect(text).toContain("The sign-in was cancelled at the provider.");
             }
-        } finally {
-            if (before) Object.defineProperty(globalThis, "location", before);
-            else delete (globalThis as { location?: unknown }).location;
-        }
+        });
+    });
+
+    it("follows a signed-in person, whose link failed, to the profile page", () => {
+        const user = { id: "u", email: "a@example.com", name: "A" };
+        const goes = () =>
+            update(at(AppRoute.SignIn()), Message.LoadedSession({ user })).commands?.at(-1);
+        withSearch("?error=state_mismatch", () =>
+            expect(goes()).toMatchObject({
+                args: { href: "/settings/profile?error=state_mismatch" },
+            }),
+        );
+        withSearch("", () => expect(goes()).toMatchObject({ args: { href: "/" } }));
     });
 
     it("is gone once another way in worked", () => {

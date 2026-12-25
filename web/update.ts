@@ -61,6 +61,7 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
+import { ssoError } from "./view/sso";
 
 type Result = Update.Return<Model, Message>;
 const isAuthRoute = (route: AppRoute) =>
@@ -81,6 +82,12 @@ const clearPrefix = <T>(record: Readonly<Record<string, T>>, ...prefixes: string
     Object.fromEntries(
         Object.entries(record).filter(([key]) => !prefixes.some((p) => key.startsWith(p))),
     );
+
+/** Linking a provider can fail onto /signin with a reason. The profile page is where that person reads it. */
+const signedInHome = () => {
+    const search = typeof location === "undefined" ? "" : location.search;
+    return ssoError(search) === null ? "/" : `/settings/profile${search}`;
+};
 
 /** What a settings tab shows that belongs to the person, not the team. */
 const tabCommands = (route: AppRoute) => {
@@ -300,7 +307,7 @@ export const update = (model: Model, message: Message): Result =>
                       model: { ...model, session: SESSION.SignedIn, user },
                       commands: [
                           ...reload({ ...model, session: SESSION.SignedIn, user }),
-                          ...(isAuthRoute(model.route) ? [Navigate({ href: "/" })] : []),
+                          ...(isAuthRoute(model.route) ? [Navigate({ href: signedInHome() })] : []),
                       ],
                   },
         SucceededAuth: ({ user }) => ({

@@ -367,6 +367,37 @@ describe.skipIf(!hasDatabase)("sign-in with a provider", () => {
         expect(await s.teamsOf(planted.id)).toHaveLength(0);
     });
 
+    // Being on a team counts as proof of an address (see src/sso.ts) because joining needs the invitation's id.
+    it("shows the id of an invitation to no one who could misuse it", async () => {
+        const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
+        const id = await s.invite("victim@example.com", "admin");
+        const org = `organizationId=${s.team.id}`;
+        const seen = async (cookie: string) => {
+            const answers = [];
+            for (const path of [
+                `organization/list-invitations?${org}`,
+                `organization/get-full-organization?${org}`,
+                "organization/list-user-invitations",
+                `organization/get-invitation?id=${id}`,
+            ])
+                answers.push(
+                    await (
+                        await s.x.send(`/api/auth/${path}`, "GET", undefined, { cookie })
+                    ).text(),
+                );
+            return answers.join("\n");
+        };
+        const colleague = await signIn(s.x, { email: "dee@example.org" });
+        expect(await s.teamsOf(colleague.user!.id)).toMatchObject([{ role: "member" }]);
+        expect(await seen(colleague.cookie)).not.toContain(id);
+        const admin = await s.x.signIn("admin@example.com", PASSWORD);
+        expect(await seen(admin.cookie)).toContain(id);
+        // Someone who made an account with the invited address first, and knows no id.
+        const planted = await s.x.signUp("victim@example.com");
+        const list = await planted.raw("/api/auth/organization/list-user-invitations");
+        await expectStatus(list, 403);
+    });
+
     it("refuses a token that is not the one this sign-in asked for", async () => {
         const s = await server({ SSO_ALLOWED_DOMAINS: "example.org" });
         const claims = { email: "dee@example.org" };
