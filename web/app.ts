@@ -7,6 +7,7 @@ import {
     LoadPublic,
     LoadSession,
     Navigate,
+    readClaimed,
     readCollapsed,
 } from "./commands";
 import { docBySlug } from "./docs";
@@ -33,6 +34,7 @@ import {
     signUp,
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
+import { claimedNotice } from "./view/sso";
 import { statusDemo, statusPage } from "./view/status";
 import { invite } from "./view/team";
 import type { H } from "./view/ui";
@@ -42,7 +44,10 @@ export type { Model as ModelType };
 
 export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const route = urlToRoute(url);
-    const model = emptyModel(route, Date.now(), readCollapsed());
+    const model = {
+        ...emptyModel(route, Date.now(), readCollapsed()),
+        claimed: readClaimed(),
+    };
     return route._tag === "Status"
         ? { model, commands: [LoadPublic({ slug: route.slug })] }
         : {
@@ -136,6 +141,7 @@ export const view = (model: Model, h: H): Document => {
             [
                 h.a([h.Href("#main"), h.Class("skip")], ["Skip to content"]),
                 body(model, h, screen),
+                claimedNotice(h, model),
                 ...(screen === "Landing" ||
                 screen === "Guide" ||
                 screen === "Guides" ||

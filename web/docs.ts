@@ -369,7 +369,7 @@ It must match exactly, so set \`BASE_URL\` to the address you open in the browse
 
 On a self-hosted server a provider does not open the door by itself. These people get in:
 
-- Someone who already has an account with the same email address, and is on a team.
+- Someone whose account is linked to the provider. How an account that exists already gets linked is below.
 - Someone with a pending invitation for that address. A new person joins the team at once, with the role of the invitation. Someone who already has an account opens the invitation and accepts it.
 - Someone whose address is in a domain you list in \`SSO_ALLOWED_DOMAINS\`. They join the first team as \`SSO_DEFAULT_ROLE\`. Only the exact domain counts: \`example.com\` does not cover \`sub.example.com\`.
 
@@ -383,17 +383,38 @@ Wakebird uses the email address from a provider only when the provider says it i
 
 Some providers do not say. Then nobody new can sign in, and you have two ways out: make the provider send \`email_verified\`, or set \`OIDC_TRUST_EMAIL=1\`. Set it only when people cannot choose or change their own address at the provider. It does not override a provider that says an address is not verified.
 
-If an account was made with your address but never joined a team, Wakebird does not link your provider to it, because it cannot know who made it. Sign in with its password, or reset the password, then link the provider under Settings, Profile. If passwords are turned off on the server, turn them on until that is done.
+## Your team has accounts already
+
+An account made with a password has an address that nobody checked. So Wakebird does not hand it to a provider by itself: whoever made it could be someone else who knows its password.
+
+1. Set up the provider and restart. Leave passwords on.
+2. Each person signs in as before, opens Settings, Profile, and links the provider there. The address must be the same.
+3. When everyone has done that, you can turn passwords off.
+
+An account that a provider made needs no linking.
 
 ## Your sign-in methods
 
 Settings, Profile lists the ways you can sign in. You can link another provider, with the same email address, and remove one. The last one cannot be removed. Signing in with a removed provider can link it back, because the address is still yours. To stop it for good, block the account at the provider. Removing one asks for a sign-in from the last 24 hours.
 
+An account belongs to one person at each provider. If your company gives an old address to a new person, the provider sends a new identity with it, and Wakebird refuses it. Remove the old person from the team. The same happens to you when your account at the provider was deleted and made again: sign in another way and remove the old link first.
+
 ## Turn passwords off
 
 Set \`PASSWORD_SIGN_IN=off\` to hide and refuse password sign-in and password resets. Wakebird then needs at least one provider, or it does not start. Passkeys and API keys keep working, and agents can still connect.
 
-Sign in with the provider once before you turn passwords off, to see that it works. If it stops working later, remove the variable and restart.
+Link first, then turn passwords off. When someone who has not linked the provider then signs in with it, Wakebird gives them the account, but deletes its old password, passkeys, sessions and connected agents first, and tells them. Nobody had proven that those were theirs. Their place on the team, the monitors and the team's API keys stay.
+
+## When the provider is gone
+
+An owner can always get back in, also one who never had a password:
+
+1. Remove \`PASSWORD_SIGN_IN\` and restart. Passwords work again.
+2. On the sign-in page choose **Forgot your password?** and enter your address.
+3. Open the link in the email. Without a mail server, the link is in the server's log. It works for an hour.
+4. Choose a password and sign in.
+
+A provider that does not answer stops only its own button. The server says so in its log when it starts, and the button works again when the provider does.
 
 ## Google
 
@@ -472,7 +493,8 @@ Microsoft Entra does not send \`email_verified\`, so it needs \`OIDC_TRUST_EMAIL
 | --- | --- |
 | The provider says the redirect address is wrong | \`BASE_URL\` and the redirect address at the provider |
 | "Ask an admin of this server to invite you" | There is no invitation for this address, or it has expired, and its domain is not allowed |
-| "Your provider must have verified your email address" | Verified addresses, above |
+| "Sign in as before, then link this provider" | Your team has accounts already, above. Or the provider has not verified the address |
+| "Your sign-in provider does not answer" | Whether the server can reach \`OIDC_ISSUER\`. The log names the address |
 | "That sign-in did not work" | The server's log. It names the reason, such as a wrong client secret |
 | The server does not start | The log names the setting that is missing |`,
     },
@@ -674,7 +696,7 @@ The steps for each provider are in [Single sign-on](/docs/sign-in). A provider w
 | \`GITHUB_CLIENT_ID\`, \`GITHUB_CLIENT_SECRET\` | unset | Sign in with GitHub |
 | \`SSO_ALLOWED_DOMAINS\` | unset | Self-hosted: people with an address in these domains join the first team without an invitation. Separate them with commas. Sub-domains are not included |
 | \`SSO_DEFAULT_ROLE\` | \`member\` | Their role: \`member\` or \`admin\` |
-| \`PASSWORD_SIGN_IN\` | \`on\` | \`off\` hides and refuses passwords and password resets. Needs at least one provider |
+| \`PASSWORD_SIGN_IN\` | \`on\` | \`off\` hides and refuses passwords and password resets. Needs at least one provider. Let your team link it first |
 
 ## Mail
 
@@ -735,7 +757,7 @@ What a write names is checked too: a channel attached to a monitor, or a monitor
 
 All three roles (owner, admin and member) can read and change monitors, channels, status pages, posts and maintenance windows. Only owners and admins can invite people, change roles or remove members. An invitation can only be accepted by the account with the invited email address.
 
-A sign-in provider is linked to an account only on an email address the provider has verified. On a self-hosted server it makes a new account only for an invited address or an allowed domain. See [Single sign-on](/docs/sign-in).
+A sign-in provider is linked to an account only on an email address the provider has verified, and never by itself to an account whose own address nobody proved. On a self-hosted server it makes a new account only for an invited address or an allowed domain. See [Single sign-on](/docs/sign-in).
 
 ## What a public page shows
 

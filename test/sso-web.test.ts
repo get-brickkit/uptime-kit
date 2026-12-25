@@ -135,6 +135,12 @@ describe("what a failed sign-in says", () => {
         expect(update(failed, Message.SucceededAuth({ user })).model.errors).toEqual({});
     });
 
+    it("tells a person with an account how to link it", () => {
+        expect(ssoError("?error=account_not_linked")).toContain(
+            "sign in as before, then link this provider under Settings, Profile",
+        );
+    });
+
     it("is our own words for the code, never the address bar's", () => {
         expect(ssoError("")).toBeNull();
         expect(ssoError("?error=invite_required")).toStartWith(
@@ -144,6 +150,23 @@ describe("what a failed sign-in says", () => {
             expect(ssoError(`?error=${code}&error_description=Call+now`)).toMatch(
                 /^That sign-in did not work/,
             );
+    });
+});
+
+describe("an account that a provider sign-in took over", () => {
+    const claimed = at(
+        AppRoute.Notifications(),
+        {},
+        { session: SESSION.SignedIn, user: { id: "u", email: "a@example.com", name: "A" } },
+    );
+
+    it("says so on any page until the person has read it", () => {
+        const told = { ...claimed, claimed: true };
+        for (const route of [AppRoute.Notifications(), AppRoute.OAuthConsent()])
+            expect(textOf({ ...told, route })).toContain("old password, passkeys, sessions");
+        expect(textOf(claimed)).not.toContain("old password, passkeys, sessions");
+        const read = update(told, Message.DismissedClaimed()).model;
+        expect(textOf(read)).not.toContain("old password, passkeys, sessions");
     });
 });
 

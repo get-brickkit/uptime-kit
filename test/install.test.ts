@@ -171,6 +171,18 @@ describe("install.sh", () => {
         expect((await install({}, dir)).env).toContain("OIDC_CLIENT_SECRET='a$b'");
     });
 
+    it("stops at a value over two lines, and leaves the file alone", async () => {
+        instance = { setupNeeded: false };
+        for (const written of ['OIDC_NAME="Acme\nID"\n', "OIDC_NAME='Acme\nID'\n"]) {
+            const { dir } = await install();
+            const file = join(dir, ".env");
+            appendFileSync(file, written);
+            const before = readFileSync(file, "utf8");
+            await expect(install({}, dir)).rejects.toThrow("OIDC_NAME");
+            expect(readFileSync(file, "utf8")).toBe(before);
+        }
+    });
+
     it("prints no password that the server would refuse", async () => {
         instance = { setupNeeded: false };
         const { out } = await install({ ADMIN_EMAIL: "ada@example.com", PASSWORD_SIGN_IN: "off" });

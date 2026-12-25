@@ -579,6 +579,23 @@ input.mono {
     background: var(--maintenance-bg);
     color: var(--maintenance);
 }
+.claimed {
+    position: fixed;
+    inset: auto var(--s-4) var(--s-4);
+    z-index: 50;
+    display: grid;
+    justify-items: end;
+    gap: var(--s-3);
+    max-width: 520px;
+    margin-inline: auto;
+    padding: var(--s-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+    color: var(--ink);
+    font-size: var(--t-base);
+}
 
 .card {
     --pad: var(--s-5);

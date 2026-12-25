@@ -724,6 +724,14 @@ export const RunMutation = Command.define("RunMutation", {
         ),
 });
 
+/** The server's one-time word that a provider sign-in took over an account. Read once. */
+export const readClaimed = (): boolean => {
+    if (typeof document === "undefined" || !/(^|; )wakebird_claimed=1/.test(document.cookie))
+        return false;
+    document.cookie = "wakebird_claimed=; path=/; max-age=0";
+    return true;
+};
+
 const SIDEBAR_KEY = "wakebird.sidebar";
 
 export const readCollapsed = (): boolean => {

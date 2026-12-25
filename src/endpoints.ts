@@ -10,6 +10,7 @@ import { pageForDomain } from "./services/uptime/helpers";
 import { monitors } from "./services/uptime/resources/monitor/monitors.table";
 import { statusPages } from "./services/uptime/resources/status-page/status-pages.table";
 import { cache, uptime } from "./services/uptime/uptime.service";
+import { withProviderLimit } from "./sso";
 
 function staticHandler(dir: string, noindex: (request: Request) => Promise<boolean>) {
     const root = normalize(join(dir, sep));
@@ -59,7 +60,9 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
     mount("/api/auth/*", (request) =>
         Effect.gen(function* () {
             const auth = yield* Auth;
-            return yield* Effect.promise(async () => auth.handler(request));
+            return yield* Effect.promise(() =>
+                withProviderLimit(request, async (r) => auth.handler(r)),
+            );
         }),
     );
     // OAuth discovery for MCP clients, which looks for these at the origin root: the authorization server's and the /mcp resource's.

@@ -983,6 +983,7 @@ export const update = (model: Model, message: Message): Result =>
             model: { ...model, errors: withError(model, "form:provider", null) },
             commands: [LinkProvider({ provider: id })],
         }),
+        DismissedClaimed: () => ({ model: { ...model, claimed: false } }),
         ClickedProvider: ({ id }) => ({
             model: { ...model, errors: withError(model, "form:provider", null) },
             commands: [
@@ -1082,6 +1083,7 @@ export const emptyModel = (route: AppRoute, now: number, collapsed = false): Mod
     oauthClient: null,
     instance: null,
     returnTo: route._tag === "Invite" ? `/invite/${route.id}` : null,
+    claimed: false,
     fields: {},
     picks: {},
     busy: [],

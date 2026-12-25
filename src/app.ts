@@ -9,6 +9,7 @@ import { mountEndpoints } from "./endpoints";
 import { migrate } from "./migrate";
 import { Auth, Db, Settings } from "./services/uptime/context";
 import { cache, databaseUrl, uptime } from "./services/uptime/uptime.service";
+import { checkProvider } from "./sso";
 
 const migrations = process.env.UPTIME_MIGRATIONS_DIR;
 if (migrations) await migrate(process.env.DATABASE_URL ?? "", migrations);
@@ -17,7 +18,8 @@ const live = appLayer();
 
 const firstUser = Layer.effectDiscard(
     Effect.gen(function* () {
-        const { edition, baseURL } = yield* Settings;
+        const { edition, baseURL, sso } = yield* Settings;
+        void checkProvider(sso);
         if (edition !== "self-hosted") return;
         const auth = yield* Auth;
         const db = yield* Db;

@@ -3,16 +3,31 @@
  *
  * - No account is made on an address the provider has not verified.
  * - On a self-hosted server a new account needs a pending invitation or an allowed domain.
- * - A provider joins an existing account only on a verified address, and only when the account's own address is
- *   proven: it is verified, or (self-hosted) it is on a team. Otherwise anyone could make the account first, with
- *   someone else's address, and keep its password.
+ * - A provider joins an existing account by itself only when both addresses are verified. Whoever made an account
+ *   with an address they never proved could be someone else, and would keep its password.
+ *   With password sign-in off (self-hosted) there is no other way in, so the account goes to the person the provider
+ *   vouches for, and everything that opened it before is deleted first.
  */
 import { genericOAuth } from "better-auth/plugins";
-import { getOAuthState } from "better-auth/api";
+import { APIError, getOAuthState } from "better-auth/api";
 import { github, google } from "better-auth/social-providers";
+import type { GenericEndpointContext } from "@better-auth/core";
+import type { DBAdapterInstance } from "better-auth/types";
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import type { Auth } from "./auth";
-import { invitation, member, organization, user } from "./auth-schema";
+import {
+    account,
+    invitation,
+    member,
+    oauthAccessToken,
+    oauthConsent,
+    oauthRefreshToken,
+    organization,
+    passkey,
+    session,
+    user,
+    verification,
+} from "./auth-schema";
 import { createOwner, hasUser, isEmail } from "./bootstrap";
 
 interface Client {
@@ -184,7 +199,73 @@ const short = (value: unknown) =>
         .trim()
         .slice(0, 100);
 
-const refuse = (error: "account_not_linked" | "invite_required" | "setup_link") => ({ error });
+const refuse = (
+    error: "account_not_linked" | "another_identity" | "invite_required" | "setup_link",
+) => ({ error });
+
+/** Told to the browser once, by a cookie, because the way back from a provider can end on any page. */
+export const CLAIMED_COOKIE = "wakebird_claimed";
+
+/** Gives an account to the person a provider vouches for: nothing that opened it before does so afterwards. */
+async function claim(db: any, userId: string): Promise<void> {
+    await db.transaction(async (tx: any) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
+        for (const table of [oauthAccessToken, oauthRefreshToken, oauthConsent, passkey, session])
+            await tx.delete(table).where(eq(table.userId, userId));
+        await tx
+            .delete(account)
+            .where(and(eq(account.userId, userId), eq(account.providerId, "credential")));
+        // A password reset that was asked for and not used yet.
+        await tx.delete(verification).where(eq(verification.value, userId));
+        await tx.update(user).set({ emailVerified: true }).where(eq(user.id, userId));
+    });
+}
+
+const PROVIDER_LIMIT_MS = 8_000;
+const SILENT = "Your sign-in provider does not answer. Try again, or sign in another way.";
+
+/** Better Auth asks a provider without a time limit in places. No request here waits longer than this for one. */
+export async function withProviderLimit(
+    request: Request,
+    handle: (request: Request) => Promise<Response>,
+): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const back = pathname.startsWith("/api/auth/callback/");
+    if (!back && !/^\/api\/auth\/(sign-in\/social|link-social)$/.test(pathname))
+        return handle(request);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => {
+        timer = setTimeout(done, PROVIDER_LIMIT_MS, null);
+    });
+    const answer = await Promise.race([handle(request), late]);
+    clearTimeout(timer);
+    // 404: its address could not be read just now. The next request tries again.
+    if (answer && (back || answer.status !== 404)) return answer;
+    return back
+        ? new Response(null, {
+              status: 302,
+              headers: { location: "/signin?error=provider_silent" },
+          })
+        : Response.json({ message: SILENT }, { status: 504 });
+}
+
+/** Says once, at the start, when the OpenID provider cannot be reached. Everything else starts without it. */
+export async function checkProvider(
+    sso: Sso,
+    log: (line: string) => void = console.warn,
+): Promise<void> {
+    if (!sso.oidc) return;
+    const url = discoveryOf(sso.oidc.issuer);
+    const reason = await fetch(url, { signal: AbortSignal.timeout(5_000) }).then(
+        (answer) => (answer.ok ? null : `it answered ${answer.status}`),
+        (error: Error) => error.message,
+    );
+    if (reason)
+        log(
+            `[uptime] ${sso.oidc.name} sign-in does not work yet: could not read ${url} (${reason}). It is tried again at each sign-in.`,
+        );
+}
+const discoveryOf = (issuer: string) => `${issuer}/.well-known/openid-configuration`;
 
 /** What Better Auth needs for the providers that are set, and the rules above as its hooks. */
 export function ssoAuth(options: {
@@ -230,39 +311,64 @@ export function ssoAuth(options: {
     const oidc = sso.oidc;
     const verified = ({ email_verified: claim }: Record<string, unknown>) =>
         claim === undefined ? oidc?.trustEmail === true : claim === true || claim === "true";
-    const plugins = oidc
+    /** Who someone is at a provider, as `account.accountId` keeps it. */
+    const identityOf = (providerId: string, profile: Record<string, unknown> = {}) =>
+        providerId === "oidc"
+            ? `${oidc?.issuer} ${profile.sub}`
+            : String(profile.sub ?? profile.id);
+    /** A sign-in method that works with the settings of today. */
+    const works = (a: { providerId: string; accountId: string }) =>
+        a.providerId === "credential"
+            ? sso.passwordSignIn
+            : a.providerId === "oidc"
+              ? oidc !== undefined && a.accountId.startsWith(`${oidc.issuer} `)
+              : providers.some((p) => p.id === a.providerId);
+
+    const config = oidc && {
+        providerId: "oidc",
+        name: oidc.name,
+        discoveryUrl: discoveryOf(oidc.issuer),
+        clientId: oidc.clientId,
+        clientSecret: oidc.clientSecret,
+        scopes: oidc.scopes,
+        pkce: true,
+        requireIdTokenVerification: true,
+        // The issuer is part of the identity: another provider's same `sub` is someone else.
+        // Nothing without an ID token, which is where the signature and the nonce are.
+        accountSubject: async ({
+            tokens,
+            profile,
+        }: {
+            tokens: { idToken?: string | undefined };
+            profile: Record<string, unknown>;
+        }) => {
+            if (!tokens.idToken || !profile.sub) return "";
+            if (typeof profile.email === "string")
+                await identified({
+                    email: profile.email,
+                    name: profile.name,
+                    emailVerified: verified(profile),
+                });
+            return identityOf("oidc", profile);
+        },
+        mapProfileToUser: (profile: Record<string, unknown>) => ({
+            emailVerified: verified(profile),
+            name: short(profile.name) || String(profile.email ?? "").split("@")[0]!,
+        }),
+    };
+    const plugins = config
         ? [
-              genericOAuth({
-                  config: [
-                      {
-                          providerId: "oidc",
-                          name: oidc.name,
-                          discoveryUrl: `${oidc.issuer}/.well-known/openid-configuration`,
-                          clientId: oidc.clientId,
-                          clientSecret: oidc.clientSecret,
-                          scopes: oidc.scopes,
-                          pkce: true,
-                          requireIdTokenVerification: true,
-                          // The issuer is part of the identity: another provider's same `sub` is someone else.
-                          // Nothing without an ID token, which is where the signature and the nonce are.
-                          accountSubject: async ({ tokens, profile }) => {
-                              if (!tokens.idToken || !profile.sub) return "";
-                              if (typeof profile.email === "string")
-                                  await identified({
-                                      email: profile.email,
-                                      name: profile.name,
-                                      emailVerified: verified(profile),
-                                  });
-                              return `${oidc.issuer} ${profile.sub}`;
-                          },
-                          mapProfileToUser: (profile) => ({
-                              emailVerified: verified(profile),
-                              name:
-                                  short(profile.name) || String(profile.email ?? "").split("@")[0]!,
-                          }),
+              {
+                  ...genericOAuth({ config: [config] }),
+                  // Its own `init` reads the provider's address with no time limit, and all of sign-in waits for it.
+                  // As a provider that is still to be read, it is read at the first sign-in, with a limit.
+                  init: (ctx: { socialProviders: unknown[] }) => ({
+                      context: {
+                          socialProviders: ctx.socialProviders,
+                          genericOAuthPendingDiscovery: new Map([["oidc", config]]),
                       },
-                  ],
-              }),
+                  }),
+              },
           ]
         : [];
 
@@ -278,13 +384,21 @@ export function ssoAuth(options: {
     };
 
     /** Better Auth's own rule for an unverified local address is off (see `account`): this is it. */
-    const validateUserInfo = async (data: {
-        user: { id?: unknown; email?: unknown; emailVerified?: unknown };
-        source: { method: string; action: string };
-    }) => {
-        if (data.source.method !== "oauth") return;
+    const validateUserInfo = async (
+        data: {
+            user: { id?: unknown; email?: unknown; emailVerified?: unknown };
+            source: {
+                method: string;
+                action: string;
+                oauth?: { providerId: string; profile?: Record<string, unknown> };
+            };
+        },
+        ctx: GenericEndpointContext,
+    ) => {
+        const { method, action, oauth } = data.source;
+        if (method !== "oauth" || !oauth) return;
         const state = await getOAuthState();
-        if (data.source.action === "create-user") {
+        if (action === "create-user") {
             // The same answer as for an address that has an account here: an unverified one learns nothing.
             if (data.user.emailVerified !== true) return refuse("account_not_linked");
             if (!selfHosted) return;
@@ -297,44 +411,114 @@ export function ssoAuth(options: {
                     : "invite_required",
             );
         }
+        if (action !== "link-account") return;
+        const userId = String(data.user.id);
+        // An address can pass to another person. Their identity at the provider is a new one: not this account's.
+        const identity = identityOf(oauth.providerId, oauth.profile);
+        const own = await db.select().from(account).where(eq(account.userId, userId));
+        if (
+            own.some(
+                (a: { providerId: string; accountId: string }) =>
+                    a.providerId === oauth.providerId && a.accountId !== identity && works(a),
+            )
+        )
+            return refuse("another_identity");
         // A link started on the profile page: the signed-in person has shown the account is theirs.
-        if (data.source.action !== "link-account" || state?.link) return;
+        if (state?.link) return;
         const [local] = await db
             .select({ emailVerified: user.emailVerified })
             .from(user)
-            .where(eq(user.id, String(data.user.id)));
+            .where(eq(user.id, userId));
         if (local?.emailVerified) return;
-        if (selfHosted) {
-            const [onTeam] = await db
-                .select({ id: member.id })
-                .from(member)
-                .where(eq(member.userId, String(data.user.id)))
-                .limit(1);
-            if (onTeam) return;
-        }
-        return refuse("account_not_linked");
+        // In the cloud edition the team belongs to whoever made the account, with keys of its own.
+        if (!selfHosted || sso.passwordSignIn) return refuse("account_not_linked");
+        await claim(db, userId);
+        ctx.setCookie(CLAIMED_COOKIE, "1", { path: "/", maxAge: 600, sameSite: "lax" });
     };
+
+    /** The provider's tokens are not kept: nothing here uses them after the sign-in. */
+    const withoutTokens = async (row: Record<string, unknown>) => ({
+        data: { ...row, accessToken: null, refreshToken: null, idToken: null },
+    });
+
+    /** Better Auth's store, with what must also hold when two requests run at the same time. */
+    const guarded =
+        (store: DBAdapterInstance): DBAdapterInstance =>
+        (options) => {
+            const inner = store(options);
+            const outer: typeof inner = {
+                ...inner,
+                // As the store does it: without a database transaction. It would hand out itself, not this.
+                transaction: (run) => run(outer),
+                create: async (args: any) => {
+                    try {
+                        return await inner.create(args);
+                    } catch (error) {
+                        const code = (error as { cause?: { code?: string } }).cause?.code;
+                        if (args.model !== "account" || code !== "23505") throw error;
+                        // The other of two sign-ins was first. It linked the same identity to the same person?
+                        const { providerId, accountId, userId } = args.data;
+                        const there = await inner.findOne<{ userId: string }>({
+                            model: "account",
+                            where: [
+                                { field: "providerId", value: providerId },
+                                { field: "accountId", value: accountId },
+                            ],
+                        });
+                        if (there?.userId !== userId) throw error;
+                        return there as never;
+                    }
+                },
+                delete: async (args) => {
+                    const id = args.where.find((w) => w.field === "id")?.value;
+                    if (args.model !== "account" || typeof id !== "string")
+                        return inner.delete(args);
+                    await db.transaction(async (tx: any) => {
+                        const [row] = await tx.select().from(account).where(eq(account.id, id));
+                        if (!row) return;
+                        await tx
+                            .select({ id: user.id })
+                            .from(user)
+                            .where(eq(user.id, row.userId))
+                            .for("update");
+                        const own = await tx
+                            .select()
+                            .from(account)
+                            .where(eq(account.userId, row.userId));
+                        if (!own.some((a: typeof row) => a.id !== id && works(a)))
+                            throw new APIError("FORBIDDEN", {
+                                message:
+                                    "This is your only way to sign in. Link another one before you remove it.",
+                            });
+                        await tx.delete(account).where(eq(account.id, id));
+                    });
+                },
+            };
+            return outer;
+        };
 
     return {
         plugins,
         socialProviders,
         validateUserInfo,
+        guarded,
+        accountHooks: {
+            create: { before: withoutTokens },
+            update: { before: withoutTokens },
+        },
         account: {
-            encryptOAuthTokens: true,
-            accountLinking: { requireLocalEmailVerified: false },
+            // Unlinking is checked where the row is deleted, in `guarded`.
+            accountLinking: { requireLocalEmailVerified: false, allowUnlinkingAll: true },
         },
         // A flow that loses its state has nowhere else to say so.
         errorURL: providers.length > 0 ? `${baseURL.replace(/\/+$/, "")}/signin` : undefined,
         passwordRefused: (path: string) => !sso.passwordSignIn && PASSWORD_PATHS.has(path),
-        /** Whether the person keeps a way in once this account row is gone. */
-        keepsAWayIn: (accounts: { id: string; providerId: string }[], unlinked: string) =>
-            !accounts.some((a) => a.id === unlinked) ||
-            accounts.some(
-                (a) =>
-                    a.id !== unlinked &&
-                    (a.providerId === "credential"
-                        ? sso.passwordSignIn
-                        : providers.some((p) => p.id === a.providerId)),
-            ),
     };
+}
+
+/** Whether Better Auth may send a browser there. It lets `/..//other.site` pass, which a browser reads as `//other.site`. */
+export function staysHere(target: unknown, baseURL: string): boolean {
+    if (typeof target !== "string" || !URL.canParse(target, baseURL)) return false;
+    const { origin, pathname } = new URL(target, baseURL);
+    return origin === new URL(baseURL).origin && !pathname.startsWith("//");
 }

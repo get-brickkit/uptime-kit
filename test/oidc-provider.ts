@@ -25,6 +25,8 @@ export function oidcProvider(port = 0) {
         /** Claims that override what a correct ID token would say. */
         forge: {} as Record<string, unknown>,
         idToken: true,
+        /** Paths that take the request and never answer. */
+        silent: [] as string[],
         /** Every authorization request, as its query. */
         asked: [] as URLSearchParams[],
     };
@@ -33,9 +35,11 @@ export function oidcProvider(port = 0) {
     const server = Bun.serve({
         port,
         hostname: "127.0.0.1",
+        idleTimeout: 0,
         async fetch(request): Promise<Response> {
             const url = new URL(request.url);
             const issuer = `http://127.0.0.1:${server.port}`;
+            if (state.silent.includes(url.pathname)) return new Promise(() => {});
             if (url.pathname === "/.well-known/openid-configuration")
                 return Response.json({
                     issuer,

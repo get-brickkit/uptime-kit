@@ -1,5 +1,5 @@
 import type { Html } from "foldkit/html";
-import { Message, type Model } from "../model";
+import { Message, SESSION, type Model } from "../model";
 import { button, type H } from "./ui";
 
 /** Only these codes are words of ours: the address bar's own `error_description` is never shown. */
@@ -7,7 +7,10 @@ const ERRORS: Record<string, string> = {
     invite_required:
         "Ask an admin of this server to invite you. An invitation works only for the address it was sent to.",
     account_not_linked:
-        "We could not sign you in with that account. Your provider must have verified your email address. If you already have an account here, sign in as before, then link it in Settings.",
+        "If you already have an account here, sign in as before, then link this provider under Settings, Profile. Your provider must also have verified your email address.",
+    another_identity:
+        "Your account here belongs to another account at this provider. Sign in with that one, or in another way, and remove it under Settings, Profile first.",
+    provider_silent: "Your sign-in provider does not answer. Try again, or sign in another way.",
     setup_link: "This setup link does not work. Use the newest one in your server's logs.",
     access_denied: "The sign-in was cancelled at the provider.",
     email_not_found: "Your provider did not send an email address.",
@@ -49,6 +52,24 @@ export const providerButtons = (h: H, model: Model): Html =>
                   button(h, `Continue with ${p.name}`, Message.ClickedProvider({ id: p.id })),
               ),
           );
+
+/** Once, on whichever page the way back from the provider ends. */
+export const claimedNotice = (h: H, model: Model): Html =>
+    model.claimed && model.session === SESSION.SignedIn
+        ? h.div(
+              [h.Class("claimed"), h.Role("status")],
+              [
+                  h.p(
+                      [],
+                      [
+                          h.strong([], ["This account is now yours alone."]),
+                          " Nobody had proven that its email address was theirs, so its old password, passkeys, sessions and connected agents were removed. If they were yours, add your passkeys and agents again.",
+                      ],
+                  ),
+                  button(h, "Got it", Message.DismissedClaimed()),
+              ],
+          )
+        : h.empty;
 
 export const or = (h: H, text = "or"): Html =>
     h.p([h.Class("or muted small"), h.AriaHidden(true)], [text]);

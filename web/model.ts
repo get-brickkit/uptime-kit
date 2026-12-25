@@ -54,6 +54,8 @@ export const Model = Schema.Struct({
     ),
     oauthClient: Schema.NullOr(Schema.String),
     returnTo: Schema.NullOr(Schema.String),
+    /** A provider sign-in took over an account that nobody had proven to be theirs. */
+    claimed: Schema.Boolean,
 
     collapsed: Schema.Boolean,
     navOpen: Schema.Boolean,
@@ -146,6 +148,7 @@ export const Message = defineMessageUnion({
     /** Setup is over without a session: the account exists, made here or by someone else. */
     FinishedSetup: { notice: Schema.String },
     ClickedPasskeySignIn: {},
+    DismissedClaimed: {},
     ClickedProvider: { id: Schema.String },
     ClickedLinkProvider: { id: Schema.String },
     ClickedUnlink: { id: Schema.String },

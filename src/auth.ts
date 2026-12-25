@@ -6,12 +6,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { eq } from "drizzle-orm";
-import {
-    APIError,
-    addOAuthServerContext,
-    createAuthMiddleware,
-    getSessionFromCtx,
-} from "better-auth/api";
+import { APIError, addOAuthServerContext, createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { jwt, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
@@ -23,7 +18,7 @@ import {
 } from "better-auth/plugins/organization/access";
 import * as schema from "./auth-schema";
 import { linkDigest, linkOpens, teamSlug } from "./bootstrap";
-import { join, NO_SSO, pendingInvitation, SETUP_HEADER, ssoAuth, type Sso } from "./sso";
+import { join, NO_SSO, pendingInvitation, SETUP_HEADER, ssoAuth, staysHere, type Sso } from "./sso";
 
 export const mcpResource = (baseURL: string) => new URL("/mcp", baseURL).href;
 
@@ -69,7 +64,7 @@ function buildAuth(options: AuthOptions) {
             disableOriginCheck: false,
             disableCSRFCheck: false,
         },
-        database: drizzleAdapter(db as never, { provider: "pg", schema }),
+        database: providers.guarded(drizzleAdapter(db as never, { provider: "pg", schema })),
         socialProviders: providers.socialProviders,
         account: providers.account,
         user: { validateUserInfo: providers.validateUserInfo },
@@ -135,6 +130,15 @@ function buildAuth(options: AuthOptions) {
             before: createAuthMiddleware(async (ctx) => {
                 const body = (ctx.body ?? {}) as Record<string, unknown>;
                 const forbid = (message: string) => new APIError("FORBIDDEN", { message });
+                const query = (ctx.query ?? {}) as Record<string, unknown>;
+                for (const target of [
+                    body.callbackURL,
+                    body.errorCallbackURL,
+                    body.newUserCallbackURL,
+                    body.redirectTo,
+                    query.callbackURL,
+                ])
+                    if (target && !staysHere(target, baseURL)) throw forbid("Invalid redirect");
                 if (providers.passwordRefused(ctx.path))
                     throw forbid("Password sign-in is off on this server");
                 // A token posted straight here has passed no state, PKCE or nonce check.
@@ -148,17 +152,6 @@ function buildAuth(options: AuthOptions) {
                         );
                     await addOAuthServerContext({ setup: linkDigest(setup) });
                 }
-                if (ctx.path === "/unlink-account") {
-                    const session = await getSessionFromCtx(ctx);
-                    if (!session) return;
-                    const accounts = await ctx.context.internalAdapter.findAccounts(
-                        session.user.id,
-                    );
-                    if (!providers.keepsAWayIn(accounts, String(body.accountId)))
-                        throw forbid(
-                            "This is your only way to sign in. Link another one before you remove it.",
-                        );
-                }
                 if (!selfHosted || ctx.path !== "/sign-up/email") return;
                 const email = String(body.email ?? "").trim();
                 if (!(await pendingInvitation(db, email)))
@@ -166,6 +159,7 @@ function buildAuth(options: AuthOptions) {
             }),
         },
         databaseHooks: {
+            account: providers.accountHooks,
             user: {
                 create: {
                     after: async (user, context) => {
