@@ -86,6 +86,13 @@ const removeBox = (h: H, model: Model, name: string, words: string): Html => {
     );
 };
 
+/** Whether the other one of two ways to send is typed, which drops this saved one. */
+const replaced = (model: Model, c: Channel, f: FieldSpec) =>
+    Boolean(f.oneOf) &&
+    CHANNEL_SPECS[c.kind as ChannelKind].fields.some(
+        (o) => o.oneOf && o !== f && model.fields[`channelset.${o.name}`]?.trim(),
+    );
+
 /** The saved secrets a channel's new address would leave behind, as long as nobody typed or removed them. */
 const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
     channelMoved(model.fields, c)
@@ -95,7 +102,8 @@ const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
                   f.input !== "url" &&
                   c.config[f.name] &&
                   !model.fields[`channelset.${f.name}`]?.trim() &&
-                  !removes(model.fields, f.name),
+                  !removes(model.fields, f.name) &&
+                  !replaced(model, c, f),
           )
         : [];
 
@@ -112,9 +120,9 @@ const editHint = (model: Model, c: Channel, f: FieldSpec): string | undefined =>
     const saved = c.config[f.name];
     if (!saved) return f.hint;
     if (model.fields[`channelset.${f.name}`]?.trim()) return "Replaces the saved one.";
-    if (removes(model.fields, f.name)) return "Removed when you save.";
+    if (removes(model.fields, f.name) || replaced(model, c, f)) return "Removed when you save.";
     if (again.includes(f))
-        return `The ${c.kind === "webhook" ? "address" : "server address"} changed, so enter this again${f.required ? "" : " or remove it"}.`;
+        return `The ${c.kind === "webhook" ? "address" : "server address"} changed, so enter this again${f.required || f.oneOf ? "" : " or remove it"}.`;
     return `Saved${saved === "…" ? "" : ` (${saved})`}. Leave this empty to keep it.${f.input === "textarea" ? " What you type replaces all of it." : ""}`;
 };
 
@@ -147,7 +155,7 @@ const settingField = (h: H, model: Model, f: FieldSpec, saved?: Channel): Html =
         placeholder: kept ? "Saved" : f.placeholder,
         required: f.required && !(saved && kept && !leftBehind(model, saved).includes(f)),
     });
-    return kept && !f.required
+    return kept && !f.required && !f.oneOf
         ? h.div([h.Class("field wide")], [control, removeBox(h, model, f.name, inWords(f))])
         : control;
 };

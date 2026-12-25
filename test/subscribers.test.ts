@@ -22,10 +22,10 @@ import {
     subscriberMail,
 } from "../src/subscribers";
 import { csvOf } from "../web/shared/csv";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, fakeNet, open as openApp, type Account } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 const SECRET = "x".repeat(40);
 
 const SPELLINGS = [
@@ -163,8 +163,15 @@ async function setup(
         emailUpdates: "all",
         ...page,
     });
+    // Each request is a visitor of its own, so a limit met here is the page's or the address's, not the visitor's.
+    let visitor = 0;
     const subscribe = (email: string, extra: Record<string, unknown> = {}) =>
-        x.send("/api/uptime/subscribe", "POST", { slug: "acme", email, ...extra });
+        x.send(
+            "/api/uptime/subscribe",
+            "POST",
+            { slug: "acme", email, ...extra },
+            { "x-forwarded-for": `198.51.100.${++visitor}` },
+        );
     const linkIn = (m: Mail, what: "confirm" | "unsubscribe") =>
         new URL(new RegExp(`http\\S+/subscription/${what}\\S+`).exec(m.text)![0]);
     const visit = (url: URL, method = "GET", body?: string) =>
@@ -708,7 +715,7 @@ suite("updates by email", () => {
             } finally {
                 sink.close();
             }
-        }, 30_000);
+        });
 
     it("says why a mail failed or was not answered, without the address or the mail", async () => {
         const sink = await slowSmtp();
@@ -753,7 +760,7 @@ suite("updates by email", () => {
             for (const spy of spies) spy.mockRestore();
             sink.close();
         }
-    }, 30_000);
+    });
 
     const LOGIN = "250-sink\r\n250 AUTH PLAIN";
     for (const [what, says, final, tries, reason] of [
@@ -784,7 +791,7 @@ suite("updates by email", () => {
             } finally {
                 sink.close();
             }
-        }, 30_000);
+        });
 
     for (const [step, silent, handedOver] of [
         ["after the message", { delay: -1 }, 1],
@@ -813,7 +820,7 @@ suite("updates by email", () => {
                 restore();
                 sink.close();
             }
-        }, 30_000);
+        });
 
     it("keeps trying, and says why, while the stored mail password cannot be read", async () => {
         const t = await setup();
@@ -840,7 +847,7 @@ suite("updates by email", () => {
             attempts: 20,
             lastError: expect.stringContaining("The stored SMTP password cannot be read"),
         });
-    }, 30_000);
+    });
 
     it("keeps trying while the mail server is down for longer than a moment", async () => {
         const t = await setup();

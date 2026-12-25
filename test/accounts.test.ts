@@ -1,10 +1,10 @@
-import { describe, expect, it, spyOn } from "bun:test";
-import { isRefusedAddress } from "../src/ssrf";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { expect, it, spyOn } from "bun:test";
 import { jwks } from "../src/auth-schema";
+import { isRefusedAddress } from "../src/ssrf";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, fakeNet, hideKeys, open } from "./helpers";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 suite("accounts", () => {
     it("signs up, reads the session, signs out, and signs in again", async () => {

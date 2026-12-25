@@ -1,16 +1,16 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checks, incidents, monitors } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { open } from "./helpers";
 
 const drizzle = join(import.meta.dir, "../drizzle");
 const folder = readdirSync(drizzle).find((name) => name.endsWith("_close_stuck_incidents"))!;
 const migration = readFileSync(join(drizzle, folder, "migration.sql"), "utf8");
 
-describe.skipIf(!hasDatabase)("incidents that an overlap left open", () => {
+describeDatabase("incidents that an overlap left open", () => {
     it("end at the recovery, and a real one stays open", async () => {
         const x = await open();
         const a = await x.signUp();

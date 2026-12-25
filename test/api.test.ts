@@ -1,8 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { apikey, jwks } from "../src/auth-schema";
 import { checks, incidents } from "../src/schema";
-import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, TEST_DATABASE_URL } from "./db";
 import { crudOf, expectStatus, hideKeys, open, type Account } from "./helpers";
 
 type Opened = Awaited<ReturnType<typeof open>>;
@@ -62,7 +62,7 @@ async function twoOrgs() {
     return { x, a, b, mine, theirs, keyA: keyA.key, keyB: keyB.key, rowA: keyA };
 }
 
-describe.skipIf(!hasDatabase)("API keys", () => {
+describeDatabase("API keys", () => {
     it("shows the secret once, with a prefix, and lists only what is safe to show", async () => {
         const { a, keyA, rowA } = await twoOrgs();
         expect(keyA).toStartWith("uk_");
@@ -148,7 +148,7 @@ describe.skipIf(!hasDatabase)("API keys", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("REST API", () => {
+describeDatabase("REST API", () => {
     it("answers 401 without a valid key, as JSON", async () => {
         const { x, a, keyA } = await twoOrgs();
         for (const response of [
@@ -377,7 +377,7 @@ describe.skipIf(!hasDatabase)("REST API", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("MCP", () => {
+describeDatabase("MCP", () => {
     it("serves initialize, tools/list and tools/call with an API key", async () => {
         const { x, keyA } = await twoOrgs();
         const init = await rpc(x, keyA, "initialize", {
@@ -539,7 +539,7 @@ describe.skipIf(!hasDatabase)("MCP", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("OAuth for MCP clients", () => {
+describeDatabase("OAuth for MCP clients", () => {
     it("serves discovery at the origin root", async () => {
         const x = await open();
         const resource = await (

@@ -5,6 +5,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
 import { symmetricEncrypt } from "better-auth/crypto";
+import { clientIp } from "../src/client-ip";
 import { jwks, member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
@@ -96,15 +97,18 @@ export interface Sent {
 export const fakeNotifier = () => {
     const sent: Sent[] = [];
     const failing = new Set<string>();
+    /** Targets whose server takes the request and never answers. */
+    const hanging = new Set<string>();
     const layer = Layer.succeed(Notifier, {
         send: (channel, notice) => {
-            const target = channel.config.url ?? channel.config.email ?? "";
+            const target = channel.config.url ?? channel.config.email ?? channel.config.urls ?? "";
+            if (hanging.has(target)) return Effect.never;
             return failing.has(target)
                 ? Effect.fail(new NotifyFailed({ reason: "boom" }))
                 : Effect.sync(() => void sent.push({ ...channel, target, notice }));
         },
     });
-    return { sent, failing, layer };
+    return { sent, failing, hanging, layer };
 };
 
 const opened: { app: Brick.App; test?: string }[] = [];
@@ -142,11 +146,12 @@ export async function open(
     const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, clientIp, databaseUrl: _, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp: given, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
-        clientIp,
+        // `app.handle` has no socket, so this names the peer: a proxy on a private address, as in front of a real server.
+        clientIp: given ?? (({ request, peer }) => clientIp({ request, peer: peer ?? "10.0.0.1" })),
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,
@@ -166,6 +171,8 @@ export async function open(
         docs: false,
     });
     mountEndpoints(app, { staticDir });
+    // Event delivery and schedules stay off: a test drives them with `settle` and `checkDue`.
+    await app.start();
     const { auth, db, checks } = await app.runPromise(
         Effect.all({ auth: Auth, db: Db, checks: Checks }),
     );
