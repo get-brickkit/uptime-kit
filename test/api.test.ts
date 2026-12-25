@@ -228,6 +228,31 @@ describe.skipIf(!hasDatabase)("REST API", () => {
         ).toEqual(["b-site"]);
     });
 
+    it("says where the time goes: the last check, and the average of the checks that measured it", async () => {
+        const { x, a, mine, keyA } = await twoOrgs();
+        const read = async () => (await get(x, `/api/v1/monitors/${mine.id}`, keyA)).json();
+        const check = () => a.call("/api/uptime/check", { id: mine.id });
+        // As a check from before the parts were recorded.
+        await check();
+        expect(await read()).toMatchObject({ avgTiming: null, lastCheck: { timing: null } });
+
+        const rest = { connectMs: 2, tlsMs: null, downloadMs: null };
+        x.world.timing = { ...rest, dnsMs: 3, waitMs: 6 };
+        await check();
+        x.world.timing = { ...rest, dnsMs: 4, waitMs: 9 };
+        await check();
+        const detail = await read();
+        expect(detail.lastCheck.timing).toEqual({ ...rest, dnsMs: 4, waitMs: 9 });
+        expect(detail.avgTiming).toEqual({ ...rest, dnsMs: 3, waitMs: 7 });
+        const { data } = await tool(x, keyA, "get_monitor", { id: mine.id });
+        expect(data.avgTiming).toEqual(detail.avgTiming);
+        expect(data.lastCheck.timing).toEqual(detail.lastCheck.timing);
+
+        const chart = await a.call(`/api/uptime/monitor-detail?id=${mine.id}`, undefined, "GET");
+        expect(chart.timing).toEqual(detail.avgTiming);
+        expect(chart.series.at(-1).timing).toEqual(detail.avgTiming);
+    });
+
     it("gives one monitor with its checks, and 404 for another organization's", async () => {
         const { x, a, mine, theirs, keyA } = await twoOrgs();
         await a.call("/api/uptime/check", { id: mine.id });

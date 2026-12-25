@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
+import { meanTiming, Timing, timingOf } from "../web/shared/timing";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import {
@@ -71,6 +72,7 @@ export const MonitorView = Schema.Struct({
             certDaysLeft: Num,
             error: Schema.NullOr(Schema.String),
             at: Schema.Number,
+            timing: Schema.NullOr(Timing),
         }),
     ),
     heartbeats: Schema.Array(Heartbeat),
@@ -85,7 +87,16 @@ export const Overview = Schema.Struct({
 });
 
 export const Detail = Schema.Struct({
-    series: Schema.Array(Schema.Struct({ t: Schema.Number, latencyMs: Num, down: Schema.Boolean })),
+    series: Schema.Array(
+        Schema.Struct({
+            t: Schema.Number,
+            latencyMs: Num,
+            down: Schema.Boolean,
+            timing: Schema.NullOr(Timing),
+        }),
+    ),
+    /** The average of each part over the last 24 hours. */
+    timing: Schema.NullOr(Timing),
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
     incidents: Schema.Array(
         Schema.Struct({
@@ -253,6 +264,7 @@ export function createQueries(db: any) {
                           certDaysLeft: last.certDaysLeft,
                           error: last.error,
                           at: last.checkedAt,
+                          timing: timingOf((part) => last[part]),
                       }
                     : null,
                 heartbeats: beats
@@ -303,20 +315,22 @@ export function createQueries(db: any) {
                     .orderBy(asc(checks.checkedAt)),
             )) as (typeof checks.$inferSelect)[];
             const BUCKET = 10 * 60_000;
-            const buckets = new Map<number, { sum: number; n: number; down: boolean }>();
+            type Check = (typeof rows)[number];
+            const buckets = new Map<number, { sum: number; ok: Check[]; down: boolean }>();
             for (const r of rows) {
                 const key = Math.floor((r.checkedAt - since) / BUCKET);
-                const b = buckets.get(key) ?? { sum: 0, n: 0, down: false };
+                const b = buckets.get(key) ?? { sum: 0, ok: [], down: false };
                 if (r.ok) {
                     b.sum += r.latencyMs;
-                    b.n += 1;
+                    b.ok.push(r);
                 } else if (!r.maintenance) b.down = true;
                 buckets.set(key, b);
             }
             const series = [...buckets].map(([key, b]) => ({
                 t: since + key * BUCKET,
-                latencyMs: b.n === 0 ? null : Math.round(b.sum / b.n),
+                latencyMs: b.ok.length === 0 ? null : Math.round(b.sum / b.ok.length),
                 down: b.down,
+                timing: meanTiming(b.ok),
             }));
             const days = (yield* daily(id, now, 30)).map((d) => ({
                 day: d.day,
@@ -332,6 +346,7 @@ export function createQueries(db: any) {
             )) as (typeof incidents.$inferSelect)[];
             return {
                 series,
+                timing: meanTiming(rows.filter((r) => r.ok && !r.maintenance)),
                 days,
                 incidents: list.map((i) => ({
                     id: i.id,
