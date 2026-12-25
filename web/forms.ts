@@ -1,6 +1,7 @@
 import { isHost, samePlace } from "./shared/address";
 import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
-import type { Channel, StatusPage } from "./schemas";
+import type { SavedMonitor } from "./commands";
+import type { Channel, MonitorView, StatusPage } from "./schemas";
 import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
 import { hasSetting, isMonitorType, MONITOR_KINDS } from "./shared/monitor-types";
@@ -218,7 +219,10 @@ export function monitorPayload(
     return { ok: true, value: data };
 }
 
-/** Without `saved` it is a new channel. With it, a secret left empty is not sent, and `null` takes a setting away. */
+/**
+ * Without `saved` it is a new channel. With it, only what changed is sent: the server keeps the rest, or drops what
+ * does not fit a new setting. `null` takes a setting away.
+ */
 export function channelPayload(fields: Fields, saved?: Channel): Built<Record<string, unknown>> {
     const get = (key: string) =>
         (fields[`${saved ? "channelset" : "channel"}.${key}`] ?? "").trim();
@@ -229,8 +233,10 @@ export function channelPayload(fields: Fields, saved?: Channel): Built<Record<st
     for (const f of CHANNEL_SPECS[kind].fields) {
         const value = get(f.name);
         const kept = saved?.config[f.name];
-        if (value !== "") config[f.name] = value;
-        else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
+        // An address is always sent: an old one may have been saved with a login, which the form does not have.
+        if (value !== "") {
+            if (f.secret || f.input === "url" || value !== kept) config[f.name] = value;
+        } else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
             config[f.name] = null;
         else if (f.required && f.fallback === undefined && !(kept && f.secret))
             return fail(`${f.label} is required`);
@@ -475,6 +481,19 @@ export function settingsFields(m: {
         "set.certWarn": String(m.certWarnDays),
         "set.matchers": m.matchers,
         "set.alertExpiry": String(m.alertExpiryHours),
+    };
+}
+
+/** A monitor of the list with what the server answered to an update of it. The next list brings the rest. */
+export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
+    const { headers, url, pushToken, badgeToken, ...row } = answer;
+    return {
+        ...m,
+        ...row,
+        target: url || (row.type === "tcp" ? `${row.host}:${row.port}` : row.host) || m.target,
+        headerNames: headers.map((h) => h.name),
+        pushToken: pushToken ?? "",
+        badgeToken: badgeToken ?? "",
     };
 }
 
