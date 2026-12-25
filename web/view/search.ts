@@ -70,8 +70,6 @@ const panel = (h: H, model: Model): readonly Html[] => {
                     h.OnKeyDownPreventDefault((key, mods) => {
                         if (mods.altKey || mods.ctrlKey || mods.metaKey || mods.shiftKey)
                             return Option.none();
-                        if (key === "Enter")
-                            return Option.some(send(SearchMessage.Chose({ id: null })));
                         if (key === "Backspace" && model.search.mode && model.search.query === "")
                             return Option.some(send(SearchMessage.Backed()));
                         const to = (
@@ -105,10 +103,11 @@ const panel = (h: H, model: Model): readonly Html[] => {
                         h.Id(`search-row-${i}`),
                         h.Role("option"),
                         h.AriaSelected(i === active),
+                        ...(row.gone ? [h.AriaDisabled(true)] : []),
                         h.OnClick(send(SearchMessage.Chose({ id: row.id }))),
                         // A move, not an enter: scrolling under a still pointer must not steal the row.
                         h.OnPointerMove(() =>
-                            i === active
+                            i === active || row.gone
                                 ? Option.none()
                                 : Option.some(send(SearchMessage.Pointed({ id: row.id }))),
                         ),

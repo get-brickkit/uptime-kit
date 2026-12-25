@@ -56,7 +56,7 @@ import {
     type Built,
 } from "./forms";
 import { AppRoute, needsAccount, settingsTab, urlToRoute } from "./route";
-import { searchUpdate } from "./search";
+import { fillList, searchUpdate } from "./search";
 import { emptySearch } from "./search-model";
 
 type Result = Update.Return<Model, Message>;
@@ -315,7 +315,11 @@ export const update = (model: Model, message: Message): Result =>
             ],
         }),
         LoadedWorkspace: ({ workspace }) => ({
-            model: { ...model, workspace, errors: withError(model, "workspace", null) },
+            model: fillList({
+                ...model,
+                workspace,
+                errors: withError(model, "workspace", null),
+            }).model,
             commands: [
                 ...(settingsTab(model.route) === "team"
                     ? [LoadTeam({ orgId: workspace.org.id })]
@@ -339,7 +343,7 @@ export const update = (model: Model, message: Message): Result =>
                       },
                       commands: [LoadPublic({ slug: instance.domainSlug })],
                   }
-                : { model: { ...model, instance } },
+                : fillList({ ...model, instance }),
         SubmittedImportPreview: () => {
             const f = model.fields;
             const source = f["import.source"] || "uptime-kuma";
@@ -682,14 +686,13 @@ export const update = (model: Model, message: Message): Result =>
                 : { model: { ...model, errors: withError(model, "form:signup", built.error) } };
         },
 
-        LoadedMonitors: ({ monitors }) => ({
-            model: {
+        LoadedMonitors: ({ monitors }) =>
+            fillList({
                 ...model,
                 monitors,
                 monitorsLoaded: true,
                 errors: withError(model, "overview", null),
-            },
-        }),
+            }),
         LoadedDetail: ({ id, detail }) =>
             model.route._tag === "Monitor" && model.route.id === id
                 ? {
@@ -700,8 +703,8 @@ export const update = (model: Model, message: Message): Result =>
                       },
                   }
                 : { model },
-        LoadedAdmin: ({ channels, pages, posts, windows }) => ({
-            model: {
+        LoadedAdmin: ({ channels, pages, posts, windows }) =>
+            fillList({
                 ...model,
                 channels,
                 pages,
@@ -709,8 +712,7 @@ export const update = (model: Model, message: Message): Result =>
                 windows,
                 adminLoaded: true,
                 errors: withError(model, "admin", null),
-            },
-        }),
+            }),
         FailedRequest: ({ scope, error, unauthorized }) =>
             unauthorized
                 ? { model: signedOut(model) }

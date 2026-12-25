@@ -30,12 +30,20 @@ export type Row = {
     /** Also searched, after every match in a name. */
     words: readonly string[];
     go: Go;
+    /** Deleted, or no longer fit for the action, since the list was made. It keeps its place. */
+    gone?: boolean;
 };
 
 /** The most rows the list draws. */
 export const LIMIT = 50;
 
-const monitorRow = (m: MonitorView, go: Go): Row => {
+const CANDIDATES: Record<Mode, (m: MonitorView) => boolean> = {
+    check: (m) => m.type !== "push",
+    pause: (m) => !m.paused,
+    resume: (m) => m.paused,
+};
+
+const monitorRow = (m: MonitorView, mode: Mode | null): Row => {
     const address =
         m.type === "push" ? "" : m.target || (m.port ? `${m.host}:${m.port}` : m.host || "");
     const tags = m.tags.map((t) => t.name);
@@ -46,7 +54,10 @@ const monitorRow = (m: MonitorView, go: Go): Row => {
         detail: [address, m.group, ...tags].filter(Boolean).join(" · "),
         status: statusOf(m),
         words: [address, m.group, ...tags],
-        go,
+        go: mode
+            ? { to: "act", mode, id: m.id, name: m.name }
+            : { to: "page", href: `/monitors/${m.id}` },
+        gone: mode !== null && !CANDIDATES[mode](m),
     };
 };
 
@@ -67,12 +78,6 @@ const action = (name: string, go: Go): Row => ({
 });
 
 const isDown = (m: MonitorView) => m.state === "down" && !m.paused && !m.maintenance;
-
-const CANDIDATES: Record<Mode, (m: MonitorView) => boolean> = {
-    check: (m) => m.type !== "push",
-    pause: (m) => !m.paused,
-    resume: (m) => m.paused,
-};
 
 const mainPages = (model: Model): Row[] => [
     page("Monitors", "/"),
@@ -143,54 +148,110 @@ const rank = (row: Row, query: string): number | null => {
     return row.words.some((word) => fold(word).includes(query)) ? 3 : null;
 };
 
-export function results(model: Model): { rows: readonly Row[]; total: number } {
+/** Every row that fits, in order, from what the list was made of. */
+function ordered(model: Model): Row[] {
     const { mode } = model.search;
     const query = fold(model.search.query.trim());
-    const picked = mode
-        ? model.monitors
-              .filter(CANDIDATES[mode])
-              .map((m) => monitorRow(m, { to: "act", mode, id: m.id, name: m.name }))
-        : null;
-    let all: Row[];
+    const picked = mode ? model.monitors.filter(CANDIDATES[mode]) : null;
+    const toRow = (m: MonitorView) => monitorRow(m, mode);
     if (query === "") {
-        const toRow = (m: MonitorView) => monitorRow(m, { to: "page", href: `/monitors/${m.id}` });
-        if (picked) {
-            const down = new Set(model.monitors.filter(isDown).map((m) => `monitor:${m.id}`));
-            all = picked.sort((a, b) => Number(down.has(b.id)) - Number(down.has(a.id)));
-        } else {
-            const rest = [...mainPages(model), ...actions(model)];
-            const down = model.monitors.filter(isDown);
-            all = [...down.slice(0, LIMIT - rest.length).map(toRow), ...rest];
-            return {
-                rows: all,
-                total: all.length + Math.max(0, down.length - (LIMIT - rest.length)),
-            };
-        }
-    } else {
-        const source = picked ?? [
-            ...model.monitors.map((m) => monitorRow(m, { to: "page", href: `/monitors/${m.id}` })),
-            ...model.pages.map((p) => ({
-                ...page(p.title, `/status-pages/${p.id}`, "Status page", [p.slug]),
-                detail: `/status/${p.slug}`,
-            })),
+        if (picked)
+            return [...picked].sort((a, b) => Number(isDown(b)) - Number(isDown(a))).map(toRow);
+        return [
+            ...model.monitors.filter(isDown).map(toRow),
             ...mainPages(model),
             ...actions(model),
-            ...morePages(),
         ];
-        all = source
-            .flatMap((row) => {
-                const at = rank(row, query);
-                return at === null ? [] : [{ row, at }];
-            })
-            .sort((a, b) => a.at - b.at)
-            .map(({ row }) => row);
     }
-    return { rows: all.slice(0, LIMIT), total: all.length };
+    const source = picked?.map(toRow) ?? [
+        ...model.monitors.map(toRow),
+        ...model.pages.map((p) => ({
+            ...page(p.title, `/status-pages/${p.id}`, "Status page", [p.slug]),
+            detail: `/status/${p.slug}`,
+        })),
+        ...mainPages(model),
+        ...actions(model),
+        ...morePages(),
+    ];
+    return source
+        .flatMap((row) => {
+            const at = rank(row, query);
+            return at === null ? [] : [{ row, at }];
+        })
+        .sort((a, b) => a.at - b.at)
+        .map(({ row }) => row);
 }
 
-/** -1 when no row is chosen, or a refresh took the chosen one away. */
+export function results(model: Model): { rows: readonly Row[]; total: number } {
+    const { from, mode, query } = model.search;
+    const all = ordered({
+        ...model,
+        ...from,
+        monitors: from.monitors ?? [],
+        pages: from.pages ?? [],
+    });
+    // Without text, the monitors that are down come first: too many must not push out the pages.
+    const extra = all.length - LIMIT;
+    const pages = all.findIndex((row) => row.kind !== "Monitor");
+    const rows =
+        extra > 0 && mode === null && fold(query.trim()) === ""
+            ? all.toSpliced(pages - extra, extra)
+            : all.slice(0, LIMIT);
+
+    const live = new Map(model.monitors.map((m) => [`monitor:${m.id}`, m]));
+    return {
+        rows: rows.map((row): Row => {
+            if (row.kind !== "Monitor") return row;
+            const m = live.get(row.id);
+            return m
+                ? monitorRow(m, mode)
+                : { ...row, gone: true, status: { tone: "idle", label: "Deleted" } };
+        }),
+        total: all.length,
+    };
+}
+
+/** -1 when no row is chosen, or the chosen one is gone. */
 export const activeIndex = (rows: readonly Row[], active: string | null): number =>
-    rows.findIndex((row) => row.id === active);
+    rows.findIndex((row) => row.id === active && !row.gone);
+
+const loaded = (model: Model): Search["from"] => ({
+    monitors: model.monitorsLoaded ? model.monitors : null,
+    pages: model.adminLoaded ? model.pages : null,
+    workspace: model.workspace,
+    instance: model.instance,
+});
+
+const chooseFirst = (model: Model): Model => ({
+    ...model,
+    search: { ...model.search, active: results(model).rows[0]?.id ?? null },
+});
+
+/** Gives an open list what had not loaded when it was made, once. What it has stays as it is. */
+export function fillList(model: Model): Result {
+    const { open, from, active } = model.search;
+    const now = loaded(model);
+    const late = (Object.keys(from) as (keyof typeof from)[]).some(
+        (key) => from[key] === null && now[key] !== null,
+    );
+    if (!open || !late) return { model };
+    const filled: Model = {
+        ...model,
+        search: {
+            ...model.search,
+            from: {
+                monitors: from.monitors ?? now.monitors,
+                pages: from.pages ?? now.pages,
+                workspace: from.workspace ?? now.workspace,
+                instance: from.instance ?? now.instance,
+            },
+        },
+    };
+    return {
+        model: active === null ? chooseFirst(filled) : filled,
+        commands: [ShowActive()],
+    };
+}
 
 /** The same start as ClickedCheck: busy, and without the last try's error. */
 const checking = (model: Model, key: string): Model => {
@@ -217,6 +278,14 @@ const ShowActive = Command.define("ShowActiveResult", {
     execute: Dom.scrollIntoView('#search-list [aria-selected="true"]').pipe(
         Effect.ignore,
         Effect.as(done),
+    ),
+});
+
+/** Longer than the gap of a double press or double click. */
+const Settle = Command.define("SettleList", {
+    messages: [Message.GotSearch],
+    execute: Effect.sleep("400 millis").pipe(
+        Effect.as(Message.GotSearch({ message: SearchMessage.Settled() })),
     ),
 });
 
@@ -264,12 +333,12 @@ export function searchUpdate(
         ...from,
         search: { ...from.search, ...search },
     });
-    /** For a list the person just asked for. A refresh must not come here. */
-    const chooseFirst = (next: Model): Model =>
-        to({ active: results(next).rows[0]?.id ?? null }, next);
-    const close = () => to({ open: false, query: "", active: null, mode: null });
+    /** A new list, for something the person did. A refresh must not come here. */
+    const list = (search: Partial<Search>): Model =>
+        chooseFirst(to({ settling: false, ...search, from: loaded(model) }));
+    const close = () => to({ ...emptySearch, said: model.search.said });
     const open = (): Result => ({
-        model: { ...chooseFirst(to({ ...emptySearch, open: true })), navOpen: false },
+        model: { ...list({ ...emptySearch, open: true }), navOpen: false },
         commands: [Focus(), ...(model.adminLoaded ? [] : [LoadAdmin()])],
     });
 
@@ -283,30 +352,38 @@ export function searchUpdate(
         },
         Closed: () => ({ model: close() }),
         Typed: ({ query }) => ({
-            model: chooseFirst(to({ query })),
+            model: list({ query }),
             commands: [ShowActive()],
         }),
         Moved: ({ to: where }) => {
             const { rows } = results(model);
-            if (rows.length === 0) return { model };
-            const at = activeIndex(rows, model.search.active);
+            const fits = (row: Row) => !row.gone;
+            // Its place even when it is gone, so the arrows go on from there.
+            const at = rows.findIndex((row) => row.id === model.search.active);
+            const first = rows.find(fits);
+            const last = rows.findLast(fits);
             const next = {
-                up: at > 0 ? at - 1 : rows.length - 1,
-                down: (at + 1) % rows.length,
-                first: 0,
-                last: rows.length - 1,
+                up: rows.slice(0, Math.max(at, 0)).findLast(fits) ?? last,
+                down: rows.slice(at + 1).find(fits) ?? first,
+                first,
+                last,
             }[where];
-            return { model: to({ active: rows[next]!.id }), commands: [ShowActive()] };
+            return next
+                ? { model: to({ active: next.id, settling: false }), commands: [ShowActive()] }
+                : { model };
         },
         Pointed: ({ id }) => ({ model: id === model.search.active ? model : to({ active: id }) }),
-        Backed: () => ({ model: chooseFirst(to({ mode: null })), commands: [ShowActive()] }),
+        Backed: () => ({ model: list({ mode: null }), commands: [ShowActive()] }),
         Chose: ({ id }) => {
             const { rows } = results(model);
             const row =
                 id === null
                     ? rows[activeIndex(rows, model.search.active)]
-                    : rows.find((r) => r.id === id);
-            if (!model.search.open || !row) return { model };
+                    : rows.find((r) => r.id === id && !r.gone);
+            if (!model.search.open) return { model };
+            // A click that does nothing still took the focus from the field.
+            if (model.search.settling || !row)
+                return { model, commands: id === null ? [] : [Focus()] };
             const { go } = row;
             switch (go.to) {
                 case "page":
@@ -320,8 +397,8 @@ export function searchUpdate(
                           };
                 case "pick":
                     return {
-                        model: chooseFirst(to({ mode: go.mode, query: "" })),
-                        commands: [Focus(), ShowActive()],
+                        model: list({ mode: go.mode, query: "", settling: true }),
+                        commands: [Focus(), ShowActive(), Settle()],
                     };
                 case "signOut":
                     return update(
@@ -344,6 +421,7 @@ export function searchUpdate(
                 }
             }
         },
+        Settled: () => ({ model: to({ settling: false }) }),
         Finished: ({ monitorId, who, text, failed, unauthorized }) => {
             const freed = { ...model, busy: model.busy.filter((k) => k !== `check:${monitorId}`) };
             // It may answer after a sign-out or a change of team: that reader must not see it.
@@ -369,19 +447,25 @@ export function searchUpdate(
 const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const SHORTCUT = APPLE ? "⌘K" : "Ctrl K";
 
+type Key = Pick<
+    KeyboardEvent,
+    "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
+>;
+
+/** Enter in the menu. A held key must not go on to choose from the next list. */
+export const enterKey = (e: Key): SearchMessage | null =>
+    e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing
+        ? null
+        : e.repeat
+          ? SearchMessage.Completed()
+          : SearchMessage.Chose({ id: null });
+
 /**
  * What a key does if it is Ctrl+K or Cmd+K. A message also keeps the key from the browser, so a held
  * key sends one that changes nothing. On a Mac, Ctrl+K in a text field deletes to the end of the
  * line: it stays.
  */
-export const shortcut = (
-    e: Pick<
-        KeyboardEvent,
-        "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
-    >,
-    inTextField: boolean,
-    apple = APPLE,
-): SearchMessage | null =>
+export const shortcut = (e: Key, inTextField: boolean, apple = APPLE): SearchMessage | null =>
     e.key.toLowerCase() === "k" &&
     (e.ctrlKey || e.metaKey) &&
     !e.altKey &&
@@ -402,7 +486,10 @@ export const shortcutStream = (): Stream.Stream<Message> =>
                 event.target instanceof Element &&
                 event.target.closest("textarea, input:not(#search-input), [contenteditable]") !==
                     null;
-            const message = event.defaultPrevented ? null : shortcut(event, field);
+            const inMenu = event.target instanceof Element && event.target.id === "search-input";
+            const message = event.defaultPrevented
+                ? null
+                : ((inMenu ? enterKey(event) : null) ?? shortcut(event, field));
             return message ? Option.some(Message.GotSearch({ message })) : Option.none();
         },
     });

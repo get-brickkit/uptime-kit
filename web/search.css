@@ -81,6 +81,10 @@ ui-dialog-content.dialog.command-menu {
     border-radius: var(--radius-sm);
     cursor: pointer;
 }
+#search-list li[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+}
 #search-list li[aria-selected="true"] {
     background: color-mix(in srgb, var(--ink) 8%, transparent);
 }

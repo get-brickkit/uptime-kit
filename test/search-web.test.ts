@@ -4,7 +4,7 @@ import { Option } from "effect";
 import { Message, SESSION, emptyModel, update, type ModelType } from "../web/app";
 import { AppRoute } from "../web/route";
 import type { MonitorView, StatusPage } from "../web/schemas";
-import { canSearch, LIMIT, results, shortcut } from "../web/search";
+import { canSearch, enterKey, LIMIT, results, shortcut } from "../web/search";
 import { SearchMessage, type SearchMessage as Sent } from "../web/search-model";
 import { commandMenu } from "../web/view/search";
 
@@ -55,6 +55,24 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     ...extra,
 });
 
+const statusPage = (title: string): StatusPage => ({
+    id: "p1",
+    slug: "s",
+    title,
+    description: "",
+    groups: [],
+    domain: null,
+    domainToken: null,
+    domainVerifiedAt: null,
+    logoUrl: "",
+    footer: "saved footer",
+    customCss: "",
+    theme: "auto",
+    showCertExpiry: false,
+    noindex: false,
+    locked: false,
+});
+
 const signedIn = (extra: Partial<ModelType> = {}): ModelType => ({
     ...emptyModel(AppRoute.Home(), 0),
     session: SESSION.SignedIn,
@@ -75,6 +93,8 @@ const commands = (r: { commands?: readonly { name: string; args?: unknown }[] })
 const names = (r: { commands?: readonly { name: string }[] }) =>
     (r.commands ?? []).map((c) => c.name);
 const enter = (model: ModelType) => send(model, SearchMessage.Chose({ id: null }));
+/** Enter on "Pause a monitor" and the like, and the moment its list needs to settle. */
+const pick = (model: ModelType) => run(enter(model).model, SearchMessage.Settled());
 
 const nodes = (model: ModelType) => {
     const all: any[] = [];
@@ -202,48 +222,147 @@ describe("the Ctrl+K menu", () => {
 
     describe("when the monitors are refreshed while it is open", () => {
         const zetas = ["zeta one", "zeta two", "zeta three"].map((n) => monitor(n));
-        const pausing = run(
-            enter(typed("pause a", { monitors: zetas })).model,
-            SearchMessage.Typed({ query: "zeta" }),
-        );
-        const refresh = (model: ModelType, monitors: MonitorView[]) =>
-            update(model, Message.LoadedMonitors({ monitors })).model;
+        const [one, two, three] = zetas as [MonitorView, MonitorView, MonitorView];
+        const pausing = pick(typed("pause a", { monitors: zetas }));
+        const refresh = (model: ModelType, monitors: MonitorView[], extra = {}) =>
+            update({ ...model, ...extra }, Message.LoadedMonitors({ monitors }));
+        const refreshed = (model: ModelType, monitors: MonitorView[]) =>
+            refresh(model, monitors).model;
         const target = (model: ModelType) => commands(enter(model)).map(([, args]) => args);
+        const option = (model: ModelType, name: string) =>
+            nodes(model).find((n) => attr(n, "role") === "option" && texts_(n).includes(name));
+        const texts_ = (n: any): string[] =>
+            n ? [n.text, ...(n.children ?? []).flatMap(texts_)].filter(Boolean) : [];
 
-        it("does nothing on Enter once the chosen monitor is gone, until one is chosen again", () => {
-            const chosen = run(pausing, SearchMessage.Moved({ to: "last" }));
-            const [one, two, three] = zetas as [MonitorView, MonitorView, MonitorView];
-            for (const left of [
-                [one, two, { ...three, paused: true }],
-                [one, two],
-            ]) {
-                const after = refresh(chosen, left);
-                expect(found(after)).toEqual(["zeta one", "zeta two"]);
-                expect(enter(after).model).toEqual(after);
-                expect(target(after)).toEqual([]);
-                const input = nodes(after).find((n) => attr(n, "role") === "combobox");
-                expect(attr(input, "aria-activedescendant")).toBeUndefined();
-                const again = (to: "up" | "down") =>
-                    target(run(after, SearchMessage.Moved({ to })));
-                expect(again("down")).toMatchObject([{ id: "zeta one" }]);
-                expect(again("up")).toMatchObject([{ id: "zeta two" }]);
-            }
+        it("keeps every row in its place, so a click and Enter act on the row that was there", () => {
+            const pointed = run(pausing, SearchMessage.Pointed({ id: "monitor:zeta two" }));
+            // Three goes down, which puts it first in a new list. Another one is new.
+            const after = refreshed(pointed, [
+                { ...three, state: "down" },
+                monitor("zeta new", { state: "down" }),
+                one,
+                two,
+            ]);
+            expect(found(after)).toEqual(["zeta one", "zeta two", "zeta three"]);
+            expect(texts_(option(after, "zeta three"))).toContain("Down");
+            expect(target(after)).toMatchObject([{ id: "zeta two" }]);
+            const second = results(after).rows[1]!.id;
+            const clicked = send(after, SearchMessage.Chose({ id: second }));
+            expect(commands(clicked)).toMatchObject([["ActOnMonitor", { id: "zeta two" }]]);
+            expect(names(refresh(pointed, zetas))).toEqual([]);
+
+            const typedOn = run(after, SearchMessage.Typed({ query: "zeta" }));
+            expect(found(typedOn)).toEqual(["zeta three", "zeta new", "zeta one", "zeta two"]);
         });
 
-        it("keeps the first row chosen when another monitor goes down and moves above it", () => {
-            const untouched = run(pausing, SearchMessage.Typed({ query: "" }));
-            const after = refresh(
-                untouched,
-                zetas.map((m) => (m.name === "zeta three" ? { ...m, state: "down" } : m)),
-            );
-            expect(found(after)[0]).toBe("zeta three");
+        it("keeps the chosen row where it was when many monitors go down at once", () => {
+            const many = Array.from({ length: 14 }, (_, i) => monitor(`late ${i}`));
+            const before = pick(typed("pause a", { monitors: [...zetas, ...many] }));
+            const after = refreshed(before, [
+                ...zetas,
+                ...many.map((m) => ({ ...m, state: "down" })),
+            ]);
+            expect(found(after)).toEqual(found(before));
             expect(target(after)).toMatchObject([{ id: "zeta one" }]);
         });
 
-        it("keeps the first row of a menu that was only opened", () => {
-            const after = refresh(open({ monitors: [] }), [monitor("api", { state: "down" })]);
+        it("greys out a chosen monitor that is gone, and does nothing until one is chosen again", () => {
+            const chosen = run(pausing, SearchMessage.Moved({ to: "down" }));
+            for (const [left, says] of [
+                [[one, { ...two, paused: true }, three], "Paused"],
+                [[one, three], "Deleted"],
+            ] as const) {
+                const after = refreshed(chosen, [...left]);
+                expect(found(after)).toEqual(["zeta one", "zeta two", "zeta three"]);
+                expect(attr(option(after, "zeta two"), "aria-disabled")).toBe("true");
+                expect(attr(option(after, "zeta two"), "aria-selected")).toBe("false");
+                expect(texts_(option(after, "zeta two"))).toContain(says);
+                expect(target(after)).toEqual([]);
+                const click = send(after, SearchMessage.Chose({ id: "monitor:zeta two" }));
+                expect(click.model).toEqual(after);
+                // The click took the focus from the field, and the keys with it.
+                expect(names(click)).toEqual(["FocusSearch"]);
+                const input = nodes(after).find((n) => attr(n, "role") === "combobox");
+                expect(attr(input, "aria-activedescendant")).toBeUndefined();
+
+                const moved = (...to: ("up" | "down" | "first" | "last")[]) =>
+                    target(run(after, ...to.map((t) => SearchMessage.Moved({ to: t }))));
+                expect(moved("down")).toMatchObject([{ id: "zeta three" }]);
+                expect(moved("up")).toMatchObject([{ id: "zeta one" }]);
+                expect(moved("first", "down")).toMatchObject([{ id: "zeta three" }]);
+                expect(moved("last", "up")).toMatchObject([{ id: "zeta one" }]);
+            }
+            const none = refreshed(chosen, []);
+            expect(run(none, SearchMessage.Moved({ to: "down" }))).toEqual(none);
+        });
+
+        it("fills the list once when the monitors arrive, and chooses the first if none was", () => {
+            const waiting = typed("zeta", { monitorsLoaded: false });
+            expect(target(waiting)).toEqual([]);
+            const arrived = refresh(waiting, zetas);
+            expect(found(arrived.model)).toEqual(["zeta one", "zeta two", "zeta three"]);
+            expect(target(arrived.model)).toEqual([{ href: "/monitors/zeta one" }]);
+            expect(names(arrived)).toEqual(["ShowActiveResult"]);
+            expect(found(refreshed(arrived.model, [three]))).toHaveLength(3);
+
+            // A row that was already chosen stays chosen.
+            const opened = open({ monitorsLoaded: false });
+            const after = refreshed(opened, [monitor("api", { state: "down" })]);
             expect(found(after)[0]).toBe("api");
             expect(target(after)).toEqual([{ href: "/" }]);
+        });
+
+        it("fills in status pages that arrive late, and leaves the monitors as they were", () => {
+            const waiting = typed("zeta", { adminLoaded: false, monitors: zetas });
+            const { model } = update(
+                { ...waiting, monitors: [three, one, two] },
+                Message.LoadedAdmin({
+                    channels: [],
+                    pages: [statusPage("Zeta status")],
+                    posts: [],
+                    windows: [],
+                }),
+            );
+            expect(found(model)).toEqual(["zeta one", "zeta two", "zeta three", "Zeta status"]);
+        });
+    });
+
+    describe("a key or button pressed for longer or more often than meant", () => {
+        const key = (extra: object = {}) => ({
+            key: "Enter",
+            ctrlKey: false,
+            metaKey: false,
+            altKey: false,
+            shiftKey: false,
+            repeat: false,
+            isComposing: false,
+            ...extra,
+        });
+
+        it("does not act from the next list while Enter is held", () => {
+            expect(enterKey(key())).toEqual(SearchMessage.Chose({ id: null }));
+            const held = enterKey(key({ repeat: true }));
+            const model = pick(typed("pause a", { monitors: [monitor("api")] }));
+            // A message keeps the key from the browser; this one changes nothing.
+            expect(send(model, held!)).toEqual({ model });
+            expect(enterKey(key({ isComposing: true }))).toBeNull();
+            expect(enterKey(key({ key: "a" }))).toBeNull();
+        });
+
+        it("ignores the second half of a double press or double click on an action", () => {
+            const first = enter(typed("pause a", { monitors: [monitor("api")] }));
+            expect(names(first)).toContain("SettleList");
+            for (const id of [null, "monitor:api"]) {
+                const second = send(first.model, SearchMessage.Chose({ id }));
+                expect(second.model).toEqual(first.model);
+                expect(names(second)).toEqual(id === null ? [] : ["FocusSearch"]);
+            }
+            for (const ready of [
+                SearchMessage.Settled(),
+                SearchMessage.Typed({ query: "ap" }),
+                SearchMessage.Moved({ to: "down" }),
+            ])
+                expect(names(enter(run(first.model, ready)))).toEqual(["ActOnMonitor"]);
         });
     });
 
@@ -308,7 +427,7 @@ describe("the Ctrl+K menu", () => {
 
     it("pauses the monitor you pick and says so", () => {
         const monitors = [monitor("live"), monitor("asleep", { paused: true })];
-        const picking = enter(typed("pause a", { monitors })).model;
+        const picking = pick(typed("pause a", { monitors }));
         expect(picking.search).toMatchObject({ open: true, mode: "pause", query: "" });
         expect(found(picking)).toEqual(["live"]);
         expect(run(picking, SearchMessage.Backed()).search.mode).toBeNull();
@@ -341,7 +460,7 @@ describe("the Ctrl+K menu", () => {
     });
 
     it("shows a check as running until it ends, and signs you out if the session is gone", () => {
-        const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
+        const picking = pick(typed("check a", { monitors: [monitor("api")] }));
         const running = enter(picking).model;
         expect(running.busy).toContain("check:api");
         const finished = (unauthorized: boolean) =>
@@ -362,7 +481,7 @@ describe("the Ctrl+K menu", () => {
     });
 
     it("clears the last check's error when it starts a new one, as the page's button does", () => {
-        const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
+        const picking = pick(typed("check a", { monitors: [monitor("api")] }));
         const running = enter({
             ...picking,
             errors: { "check:api": "Too many requests", "form:list": "Other" },
@@ -371,7 +490,7 @@ describe("the Ctrl+K menu", () => {
     });
 
     it("does not start a second check of a monitor that is being checked", () => {
-        const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
+        const picking = pick(typed("check a", { monitors: [monitor("api")] }));
         const second = enter({ ...picking, busy: ["check:api"] });
         expect(second.commands ?? []).toEqual([]);
         expect(second.model.busy).toEqual(["check:api"]);
