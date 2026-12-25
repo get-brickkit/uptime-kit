@@ -250,6 +250,15 @@ describe("the Ctrl+K menu", () => {
         expect(finished(true).search.said).toBeNull();
     });
 
+    it("clears the last check's error when it starts a new one, as the page's button does", () => {
+        const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
+        const running = enter({
+            ...picking,
+            errors: { "check:api": "Too many requests", "form:list": "Other" },
+        }).model;
+        expect(running.errors).toEqual({ "form:list": "Other" });
+    });
+
     it("does not start a second check of a monitor that is being checked", () => {
         const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
         const second = enter({ ...picking, busy: ["check:api"] });

@@ -186,6 +186,12 @@ export const activeIndex = (rows: readonly Row[], active: string | null): number
         rows.findIndex((row) => row.id === active),
     );
 
+/** The same start as ClickedCheck: busy, and without the last try's error. */
+const checking = (model: Model, key: string): Model => {
+    const { [key]: _last, ...errors } = model.errors;
+    return { ...model, errors, busy: [...model.busy, key] };
+};
+
 const whoIs = (model: Model): string => `${model.user?.id ?? ""} ${model.workspace?.org.id ?? ""}`;
 
 export const canSearch = (model: Model): boolean =>
@@ -321,7 +327,7 @@ export function searchUpdate(
                         return { model: said(`${go.name} was already being checked.`) };
                     const next = said(`${WORKING[go.mode]} ${go.name}…`);
                     return {
-                        model: key ? { ...next, busy: [...model.busy, key] } : next,
+                        model: key ? checking(next, key) : next,
                         commands: [
                             Act({ act: go.mode, id: go.id, name: go.name, who: whoIs(model) }),
                         ],
