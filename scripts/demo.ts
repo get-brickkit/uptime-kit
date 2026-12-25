@@ -60,13 +60,12 @@ export async function seed(databaseUrl: string, options: DemoOptions = {}) {
                 EXISTS (SELECT FROM pg_tables
                     WHERE schemaname NOT IN ('pg_catalog', 'information_schema')) AS used`;
         const name: string = found!.name;
-        // Wakebird's database records Wakebird's first migration. Any other with tables is someone else's.
-        const [first] = readdirSync(MIGRATIONS).sort();
+        // Wakebird's database records Wakebird's migrations. Any other with tables is someone else's.
         const ours =
             found!.journal &&
             (
                 await client`SELECT 1 FROM drizzle.__drizzle_migrations AS m
-                    WHERE to_jsonb(m)->>'name' = ${first!}`
+                    WHERE to_jsonb(m)->>'name' = ANY(${readdirSync(MIGRATIONS)}) LIMIT 1`
             ).length > 0;
         if (found!.used && !ours)
             throw new Error(
