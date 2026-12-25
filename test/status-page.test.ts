@@ -20,7 +20,7 @@ import {
 } from "../src/status-page";
 import { monitorFields } from "../src/writes";
 import { sentence } from "../web/view/status-blocks";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
 const MINUTE = 60_000;
@@ -459,7 +459,7 @@ describe("asking a page once a minute", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
+describeDatabase("a monitor that follows a status page", () => {
     const start = async (answers: Record<string, Answer>) => {
         const at = provider(answers);
         const mails: Mail[] = [];
@@ -992,6 +992,25 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect(moved.status).toBe(400);
         await expectStatus(await crud.update(id, { url: elsewhere.url, components: [] }), 200);
         expect((await row(id)).url).toBe(elsewhere.url);
+    });
+
+    it("answers 400 to an update of nothing but null, and does not ask the page for it", async () => {
+        const { a, at, make, row } = await start({ [SUMMARY]: summary([component("API")]) });
+        const { id } = await made(await make({ components: [{ id: "API", name: "" }] }));
+        const before = await row(id);
+        at.seen.length = 0;
+        const crud = crudOf(a, "monitor");
+        for (const nothing of [
+            { url: null },
+            { components: null },
+            { degradedIsDown: null },
+            { url: null, components: null, name: null },
+        ])
+            await expectStatus(await crud.update(id, nothing), 400);
+        expect(await row(id)).toEqual(before);
+        await expectStatus(await crud.update(id, { name: "New", url: null }), 200);
+        expect(await row(id)).toEqual({ ...before, name: "New" });
+        expect(at.seen).toEqual([]);
     });
 
     it("reads another Wakebird, by its slug, and not one behind a password", async () => {

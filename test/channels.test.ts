@@ -23,7 +23,7 @@ import {
 } from "../src/notify";
 import { createMailer } from "../src/mail";
 import { channels, outbox } from "../src/schema";
-import { hasDatabase, migrate, TEST_DATABASE_URL } from "./db";
+import { describeDatabase, migrate, TEST_DATABASE_URL } from "./db";
 import { crudOf, fakeNet, open } from "./helpers";
 
 const AT = Date.UTC(2026, 0, 2, 3, 4, 5);
@@ -771,7 +771,7 @@ describe("sending", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("channels in a running app", () => {
+describeDatabase("channels in a running app", () => {
     const setup = async (options: Parameters<typeof open>[0] = {}) => {
         const x = await open(options);
         const a = await x.signUp();
@@ -994,7 +994,7 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("a delivery that fails", () => {
+describeDatabase("a delivery that fails", () => {
     it("says why in the outbox and the log for every kind, and gives away no secret", async () => {
         const configs: Record<string, Record<string, string>> = {};
         for (const kind of CHANNEL_KINDS)
@@ -1096,7 +1096,7 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("an Apprise warning on a real alert", () => {
+describeDatabase("an Apprise warning on a real alert", () => {
     it("neither repeats the alert nor hides: one line in the log, without secrets", async () => {
         const seen: string[] = [];
         const skipped = [["WARNING", "t", "A json:// entry was skipped: json://SECRET@x.test"]];
@@ -1137,17 +1137,23 @@ describe.skipIf(!hasDatabase)("an Apprise warning on a real alert", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("migration 0007", () => {
+describeDatabase("migration 0007", () => {
     it("turns each existing channel's target into the config its kind needs, and keeps it sending", async () => {
         const url = new URL(TEST_DATABASE_URL!);
-        const name = "uptime_kit_migration_test";
+        // Named after this run's database, so that two runs on one server leave each other alone. Postgres cuts a name at 63 bytes.
+        const name = `${url.pathname.slice(1).slice(0, 53)}_migration`;
         const admin = new URL(url);
         admin.pathname = "/postgres";
         const root = postgres(admin.toString(), { max: 1 });
-        await root.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-        await root.unsafe(`CREATE DATABASE ${name}`);
+        // The database stays between runs and is emptied here: DROP DATABASE waits for a checkpoint of the whole server,
+        // which on a busy machine takes over a minute.
+        const found = await root`SELECT 1 FROM pg_database WHERE datname = ${name}`;
+        if (found.length === 0) await root.unsafe(`CREATE DATABASE "${name}"`);
+        await root.end();
         const scratch = new URL(url);
         scratch.pathname = `/${name}`;
+        const sql = postgres(scratch.toString(), { max: 1 });
+        await sql.unsafe("DROP SCHEMA IF EXISTS public, drizzle CASCADE; CREATE SCHEMA public");
         const dir = mkdtempSync(join(tmpdir(), "uptime-migrations-"));
         try {
             cpSync(join(import.meta.dir, "../drizzle"), dir, { recursive: true });
@@ -1158,7 +1164,6 @@ describe.skipIf(!hasDatabase)("migration 0007", () => {
                 await migrate(scratch.toString(), dir);
             };
             await apply();
-            const sql = postgres(scratch.toString(), { max: 1 });
             await sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('o1', 'Org', 'org', now())`;
             await sql`INSERT INTO channels (id, org_id, name, kind, target, created_at) VALUES
                 ('c1', 'o1', 'slack', 'slack', 'https://hooks.test/s', 1),
@@ -1179,11 +1184,9 @@ describe.skipIf(!hasDatabase)("migration 0007", () => {
             const [w] = await sql`SELECT kind, active, starts_at, ends_at FROM maintenance`;
             expect(w).toMatchObject({ kind: "once", active: true });
             expect([Number(w!.starts_at), Number(w!.ends_at)]).toEqual([10, 20]);
-            await sql.end();
         } finally {
             rmSync(dir, { recursive: true, force: true });
-            await root.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-            await root.end();
+            await sql.end();
         }
     });
 });

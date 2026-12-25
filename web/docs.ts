@@ -88,32 +88,34 @@ The monitor goes down when no call arrives within its interval plus 10 seconds. 
 
 An Alertmanager monitor has a secret address, \`POST /api/alertmanager/<token>\`, that takes Alertmanager's webhook (version 4). Until Alertmanager first calls, the monitor waits, as a new monitor does. After that it is down while at least one alert that counts is firing, and up when none is. An incident, its alerts and the status page follow as for any other monitor. The reason names the alerts, such as \`HighErrorRate, DiskFull and 3 more\`.
 
-The monitor's page shows the address and this block. Add it to \`alertmanager.yml\` and send alerts to the receiver with a route:
+The monitor's page shows the address and this block. Each monitor's receiver has a name of its own, \`wakebird-\` and the start of the monitor's id. Add the block to \`alertmanager.yml\` and send alerts to the receiver with a route:
 
 \`\`\`yaml
 receivers:
-  - name: wakebird
+  - name: wakebird-1a2b3c4d
     webhook_configs:
       - url: https://your-wakebird/api/alertmanager/<token>
         send_resolved: true
 route:
-  receiver: wakebird
+  receiver: wakebird-1a2b3c4d
 \`\`\`
 
-If you already have a route, keep it. Add a first child route with \`receiver: wakebird\` and \`continue: true\`, and a last child route that names your existing receiver: once a child route matches, Alertmanager no longer uses the parent's receiver.
+**If your file already has a \`receivers:\` key,** add only the \`- name:\` entry under it, indented like the others. A second \`receivers:\` key, like a name used twice, stops Alertmanager from loading the file: on a reload it keeps the old one, and after a restart it does not start. \`amtool check-config alertmanager.yml\` tells you first.
+
+If you already have a route, keep it. Add a first child route with your Wakebird receiver and \`continue: true\`, and a last child route that names your existing receiver: once a child route matches, Alertmanager no longer uses the parent's receiver.
 
 \`\`\`yaml
 route:
   receiver: team # yours
   routes:
-    - receiver: wakebird
+    - receiver: wakebird-1a2b3c4d
       continue: true
     - receiver: team
 \`\`\`
 
 Alertmanager has to reach your server over the network.
 
-- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
+- **Matchers** choose the alerts that count, written as in Alertmanager: \`severity=critical, service=~"api|web"\`. Separate them with commas, and quote a value that has a space. All of them must match, with \`=\`, \`!=\`, \`=~\` or \`!~\`. A regular expression has to match the whole value. It runs with JavaScript's Unicode rules, not RE2: \`\\p{L}\` works, while \`[[:alpha:]]\`, \`\\pL\`, \`\\A\`, \`\\z\`, \`\\Q\` and \`(?i)\` are refused when you save. One that takes over 250 ms is skipped, so the alert counts. So is any left when the call's regular expressions have used half a second between them. With no matchers every alert counts, including the \`Watchdog\` alert of kube-prometheus-stack, which always fires: leave it out with \`alertname!=Watchdog\`.
 - **An alert that comes straight back** counts. Alertmanager that loses touch with Prometheus says "resolved" and then "firing" again with the same start, which looks like a late retry. Wakebird holds such a notice for 5 seconds and, unless a newer "resolved" follows, opens the incident within about 10 seconds. So a retry that really is late can open an incident that closes only when the alert expires.
 - **Silent alerts** are dropped. An alert that fires and is never repeated or resolved, for example after Alertmanager is reinstalled, is forgotten after 24 hours (1 to 720, your choice), and the incident says so. Keep this above your \`repeat_interval\`, or alerts that still fire are dropped between repeats.
 - **Calls** are accepted up to 2 MB and 300 a minute for each address. A call over 2 MB is answered 413, and the same call fails again. A call over 300 a minute is answered 429, and Alertmanager sends it again at the group's next \`group_interval\`. Leave \`max_alerts\` unset: a truncated call leaves alerts out.
@@ -491,6 +493,8 @@ Everything you create belongs to a team (an organization): monitors, channels, s
 ## Invite people
 
 Open Settings, then Team, and invite a person by email. They get a link to \`/invite/<id>\`. They sign up or sign in with the invited address and join your team. Only the account with that address can accept.
+
+An open invitation ends when the person who sent it leaves the team, is removed or is no longer owner or admin. It is then gone from the list, and an owner or admin can invite the person again.
 
 Invitations go by email, so set up a mail server first. Without one the link is only written to the server's log. See [Configuration](/docs/configuration).
 

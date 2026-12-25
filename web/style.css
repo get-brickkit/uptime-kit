@@ -1285,6 +1285,9 @@ ui-dialog-content.dialog.lg {
     display: grid;
     gap: var(--s-6);
 }
+.page > * {
+    min-width: 0;
+}
 .page.narrow > * {
     max-width: var(--w-form);
 }

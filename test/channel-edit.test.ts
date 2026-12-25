@@ -11,7 +11,7 @@ import { notifications } from "../web/view/admin";
 import { maskConfig, normalizeConfig } from "../src/channels";
 import { Mailer, notifierLayer } from "../src/notify";
 import { channels } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open } from "./helpers";
 
 const SECRET = "OLD-SECRET-VALUE";
@@ -129,6 +129,11 @@ describe("the channel edit form", () => {
         expect(removeKey("token")).toBe("channelset.remove.token");
     });
 
+    it("sends the address and what changed, and leaves the rest to the server", () => {
+        expect(sent(ntfy)).toEqual({ server: OLD });
+        expect(sent(ntfy, { topic: "new" })).toEqual({ server: OLD, topic: "new" });
+    });
+
     it("takes a public setting away when its field is emptied, and still asks for a required one", () => {
         expect(sent(hook, { bodyTemplate: "" }).bodyTemplate).toBeNull();
         expect(sent(ntfy, { server: "" }).server).toBeNull();
@@ -206,6 +211,21 @@ describe("the channel edit form", () => {
         });
     });
 
+    it("apprise: typing URLs drops the saved key with its tag, and typing a key keeps the tag", () => {
+        const config = { server: OLD, key: SECRET, tag: "ops" };
+        const c = shown("apprise", config);
+        const save = (typed: Record<string, string>) =>
+            normalizeConfig("apprise", sent(c, typed), config);
+        expect(save({ urls: "ntfy://topic" })).toEqual({
+            config: { server: OLD, urls: "ntfy://topic" },
+            problem: null,
+        });
+        expect(save({ key: "other" }).config).toEqual({ server: OLD, key: "other", tag: "ops" });
+        expect(save({ tag: "" }).config).toEqual({ server: OLD, key: SECRET });
+        // A tag typed together with URLs is not dropped in silence.
+        expect(save({ urls: "ntfy://topic", tag: "new" }).problem).toContain("tag");
+    });
+
     it("keeps what was typed when the save fails, and shows the error", () => {
         const m = save(opened(ntfy, { token: "typed" })).model;
         expect(m.busy).toEqual(["channelset:c1"]);
@@ -258,6 +278,23 @@ describe("the channel edit form", () => {
         expect(update(second, monitor).model.editing).toBe("c2");
     });
 
+    it("opens on what was saved, before the list has loaded again", () => {
+        const m = save(opened(ntfy, { name: "New name" })).model;
+        const answer = { ...ntfy, name: "New name", config: { ...ntfy.config, priority: "5" } };
+        for (const op of ["updateChannel", "saveAndTestChannel"]) {
+            const done = update(
+                m,
+                Message.SucceededMutation({ op, scope: "channelset:c1", answer }),
+            ).model;
+            expect(done.editing).toBeNull();
+            const again = update(done, Message.ClickedEditChannel({ id: "c1" })).model;
+            expect(again.fields).toMatchObject({
+                "channelset.name": "New name",
+                "channelset.priority": "5",
+            });
+        }
+    });
+
     it("does not open again on the old values while it still saves", () => {
         const closed = update(save(opened(ntfy)).model, Message.ClickedCancelEdit()).model;
         const early = update(closed, Message.ClickedEditChannel({ id: "c1" })).model;
@@ -268,7 +305,7 @@ describe("the channel edit form", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("saving the channel edit form", () => {
+describeDatabase("saving the channel edit form", () => {
     async function app() {
         const seen: { url: string; headers: Record<string, string> }[] = [];
         const x = await open({

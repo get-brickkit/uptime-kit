@@ -1,13 +1,13 @@
-import { describe, expect, it, setSystemTime } from "bun:test";
+import { expect, it, setSystemTime } from "bun:test";
 import * as Brick from "@brickkit/core";
 import { sql } from "drizzle-orm";
 import { channels, checks, dailyStats, incidents, maintenance, monitors } from "../src/schema";
 import { DAY_MS, utcDay } from "../src/logic";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, open } from "./helpers";
 import { targets } from "../src/services/uptime/listeners/notify.listener";
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 async function start(monitor: Record<string, unknown> = {}, options?: Parameters<typeof open>[0]) {
     const x = await open(options);
@@ -374,14 +374,15 @@ suite("notifications", () => {
             a,
             "slack",
             "slack",
-            "https://user:pw@hooks.test/services/T0/B0/SECRET?token=abc#frag",
+            "https://us~er:p~w@hooks.test/services/T0/B0/SE~CRET?to~ken=a~bc#fr~ag",
         );
         const shown = JSON.stringify([
             created,
             await crudOf(a, "channel").list(),
             await (await crudOf(a, "channel").get(created.id)).json(),
         ]);
-        for (const secret of ["SECRET", "token", "abc", "frag", "user", "pw"])
+        // Each has a "~", which no random id can hold.
+        for (const secret of ["SE~CRET", "to~ken", "a~bc", "fr~ag", "us~er", "p~w"])
             expect(shown).not.toContain(secret);
         expect(shown).toContain("https://hooks.test/…");
         const mail = await channel(a, "mail", "email", "ops@example.com");

@@ -8,7 +8,7 @@ import { parseGatusConfig } from "../src/import-gatus";
 import { ImportError } from "../src/import-plan";
 import { parseKumaBackup, parseKumaDb } from "../src/import-kuma";
 import { channels, dailyStats, maintenance, monitors, statusPages } from "../src/schema";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { fakeNet, open as openApp, type Account } from "./helpers";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
@@ -532,7 +532,7 @@ const tool = async (x: Opened, key: string, name: string, args: Record<string, u
     };
 };
 
-describe.skipIf(!hasDatabase)("importing", () => {
+describeDatabase("importing", () => {
     it("previews without creating anything, then applies: channels linked, monitors made, an unsupported one skipped", async () => {
         const x = await open();
         const ann = await x.signUp();

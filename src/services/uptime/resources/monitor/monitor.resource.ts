@@ -21,7 +21,7 @@ import { parseMatchers } from "../../../../alertmanager";
 import { monitors } from "./monitors.table";
 import { refuseTarget, type Net } from "../../../../ssrf";
 import { Actor } from "../../actor";
-import { error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
+import { dropUnset, error, oneOf, HOST, Ids, inOrg, ownIds } from "../../shared";
 import { Db, Network } from "../../context";
 import { Probe } from "../../../../probe";
 import { chosenParts, pageAddress, refusalOf } from "../../../../status-page";
@@ -107,7 +107,8 @@ const readBefore = function* ({ operation, input }: { operation: string; input: 
     )
         yield* pageToFollow(org, String(input.url ?? ""), input.components ?? []);
     const { url, components } = (operation === "update" && input.data) || {};
-    if (url === undefined && components === undefined) return;
+    // This runs before the hook that drops what is `null`.
+    if (url == null && components == null) return;
     const db = yield* Db;
     const [seen] = yield* Effect.promise((): Promise<Followed[]> =>
         db
@@ -116,7 +117,7 @@ const readBefore = function* ({ operation, input }: { operation: string; input: 
             .where(and(eq(monitors.id, String(input.id)), eq(monitors.orgId, org))),
     );
     if (!seen || MONITOR_KINDS[seen.type].source !== "page") return;
-    const next = following(seen, { url, components });
+    const next = following(seen, { url: url ?? undefined, components: components ?? undefined });
     if (next.ask) yield* pageToFollow(org, next.url, next.wanted);
 };
 
@@ -425,6 +426,7 @@ export const monitor = Brick.crud(uptime, {
                 error.BAD_REQUEST("Unknown notification channel");
         },
         beforeUpdate: function* ({ id, data, tx }) {
+            dropUnset(data);
             const org = (yield* Actor).org.id;
             refuseFraming(data.headers);
             const current = () =>
@@ -471,7 +473,8 @@ export const monitor = Brick.crud(uptime, {
                 row.url !== seen.url
             )
                 error.CONFLICT("Someone else changed the address just now. Try again");
-            if (MONITOR_KINDS[row.type].source === "alerts") {
+            // An empty update stays empty: Brick answers it with 400.
+            if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {
                 Object.assign(data, ALERT_MONITOR);
                 // Looked at again within seconds, so the change shows without waiting for a call.
                 if (

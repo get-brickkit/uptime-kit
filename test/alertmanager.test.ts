@@ -4,10 +4,11 @@ import { Effect } from "effect";
 import { nextAlert, parseMatchers, parseWebhook, reasonOf, matchLabels } from "../src/alertmanager";
 import { HOLD_MS, MAX_TRACKED, rematch, storeVerdicts } from "../src/alerts";
 import { CALLS_PER_MINUTE } from "../src/endpoints";
+import { receiversBlock } from "../web/shared/alertmanager";
 import { checks, incidents, monitorAlerts, monitors } from "../src/schema";
 import { Checks, Queries } from "../src/services/uptime/context";
 import { database } from "../src/services/uptime/uptime.service";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
 
 const HOUR = 3_600_000;
@@ -116,6 +117,24 @@ describe("matchers", () => {
         });
     });
 
+    it("names the missing comma when a value holds a space, and keeps what Alertmanager takes", () => {
+        for (const bad of [
+            "severity=critical service=api",
+            "severity=critical\tservice=api",
+            '{a="x", b=~y z}',
+            "alertname=High Error Rate",
+        ])
+            expect(parseMatchers(bad), bad).toContain("comma");
+        for (const good of [
+            "severity=critical , service=api",
+            "  severity = critical  ",
+            'alertname="High Error Rate", msg=~".* error .*"',
+            "path=/a=b, alertname=Disk-Full_5.x",
+            "a=x\r\nb=y",
+        ])
+            expect(typeof parseMatchers(good), good).toBe("object");
+    });
+
     it("says what is wrong with bad ones", () => {
         for (const bad of [
             "severity",
@@ -182,8 +201,8 @@ describe("matchers", () => {
 describe("order of calls", () => {
     const at = (status: "firing" | "resolved", startsAt: number, endsAt: number | null = null) =>
         ({ status, startsAt, endsAt }) as any;
-    const firing = { startsAt: 100, endsAt: null, resolvedAt: null };
-    const done = { startsAt: 100, endsAt: 200, resolvedAt: 1_000 };
+    const firing = { startsAt: 100, endsAt: null, resolvedAt: null, sentEndsAt: null };
+    const done = { startsAt: 100, endsAt: 200, resolvedAt: 1_000, sentEndsAt: 200 };
 
     it("keeps a repeat as it was and takes a resolved", () => {
         expect(nextAlert(firing, at("firing", 100), 500)).toEqual(firing);
@@ -191,7 +210,7 @@ describe("order of calls", () => {
         expect(nextAlert(done, at("resolved", 100, 200), 2_000)).toEqual(done);
     });
 
-    const held = { startsAt: 100, endsAt: 200, resolvedAt: null };
+    const held = { startsAt: 100, endsAt: 200, resolvedAt: null, sentEndsAt: 200 };
 
     it("holds a firing notice that comes after its resolved one, and opens a later run at once", () => {
         expect(nextAlert(done, at("firing", 100), 2_000)).toEqual(held);
@@ -200,12 +219,27 @@ describe("order of calls", () => {
         expect(nextAlert(held, at("firing", 100), 3_000)).toBeNull();
     });
 
+    it("holds a late firing notice from a clock that runs ahead too", () => {
+        const ahead = nextAlert(undefined, at("resolved", 5_000, 6_000), 1_000)!;
+        expect(nextAlert(ahead, at("firing", 5_000), 2_000)).toMatchObject({
+            endsAt: 1_000,
+            resolvedAt: null,
+        });
+        expect(nextAlert(ahead, at("firing", 7_000), 8_000)?.endsAt).toBeNull();
+    });
+
+    it("remembers the latest end it was sent, though an older notice comes after it", () => {
+        const late = nextAlert(done, at("resolved", 100, 150), 3_000);
+        expect(late?.sentEndsAt).toBe(200);
+    });
+
     it("lets a newer resolved cancel a held one, not a repeat of the old", () => {
         expect(nextAlert(held, at("resolved", 100, 200), 3_000)).toBeNull();
         expect(nextAlert(held, at("resolved", 100, 250), 3_000)).toEqual({
             startsAt: 100,
             endsAt: 250,
             resolvedAt: 3_000,
+            sentEndsAt: 250,
         });
     });
 
@@ -214,11 +248,28 @@ describe("order of calls", () => {
         expect(ahead.startsAt).toBe(1_000);
         expect(nextAlert(ahead, at("resolved", 3_600_000, 2_000), 2_000)?.endsAt).toBe(2_000);
         expect(nextAlert(firing, at("resolved", 100, 100), 1_000)?.endsAt).toBe(100);
+        expect(nextAlert(firing, at("resolved", 100, 5_000_000), 1_000)?.endsAt).toBe(1_000);
     });
 
     it("does not end a later run with an earlier run's resolved", () => {
-        const later = { startsAt: 300, endsAt: null, resolvedAt: null };
+        const later = { startsAt: 300, endsAt: null, resolvedAt: null, sentEndsAt: null };
         expect(nextAlert(later, at("resolved", 100, 200), 2_000)).toBeNull();
+    });
+});
+
+describe("the receivers block", () => {
+    const block = (id: string) => receiversBlock(`https://w.test/api/alertmanager/${id}`, id);
+
+    it("names each monitor's receiver its own, so that two fit in one file", () => {
+        // What someone does with the second one: only its `- name:` entry, under the key already there.
+        const entry = block("bbbbbbbb-2").slice("receivers:\n".length);
+        const file = Bun.YAML.parse(block("aaaaaaaa-1") + entry) as {
+            receivers: { name: string }[];
+        };
+        expect(file.receivers.map((r) => r.name)).toEqual([
+            "wakebird-aaaaaaaa",
+            "wakebird-bbbbbbbb",
+        ]);
     });
 });
 
@@ -269,7 +320,7 @@ describe("the webhook body", () => {
     });
 });
 
-const suite = describe.skipIf(!hasDatabase);
+const suite = describeDatabase;
 
 const start = async (extra: Record<string, unknown> = {}) => {
     const x = await open({ maxConnections: 1 });
@@ -449,6 +500,34 @@ suite("Alertmanager monitors", () => {
         await send(old);
         expect(await state()).toBe("down");
         await send(resolved("A", { startsAt }));
+        expect(await state()).toBe("up");
+    });
+
+    it("is not fooled by a resolved notice dated in the future into hiding the next one", async () => {
+        const { send, state, sweep } = await start();
+        const startsAt = Date.now() - 60_000;
+        await send(alert("A", { startsAt }));
+        await send(resolved("A", { startsAt, endsAt: Date.now() + HOUR }));
+        await send(alert("A", { startsAt }));
+        await send(resolved("A", { startsAt }));
+        setSystemTime(new Date(Date.now() + HOLD_MS + 1000));
+        await sweep();
+        expect(await state()).toBe("up");
+    });
+
+    it("knows a repeated resolved notice from a clock that runs ahead", async () => {
+        const { send, state, sweep } = await start();
+        const startsAt = Date.now() + HOUR;
+        const old = resolved("A", { startsAt, endsAt: startsAt + 1000 });
+        await send(alert("A", { startsAt }));
+        await send(old);
+        await send(alert("A", { startsAt }));
+        setSystemTime(new Date(Date.now() + HOLD_MS + 1000));
+        await sweep();
+        expect(await state()).toBe("down");
+        await send(old);
+        expect(await state()).toBe("down");
+        await send(resolved("A", { startsAt, endsAt: startsAt + 2000 }));
         expect(await state()).toBe("up");
     });
 
@@ -707,7 +786,7 @@ suite("Alertmanager monitors", () => {
         expect(held).toHaveLength(MAX_TRACKED);
         expect(held.filter((r) => r.matches)).toHaveLength(1);
         expect(await state()).toBe("down");
-    }, 20_000);
+    });
 
     it("reports an alert whose text a length limit would cut inside an emoji", async () => {
         const { send, state, titles } = await start();
@@ -732,6 +811,13 @@ suite("Alertmanager monitors", () => {
         await crudOf(a, "monitor").update(m.id, { matchers: 'severity=~"crit.*"' });
         await sweep();
         expect(await state()).toBe("down");
+    });
+
+    it("answers 400 to an update that only sets fields to null, as for any monitor", async () => {
+        const { a, m } = await start();
+        for (const data of [{ name: null }, { headers: null }, { matchers: null }, {}])
+            await expectStatus(await crudOf(a, "monitor").update(m.id, data), 400);
+        await expectStatus(await crudOf(a, "monitor").update(m.id, { retries: 3 }), 200);
     });
 
     it("answers 200 and does nothing while paused", async () => {
@@ -818,6 +904,7 @@ suite("Alertmanager monitors", () => {
             /^http:\/\/localhost:5179\/api\/alertmanager\/[A-Za-z0-9_-]{32}$/,
         );
         expect(made.receivers).toContain(`- url: ${made.webhookUrl}`);
+        expect(made.receivers).toContain(`- name: wakebird-${made.id.slice(0, 8)}\n`);
 
         expect(await tool("update_monitor", { id: made.id, alertExpiryHours: 6 })).toMatchObject({
             ok: true,

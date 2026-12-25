@@ -162,6 +162,9 @@ export function parseMatchers(text: string): Matcher[] | string {
             quoted?.replace(/\\["\\n]/g, (escape) => ESCAPES[escape]!) ?? bare?.trim() ?? "";
         if (!name || !op || (quoted === undefined && value === ""))
             return `Cannot read the matcher "${rest.slice(from, from + 60)}". Write matchers such as severity=critical, service=~"api|web"`;
+        // Alertmanager only warns, and reads it all as one value, which then matches no alert.
+        if (quoted === undefined && /\s/.test(value))
+            return `Is a comma missing in "${rest.slice(from, from + 60).trim()}"? Separate matchers with commas, or put a value that has a space in quotes`;
         const problem = op === "=~" || op === "!~" ? regexProblem(value) : null;
         if (problem) return problem;
         matchers.push({ name, op: op as Matcher["op"], value });
@@ -225,6 +228,8 @@ export interface Known {
     readonly endsAt: number | null;
     /** When the resolved notice arrived. Null with an `endsAt`: a firing notice followed it, and is held. */
     readonly resolvedAt: number | null;
+    /** The latest end a resolved notice gave, as it was sent: that is how the same notice is known again. */
+    readonly sentEndsAt: number | null;
 }
 
 /**
@@ -234,19 +239,29 @@ export interface Known {
 export function nextAlert(known: Known | undefined, alert: Alert, now: number): Known | null {
     // A start in the future is a clock that runs ahead. Kept, it would outlast every resolved notice.
     const began = Math.min(alert.startsAt, now);
+    const sentEndsAt = known?.sentEndsAt ?? null;
     if (alert.status === "firing") {
         const startsAt = Math.max(began, known?.startsAt ?? 0);
-        if (!known || known.endsAt === null || alert.startsAt >= known.endsAt)
-            return { startsAt, endsAt: null, resolvedAt: null };
+        // `endsAt` is capped to our clock and `alert.startsAt` is the sender's, so the sender's end counts too.
+        if (
+            !known ||
+            known.endsAt === null ||
+            alert.startsAt >= Math.max(known.endsAt, sentEndsAt ?? 0)
+        )
+            return { startsAt, endsAt: null, resolvedAt: null, sentEndsAt };
         // A retry of an earlier call, or the alert back again: Alertmanager that lost touch with Prometheus
         // resolves and then fires with the old start. They look the same, and a missed alert is the worse
         // mistake, so it is held for a moment and then counts, unless a newer resolved notice comes.
         return known.resolvedAt === null
             ? null
-            : { startsAt, endsAt: known.endsAt, resolvedAt: null };
+            : { startsAt, endsAt: known.endsAt, resolvedAt: null, sentEndsAt };
     }
-    const endsAt = alert.endsAt ?? now;
-    if (!known) return { startsAt: began, endsAt, resolvedAt: now };
+    // Stored no later than now, as the start: a resolved notice from a clock ahead must not hide the next one.
+    const endsAt = Math.min(alert.endsAt ?? now, now);
+    if (!known) return { startsAt: began, endsAt, resolvedAt: now, sentEndsAt: alert.endsAt };
+    // The notice already heard, said again after the alert came back: it ends nothing new.
+    const firingSince = known.endsAt === null || known.resolvedAt === null;
+    if (firingSince && alert.endsAt !== null && alert.endsAt === known.sentEndsAt) return null;
     // The end of an earlier run of this alert does not end the one that is firing now.
     if (known.endsAt === null && endsAt < known.startsAt) return null;
     // Nor does the notice that was already heard cancel a firing one held since.
@@ -255,6 +270,8 @@ export function nextAlert(known: Known | undefined, alert: Alert, now: number): 
         startsAt: Math.max(known.startsAt, began),
         endsAt: Math.max(known.endsAt ?? 0, endsAt),
         resolvedAt: known.resolvedAt ?? now,
+        // The latest, not the last to arrive: an older notice can be retried after a newer one.
+        sentEndsAt: Math.max(sentEndsAt ?? 0, alert.endsAt ?? 0) || null,
     };
 }
 
