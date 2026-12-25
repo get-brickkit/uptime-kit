@@ -53,7 +53,9 @@ export const channel = Brick.crud(uptime, {
             read: true,
             create: true,
             update: true,
-            schema: Schema.Record(Schema.String, Schema.String).check(Schema.isMaxProperties(20)),
+            schema: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).check(
+                Schema.isMaxProperties(20),
+            ),
             scrub: ({ value }) => Effect.sync(() => maskConfig((value ?? {}) as ChannelConfig)),
         },
         sendOnRecovery: { read: true, create: true, update: true },
