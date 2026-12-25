@@ -6,6 +6,7 @@ import type { PAGE_THEMES } from "../../schema";
 import { Actor } from "./actor";
 import { Db, Settings } from "./context";
 import { statusPages } from "./resources/status-page/status-pages.table";
+import type { LookSettings } from "../../../web/shared/designs";
 import { instanceSettings } from "./tables/instance-settings.table";
 
 export const pageForDomain = (domain: string) =>
@@ -88,12 +89,19 @@ export const lockRow = (slug: string) =>
                     footer: statusPages.footer,
                     customCss: statusPages.customCss,
                     theme: statusPages.theme,
+                    design: statusPages.design,
+                    brandColor: statusPages.brandColor,
+                    brandUp: statusPages.brandUp,
+                    corners: statusPages.corners,
+                    width: statusPages.width,
+                    history: statusPages.history,
+                    headerUrl: statusPages.headerUrl,
                     passwordHash: statusPages.passwordHash,
                 })
                 .from(statusPages)
                 .where(eq(statusPages.slug, slug));
             return row as
-                | {
+                | (LookSettings & {
                       id: string;
                       title: string;
                       logoUrl: string;
@@ -101,7 +109,7 @@ export const lockRow = (slug: string) =>
                       customCss: string;
                       theme: (typeof PAGE_THEMES)[number];
                       passwordHash: string | null;
-                  }
+                  })
                 | undefined;
         });
     });
