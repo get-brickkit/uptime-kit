@@ -306,7 +306,10 @@ export function createMailer({
         });
     return {
         layer: Layer.succeed(Mailer, { send }),
-        configured: async () => (await load()).config !== null,
+        configured: async () => {
+            const { config, error } = await load();
+            return config !== null || error !== undefined;
+        },
         ready: async () => {
             const { config, error } = await load();
             return config !== null && !error;
