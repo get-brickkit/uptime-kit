@@ -110,6 +110,8 @@ describe("Uptime Kuma: what cannot come along is named", () => {
             }),
             site(4, { method: "OPTIONS", cacheBust: true, ipFamily: "ipv6", maxredirects: 3 }),
             site(5, { timeout: 240, interval: 5, description: "x".repeat(501) }),
+            { id: 7, name: "Job", type: "push", upsideDown: true },
+            site(8, { accepted_statuscodes: ["200-299", "999"] }),
             { id: 6, name: "Gate", type: "ping", hostname: "gw.example.com", packetSize: 1000 },
         ]);
         expect(warned(plan, "The sign-in was not copied")).toBe(
@@ -117,6 +119,8 @@ describe("Uptime Kuma: what cannot come along is named", () => {
         );
         expect(warned(plan, "These monitors used a proxy")).toBe("Site 2, Site 3");
         expect(warned(plan, "The request method")).toBe("Site 4");
+        expect(warned(plan, "Push monitors cannot be upside down")).toBe("Job");
+        expect(warned(plan, "An accepted status code that is not one")).toBe("Site 8");
         expect(warned(plan, "Uptime Kuma added a random value")).toBe("Site 4");
         expect(warned(plan, "The choice between IPv4 and IPv6")).toBe("Site 4");
         expect(warned(plan, "The limit on redirects")).toBe("Site 4");
@@ -474,7 +478,10 @@ endpoints:
 endpoints:
   - { name: a, url: "https://a.example.com", conditions: ["[CONNECTED] == true", "[BODY].n >= 1"] }
   - { name: b, url: "https://b.example.com", conditions: ["[BODY] != error"] }
+  - { name: c, url: "https://c.example.com", conditions: ["[STATUS] != 500"] }
 `);
+        // It must not count a 500 as up.
+        expect(gatus.monitors[2]!.spec.acceptedStatus).toBeUndefined();
         expect(gatus.monitors[0]!.spec).toMatchObject({
             acceptedStatus: "100-599",
             jsonOp: ">",

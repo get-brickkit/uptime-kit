@@ -387,7 +387,7 @@ function acceptedCodes(losses: Losses, name: string, m: Row) {
         return "200-299";
     }
     const codes = list.map(str);
-    const accepted = codes.filter((c) => /^\d{3}(-\d{3})?$/.test(c));
+    const accepted = codes.filter((c) => /^[1-5]\d\d(-[1-5]\d\d)?$/.test(c));
     if (accepted.length < codes.length)
         losses.add("An accepted status code that is not one was dropped", name);
     return accepted.length ? accepted.join(",") : undefined;
@@ -707,6 +707,8 @@ function readMonitor(
             );
     }
     spec.invert = bool(pick(m, "upsideDown", "upside_down"));
+    if (spec.invert && type === "push")
+        losses.add("Push monitors cannot be upside down in Wakebird", name);
     const parent = family.parentOf(m);
     if (parent) spec.group = losses.cut(nameOf(parent), 60, name, "group name");
     const tags = tagsOf(losses, name, m.tags);

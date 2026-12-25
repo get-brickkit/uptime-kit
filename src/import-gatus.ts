@@ -261,8 +261,9 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
         } else drop();
     }
     if (isHttp) {
-        // Without a condition on it, Gatus takes any status.
-        spec.acceptedStatus = acceptedStatus(losses, name, status) ?? "100-599";
+        // Without a condition on it, Gatus takes any status. After one that was dropped, the usual codes are safer.
+        const accepted = status.length === 0 ? "100-599" : acceptedStatus(losses, name, status);
+        if (accepted) spec.acceptedStatus = accepted;
     }
     return { certDays };
 }

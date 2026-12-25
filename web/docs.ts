@@ -915,7 +915,7 @@ Each guide says how to export from the tool, what maps and what does not, and ho
 
 Check these two lists before you import. They stand above the monitors:
 
-- **Left out** is every monitor, channel, page and window that will not be created, with the reason. Only the Gatus alert providers that no endpoint uses stand under Warnings.
+- **Left out** is every monitor, channel, page and window that will not be created, with the reason. Two things stand under Warnings instead: Gatus alert providers that no endpoint uses, and a list that a live pull could not read from Checkmate.
 - **Warnings** are settings that are lost or changed, such as a sign-in or a proxy. There is one for each kind of loss, with the names of the monitors, channels or pages. A password or token is never shown.
 
 An entry that cannot be read is left out by name, and the rest is imported.
