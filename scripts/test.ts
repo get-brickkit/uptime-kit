@@ -46,6 +46,10 @@ const testsIn = (path: string) =>
 const files = (asked.length > 0 ? asked.map((path) => resolve(path)) : [join(root, "test")])
     .flatMap(testsIn)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+if (files.length === 0) {
+    console.error(`No test files in ${asked.join(", ")}.`);
+    process.exit(1);
+}
 
 // More than one for each core: the long files mostly wait. Eight took 53 s and five 79 s on a machine with 10 cores.
 const wanted = Number(process.env.TEST_PARTS) || Math.min(8, 2 * availableParallelism());
@@ -122,6 +126,16 @@ const broken: string[] = [];
 const running = new Set<Bun.Subprocess>();
 let stopped = false;
 
+/** Stops a test file and every process it started. */
+const stop = ({ pid }: Bun.Subprocess, signal: NodeJS.Signals) => {
+    try {
+        process.kill(-pid, signal);
+    } catch (error) {
+        // It ended just now.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
+};
+
 async function run(file: string, part: number, logs: string) {
     const started = performance.now();
     const log = join(logs, `${part}.log`);
@@ -140,12 +154,14 @@ async function run(file: string, part: number, logs: string) {
         },
         stdout: out,
         stderr: out,
+        // A process group of its own, to stop the servers that a test started together with it.
+        detached: true,
     });
     running.add(child);
     let endless = false;
     const limit = setTimeout(() => {
         endless = true;
-        child.kill("SIGKILL");
+        stop(child, "SIGKILL");
     }, FILE_LIMIT_MS);
     const code = await child.exited;
     clearTimeout(limit);
@@ -182,7 +198,7 @@ const logs = mkdtempSync(join(tmpdir(), "wakebird-run-"));
 for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => {
         stopped = true;
-        for (const child of running) child.kill();
+        for (const child of running) stop(child, "SIGTERM");
     });
 const queue = [...files];
 try {

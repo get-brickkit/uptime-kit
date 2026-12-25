@@ -93,14 +93,26 @@ describe("bun run test", () => {
     );
 
     it(
-        "names a file that never ends, stops it and goes on",
+        "fails when a folder holds no test",
+        async () => {
+            const { code, output } = await start(["src"]);
+            expect(output).toBe("No test files in src.\n");
+            expect(code).toBe(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "names a file that never ends, stops it with what it started, and goes on",
         async () => {
             const { code, output } = await run(["endless", "passes"], {
                 TEST_PARTS: "1",
                 TEST_FILE_LIMIT_SEC: "2",
             });
             expect(output).toMatch(/FAIL endless\.ts .*\nIt did not end in 2 s, and was stopped\./);
-            expect(output).toContain("started and never done");
+            const server = Number(/started (\d+) and never done/.exec(output)![1]);
+            // Signal 0 only asks whether the process is there.
+            expect(() => process.kill(server, 0)).toThrow("ESRCH");
             expect(output).toContain("ok   passes.ts");
             expect(code).toBe(1);
         },
