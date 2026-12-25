@@ -413,6 +413,7 @@ export const monitor = Brick.crud(uptime, {
                 data.roundAt = null;
                 data.roundDeadline = null;
                 data.undecidedAt = null;
+                data.undecidedMs = 0;
                 yield* tx
                     .delete(locationChecks)
                     .where(

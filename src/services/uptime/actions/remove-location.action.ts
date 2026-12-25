@@ -61,6 +61,7 @@ export const removeLocation = uptime.action({
                         roundAt: null,
                         roundDeadline: null,
                         undecidedAt: null,
+                        undecidedMs: 0,
                     })
                     .where(
                         and(

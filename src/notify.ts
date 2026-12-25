@@ -379,7 +379,7 @@ export const offlineNotice = (
 ): Notice => ({
     event: "location.offline",
     title: `[OFFLINE] ${location.name}`,
-    text: `The location ${location.name} stopped calling ${describeDuration(at - since)} ago. Its checks do not count until it is back.${
+    text: `The location ${location.name} stopped calling ${describeDuration(at - since)} ago. The monitors it checks wait for its answer for up to 10 minutes, and then go by their other locations.${
         upgrade ? " It runs another version than the server: upgrade it." : ""
     }`,
     location,

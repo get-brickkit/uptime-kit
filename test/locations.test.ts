@@ -15,7 +15,7 @@ import {
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
-import { countVotes, type Votes } from "../src/votes";
+import { countVotes, decide, type Votes } from "../src/votes";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
 
@@ -213,7 +213,7 @@ describe("a missing answer", () => {
                 for (const state of ["up", "down"] as const) {
                     const ids = kinds.map((_, i) => `l${i}`);
                     const missing = (min: number) => ({
-                        since: roundAt - min * MIN,
+                        silentMs: (min - 1) * MIN,
                         last: roundAt - MIN,
                     });
                     const votes = Object.fromEntries(
@@ -264,7 +264,7 @@ describe("a missing answer", () => {
 
     it("does not count the time the server was off, and keeps what it counted before", () => {
         const boot = 1_000 * MIN;
-        const votes = { a: { since: boot - 60 * MIN, last: boot - 52 * MIN }, b: null };
+        const votes = { a: { silentMs: 8 * MIN, last: boot - 52 * MIN }, b: null };
         const at = (min: number, before: Votes) =>
             countVotes(["a", "b"], before, new Set(), boot + min * MIN, boot);
         // 8 minutes of silence before it stopped, and 52 minutes off.
@@ -274,11 +274,74 @@ describe("a missing answer", () => {
         expect(at(3, first.votes).silent).toEqual(["b"]);
         // A round that was open when it stopped: nobody could answer it.
         const open = countVotes(["a", "b"], votes, new Set(), boot - 30 * MIN, boot);
-        expect(open).toEqual({ votes, silent: ["a", "b"] });
+        expect(open.silent).toEqual(["a", "b"]);
+        expect(open.votes.a).toMatchObject({ silentMs: 8 * MIN });
+    });
+
+    it("counts only the time in which it was asked, not an hour between checks or a jump of the clock", () => {
+        const after = (gaps: number[]) => {
+            let at = 1_000 * MIN;
+            let now = countVotes(["a"], { a: null }, new Set(), at, 0);
+            for (const gap of gaps)
+                now = countVotes(["a"], now.votes, new Set(), (at += gap * MIN), 0);
+            return now.silent;
+        };
+        expect(after([60])).toEqual(["a"]);
+        expect(after([-600, 600])).toEqual(["a"]);
+        expect(after(Array(9).fill(1))).toEqual(["a"]);
+        expect(after(Array(10).fill(1))).toEqual([]);
+        // A clock that is set back gives no extra time.
+        expect(after([-600, ...Array(10).fill(1)])).toEqual([]);
+    });
+
+    it("cannot hide an outage for more than 20 minutes when weak locations answer in turn", () => {
+        const report = (name: string, ok = false) => ({ name, outcome: outcomeOf(ok) });
+        const own = report("server");
+        const fresh = { undecidedAt: null as number | null, undecidedMs: 0 };
+        const step = (
+            before: typeof fresh,
+            min: number,
+            reports = [own, report("a")],
+            silent = ["b"],
+            boot = -1,
+        ) => decide({ locationRule: "all", ...before }, reports, silent, min * MIN, boot);
+        const run = (from: number, to: number, before = fresh) => {
+            let now = { outcome: null as ReturnType<typeof step>["outcome"], ...before };
+            for (let min = from; min <= to; min++) {
+                const weak = min % 2 ? ["a", "b"] : ["b", "a"];
+                now = step(now, min, [own, report(weak[0]!)], [weak[1]!]);
+            }
+            return now;
+        };
+        expect(run(0, 19).outcome).toBeNull();
+        const capped = run(0, 20);
+        expect(capped.outcome).toMatchObject({ ok: false });
+        // It goes on deciding, also after an hour in which nobody was asked.
+        expect(step(capped, 21).outcome).toMatchObject({ ok: false });
+        expect(step(capped, 80).outcome).toMatchObject({ ok: false });
+        // Until all answer, or enough say up.
+        const full = step(capped, 21, [own, report("a"), report("b")], []);
+        expect(full.outcome).toMatchObject({ ok: false });
+        expect(step(full, 22).outcome).toBeNull();
+        const up = step(capped, 21, [report("server", true)], ["a", "b"]);
+        expect(up.outcome).toMatchObject({ ok: true });
+        expect(step(up, 22).outcome).toBeNull();
+        // A "down" with one still silent does not end it.
+        const most = { locationRule: "most" as const, undecidedAt: null, undecidedMs: 20 * MIN };
+        const down = decide(most, [own, report("a")], ["b"], 21 * MIN, -1);
+        expect(down).toMatchObject({ outcome: { ok: false }, undecidedMs: 20 * MIN });
+        // The time the server was off is not in it.
+        expect(step(run(0, 19), 60, undefined, undefined, 50 * MIN).outcome).toBeNull();
+        // Nor is a round with no answer at all.
+        expect(step(run(0, 19), 40, [], ["server", "a", "b"])).toMatchObject({
+            outcome: null,
+            undecidedAt: 19 * MIN,
+            undecidedMs: 19 * MIN,
+        });
     });
 
     it("gives no vote before the first answer, and gives it back with the next one", () => {
-        const gone = { since: 0, last: 11 * MIN };
+        const gone = { silentMs: 11 * MIN, last: 11 * MIN };
         const seen = (answered: string[]) =>
             countVotes(["new", "old"], { old: gone }, new Set(answered), 12 * MIN, -1);
         expect(seen([]).silent).toEqual([]);
@@ -610,6 +673,7 @@ suite("a round", () => {
         await fra.call([
             { lease: lease("far"), ...outcome(true, { certDaysLeft: 2_912_084 }) },
             { lease: lease("bad"), ...outcome(true, { status: "teapot" }) },
+            { lease: "a\0b", ...outcome(true) },
             { lease: lease("good"), ...outcome(true, { certDaysLeft: 30 }) },
         ]);
         const { monitors: list } = await a.call("/api/uptime/overview");
@@ -788,7 +852,7 @@ suite("too few answers", () => {
         const boot = Date.now() - process.uptime() * 1000;
         const [m] = (await x.rows(monitors)) as any[];
         const roundAt = Math.floor(boot - 40 * MIN);
-        const silence = { since: roundAt - 8 * MIN, last: roundAt - MIN };
+        const silence = { silentMs: 9 * MIN, last: roundAt - MIN };
         await x.db.update(monitors).set({
             roundAt,
             roundDeadline: roundAt + 20_000,
@@ -799,17 +863,50 @@ suite("too few answers", () => {
             .insert(locationChecks)
             .values([{ monitorId: m.id, locationId: bom.id, roundAt, leasedAt: roundAt }]);
         await x.sweep();
-        expect((await row(x)).votes).toMatchObject({ [fra.id]: silence, [bom.id]: null });
+        expect((await row(x)).votes).toMatchObject({
+            [fra.id]: { silentMs: 9 * MIN },
+            [bom.id]: { silentMs: 0 },
+        });
         const begin = Date.now() + 2 * MIN;
         await x.checkDue(begin);
         expect(await view()).toMatchObject({ state: "up", undecided: true });
-        await x.checkDue(begin + 4 * MIN);
+        await x.checkDue(begin + 2 * MIN);
         await x.settle();
         // Frankfurt is past 10 minutes and Mumbai is not.
         expect(await view()).toMatchObject({ state: "up", undecided: true });
         expect((await a.call("/api/uptime/overview")).monitors).toHaveLength(1);
-        await x.checkDue(begin + 10 * MIN);
+        for (let min = 4; min <= 10; min += 2) await x.checkDue(begin + min * MIN);
         expect((await view()).state).toBe("down");
+    });
+
+    it("do not let the server decide alone because one hourly check was missed before", async () => {
+        const { x, fra, bom, view } = await voting({ intervalSec: 3600 });
+        const at = Date.now();
+        await x.db.update(locations).set({ lastSeenAt: at + 60 * MIN });
+        await x.checkDue(at + 61 * MIN);
+        await fra.answer(true);
+        await x.sweep(at + 62 * MIN);
+        expect((await row(x)).votes[bom.id]).toMatchObject({ silentMs: 0 });
+        x.world.down.add("https://site.test/");
+        await x.checkDue(at + 125 * MIN);
+        await x.settle();
+        expect(await view()).toMatchObject({ state: "up", undecided: true });
+        expect(await x.rows(incidents)).toEqual([]);
+    });
+
+    it("end after 20 minutes under all when two weak locations answer in turn", async () => {
+        const { x, fra, bom, view } = await voting({ locationRule: "all", timeoutMs: 1000 });
+        x.world.down.add("https://site.test/");
+        const begin = Date.now() + 2 * MIN;
+        await x.db.update(locations).set({ lastSeenAt: begin + 60 * MIN });
+        for (let min = 0; min <= 20; min++) {
+            expect((await view()).state).toBe("up");
+            await x.checkDue(begin + min * MIN);
+            await (min % 2 ? fra : bom).answer(false);
+            await x.db.update(locations).set({ lastSeenAt: begin + 60 * MIN });
+            await x.sweep(begin + min * MIN + 30_000);
+        }
+        expect(await view()).toMatchObject({ state: "down", undecided: false });
     });
 
     it("leave one open round per monitor, however slow a location is", async () => {
@@ -850,21 +947,36 @@ suite("a location that stops calling", () => {
         expect(box.mail.map((m) => m.subject)).toEqual(["[OFFLINE] Frankfurt"]);
     });
 
-    it("tries an owner's address that is refused for good only once", async () => {
-        let tries = 0;
-        const { x } = await start({
+    it("tries an owner's address that is refused for good only once, also when another owner's fails for now", async () => {
+        const tries: string[] = [];
+        const { x, a, bom } = await start({
             mailer: Layer.succeed(Mailer, {
-                send: () => {
-                    tries++;
-                    return Effect.fail(
-                        new NotifyFailed({ reason: "no such user", permanent: true }),
-                    );
-                },
+                send: ({ to }) =>
+                    Effect.suspend(() => {
+                        const permanent = to === "gone@example.com";
+                        const again = tries.includes(to);
+                        tries.push(to);
+                        return again && !permanent
+                            ? Effect.void
+                            : Effect.fail(new NotifyFailed({ reason: "refused", permanent }));
+                    }),
             }),
         });
+        await x.db.delete(locations).where(eq(locations.id, bom.id));
+        await x.db.update(user).set({ email: "gone@example.com" }).where(eq(user.id, a.id));
+        const other = await x.signUp("busy@example.com");
+        await x.db
+            .update(member)
+            .set({ organizationId: a.orgId })
+            .where(eq(member.userId, other.id));
         await x.sweep(later());
         await x.settle();
-        expect(tries).toBe(2);
+        expect(tries.sort()).toEqual(["busy@example.com", "busy@example.com", "gone@example.com"]);
+    });
+
+    it("says in the notice that monitors wait for it for up to 10 minutes", () => {
+        const { text } = offlineNotice({ id: "l1", name: "Frankfurt" }, 0, false, 60_000);
+        expect(text).toContain("wait for its answer for up to 10 minutes");
     });
 
     it("tells its channel instead when one is set", async () => {

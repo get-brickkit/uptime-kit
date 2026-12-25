@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "f980da17-8146-4dee-b1fd-7f60520b61bd",
+  "id": "d9c101f3-e7f6-41a8-82a9-6238d2fd90fc",
   "prevIds": [
     "dc485e29-56f5-4cdb-a977-2dd9352005d6",
     "f1c92bf2-4d3b-40ac-a115-721f7557b1d9"
@@ -148,6 +148,24 @@
         "s|col|public.monitors.undecided_at",
         "n|col|public.monitors.undecided_at",
         "e|col|public.monitors.undecided_at"
+      ],
+      "reads": [
+        "n|tbl|public.monitors",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "monitors",
+        "undecided_ms"
+      ],
+      "writes": [
+        "s|col|public.monitors.undecided_ms",
+        "n|col|public.monitors.undecided_ms",
+        "e|col|public.monitors.undecided_ms"
       ],
       "reads": [
         "n|tbl|public.monitors",
@@ -789,6 +807,22 @@
         "notNull": false,
         "dimensions": 0,
         "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "monitors",
+        "name": "undecided_ms",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
         "generated": null,
         "identity": null,
         "entityType": "columns"

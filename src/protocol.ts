@@ -16,7 +16,7 @@ const Int = (min: number, max: number) =>
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(min), Schema.isLessThanOrEqualTo(max));
 
 export const Result = Schema.Struct({
-    lease: Schema.String.check(Schema.isMaxLength(100)),
+    lease: Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/)),
     ok: Schema.Boolean,
     status: Schema.NullOr(Int(0, 999)),
     latencyMs: Int(0, 3_600_000),

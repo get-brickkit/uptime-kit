@@ -53,14 +53,20 @@ export const notifyLocation = uptime.listener({
             : offlineNotice(who, p.since, p.upgrade === true, p.at);
 
         /** Sends once per delivery and receiver. */
-        const once = <E, R>(receiver: string, send: Effect.Effect<void, E, R>) =>
+        const once = <R>(receiver: string, send: Effect.Effect<void, NotifyFailed, R>) =>
             Effect.gen(function* () {
                 const key = `${delivery.deliveryId}:${receiver}`;
                 const sent = (yield* q(() =>
                     db.select().from(notificationLog).where(eq(notificationLog.id, key)),
                 )) as unknown[];
                 if (sent.length > 0) return;
-                yield* send;
+                // An address the mail server refuses for good counts as told, so that no retry asks again.
+                yield* send.pipe(
+                    Effect.catchIf(
+                        (e) => e.permanent === true,
+                        (e) => Effect.logWarning(`Offline notice not sent: ${e.reason}`),
+                    ),
+                );
                 yield* q(() =>
                     db
                         .insert(notificationLog)
@@ -92,12 +98,7 @@ export const notifyLocation = uptime.listener({
                 mailer.send({ to: owner.email, subject: notice.title, text: notice.text }),
             ).pipe(
                 Effect.as(null),
-                // An address the mail server refuses for good gets no second try, and holds up no other owner.
-                Effect.catchTag("NotifyFailed", (e: NotifyFailed) =>
-                    e.permanent
-                        ? Effect.as(Effect.logWarning(`Offline notice not sent: ${e.reason}`), null)
-                        : Effect.succeed(e.reason),
-                ),
+                Effect.catchTag("NotifyFailed", (e: NotifyFailed) => Effect.succeed(e.reason)),
             ),
         );
         const reasons = failed.filter((x) => x !== null);

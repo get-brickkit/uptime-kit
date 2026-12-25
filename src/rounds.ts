@@ -23,11 +23,11 @@ import {
 import { timingOf } from "../web/shared/timing";
 import type { MonitorRow, Outcome, Target } from "./check";
 import type { uptimeEvents } from "./events";
-import { combine, DAY_MS, isDue, retryWait, storable } from "./logic";
+import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
 import { checks, locationChecks, locations, monitors } from "./schema";
 import { hashToken } from "./tokens";
-import { countVotes } from "./votes";
+import { countVotes, decide } from "./votes";
 
 /** After a check's own timeout, for a worker to take the job and send the result. */
 const GRACE_MS = 10_000;
@@ -239,13 +239,15 @@ export function createRounds<J, E, R>(deps: {
                         (await locationsOf(tx, m.orgId, roundAt)).map((l) => [l.id, l.name]),
                     );
                     const nameOf = (id: string) => names.get(id) ?? id;
-                    const outcome = combine(
-                        m.locationRule,
+                    const { outcome, ...undecided } = decide(
+                        m,
                         m.locationIds.flatMap((id) => {
                             const row = answers.get(id);
                             return row ? [{ name: nameOf(id), outcome: outcomeOf(row) }] : [];
                         }),
                         silent.map(nameOf),
+                        roundAt,
+                        bootedAt,
                     );
                     await tx
                         .update(monitors)
@@ -253,15 +255,13 @@ export function createRounds<J, E, R>(deps: {
                             roundAt: null,
                             roundDeadline: null,
                             votes,
+                            ...undecided,
+                            // Not due again while the result is being saved, which sets the round's own time.
                             ...(outcome
                                 ? {
-                                      undecidedAt: null,
-                                      // Not due again while the result is being saved, which sets the round's own time.
                                       lastCheckedAt: sql`greatest(${monitors.lastCheckedAt}, ${roundAt - 1}::bigint)`,
                                   }
-                                : answers.size > 0
-                                  ? { undecidedAt: roundAt }
-                                  : {}),
+                                : {}),
                         })
                         .where(eq(monitors.id, monitorId));
                     return outcome && { m, outcome };

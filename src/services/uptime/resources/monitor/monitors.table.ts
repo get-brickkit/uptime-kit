@@ -77,6 +77,8 @@ export const monitors = pgTable(
         votes: jsonb("votes").$type<Votes>().notNull().default({}),
         /** The last round, when too few locations answered it to decide. */
         undecidedAt: ms("undecided_at"),
+        /** How long it has been undecided, since all answered or enough said up. */
+        undecidedMs: integer("undecided_ms").notNull().default(0),
     },
     (t) => [
         index("monitors_by_org").on(t.orgId),
