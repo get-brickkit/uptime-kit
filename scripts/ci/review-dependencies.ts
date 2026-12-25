@@ -28,7 +28,12 @@ const EXCEPTIONS: { licence: Record<string, string>; installScript: Record<strin
 type Lock = { packages?: Record<string, [id: string, registry?: unknown, ...rest: unknown[]]> };
 type Manifest = { trustedDependencies?: string[]; patchedDependencies?: Record<string, string> };
 type Bunfig = {
-    install?: { minimumReleaseAge?: number; minimumReleaseAgeExcludes?: string[] };
+    install?: {
+        minimumReleaseAge?: number;
+        minimumReleaseAgeExcludes?: string[];
+        registry?: unknown;
+        scopes?: unknown;
+    };
 };
 type Published = {
     time: Record<string, string>;
@@ -51,11 +56,12 @@ const splitId = (id: string) => {
 const idsOf = (lock: Lock) => new Set(Object.values(lock.packages ?? {}).map(([id]) => id));
 
 let failed = false;
-// Text from the registry could hold a line that GitHub reads as a command.
+// Text from the registry, or a file name, could hold a line that GitHub reads as a command.
 const clean = (text: string) => text.replace(/[^\x20-\x7e]/g, " ").replaceAll("%", "%25");
 const report = (level: "error" | "warning", file: string, text: string) => {
     if (level === "error") failed = true;
-    console.log(`::${level} file=${file}::${clean(text)}`);
+    const name = clean(file).replaceAll(":", "%3A").replaceAll(",", "%2C");
+    console.log(`::${level} file=${name}::${clean(text)}`);
 };
 
 /** An SPDX expression fits when one side of an OR does, or every side of an AND. A mix of both needs a person. */
@@ -75,6 +81,22 @@ const licenceOf = ({ license, licenses }: { license?: unknown; licenses?: unknow
     return names.join(" OR ") || "none";
 };
 
+/** The files that differ from the base, under the given git paths. */
+async function changed(...paths: string[]) {
+    const names = await $`git diff --name-only --no-renames -z ${base} HEAD -- ${paths}`
+        .quiet()
+        .text();
+    return names.split("\0").filter(Boolean);
+}
+/** Says which versions of the package bun.lock has, for a patch that names another one. */
+function versionsOf(id: string) {
+    const name = id.replace(/(.)@.*/, "$1");
+    const versions = [...idsOf(after)].map(splitId).filter((one) => one.name === name);
+    return versions.length
+        ? `bun.lock has ${versions.map((one) => `${name}@${one.version}`).join(" and ")}`
+        : `bun.lock has no ${name}`;
+}
+
 async function published(name: string): Promise<Published> {
     for (let attempt = 1; ; attempt++) {
         const response = await fetch(`${registry}/${encodeURIComponent(name)}`, {
@@ -89,10 +111,13 @@ async function published(name: string): Promise<Published> {
     }
 }
 
-const before = Bun.JSONC.parse(await $`git show ${`${base}:bun.lock`}`.quiet().text()) as Lock;
+const atBase = (path: string) => $`git show ${`${base}:${path}`}`.quiet().text();
+const before = Bun.JSONC.parse(await atBase("bun.lock")) as Lock;
 const after = await read<Lock>("bun.lock");
 const manifest = await read<Manifest>("package.json");
 const { install = {} } = Bun.TOML.parse(await Bun.file("bunfig.toml").text()) as Bunfig;
+const manifestBefore = JSON.parse(await atBase("package.json")) as Manifest;
+const { install: installBefore = {} } = Bun.TOML.parse(await atBase("bunfig.toml")) as Bunfig;
 const minAge = install.minimumReleaseAge;
 if (!minAge) throw new Error("bunfig.toml sets no minimumReleaseAge");
 
@@ -177,12 +202,44 @@ for (const name of manifest.trustedDependencies ?? [])
             `${name} may run its install script. Give the reason in scripts/ci/review-dependencies.ts.`,
         );
 
+// Every rule that this pull request makes weaker for the ones after it.
+const more = (now: string[] = [], then: string[] = []) =>
+    now.filter((name) => !then.includes(name));
+if (minAge < (installBefore.minimumReleaseAge ?? 0))
+    report(
+        "warning",
+        "bunfig.toml",
+        `Versions wait ${minAge / 86_400} days now. It was ${installBefore.minimumReleaseAge! / 86_400}.`,
+    );
+const early = more(install.minimumReleaseAgeExcludes, installBefore.minimumReleaseAgeExcludes);
+if (early.length)
+    report("warning", "bunfig.toml", `New versions no longer wait for: ${early.join(", ")}.`);
+const trusted = more(manifest.trustedDependencies, manifestBefore.trustedDependencies);
+if (trusted.length)
+    report("warning", "package.json", `May now run an install script: ${trusted.join(", ")}.`);
+const sources = ({ registry, scopes }: NonNullable<Bunfig["install"]>) =>
+    JSON.stringify([registry, scopes]);
+if (sources(install) !== sources(installBefore))
+    report("warning", "bunfig.toml", "This changes the registry that packages come from.");
+for (const path of await changed(":(glob)**/.npmrc"))
+    report("warning", path, "This file can change the registry that packages come from.");
+
+// Bun installs without a patch that names another version, and only prints a warning.
+const installed = idsOf(after);
 const patched = Object.values(manifest.patchedDependencies ?? {});
-const patches = (
-    await $`git diff --name-only --no-renames ${base} HEAD -- patches ${patched}`.quiet().text()
-)
-    .split("\n")
-    .filter(Boolean);
+for (const id of Object.keys(manifest.patchedDependencies ?? {}))
+    if (!installed.has(id))
+        report("error", "package.json", `The patch for ${id} is not used: ${versionsOf(id)}.`);
+for (const path of (await $`git ls-files -z -- patches`.quiet().text()).split("\0")) {
+    if (!path.endsWith(".patch")) continue;
+    const id = path.slice("patches/".length, -".patch".length).replaceAll("%2F", "/");
+    if (!patched.includes(path))
+        report("error", path, "This patch is not used: patchedDependencies does not name it.");
+    else if (/.@\d/.test(id) && !installed.has(id))
+        report("error", path, `This patch is for another version: ${versionsOf(id)}.`);
+}
+
+const patches = await changed("patches", ...patched);
 for (const path of patches)
     report(
         "warning",

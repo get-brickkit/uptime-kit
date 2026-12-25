@@ -162,6 +162,57 @@ describe("Uptime Kuma backup", () => {
         ]);
     });
 
+    it("imports an apprise notification only when its URL names an Apprise API server", () => {
+        const notification = (id: number, appriseURL: string, title = "") => ({
+            id,
+            name: `n${id}`,
+            config: JSON.stringify({ type: "apprise", appriseURL, title }),
+        });
+        const made = parseKumaBackup(
+            JSON.stringify({
+                version: "1.23.0",
+                notificationList: [
+                    notification(1, "apprise://apprise:8000/team", "Custom"),
+                    notification(
+                        2,
+                        "apprises://me:p%40ss@a.test/sub/team?tags=ops&+X-Token=HDRSECRET",
+                    ),
+                    notification(3, "discord://1/SECRETTOKEN"),
+                    notification(4, "apprise://a.test/team discord://1/SECRETTOKEN"),
+                    notification(5, "apprise://a.test"),
+                    notification(6, "apprise://a.test/team,discord://1/SECRETTOKEN"),
+                    notification(7, "apprise://a.test,discord://1/SECRETTOKEN"),
+                    notification(8, "apprise://a.test/team;slack://SECRETAAA/SECRETBBB/SECRETCCC"),
+                    notification(9, "apprise://a.test/team;slack:/SECRETAAA/SECRETBBB"),
+                    notification(10, "apprise://a.test/team%20slack://SECRETAAA/SECRETBBB"),
+                    notification(11, "apprise://a.test;SECRETAAA/team"),
+                    notification(12, "apprise://me:12/SECRETAAA@a.test/team"),
+                    notification(13, "apprise://a.test/team?tags=ops|SECRETAAA/SECRETBBB"),
+                ],
+                monitorList: [],
+            }),
+        );
+        expect(made.channels.map((c) => [c.kind, c.config])).toEqual([
+            ["apprise", { server: "http://apprise:8000", key: "team" }],
+            [
+                "apprise",
+                { server: "https://a.test/sub", key: "team", tag: "ops", login: "me:p@ss" },
+            ],
+        ]);
+        expect(made.skipped.map((s) => s.name)).toEqual(
+            [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((id) => `n${id}`),
+        );
+        for (const s of made.skipped) {
+            expect(s.reason).toStartWith("apprise notifications need an Apprise API server");
+            expect(s.reason).not.toContain("SECRETTOKEN");
+        }
+        expect(made.warnings).toContain(
+            "n1: the custom title was not copied. Wakebird titles its own alerts.",
+        );
+        expect(made.warnings).toContain("n2: the custom headers in its URL were not copied.");
+        expect(made.warnings.join()).not.toContain("HDRSECRET");
+    });
+
     it("carries the options: retries, intervals, status codes, keyword, json query, group, tags, paused", () => {
         expect(spec("Website").spec).toMatchObject({
             retries: 2,
