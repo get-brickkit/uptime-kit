@@ -59,6 +59,8 @@ BACKUP_ENCRYPTION_KEY=... bun scripts/decrypt-backup.ts backup.dump.enc backup.d
 pg_restore --no-owner --clean --if-exists --dbname "$DATABASE_URL" backup.dump
 \`\`\`
 
+If the address has \`sslmode=verify-full\` and no \`sslrootcert\`, put \`PGSSLROOTCERT=system\` before \`pg_restore\` (version 16 or newer), so it trusts the public certificates.
+
 Without a bucket, take a dump yourself:
 
 \`\`\`bash

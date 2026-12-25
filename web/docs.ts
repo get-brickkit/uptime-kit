@@ -805,7 +805,7 @@ If the server has a certificate of your own, or of your provider, add \`&sslroot
 | \`PGSSLMODE=prefer\` | Only if the server offers it | No |
 | Nothing | No | No |
 
-Wakebird reads \`PGSSLMODE\` only when the address says nothing about encryption. The backups are encrypted in the same way. With \`sslmode=require\` they do not check the server, which is one more reason for \`verify-full\`.
+Wakebird reads \`PGSSLMODE\` only when the address has no \`sslmode\`, \`ssl\` or \`sslrootcert=system\`. The backups are encrypted in the same way. With \`sslmode=require\` they do not check the server, which is one more reason for \`verify-full\`.
 
 ## Edition and first account
 

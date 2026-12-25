@@ -72,6 +72,8 @@ describe("how the database connection is encrypted", () => {
         [`?sslmode=require&sslrootcert=${ca}`, {}, "own certificate, any name", "verify-ca", false],
         [`?ssl=verify-full&sslrootcert=${ca}`, {}, "own certificate", "verify-full", false],
         [`?sslcert=${ca}&sslkey=${ca}`, {}, "unverified", "require", true],
+        // A certificate for the client says nothing about the server.
+        [`?sslmode=require&sslcert=${ca}&sslkey=${ca}`, {}, "public certificate", "require", false],
     ])("%s with %p", async (query, env, how, mode, warns) => {
         expect(await of(query, env)).toEqual([how, mode, warns]);
     });

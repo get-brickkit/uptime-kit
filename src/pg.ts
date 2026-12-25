@@ -87,8 +87,9 @@ export async function databaseTls(address: string, env: Env = process.env): Prom
             pgDump: { PGSSLMODE: "verify-ca", PGSSLROOTCERT: file.ca, ...pgFiles },
         };
     const optional = mode === "prefer" || mode === "allow";
-    // The driver knows what `sslmode` in the address means, and always verified for it.
+    // The driver knows what `sslmode` in the address means, and always verified for it. It does not read the files.
     if (written && !hasFile) return { pgDump: { PGSSLMODE: mode } };
+    if (written && !optional) return { ssl: files, pgDump: { PGSSLMODE: mode, ...pgFiles } };
     const host = get("host") ?? decodeURIComponent(url.hostname).replace(/^\[|\]$/g, "");
     const port = Number(get("port") ?? url.port) || 5432;
     // A path is a Unix socket, where Postgres never takes TLS.
