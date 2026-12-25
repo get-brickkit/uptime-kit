@@ -902,7 +902,7 @@ describe.skipIf(!hasDatabase)("channels in a running app", () => {
             error: null,
         });
         expect(seen.map((o) => [o.url, o.headers["x-gotify-key"], body(o).title])).toEqual([
-            ["https://g.test/message", "TOKEN1234", "[TEST] Brick uptime"],
+            ["https://g.test/message", "TOKEN1234", "[TEST] Wakebird"],
         ]);
     });
 });

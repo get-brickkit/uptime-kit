@@ -132,14 +132,16 @@ export async function open(
     options: Partial<MonitorAppOptions> & {
         dispatch?: Brick.DispatchOptions;
         staticDir?: string;
+        /** A database the test made, used as it is. */
+        databaseUrl?: string;
     } = {},
 ) {
     const test = (expect as any).getState().currentTestName as string;
     await closeApps(test);
-    const databaseUrl = await prepareDatabase();
+    const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, ...layerOptions } = options;
+    const { dispatch, staticDir, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),

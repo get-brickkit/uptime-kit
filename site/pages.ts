@@ -1,11 +1,15 @@
 // The page is drawn in the browser, so without this every address would share one title and one link preview.
 // Each public page gets its own HTML file with its own head, and the sitemap lists them all.
+import { rssFeed } from "../src/pages";
+import { RELEASES } from "../web/changelog";
 import { DEPLOYS } from "../web/deploy";
 import { DOCS } from "../web/docs";
 import { GUIDES } from "../web/guides";
+import { renderMarkdown } from "../web/markdown";
 import { CHANNEL_KINDS } from "../web/shared/channel-kinds";
 
 const ORIGIN = "https://wakebird.dev";
+const FEED = "/changelog.xml";
 const shell = await Bun.file("dist/index.html").text();
 if (shell.includes('rel="canonical"'))
     throw new Error("dist is from an earlier run: build it again first");
@@ -51,6 +55,11 @@ const pages = [
         title: "Sample status page · Wakebird",
         description: "What your customers see: a sample public status page made with Wakebird.",
     },
+    {
+        path: "/changelog",
+        title: "Changelog · Wakebird",
+        description: "What is new in each release of Wakebird, and what to do before you upgrade.",
+    },
 ];
 
 const swap = (html: string, from: RegExp, to: string) => {
@@ -73,7 +82,12 @@ for (const { path, title, description } of pages) {
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Wakebird, free on your own server" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:creator" content="@chandra_7852" />
+    <meta name="twitter:creator" content="@chandra_7852" />${
+        path === "/changelog"
+            ? `
+    <link rel="alternate" type="application/rss+xml" title="Wakebird changelog" href="${FEED}" />`
+            : ""
+    }
   </head>`;
     let html = swap(shell, /<title>[^<]*<\/title>/, `<title>${t}</title>`);
     html = swap(
@@ -85,6 +99,27 @@ for (const { path, title, description } of pages) {
     await Bun.write(path === "/" ? "dist/index.html" : `dist${path}.html`, html);
 }
 
+// A feed reader has no page to resolve a relative link against, and no use for a copy button.
+const releases = RELEASES.map((r) => {
+    if (!r.date) throw new Error(`CHANGELOG.md has no date for ${r.version}`);
+    const link = `${ORIGIN}/changelog#${r.version}`;
+    const body = renderMarkdown(r.notes)
+        .replace(/<div class="code-head">.*?<\/div>/g, "")
+        .replaceAll('href="/', `href="${ORIGIN}/`)
+        .replaceAll('href="#', `href="${ORIGIN}/changelog#`);
+    return { id: link, link, title: `Wakebird ${r.version}`, body, at: Date.parse(r.date) };
+});
+await Bun.write(
+    `dist${FEED}`,
+    rssFeed(
+        {
+            title: "Wakebird changelog",
+            description: "What is new in each release of Wakebird.",
+            link: `${ORIGIN}/changelog`,
+        },
+        releases,
+    ),
+);
 await Bun.write("dist/og.png", Bun.file("site/og.png"));
 await Bun.write("dist/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 await Bun.write(

@@ -4,6 +4,7 @@ import { Html } from "foldkit";
 import { Message, SESSION, emptyModel, init, screenOf, update, type ModelType } from "../web/app";
 import { AppRoute, settingsTab, urlToRoute } from "../web/route";
 import {
+    bucketOf,
     chartGeometry,
     formatPct,
     stats,
@@ -992,6 +993,29 @@ describe("what the screens say", () => {
         expect(formatPct(null)).toBe("n/a");
     });
 
+    it("counts each monitor once, the same for the cards and the filter", () => {
+        const fresh = { state: "pending", last: null } as const;
+        const all = [
+            monitor("up"),
+            monitor("retrying", { failures: 1 }),
+            monitor("down", { state: "down" }),
+            monitor("new", fresh),
+            monitor("never up", { state: "pending", failures: 1 }),
+            monitor("window", { state: "down", maintenance: true }),
+            monitor("off", { ...fresh, paused: true }),
+        ];
+        expect(all.map(bucketOf)).toEqual([
+            "up",
+            "up",
+            "down",
+            "waiting",
+            "waiting",
+            "maintenance",
+            "paused",
+        ]);
+        expect(stats(all)).toMatchObject({ total: 7, up: 2, down: 1, waiting: 2 });
+    });
+
     it("draws the response chart: a line over the answers, a break at a gap, a mark at an outage", () => {
         const now = 100 * 3_600_000;
         const t = (hoursAgo: number) => now - hoursAgo * 3_600_000;
@@ -1045,6 +1069,38 @@ describe("what the screens say", () => {
         expect(drawn(100)).toContain("chart-area");
         expect(drawn(null)).toContain("chart-down");
         expect(drawn(null)).not.toContain("chart-area");
+    });
+
+    it("gives the keyboard one stop on the response chart, and says the sample it is on", () => {
+        const series = [
+            {
+                t: 0,
+                latencyMs: 80,
+                down: false,
+                timing: { dnsMs: 4, connectMs: 12, tlsMs: null, waitMs: 60, downloadMs: 3 },
+            },
+            { t: 600_000, latencyMs: null, down: true },
+            { t: 1_200_000, latencyMs: 95, down: true },
+        ];
+        const drawn = (picked?: number) =>
+            JSON.stringify(
+                responseChart(
+                    Html.inertHtml as never,
+                    series,
+                    1_200_000,
+                    picked === undefined ? {} : { chart: String(picked) },
+                ),
+            );
+        const spoken = (i: number) =>
+            drawn(series[i]!.t).match(/"aria-valuetext":"([^"]*)"/)?.[1] ?? "";
+        expect(drawn().match(/"range"/g)).toHaveLength(1);
+        // The latest sample until one is picked, and the nearest one after a refresh moved them.
+        expect(drawn()).toContain(", some checks failed, 95 ms");
+        expect(spoken(0)).toEndWith(
+            ", 80 ms, DNS 4 ms, Connect 12 ms, Waiting 60 ms, Download 3 ms",
+        );
+        expect(spoken(1)).toEndWith(", Down");
+        expect(drawn(590_000)).toContain(", Down");
     });
 
     it("scales the response chart to the slowest answer, in round steps", () => {

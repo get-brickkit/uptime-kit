@@ -4,7 +4,7 @@ import { Effect, Layer } from "effect";
 import nodemailer from "nodemailer";
 import { Mailer, NotifyFailed, type Mail } from "./notify";
 import { instanceSettings } from "./schema";
-import { resolveAllowed, type Net } from "./ssrf";
+import { openSocket, resolveAllowed, type Net } from "./ssrf";
 
 export const SETTINGS_ID = "instance";
 
@@ -68,6 +68,7 @@ export interface MailerOptions {
 }
 
 const TTL_MS = 30_000;
+const CONNECT_MS = 10_000;
 
 export function createMailer({
     db,
@@ -117,7 +118,19 @@ export function createMailer({
             secure: smtp.secure,
             auth: smtp.user ? { user: smtp.user, pass: smtp.password } : undefined,
             tls: { servername: smtp.host },
-            connectionTimeout: 10_000,
+            // Nodemailer gets the socket of whichever address answers; `host` stays a checked address.
+            getSocket: (_options: unknown, done: (error: Error | null, socket?: any) => void) =>
+                void openSocket(
+                    net,
+                    smtp.host,
+                    smtp.port,
+                    CONNECT_MS,
+                    AbortSignal.timeout(CONNECT_MS),
+                ).then(
+                    ({ socket }) => done(null, { connection: socket }),
+                    (error) => done(error),
+                ),
+            connectionTimeout: CONNECT_MS,
             greetingTimeout: 10_000,
             socketTimeout: 20_000,
         });
