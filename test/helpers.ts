@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
+import { clientIp } from "../src/client-ip";
 import { member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
@@ -142,11 +143,12 @@ export async function open(
     const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, clientIp, databaseUrl: _, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp: given, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
-        clientIp,
+        // `app.handle` has no socket, so this names the peer: a proxy on a private address, as in front of a real server.
+        clientIp: given ?? (({ request, peer }) => clientIp({ request, peer: peer ?? "10.0.0.1" })),
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,

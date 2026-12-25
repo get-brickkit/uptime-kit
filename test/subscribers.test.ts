@@ -136,8 +136,15 @@ async function setup(
         emailUpdates: "all",
         ...page,
     });
+    // Each request is a visitor of its own, so a limit met here is the page's or the address's, not the visitor's.
+    let visitor = 0;
     const subscribe = (email: string, extra: Record<string, unknown> = {}) =>
-        x.send("/api/uptime/subscribe", "POST", { slug: "acme", email, ...extra });
+        x.send(
+            "/api/uptime/subscribe",
+            "POST",
+            { slug: "acme", email, ...extra },
+            { "x-forwarded-for": `198.51.100.${++visitor}` },
+        );
     const linkIn = (m: Mail, what: "confirm" | "unsubscribe") =>
         new URL(new RegExp(`http\\S+/subscription/${what}\\S+`).exec(m.text)![0]);
     const visit = (url: URL, method = "GET", body?: string) =>
