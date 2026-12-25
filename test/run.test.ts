@@ -1,24 +1,25 @@
 import { describe, expect, it } from "bun:test";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
 import { DATABASE_TIMEOUT_MS, describeDatabase, TEST_DATABASE_URL } from "./db";
 
-const run = async (names: string[], env: Record<string, string> = {}) => {
-    const child = Bun.spawn(
-        [
-            process.execPath,
-            "scripts/test.ts",
-            ...names.map((name) => `./test/fixtures/runs/${name}.ts`),
-        ],
-        {
-            cwd: join(import.meta.dir, ".."),
-            env: { ...process.env, DATABASE_URL: "", TEST_DATABASE_URL: "", ...env },
-            stdout: "pipe",
-            stderr: "pipe",
-            timeout: 45_000,
-        },
+const run = (names: string[], env?: Record<string, string>) =>
+    start(
+        names.map((name) => `./test/fixtures/runs/${name}.ts`),
+        env,
     );
+
+const start = async (args: string[], env: Record<string, string> = {}) => {
+    const child = Bun.spawn([process.execPath, "scripts/test.ts", ...args], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, DATABASE_URL: "", TEST_DATABASE_URL: "", ...env },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 45_000,
+    });
     const [out, err, code] = await Promise.all([
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),
@@ -70,6 +71,49 @@ describe("bun run test", () => {
             const { code, output } = await run(["outside"]);
             expect(output).toContain("error: broken outside any test");
             expect(output).toContain("(fail) is broken too");
+            expect(code).toBe(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "finds tests in folders inside a folder, and in .tsx files",
+        async () => {
+            const folder = mkdtempSync(join(tmpdir(), "folder-"));
+            mkdirSync(join(folder, "deep/er"), { recursive: true });
+            const text = 'import { it } from "bun:test";\nit("runs", () => {});\n';
+            for (const file of ["a.test.ts", "deep/b.test.ts", "deep/er/c.test.tsx", "deep/no.ts"])
+                writeFileSync(join(folder, file), text);
+            const { output } = await start([folder]);
+            for (const file of ["a.test.ts", "b.test.ts", "c.test.tsx"])
+                expect(output).toContain(`ok   ${file}`);
+            expect(output).toContain("3 pass, 0 fail, 0 skip in 3 files");
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "names a file that never ends, stops it and goes on",
+        async () => {
+            const { code, output } = await run(["endless", "passes"], {
+                TEST_PARTS: "1",
+                TEST_FILE_LIMIT_SEC: "2",
+            });
+            expect(output).toMatch(/FAIL endless\.ts .*\nIt did not end in 2 s, and was stopped\./);
+            expect(output).toContain("started and never done");
+            expect(output).toContain("ok   passes.ts");
+            expect(code).toBe(1);
+        },
+        DATABASE_TIMEOUT_MS,
+    );
+
+    it(
+        "says where flags go, and starts no file",
+        async () => {
+            const { code, output } = await start(["test/api.test.ts", "-t", "name"]);
+            expect(output).toBe(
+                '"bun run test" takes files, not -t. For flags, use "bun test <file> -t".\n',
+            );
             expect(code).toBe(1);
         },
         DATABASE_TIMEOUT_MS,

@@ -2,10 +2,10 @@
  * Runs the test files side by side, each worker with a database of its own, and prints the output of failed tests only.
  *
  *     bun run test                       every file
- *     bun run test test/api.test.ts      these files
+ *     bun run test test/api.test.ts      these files, or the ones in these folders
  *     TEST_PARTS=1 bun run test          one file at a time
  */
-import { mkdtempSync, openSync, closeSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import postgres from "postgres";
@@ -32,15 +32,27 @@ const rank = (file: string) => {
 
 const root = join(import.meta.dir, "..");
 const asked = process.argv.slice(2);
-const files = (
-    asked.length > 0
-        ? asked.map((file) => resolve(file))
-        : [...new Bun.Glob("test/*.test.ts").scanSync({ cwd: root, absolute: true })]
-).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+const flag = asked.find((arg) => arg.startsWith("-"));
+if (flag) {
+    console.error(
+        `"bun run test" takes files, not ${flag}. For flags, use "bun test <file> ${flag}".`,
+    );
+    process.exit(1);
+}
+const testsIn = (path: string) =>
+    statSync(path, { throwIfNoEntry: false })?.isDirectory()
+        ? [...new Bun.Glob("**/*.test.{ts,tsx}").scanSync({ cwd: path, absolute: true })]
+        : [path];
+const files = (asked.length > 0 ? asked.map((path) => resolve(path)) : [join(root, "test")])
+    .flatMap(testsIn)
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 
 // More than one for each core: the long files mostly wait. Eight took 53 s and five 79 s on a machine with 10 cores.
 const wanted = Number(process.env.TEST_PARTS) || Math.min(8, 2 * availableParallelism());
 const parts = Math.max(1, Math.min(files.length, Math.floor(wanted)));
+
+/** Longer than any file takes, also on a busy machine, and shorter than the CI job. */
+const FILE_LIMIT_MS = (Number(process.env.TEST_FILE_LIMIT_SEC) || 600) * 1000;
 
 /** The database of one worker. Postgres cuts a name at 63 bytes, and a test adds "_migration" to it. */
 const databaseOf = (part: number) => {
@@ -130,7 +142,13 @@ async function run(file: string, part: number, logs: string) {
         stderr: out,
     });
     running.add(child);
+    let endless = false;
+    const limit = setTimeout(() => {
+        endless = true;
+        child.kill("SIGKILL");
+    }, FILE_LIMIT_MS);
     const code = await child.exited;
+    clearTimeout(limit);
     running.delete(child);
     closeSync(out);
     const output = readFileSync(log, "utf8");
@@ -148,6 +166,7 @@ async function run(file: string, part: number, logs: string) {
         `${good ? "ok  " : "FAIL"} ${basename(file)}  ${seen.pass} pass${seen.fail ? `, ${seen.fail} fail` : ""}  ${seconds} s`,
     );
     if (good) return;
+    if (endless) console.log(`It did not end in ${FILE_LIMIT_MS / 1000} s, and was stopped.`);
     broken.push(file);
     const failures = ran ? failuresIn(output) : [];
     // A crash, or an error outside a test, belongs to no test: then all of it is shown.
