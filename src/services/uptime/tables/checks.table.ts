@@ -9,6 +9,12 @@ export const checks = pgTable(
         ok: boolean("ok").notNull(),
         status: integer("status"),
         latencyMs: integer("latency_ms").notNull(),
+        // HTTP checks only: see web/shared/timing.ts.
+        dnsMs: integer("dns_ms"),
+        connectMs: integer("connect_ms"),
+        tlsMs: integer("tls_ms"),
+        waitMs: integer("wait_ms"),
+        downloadMs: integer("download_ms"),
         certDaysLeft: integer("cert_days_left"),
         error: text("error"),
         maintenance: boolean("maintenance").notNull().default(false),

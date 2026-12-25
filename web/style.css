@@ -10,6 +10,12 @@
     --line-strong: #cdc9bc;
     --accent: #2745d9;
     --on-ink: #ffffff;
+    /* The parts of a check, in order: one hue, in even steps. */
+    --part-1: #8da5f5;
+    --part-2: #6680ea;
+    --part-3: #4660de;
+    --part-4: #2b41b4;
+    --part-5: #1c2b7c;
     --btn-ink: #15171c;
     --frame: #ebe9e1;
     --sidebar-w: 240px;
@@ -87,6 +93,11 @@
         --line-strong: #394050;
         --accent: #8ea2ff;
         --on-ink: #0e1013;
+        --part-1: #4c5fb5;
+        --part-2: #6478d6;
+        --part-3: #8296f5;
+        --part-4: #a9b8ff;
+        --part-5: #d5dcff;
         --btn-ink: #eceef2;
         --frame: #090a0c;
 
@@ -1817,6 +1828,19 @@ ui-dialog-content.dialog.lg {
 .chart-tip strong {
     color: var(--ink);
     font-size: var(--t-sm);
+}
+.timing-bar {
+    display: flex;
+    gap: 2px;
+    height: 14px;
+}
+.timing-bar > span {
+    flex-basis: 0;
+    min-width: 2px;
+}
+.timing-legend {
+    margin-top: 0;
+    font-variant-numeric: tabular-nums;
 }
 .px {
     fill: var(--accent);
