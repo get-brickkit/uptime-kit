@@ -47,18 +47,20 @@ const chosenLocations = (tx: any, ids: unknown, type: MonitorType, orgId: string
         if (!hasLocations(type))
             return { list, problem: `Monitors of type ${type} have no locations` };
         const workers = list.filter((id) => id !== SERVER_LOCATION);
-        const rows: unknown[] = yield* tx
-            .select({ id: locations.id })
-            .from(locations)
-            .where(
-                and(
-                    inArray(locations.id, workers),
-                    eq(locations.orgId, orgId),
-                    isNotNull(locations.tokenHash),
-                ),
-            )
-            // A removal waits for this save, and then takes the location off this monitor too.
-            .for("share");
+        const rows: unknown[] = yield* (
+            tx
+                .select({ id: locations.id })
+                .from(locations)
+                .where(
+                    and(
+                        inArray(locations.id, workers),
+                        eq(locations.orgId, orgId),
+                        isNotNull(locations.tokenHash),
+                    ),
+                )
+                // A removal waits for this save, and then takes the location off this monitor too.
+                .for("share")
+        );
         return rows.length === workers.length ? { list } : { list, problem: "Unknown location" };
     });
 
