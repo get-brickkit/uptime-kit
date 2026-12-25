@@ -1976,6 +1976,14 @@ describe("locations", () => {
         const { model } = update(open, saved);
         expect(model.editing).toBeNull();
         expect(model.fields["location.edit.name"]).toBeUndefined();
+        // Another form may be open by the time of the answer.
+        expect(update({ ...open, editing: "a" }, saved).model.editing).toBe("a");
+        const settings = { op: "updateMonitor", scope: "form:settings" };
+        expect(update(open, Message.SucceededMutation(settings)).model.editing).toBe(
+            "location:fra",
+        );
+        const saving = signedIn({ locations: places, busy: ["form:locationEdit"] });
+        expect(update(saving, Message.ClickedEditLocation({ id: "fra" })).model.editing).toBeNull();
     });
 
     it("never calls a monitor that nothing checks up", () => {

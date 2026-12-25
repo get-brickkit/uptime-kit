@@ -594,7 +594,8 @@ export const update = (model: Model, message: Message): Result =>
         DismissedNewLocation: () => ({ model: { ...model, newLocation: null } }),
         ClickedEditLocation: ({ id }) => {
             const l = model.locations?.find((x) => x.id === id);
-            return l
+            // While the form still saves, the answer would close this one.
+            return l && !model.busy.includes("form:locationEdit")
                 ? {
                       model: {
                           ...model,
@@ -1213,9 +1214,11 @@ export const update = (model: Model, message: Message): Result =>
         SucceededMutation: ({ op, scope, answer }) => {
             const channelId = scope.startsWith("channelset:") ? scope.slice(11) : null;
             // Pause is an update too, and the form that sent this may be closed and another one open by now.
+            const onLocation = model.editing?.startsWith("location:") === true;
             const closes =
                 channelId === null
                     ? scope === "form:settings" &&
+                      !onLocation &&
                       !model.channels.some((c) => c.id === model.editing)
                     : channelId === model.editing;
             const edits = op === "updateMonitor" || channelId !== null;
@@ -1237,7 +1240,7 @@ export const update = (model: Model, message: Message): Result =>
                         : model.user,
                 fields: clearPrefix(model.fields, ...prefixes),
                 picks: clearPrefix(model.picks, ...prefixes),
-                editing: closes || op === "saveLocation" ? null : model.editing,
+                editing: closes || (op === "saveLocation" && onLocation) ? null : model.editing,
                 tests: channelId === null ? model.tests : withoutKey(model.tests, channelId),
                 ...(answered && answer !== undefined ? withAnswer(model, op, answer) : {}),
                 creating: Object.values(CREATE).some((c) => c.op === op) ? null : model.creating,
