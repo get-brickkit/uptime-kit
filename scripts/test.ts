@@ -41,11 +41,14 @@ if (flag) {
 }
 const testsIn = (path: string) =>
     statSync(path, { throwIfNoEntry: false })?.isDirectory()
-        ? [...new Bun.Glob("**/*.test.{ts,tsx}").scanSync({ cwd: path, absolute: true })]
+        ? [...new Bun.Glob("**/*.test.{ts,tsx}").scanSync({ cwd: path, absolute: true })].filter(
+              (file) => !file.includes("/node_modules/"),
+          )
         : [path];
-const files = (asked.length > 0 ? asked.map((path) => resolve(path)) : [join(root, "test")])
-    .flatMap(testsIn)
-    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+const from = asked.length > 0 ? asked.map((path) => resolve(path)) : [join(root, "test")];
+const files = [...new Set(from.flatMap(testsIn))].sort(
+    (a, b) => rank(a) - rank(b) || a.localeCompare(b),
+);
 if (files.length === 0) {
     console.error(`No test files in ${asked.join(", ")}.`);
     process.exit(1);

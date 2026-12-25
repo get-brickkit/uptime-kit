@@ -77,14 +77,21 @@ describe("bun run test", () => {
     );
 
     it(
-        "finds tests in folders inside a folder, and in .tsx files",
+        "finds tests in folders inside a folder and in .tsx files, each once, and none in node_modules",
         async () => {
             const folder = mkdtempSync(join(tmpdir(), "folder-"));
             mkdirSync(join(folder, "deep/er"), { recursive: true });
             const text = 'import { it } from "bun:test";\nit("runs", () => {});\n';
-            for (const file of ["a.test.ts", "deep/b.test.ts", "deep/er/c.test.tsx", "deep/no.ts"])
+            mkdirSync(join(folder, "node_modules/theirs"), { recursive: true });
+            for (const file of [
+                "a.test.ts",
+                "deep/b.test.ts",
+                "deep/er/c.test.tsx",
+                "deep/no.ts",
+                "node_modules/theirs/d.test.ts",
+            ])
                 writeFileSync(join(folder, file), text);
-            const { output } = await start([folder]);
+            const { output } = await start([folder, join(folder, "a.test.ts")]);
             for (const file of ["a.test.ts", "b.test.ts", "c.test.tsx"])
                 expect(output).toContain(`ok   ${file}`);
             expect(output).toContain("3 pass, 0 fail, 0 skip in 3 files");
