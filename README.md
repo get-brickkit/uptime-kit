@@ -18,7 +18,7 @@
 
 ![A person asks an agent to watch four sites and make a status page. The agent makes one call to Wakebird. Four monitors appear and turn green, and the status page is live.](.github/readme/agent.gif)
 
-## Install
+## Install (throwaway)
 
 On a server with Docker:
 
