@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, setSystemTime } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { judge } from "../src/check";
 import {
     isDue,
@@ -457,18 +457,38 @@ suite("null in a new monitor", () => {
     });
 });
 
-suite("a check that breaks", () => {
+suite("an answer that is nested too deep to compare", () => {
     for (const invert of [false, true])
         it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
             const x = await open();
             const a = await x.signUp();
             await x.addMonitor(a, { retries: 0, jsonPath: "a", jsonExpected: "ok", invert });
-            const deep = 400_000;
+            const deep = 50_000;
             x.world.body = `{"a":${"[".repeat(deep)}${"]".repeat(deep)}}`;
             await x.checkDue();
             await x.settle();
             expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
-            expect((await x.rows(incidents))[0].reason).toStartWith("the check broke: ");
+            expect((await x.rows(incidents))[0].reason).toBe(
+                "the answer cannot be checked: a is nested too deep",
+            );
+        });
+});
+
+suite("a check that breaks", () => {
+    for (const invert of [false, true])
+        it(`takes the monitor down${invert ? ", also when it should be down" : ""}`, async () => {
+            const w = world();
+            const probe = Layer.effect(
+                Probe,
+                Effect.map(Probe, (real) => ({ ...real, http: () => Effect.die("boom") })),
+            ).pipe(Layer.provide(fakeProbe(w)));
+            const x = await open({ probe });
+            const a = await x.signUp();
+            await x.addMonitor(a, { retries: 0, invert });
+            await x.checkDue();
+            await x.settle();
+            expect((await crudOf(a, "monitor").list())[0].state).toBe("down");
+            expect((await x.rows(incidents))[0].reason).toBe("the check broke: boom");
         });
 });
 

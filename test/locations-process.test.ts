@@ -341,10 +341,28 @@ suite("the server and two workers, as processes", () => {
     );
 
     it(
+        "is down from a location whose site answers with JSON that is nested too deep",
+        async () => {
+            const everywhere = ["server", places.fra.id, places.bom.id];
+            await set({ locationIds: [places.fra.id], jsonPath: "a", jsonExpected: "ok" });
+            body = `{"a":${"[".repeat(50_000)}${"]".repeat(50_000)}}`;
+            expect((await verdict(false)).error).toBe(
+                "Down from Frankfurt: the answer cannot be checked: a is nested too deep",
+            );
+            body = "hello";
+            await set({ locationIds: everywhere, jsonPath: "", jsonExpected: "" });
+            await verdict(true);
+        },
+        LIMIT * 2,
+    );
+
+    it(
         "sends nothing when a check breaks inside the worker, and logs why",
         async () => {
-            await set({ locationIds: [places.fra.id], jsonPath: "a", jsonExpected: "ok" });
-            body = `{"a":${"[".repeat(400_000)}${"]".repeat(400_000)}}`;
+            const [{ url }] = (await sql`select url from monitors`) as unknown as [{ url: string }];
+            await set({ locationIds: [places.fra.id] });
+            // No site can do this: the address itself makes the check throw.
+            await sql`update monitors set type = 'cert', url = 'not an address'`;
             nets.fra.state.sent = "";
             const before = await recorded();
             const frankfurt = children.findLast((c) => c.log().includes(nets.fra.url))!;
@@ -356,12 +374,8 @@ suite("the server and two workers, as processes", () => {
             await Bun.sleep(5000);
             expect(nets.fra.state.sent).toBe("");
             expect(await recorded()).toBe(before);
-            body = "hello";
-            await set({
-                locationIds: ["server", places.fra.id, places.bom.id],
-                jsonPath: "",
-                jsonExpected: "",
-            });
+            await sql`update monitors set type = 'http', url = ${url}`;
+            await set({ locationIds: ["server", places.fra.id, places.bom.id] });
             await verdict(true);
         },
         LIMIT * 2,

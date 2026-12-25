@@ -1046,6 +1046,8 @@ export const update = (model: Model, message: Message): Result =>
                           busy: same(model.busy, scope),
                           errors: withError(model, scope, error),
                       },
+                      // The form may be refused for a change someone else made: opened again, it shows that.
+                      commands: scope === "form:settings" ? [LoadMonitors()] : [],
                   },
 
         ClickedCheck: ({ id }) => ({

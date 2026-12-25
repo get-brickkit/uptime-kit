@@ -12,12 +12,13 @@ import {
     type Mail,
     NotifyFailed,
 } from "../src/notify";
+import { Probe } from "../src/probe";
 import { PROTOCOL, type SyncResponse } from "../src/protocol";
 import { checks, dailyStats, incidents, locationChecks, locations, monitors } from "../src/schema";
 import { isRefusedAddress } from "../src/ssrf";
 import { countVotes, decide, type Votes } from "../src/votes";
 import { describeDatabase } from "./db";
-import { crudOf, expectStatus, fakeNet, open, type Account } from "./helpers";
+import { crudOf, expectStatus, fakeNet, fakeProbe, open, world, type Account } from "./helpers";
 
 const suite = describeDatabase;
 
@@ -501,10 +502,13 @@ suite("locations over MCP", () => {
 
 suite("a check that breaks at one location", () => {
     /** What a location of version 0.2.0 sends when the check itself crashed there. */
-    const crash = { status: null, latencyMs: 0, error: "the check broke: Maximum call stack size" };
+    const crash = { status: null, latencyMs: 0, error: "the check broke: boom" };
     /** With one round behind it, in which every location was up and so got its vote. */
-    const voted = async (fields: Record<string, unknown>) => {
-        const made = await start();
+    const voted = async (
+        fields: Record<string, unknown>,
+        options?: Parameters<typeof start>[0],
+    ) => {
+        const made = await start(options);
         const { x, fra, bom, add } = made;
         await add(fields);
         await x.checkDue();
@@ -540,18 +544,58 @@ suite("a check that breaks at one location", () => {
     });
 
     it("still counts as a failure on the server itself", async () => {
-        const { x, fra, bom, view } = await voted({
-            locationRule: "any",
-            jsonPath: "a",
-            jsonExpected: "ok",
-        });
-        x.world.body = `{"a":${"[".repeat(400_000)}${"]".repeat(400_000)}}`;
+        let breaks = false;
+        const probe = Layer.effect(
+            Probe,
+            Effect.map(Probe, (real) => ({
+                ...real,
+                http: (target: Parameters<typeof real.http>[0]) =>
+                    breaks ? Effect.die(new Error("boom")) : real.http(target),
+            })),
+        ).pipe(Layer.provide(fakeProbe(world())));
+        const { x, fra, bom, view } = await voted({ locationRule: "any" }, { probe });
+        breaks = true;
         await x.checkDue();
         await fra.answer(true);
         await bom.answer(true);
-        expect((await view()).last.error).toStartWith(
-            "Down from This server, up from Frankfurt and Mumbai: the check broke: ",
+        expect((await view()).last.error).toBe(
+            "Down from This server, up from Frankfurt and Mumbai: the check broke: boom",
         );
+    });
+
+    it("is a vote when a 0.2.0 worker broke on an answer of the site that is nested too deep", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "any" });
+        await x.checkDue();
+        const error = "the check broke: Maximum call stack size exceeded.";
+        await fra.answer(false, { ...crash, error });
+        await bom.answer(true);
+        expect((await view()).last.error).toBe(
+            `Down from Frankfurt, up from This server and Mumbai: ${error}`,
+        );
+    });
+
+    it("does not open a round at every sweep while nobody answers, and does not look checked", async () => {
+        const { x, fra, add, view } = await start();
+        await add({ locationIds: [fra.id], intervalSec: 300 });
+        const opened = async () => (await fra.call()).jobs.length;
+        await x.checkDue();
+        await fra.answer(true);
+        const back = (ms: number) => x.db.update(monitors).set({ lastCheckedAt: Date.now() - ms });
+        await back(1_000_000);
+        await x.checkDue();
+        expect(await opened()).toBe(1);
+        await closed(x);
+        for (let i = 0; i < 3; i++) {
+            await x.checkDue();
+            expect(await opened()).toBe(0);
+        }
+        expect(await view()).toMatchObject({ state: "up", unchecked: true, undecided: false });
+        await x.db.update(monitors).set({ roundDeadline: Date.now() - 301_000 });
+        await x.checkDue();
+        expect(await fra.answer(true)).toHaveLength(1);
+        expect(await view()).toMatchObject({ unchecked: false });
+        await x.checkDue();
+        expect(await opened()).toBe(0);
     });
 });
 

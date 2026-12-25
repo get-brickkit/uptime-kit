@@ -1119,6 +1119,10 @@ describeDatabase("a monitor that follows a status page", () => {
         expect(await both({ url: elsewhere.url }, pick("API"))).toEqual([409, ["API"]]);
         expect(await both(pick("Web"), pick("API"))).toEqual([409, ["API"]]);
         expect(await both({ name: "New" }, pick("API"))).toEqual([200, ["API"]]);
+        // The same change, sent twice.
+        expect(await both(pick("API"), pick("API"))).toEqual([200, ["API"]]);
+        const moved = { url: elsewhere.url, ...pick("Web") };
+        expect(await both(moved, moved)).toEqual([200, ["Web"]]);
     });
 
     it("uses a newer answer for a sweep that began before it, and counts it once", async () => {

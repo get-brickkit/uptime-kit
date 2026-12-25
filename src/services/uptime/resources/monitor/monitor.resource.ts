@@ -129,6 +129,8 @@ const idsOf = (list: readonly Component[]) =>
         .join("\n");
 
 type Followed = Pick<typeof monitors.$inferSelect, "type" | "url" | "components">;
+const followsSame = (a: Followed, b: Followed) =>
+    a.url === b.url && idsOf(a.components) === idsOf(b.components);
 type Following = { url?: unknown; components?: unknown };
 
 const following = (seen: Followed, data: Following) => {
@@ -540,10 +542,12 @@ export const monitor = Brick.crud(uptime, {
             if (
                 MONITOR_KINDS[row.type].source === "page" &&
                 (data.url !== undefined || data.components !== undefined) &&
-                (row.url !== seen.url || idsOf(row.components) !== idsOf(seen.components))
+                !followsSame(row, seen) &&
+                // The same change sent twice.
+                !followsSame(row, { ...seen, ...data } as Followed)
             )
                 error.CONFLICT(
-                    "Someone else changed the address or the components just now. Try again",
+                    "Someone else changed the address or the components just now. Open the form again to see their choice before you save",
                 );
             // An empty update stays empty: Brick answers it with 400.
             if (MONITOR_KINDS[row.type].source === "alerts" && Object.keys(data).length > 0) {

@@ -92,12 +92,18 @@ export async function jsonQueryError(
     let doc: unknown;
     try {
         doc = JSON.parse(body);
-    } catch {
+    } catch (cause) {
+        if (!(cause instanceof SyntaxError)) throw cause;
         return "the response is not JSON";
     }
     const picked = jsonPick(doc, path);
     if (!picked.found) return `${path} is not in the response`;
-    const text = typeof picked.value === "string" ? picked.value : JSON.stringify(picked.value);
+    let text: string;
+    try {
+        text = typeof picked.value === "string" ? picked.value : JSON.stringify(picked.value);
+    } catch {
+        throw new Error(`${path} is nested too deep`);
+    }
     let ok: boolean;
     switch (op) {
         case "==":

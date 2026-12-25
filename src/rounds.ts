@@ -21,7 +21,7 @@ import {
     type LocationStatus,
 } from "../web/shared/locations";
 import { timingOf } from "../web/shared/timing";
-import { isBroken, type MonitorRow, type Outcome, type Target } from "./check";
+import { isNoVote, type MonitorRow, type Outcome, type Target } from "./check";
 import type { uptimeEvents } from "./events";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
@@ -112,12 +112,16 @@ export function unchecked(
     );
 }
 
-/** Due for a round. An undecided one is asked again like a failed check, and at least once a minute. */
+/**
+ * Due for a round. An undecided one is asked again like a failed check, and at least once a minute. Between rounds
+ * `roundDeadline` is the time of a last round that nobody answered: it was no check, but it keeps the interval.
+ */
 export const roundDue = (m: MonitorRow, now: number): boolean =>
     m.roundAt === null &&
     (m.undecidedAt === null
-        ? isDue(m, now)
-        : !m.paused && now - m.undecidedAt >= Math.min(retryWait(m), 60_000));
+        ? isDue({ ...m, lastCheckedAt: m.roundDeadline ?? m.lastCheckedAt }, now)
+        : !m.paused &&
+          now - Math.max(m.undecidedAt, m.roundDeadline ?? 0) >= Math.min(retryWait(m), 60_000));
 
 const outcomeOf = (row: typeof locationChecks.$inferSelect): Outcome => ({
     ok: row.ok === true,
@@ -251,7 +255,7 @@ export function createRounds<J, E, R>(deps: {
                         .update(monitors)
                         .set({
                             roundAt: null,
-                            roundDeadline: null,
+                            roundDeadline: answers.size === 0 ? roundAt : null,
                             votes,
                             ...undecided,
                             // Not due again while the result is being saved, which sets the round's own time.
@@ -570,7 +574,7 @@ export function createRounds<J, E, R>(deps: {
                     continue;
                 }
                 // A worker of 0.2.0 sends the crash of a check as a failure. It says nothing about the site.
-                if (isBroken(result)) {
+                if (isNoVote(result)) {
                     console.warn(
                         `[uptime] A check broke at ${l.name}: ${JSON.stringify(result.error!.slice(0, 200))}`,
                     );

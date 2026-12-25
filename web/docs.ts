@@ -246,7 +246,7 @@ If every location of a monitor is offline, the monitor keeps its last state and 
 
 A location that answers too late counts as silent for that check: it has the monitor's timeout and 10 seconds more.
 
-A check that crashes inside a location says nothing about your site, so that location counts as silent too, and its log says why. If the check crashes at every location, the monitor shows "Not checked" and nobody gets an alert. A check that crashes on the server itself counts as a failure.
+A check that crashes inside a location says nothing about your site, so that location counts as silent too, and its log says why. If the check crashes at every location, nobody gets an alert, and the monitor shows "Not checked" after three intervals, but not before 3 minutes. An answer from your site that Wakebird cannot check, such as JSON that is nested too deep, is a failure and not a crash. A check that crashes on the server itself counts as a failure.
 
 ## What a location can see
 
