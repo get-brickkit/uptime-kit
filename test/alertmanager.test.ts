@@ -5,7 +5,7 @@ import { nextAlert, parseMatchers, parseWebhook, reasonOf, matchLabels } from ".
 import { HOLD_MS, MAX_TRACKED, rematch, storeVerdicts } from "../src/alerts";
 import { CALLS_PER_MINUTE } from "../src/endpoints";
 import { checks, incidents, monitorAlerts, monitors } from "../src/schema";
-import { Checks } from "../src/services/uptime/context";
+import { Checks, Queries } from "../src/services/uptime/context";
 import { database } from "../src/services/uptime/uptime.service";
 import { hasDatabase } from "./db";
 import { crudOf, expectStatus, open } from "./helpers";
@@ -547,7 +547,7 @@ suite("Alertmanager monitors", () => {
     });
 
     it("drops an alert that is never repeated, and says so on the incident and in the notice", async () => {
-        const { x, send, state, sweep, incidentRows, titles } = await start();
+        const { x, a, send, state, sweep, incidentRows, titles } = await start();
         await send(alert("DiskFull"));
         const sent = Date.now();
         await sweep(sent + 23 * HOUR);
@@ -559,6 +559,10 @@ suite("Alertmanager monitors", () => {
         expect(await incidentRows()).toMatchObject([{ note, resolvedAt: sent + 25 * HOUR }]);
         expect(titles()).toEqual(["[DOWN] prod", "[UP] prod"]);
         expect(x.notifier.sent[1]!.notice.text).toContain(note);
+        const recent = await x.app.runPromise(
+            Effect.flatMap(Queries, (q) => q.changes(a.orgId, 0, sent + 26 * HOUR)),
+        );
+        expect(recent.find((c) => c.event === "up")?.detail).toBe(note);
     });
 
     it("takes its own expiry time, keeps a repeated alert, and notes a drop while still down", async () => {
