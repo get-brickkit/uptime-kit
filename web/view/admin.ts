@@ -2,12 +2,15 @@ import type { Html } from "foldkit/html";
 import {
     CHANNEL_KINDS,
     CHANNEL_SPECS,
+    SIGNING_FIELD,
+    inWords,
     type ChannelKind,
     type FieldSpec,
 } from "../shared/channel-kinds";
 import { isActive, type Window as Schedule } from "../shared/maintenance";
 import { SEVERITY_LABEL, WEEKDAY_CHOICES, browserZone, dateTime, describeWindow } from "../domain";
-import type { StatusPage } from "../schemas";
+import { channelMoved, removeKey, removes } from "../forms";
+import type { Channel, StatusPage } from "../schemas";
 import { Message, type Model } from "../model";
 import { KINDS_BY_USE, KIND_NAME, brandIcon } from "./brand-icons";
 import { icon } from "./icons";
@@ -64,8 +67,91 @@ const monitorChoices = (model: Model) =>
 
 const KINDS = CHANNEL_KINDS.map((k) => [k, CHANNEL_SPECS[k].label] as const);
 
-const settingField = (h: H, model: Model, f: FieldSpec): Html => {
-    const key = `channel.${f.name}`;
+const removeBox = (h: H, model: Model, name: string, words: string): Html => {
+    const checked = removes(model.fields, name);
+    return h.label(
+        [h.Class("check")],
+        [
+            h.input([
+                h.Type("checkbox"),
+                h.Checked(checked),
+                h.Disabled(Boolean(model.fields[`channelset.${name}`]?.trim())),
+                h.OnChange(() =>
+                    Message.UpdatedField({ key: removeKey(name), value: checked ? "" : "yes" }),
+                ),
+            ]),
+            h.span([], [`Remove the saved ${words}`]),
+        ],
+    );
+};
+
+/** The saved secrets a channel's new address would leave behind, as long as nobody typed or removed them. */
+const leftBehind = (model: Model, c: Channel): readonly FieldSpec[] =>
+    channelMoved(model.fields, c)
+        ? CHANNEL_SPECS[c.kind as ChannelKind].fields.filter(
+              (f) =>
+                  f.secret &&
+                  f.input !== "url" &&
+                  c.config[f.name] &&
+                  !model.fields[`channelset.${f.name}`]?.trim() &&
+                  !removes(model.fields, f.name),
+          )
+        : [];
+
+/** What the edit form says under a setting. The server decides: this only says it before the save. */
+const editHint = (model: Model, c: Channel, f: FieldSpec): string | undefined => {
+    const again = leftBehind(model, c);
+    const what = f.input === "url" && f.secret ? "address" : "server";
+    if (f.input === "url" && again.length > 0)
+        return `Another ${what}: type the ${again.map(inWords).join(" and the ")} again. What is saved is not sent there.`;
+    if (!f.secret)
+        return f.input === "url"
+            ? "Without a login (user:password@), which is never sent. If one was saved here, saving removes it."
+            : f.hint;
+    const saved = c.config[f.name];
+    if (!saved) return f.hint;
+    if (model.fields[`channelset.${f.name}`]?.trim()) return "Replaces the saved one.";
+    if (removes(model.fields, f.name)) return "Removed when you save.";
+    if (again.includes(f))
+        return `The ${c.kind === "webhook" ? "address" : "server address"} changed, so enter this again${f.required ? "" : " or remove it"}.`;
+    return `Saved${saved === "…" ? "" : ` (${saved})`}. Leave this empty to keep it.${f.input === "textarea" ? " What you type replaces all of it." : ""}`;
+};
+
+const signingRow = (h: H, model: Model, c: Channel): Html =>
+    h.div(
+        [h.Class("field wide")],
+        [
+            h.span([h.Class("label")], ["Signing secret"]),
+            h.small(
+                [h.Class("hint")],
+                [
+                    removes(model.fields, SIGNING_FIELD)
+                        ? "Removed when you save."
+                        : channelMoved(model.fields, c)
+                          ? "Another address: the signing secret cannot move there. Remove it, and make a new one after saving."
+                          : `Saved (${c.config[SIGNING_FIELD]}). It signs each request.`,
+                ],
+            ),
+            removeBox(h, model, SIGNING_FIELD, "signing secret"),
+        ],
+    );
+
+const settingField = (h: H, model: Model, f: FieldSpec, saved?: Channel): Html => {
+    const key = `${saved ? "channelset" : "channel"}.${f.name}`;
+    const hint = saved ? editHint(model, saved, f) : f.hint;
+    const kept = f.secret === true && Boolean(saved?.config[f.name]);
+    const control = settingControl(h, model, key, {
+        ...f,
+        hint,
+        placeholder: kept ? "Saved" : f.placeholder,
+        required: f.required && !(saved && kept && !leftBehind(model, saved).includes(f)),
+    });
+    return kept && !f.required
+        ? h.div([h.Class("field wide")], [control, removeBox(h, model, f.name, inWords(f))])
+        : control;
+};
+
+const settingControl = (h: H, model: Model, key: string, f: FieldSpec): Html => {
     if (f.input === "select")
         return selectField(h, model, {
             key,
@@ -73,7 +159,8 @@ const settingField = (h: H, model: Model, f: FieldSpec): Html => {
             choices: f.choices ?? [],
             fallback: f.fallback ?? f.choices?.[0]?.[0] ?? "",
         });
-    if (f.input === "textarea") return textArea(h, model, key, f.label, f.placeholder ?? "");
+    if (f.input === "textarea")
+        return textArea(h, model, key, f.label, f.placeholder ?? "", { hint: f.hint });
     return textField(h, model, {
         key,
         label: f.label,
@@ -110,7 +197,46 @@ const secretCard = (h: H, model: Model): Html =>
               ],
           );
 
-const channelDialog = (h: H, model: Model, kind: ChannelKind): Html =>
+const channelForm = (h: H, model: Model, kind: ChannelKind, saved?: Channel): Html => {
+    const key = (name: string) => `${saved ? "channelset" : "channel"}.${name}`;
+    return h.div(
+        [h.Class("fields")],
+        [
+            textField(h, model, {
+                key: key("name"),
+                label: "Name",
+                placeholder: "On-call Slack",
+                required: true,
+            }),
+            saved
+                ? textField(h, model, {
+                      key: key("kind"),
+                      label: "Type",
+                      fallback: CHANNEL_SPECS[kind].label,
+                      readonly: true,
+                  })
+                : selectField(h, model, {
+                      key: key("kind"),
+                      label: "Type",
+                      choices: KINDS,
+                      fallback: "slack",
+                  }),
+            ...CHANNEL_SPECS[kind].fields.map((f) => settingField(h, model, f, saved)),
+            ...(saved?.config[SIGNING_FIELD] ? [signingRow(h, model, saved)] : []),
+            selectField(h, model, {
+                key: key("recovery"),
+                label: "Tell it when the monitor is back up",
+                choices: [
+                    ["yes", "Yes"],
+                    ["no", "No"],
+                ],
+                fallback: "yes",
+            }),
+        ],
+    );
+};
+
+const addDialog = (h: H, model: Model, kind: ChannelKind): Html =>
     dialog(h, {
         open: model.creating === "channel",
         title: "Add a channel",
@@ -121,41 +247,38 @@ const channelDialog = (h: H, model: Model, kind: ChannelKind): Html =>
         body:
             model.creating !== "channel"
                 ? []
-                : [
-                      h.div(
-                          [h.Class("fields")],
-                          [
-                              textField(h, model, {
-                                  key: "channel.name",
-                                  label: "Name",
-                                  placeholder: "On-call Slack",
-                                  required: true,
-                              }),
-                              selectField(h, model, {
-                                  key: "channel.kind",
-                                  label: "Type",
-                                  choices: KINDS,
-                                  fallback: "slack",
-                              }),
-                              ...CHANNEL_SPECS[kind].fields.map((f) => settingField(h, model, f)),
-                              selectField(h, model, {
-                                  key: "channel.recovery",
-                                  label: "Tell it when the monitor is back up",
-                                  choices: [
-                                      ["yes", "Yes"],
-                                      ["no", "No"],
-                                  ],
-                                  fallback: "yes",
-                              }),
-                          ],
-                      ),
-                      problem(h, model, "form:channel"),
-                  ],
+                : [channelForm(h, model, kind), problem(h, model, "form:channel")],
         footer: [
             button(h, "Cancel", Message.ClickedCloseCreate()),
             submitButton(h, "Add channel", isBusy(model, "form:channel")),
         ],
     });
+
+const editDialog = (h: H, model: Model): Html => {
+    const c = model.channels.find((x) => x.id === model.editing);
+    const scope = `channelset:${c?.id}`;
+    const busy = isBusy(model, scope);
+    return dialog(h, {
+        open: c !== undefined,
+        title: "Edit channel",
+        description: "Saved secrets are not shown. Leave one empty to keep it.",
+        onClose: Message.ClickedCancelEdit(),
+        onSubmit: c && Message.SubmittedChannelSettings({ id: c.id, test: false }),
+        body: c ? [channelForm(h, model, c.kind as ChannelKind, c), problem(h, model, scope)] : [],
+        footer: c
+            ? [
+                  button(h, "Cancel", Message.ClickedCancelEdit()),
+                  button(
+                      h,
+                      "Save and test",
+                      Message.SubmittedChannelSettings({ id: c.id, test: true }),
+                      { disabled: busy },
+                  ),
+                  submitButton(h, "Save", busy),
+              ]
+            : [],
+    });
+};
 
 const addChannelMenu = (h: H): Html => {
     const k = sdk(h);
@@ -239,6 +362,14 @@ export const notifications = (h: H, model: Model): Html => {
                             ],
                             end: [
                                 rowMenu(h, `Actions for ${c.name}`, [
+                                    ...(CHANNEL_KINDS.some((x) => x === c.kind)
+                                        ? [
+                                              {
+                                                  label: "Edit",
+                                                  message: Message.ClickedEditChannel({ id: c.id }),
+                                              },
+                                          ]
+                                        : []),
                                     {
                                         label: "Send test",
                                         message: Message.ClickedTestChannel({ id: c.id }),
@@ -270,7 +401,8 @@ export const notifications = (h: H, model: Model): Html => {
                     emptyState(h, "No channels yet", "Add one below, then attach it to a monitor."),
                 ),
             problem(h, model, "form:list"),
-            channelDialog(h, model, kind),
+            addDialog(h, model, kind),
+            editDialog(h, model),
         ].filter((x): x is Html => x !== null),
     );
 };
