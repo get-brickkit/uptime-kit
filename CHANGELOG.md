@@ -6,12 +6,28 @@ already released is skipped.
 
 ## 0.1.5
 
-**A response time chart you can read.**
+**The response time chart went to the optician.**
 
-- The chart has round numbers and clock times on its axes. Point at it to see the time and response of each sample.
-- Failed checks are a red band over the time they lasted.
-- Fast monitors, such as a database port, now fill the chart. Before, anything under 50 ms was a flat line at the bottom.
-- The collapsed sidebar shows only its icons. Before, parts of the labels showed next to them.
+### 📈 A chart you can read without squinting
+
+The old chart had steps such as 175 ms, a time axis that said "-18h", and enough dots to knit a sweater. We drew it
+again.
+
+- **Round numbers and real clock times.** 100, 200, 300 ms. 6:00 PM. No mental arithmetic at 3 in the morning.
+- **Point at it.** You get the time and the response of that moment. (Mouse and touch only for now. Keyboard, we owe you
+  one.)
+- **An outage is one red band** across the time it lasted, in steps of 10 minutes. We hope you never see one.
+- **Fast monitors get to show off.** Say your database answers in 9 ms. The old chart drew that as a flat line on the
+  floor. Now the scale fits the monitor, so you can see it wiggle.
+
+### 🙈 The sidebar learned to hide
+
+Collapse the sidebar, and it should show only icons. Ours left bits of its labels sticking out, like a kid behind a
+curtain. Now it hides properly.
+
+### Before you upgrade
+
+Nothing to prepare. Your monitors, history, settings and sign-in all stay.
 
 ## 0.1.4
 
