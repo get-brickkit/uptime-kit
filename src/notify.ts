@@ -8,7 +8,12 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly reason: string;
     /** A `once` mail that the server took in and never answered for. */
     readonly maybeSent?: boolean;
-}> {}
+}> {
+    // What Brick stores in the outbox and writes to the log.
+    override get message() {
+        return this.reason;
+    }
+}
 
 export interface Notice {
     event: "monitor.down" | "monitor.up" | "test";
@@ -273,14 +278,21 @@ const post = (net: Net, request: Requester, out: Outgoing) =>
             if (answer.status < 200 || answer.status > 299)
                 throw new Error(`answered HTTP ${answer.status}`);
         },
-        catch: (cause) =>
-            new NotifyFailed({
+        catch: (cause) => {
+            if (
+                cause instanceof TargetRefused ||
+                (cause instanceof Error && cause.message.startsWith("answered"))
+            )
+                return new NotifyFailed({ reason: cause.message });
+            // The error's own words can hold the address or a header. Its code cannot.
+            const code = (cause as { code?: unknown }).code;
+            return new NotifyFailed({
                 reason:
-                    cause instanceof TargetRefused ||
-                    (cause instanceof Error && cause.message.startsWith("answered"))
-                        ? cause.message
+                    typeof code === "string"
+                        ? `the request failed (${code})`
                         : "the request failed",
-            }),
+            });
+        },
     }).pipe(
         Effect.timeout(10_000),
         Effect.catchTag("TimeoutError", () =>
