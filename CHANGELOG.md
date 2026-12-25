@@ -5,6 +5,212 @@ Write the next release as a new section at the top, headed with the version and 
 image, then publishes the release with that section as its notes. A version that is already released is skipped.
 wakebird.dev/changelog is made from this file.
 
+## 0.2.0 (2026-12-25)
+
+**Wakebird made friends in other cities, bought ten new outfits, and still lost weight.**
+
+This is a big one. The six changes we like most come first, then the smaller ones. Please read
+**Security fixes** and **Before you upgrade** at the end.
+
+### 🌍 Is it down, or is it just you?
+
+Until now, Wakebird looked at your sites from one place. When that place had a bad network, you got the call at 3 in the
+morning. Your site was fine.
+
+Now you can add locations. A location is the same Docker image on another machine, with no database and no open port. Add
+it under Settings, Locations, run the command you get, and tick it on a monitor. The alert then says where:
+"Down from Frankfurt and Mumbai, up from This server".
+
+- **You choose the rule.** The monitor is down when most of its locations fail (the default), or any, or all.
+- **If your own server loses its line,** too few locations answer to decide, and "most" and "all" let you sleep. After 10
+  minutes Wakebird stops waiting for the silent ones, so a line that is down for longer can still cause an alert.
+- **If a location goes silent,** you get one message about it.
+- **A location sees the request headers and body** of the monitors it checks. Run it only on machines you trust.
+
+### 🎨 Ten outfits for your status page
+
+Your status page had one look: ours. Now it has ten, and none of them need CSS. Midnight is deep blue and wide. Hello is
+one very big tick. Directory is for people with forty services and no time.
+
+- **Try it on first.** The editor shows your real page beside the settings: light or dark, desktop or phone, on a good
+  day or with something down. Visitors see nothing until you save.
+- **Set your brand colour,** and the page picks text that you can read on it. If your brand is red, orange or yellow,
+  "Operational" stays green, because an orange "Operational" is a support ticket.
+- **The "Built with Brickkit" badge** no longer covers the last lines on a phone. It waits at the end of the page.
+
+Your page keeps the look it has until you choose another. Logo and header image are still web addresses: you cannot
+upload a file.
+
+### 📬 "Is it down?" now answers itself
+
+Visitors can leave their email on your status page and get the updates you post, and outages too if you like. Turn it on
+in the page's editor. It is off by default and needs a mail server.
+
+Nobody is signed up behind their back. An address gets only a confirmation until its owner presses Confirm, and every
+mail has an unsubscribe link.
+
+- **A monitor that goes up and down sends a mail each time.** Give it a retry or two.
+- **If your mail server is down for more than about an hour,** the mails that wait for it are lost.
+
+### 🔭 Is it us, or is it them?
+
+Checkout is broken. Half an hour later you find out that your payment provider knew all along. It was on their status
+page. Nobody was looking at their status page.
+
+Now a monitor can. Give it the address, and it goes down when they report an outage, in their own words: "Partial outage:
+API (Payments are delayed)". It reads pages made with Atlassian Statuspage, Instatus and another Wakebird.
+
+- **Choose the parts you use.** A big provider always has something on fire somewhere. With no parts chosen, the monitor
+  is down when any part has an outage.
+- **"We could not ask" is not "they are down".** If the page gives no answer, the alert says `[NO ANSWER]`, and your
+  uptime figures do not count it.
+- **A page is asked once a minute at most,** however short the interval.
+
+### 🪪 Use the login you already have
+
+One more password for one more tool? No, thank you. Connect any OpenID Connect provider, such as Authentik or Keycloak, or
+Google or GitHub. Your team gets a button on the sign-in page. The [guide](https://wakebird.dev/docs/sign-in) has the
+steps.
+
+- **A provider does not open the door by itself.** New people need an invitation, or an address in a domain that you
+  list. Wakebird uses only addresses that the provider has verified.
+- **Your team has accounts already?** Each person signs in as before and links the provider under Settings, Profile. If
+  someone else made your account or knows its password, reset the password first.
+- **You can turn passwords off** with `PASSWORD_SIGN_IN=off`. Do it after everyone has linked. If a person has not, they
+  still get their account at the next sign-in with the provider, but its old password, passkeys, sessions and connected
+  agents are deleted first.
+- **What we tested:** the whole flow with a small OpenID provider of our own, and GitHub with stand-in answers. We have
+  not run it against the real Google, GitHub, Authentik or Keycloak. If a step in the guide is wrong, please tell us.
+
+### 🪶 More features, less weight
+
+We looked inside the server and found things it never used. They are gone. We also stopped it from asking the database
+about every monitor one by one, like a child on a long drive. With 25 monitors, the dashboard asked 80 questions. Now it
+asks a few, however many monitors you have.
+
+- **The download is about 38 MB,** down from 43 MB in 0.1.5. The program inside is 60 MB, down from 75 MB.
+- **The dashboard uses 86% less processor time,** and the server gives about 8 times as many answers per second.
+- **It uses 57 MB of memory instead of 68 MB** when it is idle, and 76 MB instead of 95 MB under load.
+
+We measured on Linux on ARM. For speed and memory, we compared this version with and without the diet.
+
+### 🚨 Alerts: more ways in, more ways out
+
+- **Prometheus Alertmanager.** Add a monitor of this type and paste its `receivers:` block. A firing alert opens an
+  incident, tells your channels and shows on your status page. Two limits: after the first call, silence counts as up,
+  and a "resolved" that arrives while the monitor is paused is lost until the alert expires (24 hours, or what you set).
+- **Apprise.** Your chat app is not on our list? Point Wakebird at your own Apprise API server, and it reaches the
+  services that Apprise supports. Wakebird does not run that server for you. With a saved key, one broken service makes
+  Wakebird try again, and the services that work can get the same alert more than once.
+- **Edit a channel.** A new token used to mean: delete the channel, add it again, attach it to every monitor again. Now
+  choose Edit in its menu. It stays attached to everything.
+- **Failed alerts say why.** The server log used to have an empty line. Now it says `the request failed (ECONNREFUSED)` or
+  `the mail server refused the login (535 5.7.8, wrong user or password)`, without your secrets. The app itself does not
+  show it yet, so look in the log, or press **Send test**.
+
+### 🧭 Finding your way
+
+- **Ctrl+K, and you are there** (Cmd+K on a Mac). Find any monitor, page or setting. Check, pause or resume a monitor.
+  What is down is already at the top, looking guilty. It searches the titles of the docs, not the text inside them.
+- **Where the time goes.** An HTTP check used to say 900 ms and shrug. Now it says how long DNS, connecting, TLS, waiting
+  and downloading took. Point at the chart, or read the bar under it for the day.
+- **The chart works with the keyboard.** In 0.1.5 we said that we owe you one. Paid: Tab to the chart, then use Left,
+  Right, Home and End.
+- **Your first account is made in the browser.** A new server prints a setup link in its log. Open it and fill in the
+  form. Anyone with that link can create the first account, so do not share it. `ADMIN_EMAIL` and `ADMIN_PASSWORD` still
+  work for scripts.
+- **The release notes have a home:** [wakebird.dev/changelog](https://wakebird.dev/changelog), with an RSS feed.
+
+### 🔕 Fewer false alarms, fewer missed ones
+
+- **One dead address is no longer an outage.** TCP, ping and certificate checks tried only the first address of a name.
+  Now they try up to eight, and so does your mail. One gap is left: an HTTP or WebSocket check gives up on a first address
+  that takes over half a second, and is down if the others cannot be reached.
+- **An emoji can no longer hide an outage.** If a long push message was cut in the middle of an emoji, the database
+  refused it, and the failure was lost. A quoted JSON answer could do the same. Now the failure is recorded.
+- **A push that says it took 34 days** got an error, and its failure was lost. Now a time counts as one day at most.
+- **A check that breaks counts as a failure.** A JSON answer with hundreds of thousands of levels stopped the check, and
+  the monitor stayed green.
+
+### 🧹 Small things that got on your nerves
+
+- A form that you open right after a save shows what you saved, not the old values.
+- If your session ends before you press Save, the sign-in page says that the change was not saved.
+- New monitors count as "waiting" everywhere. The filter used to call them Up.
+- The test alert says Wakebird. It used to say "Brick uptime", which is nobody.
+- A new signing secret no longer pushes the page sideways on a phone.
+- The import preview lists a channel that cannot be saved, and says why.
+- A monitor's headers can no longer contain `Content-Length` or `Transfer-Encoding`. A monitor that has one keeps
+  running without it, so check that it is still up.
+- Running the install command again keeps the Wakebird settings that you wrote in `.env` without single quotes. Lines
+  for other programs are still removed: keep them somewhere else.
+- For API users: an update that only sends `null` for a field that needs a value answers 400, not 500.
+
+### Security fixes
+
+- **Saved secrets could go to another address.** A signed-in member of your team could change where a channel or a monitor
+  sends its saved token, key or header values. An owner or admin could do the same with the mail password. Now a saved
+  secret goes only to the server it was saved for, and a new server means typing it again. If you have doubts about past
+  edits, replace those tokens, keys and passwords at the services that issued them.
+- **Invitations stayed open** after the person who sent them left the team, was removed, or was no longer owner or admin.
+  Now they end with that right. The upgrade does not remove anybody: look at the list under Settings, Team for a person
+  you do not expect.
+- **Custom CSS on a status page** could load a file from another site, which could then see who opened the page. Only
+  someone who can edit the page could do this. The filter now stops the ways we know, also in CSS that you saved before.
+- **The database connection was only partly encrypted** with some settings, such as `ssl=true` or `ssl=require` in
+  `DATABASE_URL`. Now every connection is encrypted. `ssl=require` still does not check who the server is, and the log
+  says so. Use `sslmode=verify-full` for that.
+- **A `DATABASE_URL` with a mistake in it** could put the database password in the log. Now it does not.
+- **The image had older busybox and OpenSSL packages** with known holes. It now has the fixed ones.
+- **A password reset now also disconnects your agents.** The first reset of an account also removes its older passkeys.
+
+One more that is not a hole, but locked people out: after a change of `AUTH_SECRET`, nobody could sign in. Now everyone
+signs in once more. Then enter the mail password again under Settings, Mail. Links in mails that status page subscribers
+already have stop working, the unsubscribe link too.
+
+### Before you upgrade
+
+**Everyone:**
+
+1. **Take a backup.** With the install script, in `~/wakebird` (or `~/uptime-kit`):
+   `docker compose exec -T db pg_dump -U uptime -Fc uptime_kit > wakebird.dump`
+2. **Upgrade with the install command,** not only with `docker compose pull`. It brings a new compose file. Without that
+   file, the settings for sign-in with a provider and for how many backups to keep do nothing. If a platform such as
+   Coolify runs your compose file, deploy the new version of the file.
+
+**Check these if they are yours:**
+
+- **You have `BACKUP_KEEP_DAILY` or `BACKUP_KEEP_MONTHLY` in `.env`.** The compose file never passed them to the app, so
+  30 days and 12 months were kept. With the new compose file, your numbers count. **The next backup deletes the older
+  backups beyond them, and they cannot be brought back.** Check the numbers first. If a number is lower than 30 or 12,
+  the install command says so before it asks to start the app.
+- **Your database is on another machine.** With `ssl=true` or `ssl=verify-full` and a certificate that is not trusted,
+  Wakebird now does not start. 0.1.5 did start, with some connections that were not encrypted. For a certificate of your
+  own, use `sslmode=verify-full&sslrootcert=/path/to/ca.pem`. The database of the install script is on the same machine
+  and needs nothing.
+- **You have a keyword or JSON monitor with a response time limit.** These monitors now open a new connection for each
+  check, as the others do. Their response time can read higher, so the limit may need to be higher too.
+- **You have an email channel with an odd address,** such as `.user@example.com` or `user(x)name@example.com`. It stops
+  sending. Ordinary addresses are not affected. Press **Send test** if you are not sure.
+
+**Do not worry about this:** the average response time of an HTTP monitor can jump for a day. It is now taken from checks
+that know where their time went, and older checks do not. So at first it is the average of only a few checks.
+
+**If you go back to an older version later,** the older version starts, but it does not know the new things. The safe way
+is to restore the backup from step 1. You then lose what was recorded after it. If you keep the database, do this first:
+
+- **Pause or delete Alertmanager monitors.** 0.1.5 checks them as websites, marks them down with "Invalid URL" and sends
+  alerts.
+- **Pause or delete monitors that follow a provider's status page.** 0.1.5 only sees that the page loads. It says "up",
+  also during an outage.
+- **Look at monitors with locations.** 0.1.5 checks them from your server only. If a monitor names a private address that
+  your server may not reach, it goes down: pause it.
+- **Replace Apprise channels.** 0.1.5 cannot send through them.
+- **People who only sign in with a provider** need a password first: turn passwords on, then choose
+  **Forgot your password?** on the sign-in page.
+
+After every later upgrade of the server, upgrade your locations too.
+
 ## 0.1.5 (2026-12-25)
 
 **The response time chart went to the optician.**
