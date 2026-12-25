@@ -79,6 +79,8 @@ export function createReadApi(queries: Queries, baseURL = "") {
             slug,
             title: page.title,
             description: page.description,
+            theme: page.theme,
+            ...page.look,
             emailUpdates: own!.emailUpdates,
             subscribers: await run(queries.subscriberCount(own!.id)),
             overall: page.overall,
