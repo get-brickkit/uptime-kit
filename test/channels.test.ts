@@ -772,10 +772,15 @@ describeDatabase("migration 0007", () => {
         const admin = new URL(url);
         admin.pathname = "/postgres";
         const root = postgres(admin.toString(), { max: 1 });
-        await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-        await root.unsafe(`CREATE DATABASE "${name}"`);
+        // The database stays between runs and is emptied here: DROP DATABASE waits for a checkpoint of the whole server,
+        // which on a busy machine takes over a minute.
+        const found = await root`SELECT 1 FROM pg_database WHERE datname = ${name}`;
+        if (found.length === 0) await root.unsafe(`CREATE DATABASE "${name}"`);
+        await root.end();
         const scratch = new URL(url);
         scratch.pathname = `/${name}`;
+        const sql = postgres(scratch.toString(), { max: 1 });
+        await sql.unsafe("DROP SCHEMA IF EXISTS public, drizzle CASCADE; CREATE SCHEMA public");
         const dir = mkdtempSync(join(tmpdir(), "uptime-migrations-"));
         try {
             cpSync(join(import.meta.dir, "../drizzle"), dir, { recursive: true });
@@ -786,7 +791,6 @@ describeDatabase("migration 0007", () => {
                 await migrate(scratch.toString(), dir);
             };
             await apply();
-            const sql = postgres(scratch.toString(), { max: 1 });
             await sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('o1', 'Org', 'org', now())`;
             await sql`INSERT INTO channels (id, org_id, name, kind, target, created_at) VALUES
                 ('c1', 'o1', 'slack', 'slack', 'https://hooks.test/s', 1),
@@ -807,11 +811,9 @@ describeDatabase("migration 0007", () => {
             const [w] = await sql`SELECT kind, active, starts_at, ends_at FROM maintenance`;
             expect(w).toMatchObject({ kind: "once", active: true });
             expect([Number(w!.starts_at), Number(w!.ends_at)]).toEqual([10, 20]);
-            await sql.end();
         } finally {
             rmSync(dir, { recursive: true, force: true });
-            await root.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-            await root.end();
+            await sql.end();
         }
     });
 });
