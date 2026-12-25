@@ -197,16 +197,19 @@ export function ssoAuth(options: {
         const link = state?.serverContext?.setup;
         const email = who.email.toLowerCase();
         if (typeof link !== "string" || who.emailVerified !== true || !isEmail(email)) return;
-        const team = String(state?.team ?? "")
-            .trim()
-            .slice(0, 100);
+        // Postgres stores no null character in text.
+        const short = (value: unknown) =>
+            String(value ?? "")
+                .replaceAll("\0", "")
+                .trim()
+                .slice(0, 100);
         await createOwner(
             auth(),
             db,
             {
                 email,
-                name: String(who.name || "").slice(0, 100) || email.split("@")[0]!,
-                team: team || "My team",
+                name: short(who.name) || email.split("@")[0]!,
+                team: short(state?.team) || "My team",
             },
             link,
         );

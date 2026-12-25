@@ -474,7 +474,7 @@ describe.skipIf(!hasDatabase)("the first account with a provider", () => {
     it("makes the owner and the team, with no password, and spends the link", async () => {
         const { x, token } = await fresh();
         signedInAs({ email: "Ada@Example.com", name: "Ada" });
-        const flow = await start(x, { additionalData: { team: "Acme" } }, { [SETUP]: token });
+        const flow = await start(x, { additionalData: { team: " Ac\0me " } }, { [SETUP]: token });
         // What is kept for the way back holds a digest of the link, not the link.
         expect(JSON.stringify(await x.rows(verification))).not.toContain(token);
         const ada = await finish(x, flow.callback, flow.cookie);
