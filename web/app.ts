@@ -1,4 +1,4 @@
-import { Schema, Stream } from "effect";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Runtime, Subscription } from "foldkit";
 import { createLazy, type Document, type Html } from "foldkit/html";
 import {
@@ -34,7 +34,9 @@ import {
     signUp,
 } from "./view/site";
 import { oauthConsent } from "./view/oauth";
-import { statusDemo, statusPage } from "./view/status";
+import { statusDemo, statusPage, statusPreview } from "./view/status";
+import { PREVIEW_PAGE, PREVIEW_READY } from "./view/preview-frame";
+import { PublicPage } from "./schemas";
 import { invite } from "./view/team";
 import { confirmDialog } from "./view/dialog";
 import { commandMenu } from "./view/search";
@@ -45,16 +47,54 @@ export type { Model as ModelType };
 
 export const init: Runtime.RoutingApplicationInit<Model, Message> = (url) => {
     const route = urlToRoute(url);
-    const model = emptyModel(route, Date.now(), readCollapsed());
-    return route._tag === "Status"
-        ? { model, commands: [LoadPublic({ slug: route.slug })] }
-        : { model, commands: [LoadSession(), LoadInstance(), ...scrollToHash(url)] };
+    const model = {
+        ...emptyModel(route, Date.now(), readCollapsed()),
+        // On a phone the editor's preview starts at the size of a phone.
+        fields: (globalThis.innerWidth < 640 ? { "preview.device": "phone" } : {}) as Record<
+            string,
+            string
+        >,
+    };
+    if (route._tag === "Status") return { model, commands: [LoadPublic({ slug: route.slug })] };
+    // The frame draws what the editor sends it and asks the server for nothing.
+    if (route._tag === "Preview") return { model };
+    return { model, commands: [LoadSession(), LoadInstance(), ...scrollToHash(url)] };
 };
 
 export const refreshEvery = (model: Model): number =>
     model.route._tag === "Status" ? 30_000 : model.session === SESSION.SignedIn ? 10_000 : 0;
 
+const decodePreview = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Struct({ page: PublicPage, now: Schema.Number })),
+);
+
+/** Pages the editor sends to the preview frame. Only the window that framed it, on this origin. */
+const fromEditor = Stream.callback<Message>((queue) =>
+    Effect.acquireRelease(
+        Effect.sync(() => {
+            const listen = (event: MessageEvent) => {
+                if (event.origin !== location.origin || event.source !== window.parent) return;
+                if (event.data?.type !== PREVIEW_PAGE) return;
+                const sent = decodePreview(event.data.data);
+                if (Option.isSome(sent))
+                    Queue.offerUnsafe(queue, Message.ReceivedPreview(sent.value));
+            };
+            window.addEventListener("message", listen);
+            window.parent.postMessage({ type: PREVIEW_READY }, location.origin);
+            return listen;
+        }),
+        (listen) => Effect.sync(() => window.removeEventListener("message", listen)),
+    ),
+);
+
 export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
+    preview: entry(
+        { framed: Schema.Boolean },
+        {
+            modelToDependencies: (model) => ({ framed: model.route._tag === "Preview" }),
+            dependenciesToStream: ({ framed }) => (framed ? fromEditor : Stream.empty),
+        },
+    ),
     refresh: entry(
         { everyMs: Schema.Number },
         {
@@ -83,6 +123,7 @@ const TITLES: Record<ReturnType<typeof screenOf>, string | null> = {
     Status: null,
     Demo: "Sample status page",
     Changelog: "Changelog",
+    Preview: "Preview",
     NotFound: "Page not found",
     Home: "Monitors",
     Monitor: "Monitor",
@@ -190,6 +231,8 @@ function body(model: Model, h: H, screen: ReturnType<typeof screenOf>) {
             return statusDemo(h, model);
         case "Changelog":
             return changelog(h, model);
+        case "Preview":
+            return statusPreview(h, model);
         case "Notifications":
             return notifications(h, model);
         case "StatusPages":

@@ -499,6 +499,16 @@ export const LoadSubscribers = Command.define("LoadSubscribers", {
         ),
 });
 
+export const LoadPagePreview = Command.define("LoadPagePreview", {
+    args: { pageId: Schema.String },
+    messages: [Message.LoadedPagePreview, Message.FailedRequest],
+    execute: ({ pageId }) =>
+        call(() => api().uptime.previewStatusPage({ id: pageId })).pipe(
+            Effect.map((page) => Message.LoadedPagePreview({ pageId, page })),
+            Effect.catch(failed(`preview:${pageId}`)),
+        ),
+});
+
 export const DownloadCsv = Command.define("DownloadCsv", {
     args: { name: Schema.String, text: Schema.String },
     messages: [Message.ExportedSubscribers],
