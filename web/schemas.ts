@@ -156,6 +156,7 @@ export const Detail = Schema.Struct({
         }),
     ),
     timing: Schema.NullOr(Timing),
+    avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Day),
     incidents: Schema.Array(
         Schema.Struct({

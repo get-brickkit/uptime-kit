@@ -6,7 +6,7 @@ export const getMonitorTool = uptime.tool(
     read({
         name: "get_monitor",
         description:
-            "One monitor in detail: its summary plus the last 50 checks, response times over the last 24 hours in 10 minute buckets, daily uptime for 30 days and its recent incidents. For HTTP(S), lastCheck.timing and avgTiming (24 hour average) split the response time into dnsMs, connectMs, tlsMs, waitMs (first byte) and downloadMs, in milliseconds, null where a part did not happen; use them to say why a site is slow. Also its public badge addresses while badges are on (badges is null otherwise).",
+            "One monitor in detail: its summary plus the last 50 checks, response times over the last 24 hours in 10 minute buckets, daily uptime for 30 days and its recent incidents. For HTTP(S), lastCheck.timing and avgTiming (24 hour average of the successful checks, or of the failed ones when none succeeded: avgTimingOf says which) split the response time into dnsMs, connectMs, tlsMs, waitMs (first byte) and downloadMs, in milliseconds, null where a part did not happen; use them to say why a site is slow. Also its public badge addresses while badges are on (badges is null otherwise).",
         input: Schema.Struct({ id: id("A monitor id from list_monitors") }),
         execute: ({ input, orgId, api }) => api.getMonitor(orgId, input.id),
     }),

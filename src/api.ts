@@ -121,6 +121,7 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     ? { ...monitorSummary(found).lastCheck, timing: found.last.timing }
                     : null,
                 avgTiming: detail?.timing ?? null,
+                avgTimingOf: detail?.avgTimingOf ?? null,
                 badges: found.badgeToken ? badgeUrls(baseURL, found.badgeToken) : null,
                 recentChecks: found.heartbeats
                     .map((b) => ({

@@ -30,9 +30,20 @@ export function timingOf(read: (part: keyof Timing) => number | null | undefined
     return parts.some(([, ms]) => ms !== null) ? (Object.fromEntries(parts) as Timing) : null;
 }
 
-/** Each part averaged over the checks that have it. */
-export const meanTiming = (rows: readonly Partial<Timing>[]): Timing | null =>
-    timingOf((part) => {
-        const seen = rows.flatMap((r) => r[part] ?? []);
-        return seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : null;
-    });
+const measured = (row: Partial<Timing>) => TIMING_PARTS.some(([part]) => row[part] != null);
+
+/** What a response time is averaged over: the measured checks if there are any, so the parts never add up to more. */
+export const averaged = <T extends Partial<Timing>>(rows: readonly T[]): readonly T[] => {
+    const some = rows.filter(measured);
+    return some.length ? some : rows;
+};
+
+/** Every part is divided by the number of measured checks, one that lacks the part counting as nothing. */
+export const meanTiming = (rows: readonly Partial<Timing>[]): Timing | null => {
+    const seen = rows.filter(measured);
+    return timingOf((part) =>
+        seen.some((r) => r[part] != null)
+            ? seen.reduce((sum, r) => sum + (r[part] ?? 0), 0) / seen.length
+            : null,
+    );
+};

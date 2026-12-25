@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { currentOrNext, transitions } from "../web/shared/maintenance";
-import { meanTiming, Timing, timingOf } from "../web/shared/timing";
+import { averaged, meanTiming, Timing, timingOf } from "../web/shared/timing";
 import { DAY_MS, inMaintenance, lastDays, targetOf, uptimePct, type Window } from "./logic";
 import { safeCss, type FeedItem } from "./pages";
 import {
@@ -97,6 +97,8 @@ export const Detail = Schema.Struct({
     ),
     /** The average of each part over the last 24 hours. */
     timing: Schema.NullOr(Timing),
+    /** Which checks `timing` is of: the failed ones only when none succeeded. */
+    avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Schema.Struct({ day: Schema.String, uptime: Num })),
     incidents: Schema.Array(
         Schema.Struct({
@@ -163,13 +165,15 @@ export function createQueries(db: any) {
 
     const recent = (id: string, from: number) =>
         q(async () => {
+            // The same choice as `averaged`, in SQL.
+            const measured = sql`coalesce(${checks.dnsMs}, ${checks.connectMs}, ${checks.tlsMs}, ${checks.waitMs}, ${checks.downloadMs}) is not null`;
             const [row] = await db
                 .select({
                     total: sql<number>`count(*)`,
                     up: sql<number>`coalesce(sum(case when ${checks.ok} then 1 else 0 end), 0)`,
                     latency: sql<
                         number | null
-                    >`avg(case when ${checks.ok} then ${checks.latencyMs} end)`,
+                    >`coalesce(avg(case when ${checks.ok} and ${measured} then ${checks.latencyMs} end), avg(case when ${checks.ok} then ${checks.latencyMs} end))`,
                 })
                 .from(checks)
                 .where(
@@ -316,22 +320,28 @@ export function createQueries(db: any) {
             )) as (typeof checks.$inferSelect)[];
             const BUCKET = 10 * 60_000;
             type Check = (typeof rows)[number];
-            const buckets = new Map<number, { sum: number; ok: Check[]; down: boolean }>();
+            const buckets = new Map<number, { ok: Check[]; failed: Check[]; down: boolean }>();
             for (const r of rows) {
                 const key = Math.floor((r.checkedAt - since) / BUCKET);
-                const b = buckets.get(key) ?? { sum: 0, ok: [], down: false };
-                if (r.ok) {
-                    b.sum += r.latencyMs;
-                    b.ok.push(r);
-                } else if (!r.maintenance) b.down = true;
+                const b = buckets.get(key) ?? { ok: [], failed: [], down: false };
+                (r.ok ? b.ok : b.failed).push(r);
+                if (!r.ok && !r.maintenance) b.down = true;
                 buckets.set(key, b);
             }
-            const series = [...buckets].map(([key, b]) => ({
-                t: since + key * BUCKET,
-                latencyMs: b.ok.length === 0 ? null : Math.round(b.sum / b.ok.length),
-                down: b.down,
-                timing: meanTiming(b.ok),
-            }));
+            const series = [...buckets].map(([key, b]) => {
+                const timed = averaged(b.ok);
+                return {
+                    t: since + key * BUCKET,
+                    latencyMs: timed.length
+                        ? Math.round(timed.reduce((sum, r) => sum + r.latencyMs, 0) / timed.length)
+                        : null,
+                    down: b.down,
+                    timing: meanTiming(b.ok.length ? b.ok : b.failed),
+                };
+            });
+            const counted = rows.filter((r) => !r.maintenance);
+            const good = counted.filter((r) => r.ok);
+            const timing = meanTiming(good.length ? good : counted);
             const days = (yield* daily(id, now, 30)).map((d) => ({
                 day: d.day,
                 uptime: uptimePct(d.up, d.total),
@@ -346,7 +356,12 @@ export function createQueries(db: any) {
             )) as (typeof incidents.$inferSelect)[];
             return {
                 series,
-                timing: meanTiming(rows.filter((r) => r.ok && !r.maintenance)),
+                timing,
+                avgTimingOf: timing
+                    ? good.length
+                        ? ("successful" as const)
+                        : ("failed" as const)
+                    : null,
                 days,
                 incidents: list.map((i) => ({
                     id: i.id,

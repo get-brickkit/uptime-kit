@@ -905,7 +905,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                         [`Could not load the chart: ${model.errors[`detail:${m.id}`]}`],
                     )
                   : loader(h, "Loading chart…"),
-            timingBar(h, detail?.timing ?? null),
+            timingBar(h, detail?.timing ?? null, detail?.avgTimingOf === "failed"),
         ]),
         h.div(
             [h.Class("stack")],

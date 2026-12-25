@@ -13,12 +13,18 @@ const known = (timing: Timing) =>
 export const tipTiming = (h: H, timing: Timing | null | undefined): Html[] =>
     timing ? known(timing).map((p) => h.span([], [`${p.name} ${formatMs(p.ms)}`])) : [];
 
-export const timingBar = (h: H, timing: Timing | null): Html => {
+export const timingBar = (h: H, timing: Timing | null, ofFailed: boolean): Html => {
     if (!timing) return h.empty;
     const parts = known(timing);
     return section(
         h,
-        { title: "Where the time goes", description: "Average over the last 24 hours", level: 3 },
+        {
+            title: "Where the time goes",
+            description: ofFailed
+                ? "Average of the failed checks over the last 24 hours"
+                : "Average over the last 24 hours",
+            level: 3,
+        },
         [
             h.div(
                 [h.Class("timing-bar"), h.AriaHidden(true)],

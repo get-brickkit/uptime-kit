@@ -101,7 +101,7 @@ An HTTP(S) check also records how long each part of the response time took:
 
 A part that did not happen has no value. It is not 0. Each check opens a new connection. After redirects, each part is the sum over all hops. The parts are rounded down, so together they are at most the response time. A check that gets no answer records no parts, and checks made before Wakebird measured parts have none.
 
-The monitor page shows the average of each part over the last 24 hours, and the chart shows the parts of each point when you hover it. The 24 hour average leaves out failed checks and checks made during maintenance. A point on the chart covers the same checks as its response time, maintenance included.
+The monitor page shows the average of each part over the last 24 hours, and the chart shows the parts of each point when you hover it. The 24 hour average is of the successful checks, leaving out maintenance. If none succeeded, it is of the failed ones, and the page says so. Both the parts and the average response time are taken over the checks that have parts, so the parts never add up to more. In such an average, a check that lacks a part counts as 0 for it. A point on the chart covers the same checks as its response time, maintenance included. The point of a failed check shows its parts.
 
 ## Organizing
 
@@ -397,7 +397,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | Endpoint | Returns |
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed |
-| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
+| \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\` |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with overall status, monitors by group, open incidents, maintenance and posts |`,
     },
