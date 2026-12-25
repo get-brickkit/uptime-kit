@@ -749,7 +749,7 @@ export const landing = (h: H, model: Model): Html =>
                                             h.li(
                                                 [],
                                                 [
-                                                    "Run one command. It asks for your address, an admin login and an optional mail server, then starts everything.",
+                                                    "Run one command. It asks for your address and an optional mail server, starts everything and prints a link to create your account.",
                                                 ],
                                             ),
                                             h.li(
