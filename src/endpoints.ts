@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
-import { storable } from "./logic";
+import { DAY_MS, storable } from "./logic";
 import { pageLink, rssFeed } from "./pages";
 import { SYNC_PATH } from "./protocol";
 import { firstPaint } from "../web/shared/designs";
@@ -188,7 +188,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
                     {
                         ok: !down,
                         status: null,
-                        latencyMs: Number.isFinite(ping) && ping > 0 ? Math.round(ping) : 0,
+                        latencyMs: ping > 0 ? Math.round(Math.min(ping, DAY_MS)) : 0,
                         certDaysLeft: null,
                         error: down
                             ? storable(url.searchParams.get("msg") ?? "").slice(0, 200) ||
