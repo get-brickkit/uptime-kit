@@ -143,7 +143,7 @@ const appriseAnswer = (test: boolean, name: string) => (status: number, body: st
         return "answered HTTP 200, but Apprise reported an error or skipped an entry";
     if (warned)
         console.warn(
-            `[notify] channel "${name}": Apprise took the alert but warned that something was skipped or failed. Send a test to check the channel.`,
+            `[notify] channel "${name}": Apprise took the alert and also logged a warning. Send a test to the channel: it fails if the warning needs a fix.`,
         );
     return null;
 };
