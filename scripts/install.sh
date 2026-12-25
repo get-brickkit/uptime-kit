@@ -101,7 +101,8 @@ ask SMTP_URL "Mail server, like smtps://user:pass@smtp.example.com:465 (Enter to
 host=${BASE_URL#*://}
 [ -z "$SMTP_URL" ] || ask MAIL_FROM "Send mail from" "Wakebird <alerts@${host%%[:/]*}>"
 private=no
-[ -z "$UPTIME_ALLOW_PRIVATE_TARGETS" ] || private=yes
+# Only 1 turns it on in the app: a 0 or a no written by hand stays off.
+[ "$UPTIME_ALLOW_PRIVATE_TARGETS" != 1 ] || private=yes
 ask private "Monitor addresses on your own network, like 192.168.x.x? yes or no" "$private"
 case $private in y | Y | yes | 1) UPTIME_ALLOW_PRIVATE_TARGETS=1 ;; *) UPTIME_ALLOW_PRIVATE_TARGETS= ;; esac
 

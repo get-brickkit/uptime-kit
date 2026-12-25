@@ -168,6 +168,6 @@ describe("sign-in methods", () => {
             Message.ClickedAskDelete({ kind: "account", id: "2", name: "Acme ID" }),
         ).model;
         expect(textOf(asked)).toContain("Remove Acme ID?");
-        expect(textOf(asked)).toContain("Signing in with it again links it back.");
+        expect(textOf(asked)).toContain("Signing in with it again can link it back.");
     });
 });

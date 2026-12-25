@@ -145,7 +145,7 @@ export async function admission(db: any, sso: Sso, email: string) {
 /** Puts a new person on the team that invited them, or the first team for an allowed domain. */
 export async function join(db: any, sso: Sso, userId: string, email: string): Promise<void> {
     const place = await admission(db, sso, email);
-    if (!place) return;
+    if (!place) throw new Error("The invitation or the allowed domain is gone");
     await db.transaction(async (tx: any) => {
         await tx.insert(member).values({
             id: crypto.randomUUID(),

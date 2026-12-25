@@ -387,7 +387,7 @@ If an account was made with your address but never joined a team, Wakebird does 
 
 ## Your sign-in methods
 
-Settings, Profile lists the ways you can sign in. You can link another provider, with the same email address, and remove one. The last one cannot be removed. Signing in with a removed provider links it back, because the address is still yours. To stop it for good, block the account at the provider. Removing one asks for a sign-in from the last 24 hours.
+Settings, Profile lists the ways you can sign in. You can link another provider, with the same email address, and remove one. The last one cannot be removed. Signing in with a removed provider can link it back, because the address is still yours. To stop it for good, block the account at the provider. Removing one asks for a sign-in from the last 24 hours.
 
 ## Turn passwords off
 

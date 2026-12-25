@@ -145,6 +145,20 @@ describe("install.sh", () => {
             expect(again.env.split("\n")).toContain(line);
     });
 
+    it("lets monitors reach private addresses only when .env says 1", async () => {
+        instance = { setupNeeded: false };
+        for (const [written, kept] of [
+            ["1", "1"],
+            ["0", ""],
+            ["no", ""],
+        ] as const) {
+            const { dir } = await install();
+            appendFileSync(join(dir, ".env"), `UPTIME_ALLOW_PRIVATE_TARGETS=${written}\n`);
+            const { env } = await install({}, dir);
+            expect(env).toContain(`UPTIME_ALLOW_PRIVATE_TARGETS='${kept}'\n`);
+        }
+    });
+
     it("stops at a $ that Compose would fill in, and leaves the file alone", async () => {
         instance = { setupNeeded: false };
         const { dir } = await install();

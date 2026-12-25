@@ -113,7 +113,7 @@ const asked = (model: Model) => {
                         ? model.instance?.passwordSignIn === false
                             ? "Passwords are turned off on this server, so you cannot set a new one."
                             : "A password reset by email sets a new one."
-                        : "Signing in with it again links it back. To block it for good, block your account at the provider."
+                        : "Signing in with it again can link it back. To block it for good, block your account at the provider."
                     : "This cannot be undone.";
     return c.kind === "invitation"
         ? { title: `Cancel the invitation to ${c.name}?`, verb: "Cancel invitation", body }
