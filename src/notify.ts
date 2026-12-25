@@ -116,7 +116,7 @@ const APPRISE_ANSWERS: Record<number, string> = {
  * that an entry was skipped to list those instead.
  */
 const APPRISE_HARMLESS =
-    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state)|Unsupported (format|overflow mode) specified|Dropped invalid .*Carbon Copy email|The specified Bark sound .* was not found|Attempt \d+\/\d+ for .* failed; trying again|(Discord|Revolt|Fluxer) rate limiting in effect|Matrix server requested we throttle back \d)|payload trimmed to stay within/;
+    /^(Unknown timezone specified|Ignored invalid (timezone|language|body_format)|The language specified|Language detection failure|(Ignored|Invalid) asset (key|value)|Template entry .* is defined but not referenced|Invalid (retry|wait) value specified|Matrix E2EE (automatic device verification|verified device state)|Unsupported (format|overflow mode) specified|The specified Bark sound .* was not found|Attempt \d+\/\d+ for .* failed; trying again|(Discord|Revolt|Fluxer) rate limiting in effect|Matrix server requested we throttle back \d)|payload trimmed to stay within/;
 
 /**
  * Apprise answers 200 when it skips an entry it cannot read, and only logs it. A retry cannot repair a saved entry and

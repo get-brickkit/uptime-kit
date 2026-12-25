@@ -432,8 +432,6 @@ describe("apprise", () => {
             "Discord payload trimmed to stay within the configured payload_max_size of 10 characters.",
             "Unsupported overflow mode specified 'nope'",
             "Unsupported format specified 'nope'",
-            "Dropped invalid Carbon Copy email (nope) specified.",
-            "Dropped invalid Postmark Blind Carbon Copy email (nope) specified.",
             "The specified Bark sound (nope) was not found",
             "Attempt 1/2 for 'JSON' failed; trying again.",
             "Discord rate limiting in effect; blocking for 11.40 second(s)",
@@ -453,6 +451,9 @@ describe("apprise", () => {
             "You can not specify a retry count as part of a service tag (YAML entry #2, item #1); use the 'retry:' key instead.",
             "A json:// entry was skipped; it is waiting on a configuration value",
             "Matrix server requested we throttle back, but our retry budget is exhausted; giving up.",
+            // That person gets nothing, so a test must say so.
+            "Dropped invalid Carbon Copy email (nope) specified.",
+            "Dropped invalid Postmark Blind Carbon Copy email (nope) specified.",
             "Something a later Apprise might say",
         ]) {
             const { reason } = await answer(byKey, () => warning(skipped));
