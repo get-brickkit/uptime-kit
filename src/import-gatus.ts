@@ -3,6 +3,7 @@ import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
     Losses,
+    SWITCHED_OFF,
     bool,
     durationSec,
     eachRow,
@@ -24,6 +25,8 @@ type Obj = Record<string, any>;
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 const CONDITION = /^(.+?)\s+(==|!=|<=|>=|<|>)\s+(.+)$/;
+/** Far more than any real one. A pattern takes very long on a text made for it. */
+const MAX_CONDITION = 5000;
 const ENV = /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/;
 
 const template = (body: string) =>
@@ -123,7 +126,7 @@ const DROPPED = "Conditions that Wakebird cannot check were dropped";
 const CHANGED = "Conditions were replaced with a near one. Check these";
 /** What a condition compares may be a secret, so only the part that names the value is ever shown. */
 const subject = (raw: unknown, index: number) =>
-    /^(\w+\()?\[[A-Z_]+\][\w.[\]-]*\)?(?=\s|$)/.exec(str(raw).trim())?.[0] ??
+    /^(\w+\()?\[[A-Z_]+\][\w.[\]-]*\)?(?=\s|$)/.exec(str(raw).slice(0, 200).trim())?.[0] ??
     `condition ${index + 1}`;
 
 function acceptedStatus(
@@ -135,9 +138,14 @@ function acceptedStatus(
     for (const [op, right] of rules) {
         const values = (inner(right, "any") ?? right).split(",").map((v) => Number(unwrap(v)));
         const n = values[0]!;
-        if (values.some((v) => !Number.isInteger(v))) losses.add(DROPPED, name, "[STATUS]");
-        else if (op === "==") tests.push((code) => values.includes(code));
-        else if (op === "!=") tests.push((code) => !values.includes(code));
+        // The others alone could count an answer as up that this one refused.
+        if (values.some((v) => !Number.isInteger(v))) {
+            losses.add(DROPPED, name, "[STATUS]");
+            return undefined;
+        }
+        const listed = new Set(values);
+        if (op === "==") tests.push((code) => listed.has(code));
+        else if (op === "!=") tests.push((code) => !listed.has(code));
         else if (op === "<") tests.push((code) => code < n);
         else if (op === "<=") tests.push((code) => code <= n);
         else if (op === ">") tests.push((code) => code > n);
@@ -173,7 +181,7 @@ function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unkno
         const what = subject(raw, i);
         const drop = () => losses.add(DROPPED, name, what);
         const change = () => losses.add(CHANGED, name, what);
-        const m = CONDITION.exec(str(raw).trim());
+        const m = str(raw).length > MAX_CONDITION ? null : CONDITION.exec(str(raw).trim());
         if (!m) {
             drop();
             continue;
@@ -309,6 +317,22 @@ function endpointLosses(losses: Losses, name: string, e: Obj) {
     if (isObject(e.ui)) losses.add("Display settings of an endpoint were not copied", name);
 }
 
+const MAX_VALUES = 1_000_000;
+/** A few lines of YAML that refer to each other can stand for more values than fit in memory. */
+function isTooLarge(root: unknown): boolean {
+    let left = MAX_VALUES;
+    const todo = [root];
+    while (todo.length > 0) {
+        const value = todo.pop();
+        if (typeof value !== "object" || value === null) continue;
+        const inside = Object.values(value);
+        left -= inside.length;
+        if (left < 0) return true;
+        for (const x of inside) todo.push(x);
+    }
+    return false;
+}
+
 export function parseGatusConfig(yamlText: string): Plan {
     let config: unknown;
     try {
@@ -316,6 +340,7 @@ export function parseGatusConfig(yamlText: string): Plan {
     } catch (cause) {
         throw new ImportError(`That is not valid YAML: ${(cause as Error).message.split("\n")[0]}`);
     }
+    if (isTooLarge(config)) throw new ImportError("That file is too large when it is written out.");
     if (
         !isObject(config) ||
         !["endpoints", "external-endpoints", "suites"].some((key) => Array.isArray(config[key]))
@@ -326,6 +351,8 @@ export function parseGatusConfig(yamlText: string): Plan {
     const alerting = isObject(config.alerting) ? config.alerting : {};
 
     const usedTypes = new Set<string>();
+    const refused = new Set<string>();
+    const byRef = new Map<string, PlanChannel>();
     const channelFor = (name: string, type: string, override: unknown, recover: boolean) => {
         const base = isObject(alerting[type]) ? alerting[type] : null;
         if (!base) {
@@ -338,7 +365,7 @@ export function parseGatusConfig(yamlText: string): Plan {
         }
         usedTypes.add(type);
         const ref = `a:${type}:${JSON.stringify(override ?? "")}`;
-        const found = plan.channels.find((c) => c.ref === ref);
+        const found = byRef.get(ref);
         if (found) {
             found.sendOnRecovery ||= recover;
             return ref;
@@ -348,8 +375,9 @@ export function parseGatusConfig(yamlText: string): Plan {
         const read = new Set<string>();
         const made = provider(type, merged, read);
         if (typeof made === "string") {
-            if (!plan.skipped.some((s) => s.name === type))
+            if (!refused.has(type))
                 plan.skipped.push({ kind: "channel", name: type, reason: made });
+            refused.add(type);
             return ref;
         }
         for (const key of Object.keys(merged))
@@ -377,6 +405,7 @@ export function parseGatusConfig(yamlText: string): Plan {
             ...made,
         };
         plan.channels.push(channel);
+        byRef.set(ref, channel);
         return ref;
     };
 
@@ -618,7 +647,7 @@ export function parseGatusConfig(yamlText: string): Plan {
 
     const m = isObject(config.maintenance) ? config.maintenance : null;
     if (m && m.enabled === false)
-        plan.skipped.push({ kind: "window", name: "Maintenance", reason: "it is switched off" });
+        plan.skipped.push({ kind: "window", name: "Maintenance", reason: SWITCHED_OFF });
     else if (m && plan.monitors.length > 0) {
         const minutes = Math.round((durationSec(m.duration ?? "1h") ?? 3600) / 60);
         const named = Array.isArray(m.every) ? m.every : [];

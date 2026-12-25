@@ -430,8 +430,8 @@ function tagsOf(losses: Losses, name: string, raw: unknown) {
     return tags.slice(0, 10);
 }
 
-/** Nobody nests groups this deep, and a file made to do so must not hold up the server. */
-const MAX_DEPTH = 100;
+/** As the schema of a maintenance window has it. One more is collected, so that the check still sees too many. */
+const MAX_IN_WINDOW = 100;
 
 /** The monitors by id, with the groups above and below them. Uptime Kuma lets what is set on a group count for all in it. */
 function familyOf(monitors: unknown) {
@@ -441,15 +441,22 @@ function familyOf(monitors: unknown) {
         const parent = byId.get(String(m.parent));
         return parent?.type === "group" ? parent : undefined;
     };
-    const above = (m: Row): Row[] => {
-        const seen = new Set<Row>();
-        for (let p = parentOf(m); p && !seen.has(p) && seen.size < MAX_DEPTH; p = parentOf(p))
-            seen.add(p);
-        return [...seen];
+    const pausedGroups = new Map<Row, boolean>();
+    /** Each group is asked once, however many monitors are in it. */
+    const isPausedIn = (m: Row): boolean => {
+        const path = new Set<Row>();
+        let g = parentOf(m);
+        while (g && !path.has(g) && !pausedGroups.has(g) && !isPaused(g)) {
+            path.add(g);
+            g = parentOf(g);
+        }
+        const isAbove = g !== undefined && !path.has(g) && (pausedGroups.get(g) ?? isPaused(g));
+        for (const passed of path) pausedGroups.set(passed, isAbove);
+        return isAbove;
     };
     return {
         parentOf,
-        above,
+        isPausedIn,
         monitors: rows.filter((m) => m.type !== "group"),
         groups: rows.filter((m) => m.type === "group"),
         isGroup: (id: unknown) => byId.get(String(id))?.type === "group",
@@ -457,11 +464,27 @@ function familyOf(monitors: unknown) {
             const m = byId.get(String(id));
             return m ? nameOf(m) : `Monitor ${id}`;
         },
-        /** The monitor, or every monitor in the group and in the groups below it. */
-        within: (id: unknown): Row[] => {
-            const row = byId.get(String(id));
-            if (row?.type !== "group") return row ? [row] : [];
-            return rows.filter((m) => m.type !== "group" && above(m).includes(row));
+        /**
+         * The refs of the monitor, or of the monitors in the group and in the groups below it. More than a window can
+         * have are not collected. So a full group ends the walk up: the groups above it are full too.
+         */
+        refsWithin: (imported: ReadonlySet<string>) => {
+            const inside = new Map<Row, string[]>();
+            for (const m of rows) {
+                const ref = `m:${m.id}`;
+                if (m.type === "group" || !imported.has(ref)) continue;
+                for (let g = parentOf(m); g; g = parentOf(g)) {
+                    const refs = inside.get(g) ?? [];
+                    if (refs.length > MAX_IN_WINDOW || refs.at(-1) === ref) break;
+                    refs.push(ref);
+                    inside.set(g, refs);
+                }
+            }
+            return (id: unknown): readonly string[] => {
+                const row = byId.get(String(id));
+                if (row?.type === "group") return inside.get(row) ?? [];
+                return imported.has(`m:${id}`) ? [`m:${id}`] : [];
+            };
         },
     };
 }
@@ -617,8 +640,8 @@ function readMonitor(
         losses.fit(int(m, 60, "interval"), 20, 86_400, name, "seconds between checks"),
     );
     spec.intervalSec = interval;
-    spec.retries = losses.fit(int(m, 0, "maxretries"), 0, 10, name, "retries");
-    const retryInterval = int(m, 0, "retryInterval", "retry_interval");
+    spec.retries = losses.fit(Math.round(int(m, 0, "maxretries")), 0, 10, name, "retries");
+    const retryInterval = Math.round(int(m, 0, "retryInterval", "retry_interval"));
     if (retryInterval > 0)
         spec.retryIntervalSec =
             spec.retries > 0
@@ -731,7 +754,7 @@ function readMonitor(
     plan.monitors.push({
         ref: `m:${m.id}`,
         spec,
-        paused: [m, ...family.above(m)].some(isPaused),
+        paused: isPaused(m) || family.isPausedIn(m),
         channelRefs: linkedTo(m),
     });
 }
@@ -899,16 +922,13 @@ function readKumaDb(db: Database, now: number): Plan {
         }
 
     const imported = new Set(plan.monitors.map((m) => m.ref));
-    const refsWithin = (id: unknown) =>
-        family
-            .within(id)
-            .map((m) => `m:${m.id}`)
-            .filter((ref) => imported.has(ref));
+    const refsWithin = family.refsWithin(imported);
 
-    const groups = all("group", "ORDER BY weight, id");
-    const inGroup = all("monitor_group", "ORDER BY weight, id");
-    const domains = all("status_page_cname");
+    const groupsOf = Map.groupBy(all("group", "ORDER BY weight, id"), (g) => g.status_page_id);
+    const linesOf = Map.groupBy(all("monitor_group", "ORDER BY weight, id"), (x) => x.group_id);
+    const domainsOf = Map.groupBy(all("status_page_cname"), (d) => d.status_page_id);
     const incidents = all("incident");
+    const incidentsOf = Map.groupBy(incidents, (x) => x.status_page_id);
     const pages = all("status_page", "ORDER BY id");
     eachRow(
         losses,
@@ -924,10 +944,7 @@ function readKumaDb(db: Database, now: number): Plan {
             }
             const lose = (kind: string, detail?: string) => losses.add(kind, title, detail);
             if (slugFor(p) !== slug) lose("The address of the status page had to change");
-            const names = domains
-                .filter((d) => d.status_page_id === p.id)
-                .map((d) => str(d.domain))
-                .filter(Boolean);
+            const names = (domainsOf.get(p.id) ?? []).map((d) => str(d.domain)).filter(Boolean);
             if (names.length > 1)
                 lose(
                     "A status page has one domain. These were left out",
@@ -949,37 +966,39 @@ function readKumaDb(db: Database, now: number): Plan {
             };
             for (const [what, isLost] of Object.entries(settings))
                 if (isLost) lose("Status page settings that were not copied", what);
-            const posts = incidents.filter((x) => x.status_page_id === p.id).length;
+            const posts = incidentsOf.get(p.id)?.length ?? 0;
             if (posts > 0) lose("Incidents posted on a status page were not copied", String(posts));
 
-            const pageGroups = groups
-                .filter((g) => g.status_page_id === p.id)
-                .flatMap((g) => {
-                    const name = str(g.name).trim() || "Services";
-                    const shown = inGroup.filter((x) => x.group_id === g.id);
-                    for (const x of shown) {
-                        // Its monitors were not public one by one, so they are not made so here.
-                        if (family.isGroup(x.monitor_id))
-                            lose(
-                                "A group of monitors cannot be one line on a status page. Add its monitors yourself",
-                                family.nameOf(x.monitor_id),
-                            );
-                        if (isSet(x.send_url) || isSet(x.custom_url))
-                            lose(
-                                "Links from a status page to its monitors were not copied",
-                                family.nameOf(x.monitor_id),
-                            );
-                    }
-                    const monitorRefs = shown
-                        .map((x) => `m:${x.monitor_id}`)
-                        .filter((ref) => imported.has(ref));
-                    if (monitorRefs.length === 0) {
-                        lose("Groups with no imported monitor were left off the page", name);
-                        return [];
-                    }
-                    return [{ name: losses.cut(name, 100, title, "group name"), monitorRefs }];
-                });
+            const pageGroups = (groupsOf.get(p.id) ?? []).flatMap((g) => {
+                const name = str(g.name).trim() || "Services";
+                if (pick(g, "public") !== undefined && !bool(g.public)) {
+                    lose("Groups that are not public were left off the page", name);
+                    return [];
+                }
+                const shown = linesOf.get(g.id) ?? [];
+                for (const x of shown) {
+                    // Its monitors were not public one by one, so they are not made so here.
+                    if (family.isGroup(x.monitor_id))
+                        lose(
+                            "A group of monitors cannot be one line on a status page. Add its monitors yourself",
+                            family.nameOf(x.monitor_id),
+                        );
+                    if (isSet(x.send_url) || isSet(x.custom_url))
+                        lose(
+                            "Links from a status page to its monitors were not copied",
+                            family.nameOf(x.monitor_id),
+                        );
+                }
+                const refs = new Set(shown.map((x) => `m:${x.monitor_id}`));
+                const monitorRefs = [...refs].filter((ref) => imported.has(ref));
+                if (monitorRefs.length === 0) {
+                    lose("Groups with no imported monitor were left off the page", name);
+                    return [];
+                }
+                return [{ name: losses.cut(name, 100, title, "group name"), monitorRefs }];
+            });
             plan.statusPages.push({
+                ref: `p:${p.id}`,
                 title: losses.cut(title, 120, title, "title"),
                 slug: slugFor(p),
                 description: losses.cut(str(p.description), 1000, title, "description"),
@@ -1008,9 +1027,8 @@ function readKumaDb(db: Database, now: number): Plan {
     // The settings hold secrets too, so only this one is read.
     const saved = all("setting").find((s) => s.key === "serverTimezone");
     const serverZone = str(saved?.value).replace(/^"(.*)"$/, "$1");
-    const forWindow = all("monitor_maintenance");
-    const onPages = all("maintenance_status_page");
-    const slugs = new Map(pages.map((p) => [p.id, slugFor(p)]));
+    const monitorsOf = Map.groupBy(all("monitor_maintenance"), (x) => x.maintenance_id);
+    const pagesOf = Map.groupBy(all("maintenance_status_page"), (x) => x.maintenance_id);
     eachRow(
         losses,
         "window",
@@ -1024,13 +1042,10 @@ function readKumaDb(db: Database, now: number): Plan {
             const wanted = str(w.timezone);
             const zone = wanted === "" || wanted === "SAME_AS_SERVER" ? serverZone : wanted;
             const tz = validTimezone(zone) ? zone : "UTC";
-            const monitorRefs = [
-                ...new Set(
-                    forWindow
-                        .filter((x) => x.maintenance_id === w.id)
-                        .flatMap((x) => refsWithin(x.monitor_id)),
-                ),
-            ];
+            const monitorRefs = new Set<string>();
+            for (const id of new Set((monitorsOf.get(w.id) ?? []).map((x) => x.monitor_id)))
+                if (monitorRefs.size <= MAX_IN_WINDOW)
+                    for (const ref of refsWithin(id)) monitorRefs.add(ref);
             const startT = /^(\d{1,2}):(\d{2})/.exec(str(w.start_time));
             const endT = /^(\d{1,2}):(\d{2})/.exec(str(w.end_time));
             const duration = (() => {
@@ -1099,7 +1114,7 @@ function readKumaDb(db: Database, now: number): Plan {
                 }
             })();
             if (typeof window === "string") return skip(window);
-            if (monitorRefs.length === 0) return skip("none of its monitors can be imported");
+            if (monitorRefs.size === 0) return skip("none of its monitors can be imported");
             if (tz !== zone && strategy !== "manual")
                 losses.add(
                     "The time zone of the server is not in the file, or is not a known one, so the times were read as UTC. Check these windows",
@@ -1110,10 +1125,10 @@ function readKumaDb(db: Database, now: number): Plan {
             plan.maintenance.push({
                 title: losses.cut(name, 200, name, "title"),
                 active: bool(w.active),
-                monitorRefs,
-                shownOn: onPages
-                    .filter((x) => x.maintenance_id === w.id)
-                    .flatMap((x) => slugs.get(x.status_page_id) ?? []),
+                monitorRefs: [...monitorRefs],
+                shownOn: [
+                    ...new Set((pagesOf.get(w.id) ?? []).map((x) => `p:${x.status_page_id}`)),
+                ],
                 ...window,
             });
         },

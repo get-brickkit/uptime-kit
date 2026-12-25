@@ -21,6 +21,7 @@ export interface PlanChannel {
     sendOnRecovery: boolean;
 }
 export interface PlanPage {
+    ref?: string;
     title: string;
     slug?: string;
     description?: string;
@@ -46,7 +47,7 @@ export interface PlanWindow {
     activeUntil?: string;
     active: boolean;
     monitorRefs: string[];
-    /** The addresses of the pages that showed it to visitors. */
+    /** The refs of the pages that showed it to visitors. */
     shownOn?: string[];
 }
 export interface PlanDay {
@@ -57,7 +58,8 @@ export interface PlanDay {
     latencySum: number;
 }
 export interface Skipped {
-    kind: "monitor" | "channel" | "page" | "window";
+    /** A line is a monitor on a status page. */
+    kind: "monitor" | "channel" | "page" | "line" | "window";
     name: string;
     reason: string;
 }
@@ -98,6 +100,7 @@ export const counted = (names: readonly string[]) =>
 const CUT = "Longer than Wakebird allows, so the end was cut off";
 export const NOT_COMPARED =
     "The expected value cannot be used in Wakebird, so the answer is not compared";
+export const SWITCHED_OFF = "it is switched off";
 export const NOT_PUBLISHED = "it is not published, and in Wakebird anyone could open it";
 
 /**
@@ -235,6 +238,7 @@ const UNITS: Record<string, number> = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86_4
 export const durationSec = (v: unknown): number | null => {
     if (typeof v === "number") return Number.isFinite(v) ? v : null;
     const text = str(v).trim();
+    if (text.length > 50) return null;
     if (/^\d+(\.\d+)?$/.test(text)) return Number(text);
     const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d)/g)];
     if (parts.length === 0 || parts.map((p) => p[0]).join("") !== text) return null;

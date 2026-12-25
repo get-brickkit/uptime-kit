@@ -108,7 +108,10 @@ export const GUIDES: readonly Guide[] = [
                 code: "docker stop uptime-kuma\ndocker cp uptime-kuma:/app/data/kuma.db .\ndocker start uptime-kuma",
             },
         ],
-        importing: COMMON_STEPS("Uptime Kuma", "upload the backup JSON or kuma.db (up to 50 MB)"),
+        importing: COMMON_STEPS(
+            "Uptime Kuma",
+            "upload the backup JSON (up to 5 MB) or kuma.db (up to 50 MB)",
+        ),
         carries: [
             "Monitors of the supported types, with intervals, retries, status codes, keywords, JSON queries, headers, tags and groups.",
             "Notification channels with their settings, linked to the monitors that used them.",

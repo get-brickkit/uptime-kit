@@ -924,7 +924,9 @@ Check these two lists before you import. They stand above the monitors:
 
 An entry that cannot be read is left out by name, and the rest is imported.
 
-A maintenance window is left out when it would become public. Wakebird shows a window, with its title and times, on every status page that has one of its monitors. Uptime Kuma shows it only on the pages you chose, and Checkmate on none. Add such a window by hand if visitors may see it.
+A maintenance window is left out when it would become public. Wakebird shows a window, with its title and times, on every status page that has one of its monitors. Uptime Kuma shows it only on the pages you chose, and Checkmate on none. **Your monitors will alert during this maintenance.** Add the window yourself if visitors may see its title, or pause the monitors for that time.
+
+A line of a status page is left out when visitors would see something of a monitor that is already there: another name, or its maintenance. The rest of the page is imported.
 
 ## If you imported with 0.2.1 or older
 
@@ -932,11 +934,9 @@ A maintenance window is left out when it would become public. Wakebird shows a w
 
 **Then look for missing monitors.** The import from Uptime Kuma stopped at the first DNS monitor for a CAA, SRV, PTR or SOA record. The monitors after it, and with \`kuma.db\` also their places on status pages and in maintenance windows, are missing. The plan did not say so.
 
-To find out, upload the old file again and read only the preview. It creates nothing. The first warning says how many monitors are already there and names the new ones: those are missing. Push monitors are always among them.
+To find out, upload the old file again and read only the preview. It creates nothing. The first warning says how many monitors are already there and names the new ones: those are missing. Push monitors are always among them. A missing monitor with the same target as another one, such as a second DNS monitor for one host, is not among them: compare these by hand.
 
 To add them, press Import now. Monitors and channels that are already there are kept. Push monitors, status pages and maintenance windows are created a second time.
-
-A monitor with the same target as one that is there counts as the same, for example two DNS monitors for one host. The report names it, so add it by hand.
 
 Delete what is there twice:
 

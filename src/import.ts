@@ -1,8 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { Effect } from "effect";
-import { MONITOR_KINDS, secretUrl, type MonitorType } from "../web/shared/monitor-types";
+import { secretUrl, type MonitorType } from "../web/shared/monitor-types";
 import { ApiError } from "./api";
-import { checkPlan, comparePlan, monitorInput, pageInput, windowInput } from "./import-check";
+import {
+    checkPlan,
+    comparePlan,
+    existingMonitors,
+    monitorInput,
+    pageInput,
+    windowInput,
+} from "./import-check";
 import { pullCheckmate, parseCheckmateExport, type CheckmateLogin } from "./import-checkmate";
 import { parseGatusConfig } from "./import-gatus";
 import { isSqlite, parseKumaBackup, parseKumaDb } from "./import-kuma";
@@ -16,7 +23,7 @@ import {
 import { storable } from "./logic";
 import { dailyStats } from "./schema";
 import type { Net } from "./ssrf";
-import { createWriteApi, findChannel, findMonitor, message, statusOf, type Call } from "./writes";
+import { createWriteApi, findChannel, message, statusOf, type Call } from "./writes";
 
 export { ImportError, SOURCES } from "./import-plan";
 export type { ImportReport, ImportSource, Plan } from "./import-plan";
@@ -113,19 +120,14 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
 
         const monitorIds = new Map<string, string>();
         const fresh = new Set<string>();
-        const made = new Set<string>();
+        const there = await existingMonitors(db, orgId, plan);
         for (const m of plan.monitors) {
             const name = m.spec.name ?? "Monitor";
             try {
                 const fields: Record<string, unknown> = monitorInput(m);
-                const existing = await findMonitor(db, orgId, fields);
+                const existing = there.get(m.ref);
                 const type = (fields.type ?? "http") as MonitorType;
-                // Two monitors of one file may watch the same target, each in its own way.
-                if (
-                    existing &&
-                    !made.has(existing.id) &&
-                    MONITOR_KINDS[type].address !== "secret"
-                ) {
+                if (existing) {
                     monitorIds.set(m.ref, existing.id);
                     report.skipped.push({
                         kind: "monitor",
@@ -142,7 +144,6 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                     ...(linked.length ? { channelIds: [...new Set(linked)] } : {}),
                 });
                 monitorIds.set(m.ref, created.id);
-                made.add(created.id);
                 fresh.add(m.ref);
                 report.created.monitors++;
                 const address = created.pushToken
@@ -263,12 +264,12 @@ export function createImporter({
         parse,
         apply,
         preview: async (orgId: string, input: ImportInput) => {
-            const plan = await parse(orgId, input);
+            const plan = await parseImport(input, net);
             const token = randomBytes(24).toString("base64url");
             await Effect.runPromise(
                 store.put(key(orgId, token), JSON.stringify(plan), PLAN_TTL_MS),
             );
-            return { token, ...previewOf(plan) };
+            return { token, ...previewOf(await comparePlan(db, orgId, plan)) };
         },
         confirm: async (ctx: ApplyContext, token: string) => {
             const kept = await Effect.runPromise(store.get(key(ctx.orgId, token)));
@@ -279,7 +280,8 @@ export function createImporter({
                     "That preview has expired. Upload the file again.",
                 );
             await Effect.runPromise(store.delete(key(ctx.orgId, token)));
-            return apply(JSON.parse(kept) as Plan, ctx);
+            // Monitors, pages and windows may have changed since the preview.
+            return apply(await comparePlan(db, ctx.orgId, JSON.parse(kept) as Plan), ctx);
         },
     };
 }

@@ -120,8 +120,9 @@ const kuma = () =>
                 { id: 2, status_page_id: 1, domain: "b.example.com" },
             ],
             group: [
-                { id: 1, name: "Web", status_page_id: 1, weight: 1 },
-                { id: 2, name: "Empty", status_page_id: 1, weight: 2 },
+                { id: 1, name: "Web", status_page_id: 1, weight: 1, public: 1 },
+                { id: 2, name: "Empty", status_page_id: 1, weight: 2, public: 1 },
+                { id: 3, name: "Hidden", status_page_id: 1, weight: 3, public: 0 },
             ],
             monitor_group: [
                 { id: 1, monitor_id: 4, group_id: 1, weight: 1, send_url: 1 },
@@ -288,6 +289,7 @@ const EXPECTED = {
         "Links from a status page to its monitors were not copied: Acme (proxied)",
         "A group of monitors cannot be one line on a status page. Add its monitors yourself: Acme (Outer)",
         "Groups with no imported monitor were left off the page: Acme (Empty)",
+        "Groups that are not public were left off the page: Acme (Hidden)",
         "A day could not be read and was left out: Month",
         "Maintenance on the last day of the month was not copied, only on the numbered days: Month",
         "The time zone of the server is not in the file, or is not a known one, so the times were read as UTC. Check these windows: Month",

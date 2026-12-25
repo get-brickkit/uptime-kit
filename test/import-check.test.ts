@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseImport } from "../src/import";
 import { parseCheckmate } from "../src/import-checkmate";
+import { parseGatusConfig } from "../src/import-gatus";
 import { parseKumaDb } from "../src/import-kuma";
 import { previewOf, type Plan } from "../src/import-plan";
 import { maintenance, monitors, statusPages } from "../src/schema";
@@ -256,6 +257,115 @@ endpoints:
     });
 });
 
+describe("a file made to hold up the server", () => {
+    it("is read at once: nested groups, and the same links again and again", () => {
+        const count = 1000;
+        const groups = Array.from({ length: count }, (_, i) => ({
+            id: i + 1,
+            name: `G${i}`,
+            type: "group",
+            active: i === 0 ? 0 : 1,
+            parent: i || null,
+        }));
+        const started = performance.now();
+        const plan = parseKumaDb(
+            dbOf({
+                monitor: [
+                    ...groups,
+                    ...Array.from({ length: count }, (_, i) => site(5000 + i, { parent: count })),
+                ],
+                maintenance: [{ ...WINDOW, id: 1 }],
+                monitor_maintenance: Array.from({ length: 10 * count }, (_, i) => ({
+                    id: i,
+                    maintenance_id: 1,
+                    monitor_id: (i % count) + 1,
+                })),
+            }),
+        );
+        // It took 19 seconds when each link walked through the whole file.
+        expect(performance.now() - started).toBeLessThan(4000);
+        expect(plan.monitors).toHaveLength(count);
+        expect(plan.monitors.every((m) => m.paused)).toBe(true);
+    });
+
+    it("is read at once: a very long Gatus condition, and an alert with its own settings on every endpoint", () => {
+        const endpoints = Array.from({ length: 5000 }, (_, i) => ({
+            name: `e${i}`,
+            url: "https://a.example.com",
+            alerts: [
+                { type: "slack", "provider-override": { "webhook-url": `https://x.co/${i}` } },
+            ],
+        }));
+        const text = JSON.stringify({
+            alerting: { slack: { "webhook-url": "https://x.co/" } },
+            endpoints: [
+                ...endpoints,
+                {
+                    name: "a",
+                    url: "https://a.example.com",
+                    conditions: [`a${" ".repeat(200_000)}a`],
+                },
+            ],
+        });
+        const started = performance.now();
+        expect(parseGatusConfig(text).channels).toHaveLength(5000);
+        expect(performance.now() - started).toBeLessThan(4000);
+    });
+});
+
+describe("a few lines of YAML that stand for billions of values", () => {
+    it("are refused", () => {
+        const lines = Array.from(
+            { length: 12 },
+            (_, i) => `x${i + 1}: &x${i + 1} [${Array(10).fill(`*x${i}`).join(", ")}]`,
+        );
+        const text = ["x0: &x0 [a]", ...lines, "endpoints: [{ name: a, conditions: *x12 }]"];
+        expect(() => parseGatusConfig(text.join("\n"))).toThrow(/too large/);
+    });
+});
+
+describe("small things of a plan", () => {
+    it("leaves a group off the page that is not public", async () => {
+        const [a, b] = [page(1, "a", 1), page(1, "a", 2)];
+        const plan = await readDb({
+            monitor: [site(1), site(2)],
+            status_page: [a.status_page],
+            group: [
+                { ...a.group, public: 1 },
+                { ...b.group, id: 2, name: "Hidden", public: 0 },
+            ],
+            monitor_group: [a.monitor_group, { ...b.monitor_group, id: 2, group_id: 2 }],
+        });
+        expect(plan.statusPages[0]!.groups.map((g) => g.name)).toEqual(["Web"]);
+        expect(plan.warnings.join("\n")).toContain("were left off the page: A (Hidden)");
+    });
+
+    it("uses the usual codes when one of several status conditions cannot be read", async () => {
+        const text = `
+endpoints:
+  - { name: a, url: "https://a.example.com", conditions: ["[STATUS] >= 200", "[STATUS] < \${MAX}"] }
+`;
+        const plan = await parseImport({ source: "gatus", text }, net);
+        expect(plan.monitors[0]!.spec.acceptedStatus).toBeUndefined();
+    });
+
+    it("gives reasons in words for people, and rounds a time that is not whole", async () => {
+        const p = page(1, "a", 1);
+        const many = Array.from({ length: 101 }, (_, i) => site(i + 1));
+        const plan = await readDb({
+            monitor: [...many, site(200, { maxretries: 1, retry_interval: 30.5 })],
+            status_page: [p.status_page],
+            group: [p.group],
+            monitor_group: many.map((m, i) => ({ ...p.monitor_group, id: i, monitor_id: m.id })),
+        });
+        expect(plan.monitors).toHaveLength(102);
+        expect(left(plan)).toEqual(["page:A:one of its groups has more than 100 monitors"]);
+        const text = `endpoints: [{ name: a, url: "tcp://a.example.com:99999" }]`;
+        const [reason] = left(await parseImport({ source: "gatus", text }, net));
+        expect(reason).toBe("monitor:a:its port is not one that Wakebird can use");
+    });
+});
+
 describeDatabase("a second import", () => {
     it("keeps a window off a new page when two entries of the file become one monitor", async () => {
         const x = await open({ maxConnections: 1 });
@@ -274,7 +384,7 @@ describeDatabase("a second import", () => {
             return (await response.json()) as any;
         };
         const twins = [site(1), site(2, { url: "https://s1.example.com/" })];
-        const { token } = await preview({ monitor: twins });
+        const { token } = await preview({ monitor: [site(1)] });
         await ann.call("/api/uptime/import-apply", { token });
         const p = page(1, "a", 1);
         const again = await preview({
@@ -347,5 +457,121 @@ describeDatabase("a second import", () => {
         expect(await x.rows(maintenance)).toEqual([]);
         expect(await x.rows(monitors)).toHaveLength(4);
         expect(await x.rows(statusPages)).toHaveLength(1);
+    });
+
+    const setUp = async () => {
+        const x = await open({ maxConnections: 1 });
+        const ann = await x.signUp();
+        const preview = async (tables: Record<string, Row[]>) => {
+            const form = new FormData();
+            form.append("source", "uptime-kuma");
+            form.append("file", new File([dbOf(tables) as BlobPart], "kuma.db"));
+            const response = await x.app.handle(
+                new Request("http://localhost/api/uptime/import-preview", {
+                    method: "POST",
+                    headers: { cookie: ann.cookie, origin: "http://localhost:5179" },
+                    body: form,
+                }),
+            );
+            return (await response.json()) as any;
+        };
+        const apply = (token: string) => ann.call("/api/uptime/import-apply", { token });
+        const add = (id: number, name: string) =>
+            ann.call("/api/uptime/monitor", {
+                name,
+                type: "http",
+                url: `https://s${id}.example.com/`,
+            });
+        const plan = (monitorId: string, title: string) =>
+            ann.call("/api/uptime/maintenance", {
+                title,
+                kind: "daily",
+                startTime: "02:00",
+                durationMin: 60,
+                timezone: "UTC",
+                monitorIds: [monitorId],
+            });
+        return { x, ann, preview, apply, add, plan };
+    };
+    const threeLines = {
+        monitor: [site(1), site(2), site(3)],
+        status_page: [{ id: 1, slug: "a", title: "A" }],
+        group: [{ id: 1, name: "Web", status_page_id: 1, weight: 1 }],
+        monitor_group: [1, 2, 3].map((id) => ({ id, monitor_id: id, group_id: 1, weight: id })),
+    };
+
+    it("shows visitors no name and no window of a monitor that was there before", async () => {
+        const { x, preview, apply, add, plan } = await setUp();
+        await add(1, "PRIVATE customer");
+        const second = await add(2, "Site 2");
+        await plan(second.id, "PRIVATE repair");
+        const seen = await preview(threeLines);
+        expect(seen.skipped).toEqual([
+            {
+                kind: "line",
+                name: "Site 1 (A)",
+                reason: "visitors would see the name of another monitor, which is already there",
+            },
+            {
+                kind: "line",
+                name: "Site 2 (A)",
+                reason: "visitors would see maintenance of the monitor that is already there",
+            },
+        ]);
+        await apply(seen.token);
+        const [made] = await x.rows(statusPages);
+        const third = (await x.rows(monitors)).find((m: any) => m.name === "Site 3");
+        expect(made.groups).toEqual([{ name: "Web", monitorIds: [third.id] }]);
+    });
+
+    it("checks again at the import what changed since the preview", async () => {
+        const { x, ann, preview, apply, add } = await setUp();
+        const seen = await preview({
+            monitor: threeLines.monitor,
+            maintenance: [{ ...WINDOW, id: 1 }],
+            monitor_maintenance: [{ id: 1, maintenance_id: 1, monitor_id: 1 }],
+        });
+        expect(seen.windows).toHaveLength(1);
+        const first = await add(1, "Site 1");
+        await ann.call("/api/uptime/status-page", {
+            title: "Mine",
+            slug: "mine",
+            groups: [{ name: "All", monitorIds: [first.id] }],
+        });
+        const report = await apply(seen.token);
+        expect(report.created.windows).toBe(0);
+        expect(await x.rows(maintenance)).toEqual([]);
+    });
+
+    it("links two monitors of one target each to its own, by name", async () => {
+        const { x, preview, apply } = await setUp();
+        const twins = [site(1), site(2, { url: "https://s1.example.com/" })];
+        await apply((await preview({ monitor: twins })).token);
+        const seen = await preview({ ...threeLines, monitor: twins });
+        expect(seen.skipped).toEqual([]);
+        await apply(seen.token);
+        const ids = Object.fromEntries((await x.rows(monitors)).map((m: any) => [m.name, m.id]));
+        const [made] = await x.rows(statusPages);
+        expect(made.groups[0].monitorIds).toEqual([ids["Site 1"], ids["Site 2"]]);
+    });
+
+    it("does not take another page with the same address for the page of the file", async () => {
+        const { ann, preview, add } = await setUp();
+        const first = await add(1, "Site 1");
+        await ann.call("/api/uptime/status-page", {
+            title: "Another page",
+            slug: "a",
+            groups: [{ name: "All", monitorIds: [first.id] }],
+        });
+        const seen = await preview({
+            ...threeLines,
+            maintenance: [{ ...WINDOW, id: 1 }],
+            monitor_maintenance: [{ id: 1, maintenance_id: 1, monitor_id: 1 }],
+            maintenance_status_page: [{ id: 1, maintenance_id: 1, status_page_id: 1 }],
+        });
+        expect(seen.windows).toEqual([]);
+        expect(seen.warnings).toContain(
+            "Your monitors will alert during this maintenance. Add the window yourself if visitors may see its title, or pause the monitors for that time: Firewall change",
+        );
     });
 });

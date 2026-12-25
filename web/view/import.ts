@@ -109,6 +109,7 @@ const KINDS: Record<string, readonly [one: string, many: string]> = {
     monitor: ["monitor", "monitors"],
     channel: ["notification channel", "notification channels"],
     page: ["status page", "status pages"],
+    line: ["line of a status page", "lines of status pages"],
     window: ["maintenance window", "maintenance windows"],
 };
 
