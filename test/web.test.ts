@@ -954,6 +954,18 @@ describe("forms", () => {
             expect(sent(looked)).not.toHaveProperty("components");
         });
 
+        it("loads the monitors again when a save is refused, so the form opens with what is saved now", () => {
+            const failed = (scope: string) =>
+                names(
+                    update(
+                        signedIn({}),
+                        Message.FailedRequest({ scope, error: "Changed", unauthorized: false }),
+                    ),
+                );
+            expect(failed("form:settings")).toEqual(["LoadMonitors"]);
+            expect(failed("form:monitor")).toEqual([]);
+        });
+
         it("shows the saved components while the page is away", () => {
             const m = monitor("m", {
                 type: "statuspage",

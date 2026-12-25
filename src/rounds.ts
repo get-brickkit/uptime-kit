@@ -112,16 +112,32 @@ export function unchecked(
     );
 }
 
+/** The longest wait after a round that nobody answered: a location may only have restarted. */
+const ASK_AGAIN_SEC = 300;
+
 /**
  * Due for a round. An undecided one is asked again like a failed check, and at least once a minute. Between rounds
- * `roundDeadline` is the time of a last round that nobody answered: it was no check, but it keeps the interval.
+ * `roundDeadline` is the time of a last round that nobody answered. It was no check, so the next one comes after the
+ * interval or `ASK_AGAIN_SEC`, whichever is shorter.
  */
-export const roundDue = (m: MonitorRow, now: number): boolean =>
-    m.roundAt === null &&
-    (m.undecidedAt === null
-        ? isDue({ ...m, lastCheckedAt: m.roundDeadline ?? m.lastCheckedAt }, now)
-        : !m.paused &&
-          now - Math.max(m.undecidedAt, m.roundDeadline ?? 0) >= Math.min(retryWait(m), 60_000));
+export const roundDue = (m: MonitorRow, now: number): boolean => {
+    if (m.roundAt !== null) return false;
+    if (m.undecidedAt !== null)
+        return (
+            !m.paused &&
+            now - Math.max(m.undecidedAt, m.roundDeadline ?? 0) >= Math.min(retryWait(m), 60_000)
+        );
+    if (m.roundDeadline === null) return isDue(m, now);
+    return isDue(
+        {
+            ...m,
+            lastCheckedAt: m.roundDeadline,
+            intervalSec: Math.min(m.intervalSec, ASK_AGAIN_SEC),
+            retryIntervalSec: Math.min(m.retryIntervalSec, ASK_AGAIN_SEC),
+        },
+        now,
+    );
+};
 
 const outcomeOf = (row: typeof locationChecks.$inferSelect): Outcome => ({
     ok: row.ok === true,

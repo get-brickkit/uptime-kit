@@ -598,6 +598,49 @@ suite("a check that breaks at one location", () => {
         await x.checkDue();
         expect(await opened()).toBe(0);
     });
+
+    it.each([
+        ["checked once a day", { state: "up", failures: 0 }],
+        ["retried once a day", { state: "up", failures: 1 }],
+    ] as const)("asks again within 5 minutes for a monitor that is %s", async (_, state) => {
+        const { x, fra, add } = await start();
+        const day = 86_400;
+        await add({ locationIds: [fra.id], intervalSec: day, retryIntervalSec: day, retries: 3 });
+        const opened = async () => {
+            await x.checkDue();
+            return (await fra.call()).jobs.length;
+        };
+        const unanswered = (sec: number) =>
+            x.db.update(monitors).set({ roundDeadline: Date.now() - sec * 1000 });
+        await x.db.update(monitors).set({ ...state, lastCheckedAt: 1 });
+        expect(await opened()).toBe(1);
+        await closed(x);
+        await unanswered(290);
+        expect(await opened()).toBe(0);
+        await unanswered(301);
+        // Answered this time, so the day counts again.
+        await x.checkDue();
+        expect(await fra.answer(true)).toHaveLength(1);
+        await x.db.update(monitors).set({ ...state, lastCheckedAt: Date.now() - 301_000 });
+        expect(await opened()).toBe(0);
+    });
+
+    it("waits after an unanswered round for an undecided monitor too", async () => {
+        const { x, fra, add } = await start();
+        await add({ locationIds: [fra.id], intervalSec: 300, retryIntervalSec: 60 });
+        const opened = async () => {
+            await x.checkDue();
+            return (await fra.call()).jobs.length;
+        };
+        await x.db
+            .update(monitors)
+            .set({ lastCheckedAt: 1, undecidedAt: Date.now() - 120_000, undecidedMs: 1 });
+        expect(await opened()).toBe(1);
+        await closed(x);
+        expect(await opened()).toBe(0);
+        await x.db.update(monitors).set({ roundDeadline: Date.now() - 61_000 });
+        expect(await opened()).toBe(1);
+    });
 });
 
 suite("a monitor with no other location", () => {
