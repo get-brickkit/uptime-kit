@@ -118,7 +118,7 @@ export const GUIDES: readonly Guide[] = [
             "Individual heartbeats, response time history and past incidents. Daily uptime carries over, per-check detail does not.",
             "Email settings: Wakebird sends mail from its own server, so only the recipient is kept.",
             "A custom webhook body, status page logos, certificate alerts (add a certificate monitor).",
-            "Checks run at most every 20 seconds: faster monitors are slowed to that and the report says so.",
+            "Checks run at most every 20 seconds: faster monitors are slowed to that.",
         ],
         mcp: 'Ask your agent: "import my Uptime Kuma backup". It reads the JSON, shows a dry run first, then imports. A kuma.db is too large for a message: use the Import page.',
     },
