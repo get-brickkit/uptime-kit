@@ -29,6 +29,21 @@ TEST_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/uptime_kit_test bun 
 
 The tests make that database if it is missing, and **empty it before each test**. Without `TEST_DATABASE_URL` the database tests are skipped, so look at the skip count.
 
+### The executable
+
+The tests run the source, and a release is one trimmed executable. A feature that is missing only there passes every test, so CI also uses the image as people do. Do it yourself after a change to the build, to `patches/` or to a dependency:
+
+```sh
+docker build -t wakebird:smoke . && bun scripts/smoke.ts wakebird:smoke
+```
+
+It works without Docker too, with openssl and a Postgres client that is not older than the server. The database is made and deleted, so its name must have "smoke" in it. This way does not check encryption to the database, and it does not check the Alpine packages of the image.
+
+```sh
+bun run build && node_modules/.bin/brick build --outdir .tmp-build
+SMOKE_DATABASE_URL=postgresql://uptime:uptime@localhost:5433/wakebird_smoke bun scripts/smoke.ts .tmp-build/server
+```
+
 ## Add or update a package
 
 CI looks at each package version that a pull request adds. It fails when a version:
