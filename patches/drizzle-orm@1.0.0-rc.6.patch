@@ -1,0 +1,39 @@
+diff --git a/migrator.js b/migrator.js
+index 08d9f66e72435d73d24cf7fae9e7f7960e6afec6..8861e9cf9e3e8b0e329f7c7df1717bde741deffd 100644
+--- a/migrator.js
++++ b/migrator.js
+@@ -11,7 +11,7 @@ function readMigrationFiles(config) {
+ 		path: join(migrationFolderTo, subdir, "migration.sql"),
+ 		name: subdir
+ 	})).filter((it) => existsSync(it.path));
+-	migrations.sort((a, b) => a.name.localeCompare(b.name));
++	migrations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+ 	for (const migration of migrations) {
+ 		const migrationPath = migration.path;
+ 		const migrationDate = migration.name.slice(0, 14);
+diff --git a/up-migrations/pg-program.js b/up-migrations/pg-program.js
+index 4a8048b0add2931649ea46ccb2e0e1b19e3cfdad..734ac223cac8f2a142d9901e024283432e825ff7 100644
+--- a/up-migrations/pg-program.js
++++ b/up-migrations/pg-program.js
+@@ -18,7 +18,7 @@ function* upToV1(migrationsSchema, migrationsTable, runner, localMigrations, tab
+ 		"hash",
+ 		"created_at"
+ 	]));
+-	localMigrations.sort((a, b) => a.folderMillis !== b.folderMillis ? a.folderMillis - b.folderMillis : (a.name ?? "").localeCompare(b.name ?? ""));
++	localMigrations.sort((a, b) => a.folderMillis !== b.folderMillis ? a.folderMillis - b.folderMillis : ((a.name ?? "") < (b.name ?? "") ? -1 : (a.name ?? "") > (b.name ?? "") ? 1 : 0));
+ 	const byMillis = /* @__PURE__ */ new Map();
+ 	const byHash = /* @__PURE__ */ new Map();
+ 	for (const lm of localMigrations) {
+diff --git a/up-migrations/sqlite-program.js b/up-migrations/sqlite-program.js
+index 117ad6fdcaf45dae8b2f2d541a154a4a5a7d273b..0d6a94d0cc590af09697bc1934c701185db0af51 100644
+--- a/up-migrations/sqlite-program.js
++++ b/up-migrations/sqlite-program.js
+@@ -19,7 +19,7 @@ function* upToV1(migrationsTable, runner, localMigrations) {
+ 		"hash",
+ 		"created_at"
+ 	]));
+-	localMigrations.sort((a, b) => a.folderMillis !== b.folderMillis ? a.folderMillis - b.folderMillis : (a.name ?? "").localeCompare(b.name ?? ""));
++	localMigrations.sort((a, b) => a.folderMillis !== b.folderMillis ? a.folderMillis - b.folderMillis : ((a.name ?? "") < (b.name ?? "") ? -1 : (a.name ?? "") > (b.name ?? "") ? 1 : 0));
+ 	const byMillis = /* @__PURE__ */ new Map();
+ 	const byHash = /* @__PURE__ */ new Map();
+ 	for (const lm of localMigrations) {

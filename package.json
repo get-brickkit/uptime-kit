@@ -59,7 +59,12 @@
         "@better-auth/oauth-provider": "1.7.27"
     },
     "patchedDependencies": {
+        "@better-auth/core@1.7.27": "patches/@better-auth%2Fcore@1.7.27.patch",
+        "@brickkit/cli@0.18.2": "patches/@brickkit%2Fcli@0.18.2.patch",
         "@brickkit/core@0.18.2": "patches/@brickkit%2Fcore@0.18.2.patch",
-        "@brickkit/cli@0.18.2": "patches/@brickkit%2Fcli@0.18.2.patch"
+        "drizzle-orm@1.0.0-rc.6": "patches/drizzle-orm@1.0.0-rc.6.patch",
+        "jose@6.2.18": "patches/jose@6.2.18.patch",
+        "reflect-metadata@0.2.2": "patches/reflect-metadata@0.2.2.patch",
+        "zod@4.6.7": "patches/zod@4.6.7.patch"
     }
 }

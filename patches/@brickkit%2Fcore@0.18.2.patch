@@ -70,7 +70,7 @@ index 99c9c3e125ad87a4540c456057c927e4b04723ca..bd625df195ea725b8755eef48823dfd5
  	const driver = options?.driver;
  	if (options && driver?.kind !== "file") throw new Error(`Brick.Files("${name}") takes a file driver, such as s3()`);
 diff --git a/dist/server-Dd6aY30P.js b/dist/server-Dd6aY30P.js
-index 13e5bce6ca3c3f9c800b9f93894d5181a92a9ecc..cee9fb53565a7606a78d5acbbde69d8176b03323 100644
+index 13e5bce6ca3c3f9c800b9f93894d5181a92a9ecc..7a69b6fc92816931d0bca78a9bccb88464e531c8 100644
 --- a/dist/server-Dd6aY30P.js
 +++ b/dist/server-Dd6aY30P.js
 @@ -14,6 +14,34 @@ import { link, lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } f
@@ -262,6 +262,15 @@ index 13e5bce6ca3c3f9c800b9f93894d5181a92a9ecc..cee9fb53565a7606a78d5acbbde69d81
  				},
  				options: {
  					timer: settings.timer ?? true,
+@@ -7195,7 +7243,7 @@ function createEvents(options, services, telemetry = false, role = "all") {
+ 			listDead: (limit = 100) => Effect.gen(function* () {
+ 				const found = [];
+ 				for (const dispatcher of dispatchers) found.push(...yield* dispatcher.listDead(limit));
+-				found.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
++				found.sort((a, b) => (b.occurredAt < a.occurredAt ? -1 : b.occurredAt > a.occurredAt ? 1 : 0));
+ 				return found.slice(0, limit);
+ 			}),
+ 			retryDead: (deliveryId) => Effect.gen(function* () {
 @@ -7500,7 +7548,10 @@ function makeResource(service, config) {
  			...config,
  			id
@@ -293,6 +302,24 @@ index 13e5bce6ca3c3f9c800b9f93894d5181a92a9ecc..cee9fb53565a7606a78d5acbbde69d81
  	const leaseMs = options.leaseMs ?? 3e4;
  	const retention = options.retention === false ? void 0 : {
  		doneDays: options.retention?.doneDays ?? 7,
+@@ -9494,7 +9546,7 @@ function workflowRuns(state, run) {
+ 				...result
+ 			};
+ 		}));
+-		found.sort((a, b) => a.completedAt - b.completedAt || a.name.localeCompare(b.name) || a.attempt - b.attempt);
++		found.sort((a, b) => a.completedAt - b.completedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || a.attempt - b.attempt);
+ 		let previous = started;
+ 		return found.map((item) => {
+ 			const completedAt = Math.floor(item.completedAt);
+@@ -9519,7 +9571,7 @@ function workflowRuns(state, run) {
+ 		name: key.slice(`clock/${id}/`.length),
+ 		wakeAt: Number(value)
+ 	})));
+-	const newestFirst = (a, b) => (b.row.startedAt ?? 0) - (a.row.startedAt ?? 0) || a.id.localeCompare(b.id);
++	const newestFirst = (a, b) => (b.row.startedAt ?? 0) - (a.row.startedAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+ 	return {
+ 		list: ({ workflow, status, cursor, limit = 50 } = {}) => run(Effect.gen(function* () {
+ 			const all = yield* executions;
 @@ -9835,20 +9887,30 @@ function createApp(options, { host, test = false } = {}) {
  	const role = resolveRole(options.role);
  	const dashboard = normalizeDashboard(options.dashboard);
