@@ -284,7 +284,9 @@ Wakebird tries a failed alert up to 8 times, which takes about 2 minutes. If the
 
 It goes away when an alert or **Send test** gets through. Saving other settings does not remove it, so choose "Save and test".
 
-Wakebird does not send you a notice about it through another channel. Not shown there: a mail to the owners about an offline location that has no channel, mails to the subscribers of a status page, and an entry that Apprise skipped. Those are only in the server's log.
+A [location](/docs/locations) without a channel mails the owners when it goes offline. If that mail does not arrive, the location keeps the failure in the same way, under Settings, Locations. **Send test mail** in its menu writes to all owners, and the failure goes away when every one of these mails is taken. Choosing a channel for the location removes it too.
+
+Wakebird does not send you a notice about it through another channel. Not shown there: mails to the subscribers of a status page, and an entry that Apprise skipped. Those are only in the server's log.
 
 ## Channel kinds
 
@@ -801,7 +803,7 @@ Every answer is JSON and times are ISO 8601. A missing, wrong, revoked or expire
 | --- | --- |
 | \`GET /api/v1/monitors\` | Every monitor: \`id\`, \`name\`, \`type\`, \`target\`, \`state\` (\`up\`, \`down\`, \`pending\`), \`paused\`, \`maintenance\`, \`uptime24h\`, \`uptime30d\`, \`avgResponseMs\`, \`lastCheck\`. The target has credentials and query removed. With [locations](/docs/locations) also \`locationIds\`, \`locationRule\` and \`checked\` (false: nothing checks it and its state is old) and \`decided\` (false: too few locations answered the last time to change its state) |
 | \`GET /api/v1/monitors/:id\` | The same, plus \`recentChecks\` (the last 50), \`responseTimes\` (24 hours in 10 minute buckets), \`dailyUptime\` (30 days) and recent \`incidents\`. A monitor of a provider's status page adds \`components\` (names, empty for the whole page) and \`degradedIsDown\` (in the list too). An Alertmanager monitor adds \`matchers\`, \`alertExpiryHours\` and \`lastCallAt\` (in the list too), and has \`responseTimes\` empty and no response time figures. For HTTP(S), \`lastCheck.timing\` and \`avgTiming\` (24 hour average, of the checks named by \`avgTimingOf\`: \`successful\` or \`failed\`) give \`dnsMs\`, \`connectMs\`, \`tlsMs\`, \`waitMs\` and \`downloadMs\`. With locations, \`locations\` has the last check of each |
-| \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) and \`lastSeenAt\`. Never a token |
+| \`GET /api/v1/locations\` | Where monitors can be checked from: \`id\`, \`name\`, \`builtin\` (the server itself), \`status\` (\`online\`, \`offline\`, \`waiting\` for its first call, \`upgrade\`) \`lastSeenAt\` and \`lastFailure\` (the last mail to the owners about it that did not arrive, or null). Never a token |
 | \`GET /api/v1/incidents?state=open\\|all&since=<ISO time>\` | Incidents, newest first, at most 100. \`since\` keeps those that began or ended at or after it |
 | \`GET /api/v1/status-pages\` | Your status pages, with their theme and look, overall status, monitors by group, open incidents, maintenance, posts, \`emailUpdates\` and the number of confirmed email \`subscribers\` |`,
     },
@@ -861,7 +863,7 @@ All tools answer JSON text.
 | \`get_status_page\` | \`slug\` | One of your status pages, as a visitor sees it, with \`emailUpdates\` and the number of email \`subscribers\` |
 | \`recent_changes\` | \`since\` (ISO time) | Monitors going down or up and maintenance starting or ending since a time, newest first. Poll it with the time of your last call |
 | \`list_channels\` | none | Channels with their settings and \`lastFailure\`, the last alert that the channel could not deliver. Secrets show only as a hint |
-| \`list_locations\` | none | Where monitors can be checked from, and whether each is online. Locations are added in the app, because that shows a token |
+| \`list_locations\` | none | Where monitors can be checked from, whether each is online, and \`lastFailure\`, the last mail to the owners about it that did not arrive. Locations are added in the app, because that shows a token |
 
 ## Write tools
 

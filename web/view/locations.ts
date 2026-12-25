@@ -10,12 +10,14 @@ import {
     listCard,
     listRow,
     meta,
+    notDelivered,
     pill,
     problem,
     rowMenu,
     section,
     selectField,
     submitButton,
+    testResult,
     textField,
     type H,
 } from "./ui";
@@ -55,16 +57,27 @@ const newCard = (h: H, model: Model): Html =>
               [h.Role("status")],
           );
 
+const TEST_MAIL = "Send test mail";
+
 const channelName = (model: Model, id: string | null) =>
     model.channels.find((c) => c.id === id)?.name;
 
 const row = (h: H, model: Model, l: Location): Html => {
     const status = LOCATION_STATUS[l.status] ?? { tone: "idle" as Tone, label: l.status };
+    const mails = !l.builtin && channelName(model, l.channelId) === undefined;
     const manage: Parameters<typeof rowMenu>[2] = [
         { label: "Edit", message: Message.ClickedEditLocation({ id: l.id }) },
         ...(l.builtin
             ? []
             : [
+                  ...(mails
+                      ? [
+                            {
+                                label: TEST_MAIL,
+                                message: Message.ClickedTestLocationMail({ id: l.id }),
+                            },
+                        ]
+                      : []),
                   {
                       label: "Remove",
                       danger: true,
@@ -77,6 +90,7 @@ const row = (h: H, model: Model, l: Location): Html => {
               ]),
     ];
     return listRow(h, l.id, {
+        id: `location-${l.id}`,
         title: l.name,
         meta: [
             meta(
@@ -95,6 +109,22 @@ const row = (h: H, model: Model, l: Location): Html => {
                           h,
                           `Offline notice to ${channelName(model, l.channelId) ?? "the owners by mail"}`,
                       ),
+                      ...(l.lastFailure
+                          ? [
+                                notDelivered(
+                                    h,
+                                    `Mail to the owners about ${l.name}`,
+                                    l.lastFailure,
+                                    isAdmin(model) ? TEST_MAIL : null,
+                                ),
+                            ]
+                          : []),
+                      ...(mails
+                          ? [
+                                testResult(h, model.tests[l.id], "Test sent to the owners."),
+                                problem(h, model, `test:${l.id}`),
+                            ]
+                          : []),
                   ]),
         ],
         end: [

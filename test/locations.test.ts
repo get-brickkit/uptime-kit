@@ -1264,6 +1264,127 @@ suite("a location that stops calling", () => {
         }
     });
 
+    /** One location without a channel, whose owners' mail goes as `answer` says. */
+    const mailing = async (answer: (to: string, tries: number) => NotifyFailed | null) => {
+        const box = { answer, tries: 0 };
+        const { x, a, fra, bom } = await start({
+            mailer: Layer.succeed(Mailer, {
+                send: ({ to }) =>
+                    Effect.suspend(() => {
+                        const failed = box.answer(to, ++box.tries);
+                        return failed ? Effect.fail(failed) : Effect.void;
+                    }),
+            }),
+        });
+        await x.db.delete(locations).where(eq(locations.id, bom.id));
+        const failure = async () =>
+            (await a.call("/api/uptime/locations")).items.find((l: any) => l.id === fra.id)
+                .lastFailure;
+        const silence = async () => {
+            await fra.call();
+            await x.sweep(later());
+            await x.settle();
+        };
+        return { x, a, fra, box, failure, silence };
+    };
+    const no = (permanent = false, reason = "refused") => new NotifyFailed({ reason, permanent });
+
+    it("keeps the mail that the owners did not get, until one gets through", async () => {
+        for (const permanent of [false, true]) {
+            const { x, a, fra, box, failure, silence } = await mailing(() => no(permanent));
+            const before = Date.now();
+            await silence();
+            expect(box.tries).toBe(permanent ? 1 : 8);
+            const kept = await failure();
+            expect(kept).toMatchObject({
+                reason: "refused",
+                monitor: null,
+                location: { id: fra.id, name: "Frankfurt" },
+            });
+            expect(kept.at).toBeGreaterThanOrEqual(before);
+            const key = await a.call("/api/auth/api-key/create", {
+                name: "ci",
+                organizationId: a.orgId,
+            });
+            const api = (await (
+                await x.send("/api/v1/locations", "GET", undefined, {
+                    authorization: `Bearer ${key.key}`,
+                })
+            ).json()) as any;
+            expect(api.locations.map((l: any) => l.lastFailure)).toEqual([
+                null,
+                { ...kept, at: new Date(kept.at).toISOString() },
+            ]);
+            box.answer = () => null;
+            await silence();
+            expect(await failure()).toBeNull();
+        }
+    });
+
+    it("shows no failure for a hiccup that a retry repaired", async () => {
+        const { box, failure, silence } = await mailing((_, tries) => (tries < 8 ? no() : null));
+        await silence();
+        expect(box.tries).toBe(8);
+        expect(await failure()).toBeNull();
+    });
+
+    it("keeps the refusal of one owner though another one gets the mail on a later try", async () => {
+        const { x, a, box, failure, silence } = await mailing((to, tries) =>
+            to === a.email ? no(true, "gone") : tries < 3 ? no() : null,
+        );
+        const other = await x.signUp("busy@example.com");
+        await x.db
+            .update(member)
+            .set({ organizationId: a.orgId })
+            .where(eq(member.userId, other.id));
+        await silence();
+        expect(box.tries).toBe(3);
+        expect((await failure()).reason).toContain("gone");
+        expect(JSON.stringify(await failure())).not.toContain("@");
+    });
+
+    it("drops the failure when a channel is chosen, and not when the name is saved", async () => {
+        const { a, fra, failure, silence } = await mailing(() => no(true));
+        await silence();
+        const save = (channelId: string | null) =>
+            a.call("/api/uptime/save-location", { id: fra.id, name: "Main", channelId });
+        await save(null);
+        expect(await failure()).toMatchObject({ reason: "refused" });
+        const channel = await a.call("/api/uptime/channel", {
+            name: "ops",
+            kind: "webhook",
+            config: { url: "https://hooks.test/ops" },
+        });
+        await save(channel.id);
+        expect(await failure()).toBeNull();
+    });
+
+    it("is cleared by a test mail that every owner's server takes, sent by an owner or admin of the team", async () => {
+        const { x, a, fra, box, failure, silence } = await mailing(() => no(true));
+        await silence();
+        const test = () => a.raw("/api/uptime/test-location-mail", { id: fra.id });
+        expect(await (await test()).json()).toEqual({ ok: false, error: "refused" });
+        expect(await failure()).not.toBeNull();
+        const stranger = await x.signUp("stranger@example.com");
+        await expectStatus(
+            await stranger.raw("/api/uptime/test-location-mail", { id: fra.id }),
+            404,
+        );
+        box.answer = () => null;
+        expect(await (await test()).json()).toEqual({ ok: true, error: null });
+        expect(await failure()).toBeNull();
+        await x.db.update(member).set({ role: "member" }).where(eq(member.userId, a.id));
+        await expectStatus(await test(), 403);
+    });
+
+    it("does not call a test sent when there is no mail server", async () => {
+        const { a, fra } = await start();
+        expect(await a.call("/api/uptime/test-location-mail", { id: fra.id })).toEqual({
+            ok: false,
+            error: "No mail server is configured",
+        });
+    });
+
     it("says in the notice that monitors wait for it for up to 10 minutes", () => {
         const { text } = offlineNotice({ id: "l1", name: "Frankfurt" }, 0, false, 60_000);
         expect(text).toContain("wait for its answer for up to 10 minutes");

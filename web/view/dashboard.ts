@@ -80,22 +80,39 @@ const downBanner = (h: H, model: Model): Html => {
           );
 };
 
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
 const alertsBanner = (h: H, model: Model): Html => {
-    const failed = model.channels.filter((c) => c.lastFailure !== null);
-    const [first] = failed;
-    if (!first || !isAdmin(model)) return h.empty;
+    const channels = model.channels.filter((c) => c.lastFailure !== null);
+    const locations = (model.locations ?? []).filter((l) => l.lastFailure !== null);
+    const total = channels.length + locations.length;
+    if (total === 0 || !isAdmin(model)) return h.empty;
+    const [channel] = channels;
+    const [location] = locations;
     return h.div(
         [h.Class("banner problem"), h.Role("status")],
         [
             h.span(
                 [],
                 [
-                    failed.length === 1
-                        ? `The channel “${first.name}” could not deliver an alert`
-                        : `${failed.length} channels could not deliver an alert`,
+                    channel && total === 1
+                        ? `The channel “${channel.name}” could not deliver an alert`
+                        : location && total === 1
+                          ? `A mail to the owners about the location “${location.name}” was not delivered`
+                          : locations.length === 0
+                            ? `${total} channels could not deliver an alert`
+                            : channels.length === 0
+                              ? `Mails to the owners about ${total} locations were not delivered`
+                              : `Alerts were not delivered for ${count(channels.length, "channel")} and ${count(locations.length, "location")}`,
                 ],
             ),
-            link(h, `/notifications#channel-${first.id}`, "See why"),
+            link(
+                h,
+                channel
+                    ? `/notifications#channel-${channel.id}`
+                    : `/settings/locations#location-${location!.id}`,
+                "See why",
+            ),
         ],
     );
 };

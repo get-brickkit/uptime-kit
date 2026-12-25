@@ -1,6 +1,7 @@
 import { MONITOR_KINDS } from "../shared/monitor-types";
 import type { Html, HtmlBuilder } from "foldkit/html";
 import {
+    dateTime,
     chartGeometry,
     clockTime,
     dayTone,
@@ -150,6 +151,30 @@ export const listCard = (h: H, label: string, rows: readonly Html[], empty: Html
     rows.length === 0
         ? h.div([h.Class("card list-card")], [empty])
         : h.ul([h.Class("card list-card"), h.AriaLabel(label)], [...rows]);
+
+/** The last notice that did not arrive, on whatever should have sent it. */
+export const notDelivered = (
+    h: H,
+    what: string,
+    f: { at: number; reason: string },
+    /** Null for someone who cannot send a test. */
+    test: string | null,
+): Html =>
+    h.p(
+        [h.Class("list-meta problem-text")],
+        [
+            `${what} not delivered on ${dateTime(f.at)}: ${f.reason}.${test === null ? "" : ` Fix it, then choose ${test}.`}`,
+        ],
+    );
+
+export const testResult = (h: H, result: string | undefined, sent: string): Html =>
+    h.p(
+        [
+            h.Class(`list-meta ${result === "ok" ? "ok-text" : "problem-text"}`),
+            h.AriaLive("polite"),
+        ],
+        [result === undefined ? "" : result === "ok" ? sent : `Test failed: ${result}`],
+    );
 
 export const listRow = (
     h: H,

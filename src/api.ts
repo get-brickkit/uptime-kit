@@ -203,6 +203,10 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     builtin: l.builtin,
                     status: l.status,
                     lastSeenAt: isoOrNull(l.lastSeenAt),
+                    lastFailure: l.lastFailure && {
+                        ...l.lastFailure,
+                        at: iso(l.lastFailure.at),
+                    },
                 })),
             };
         },

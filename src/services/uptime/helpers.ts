@@ -1,5 +1,5 @@
 import * as Brick from "@brickkit/core";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, like } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { SETTINGS_ID } from "../../mail";
 import { Actor } from "./actor";
@@ -8,6 +8,8 @@ import { channels } from "./resources/channel/channels.table";
 import { statusPages } from "./resources/status-page/status-pages.table";
 import type { LookSettings } from "../../../web/shared/designs";
 import { instanceSettings } from "./tables/instance-settings.table";
+import { member } from "./tables/member.table";
+import { user } from "./tables/user.table";
 
 export const pageForDomain = (domain: string) =>
     Effect.gen(function* () {
@@ -100,3 +102,11 @@ export const readSmtp = () =>
             };
         });
     });
+
+/** Who hears of what concerns the whole team. */
+export const ownersOf = (db: any, org: string): Promise<{ id: string; email: string }[]> =>
+    db
+        .select({ id: user.id, email: user.email })
+        .from(member)
+        .innerJoin(user, eq(user.id, member.userId))
+        .where(and(eq(member.organizationId, org), like(member.role, "%owner%")));

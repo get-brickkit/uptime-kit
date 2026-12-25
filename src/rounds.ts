@@ -23,6 +23,7 @@ import {
 import { timingOf } from "../web/shared/timing";
 import { isNoVote, type MonitorRow, type Outcome, type Target } from "./check";
 import type { uptimeEvents } from "./events";
+import type { LastFailure } from "./last-failure";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
 import { checks, locationChecks, locations, monitors } from "./schema";
@@ -58,6 +59,7 @@ export interface LocationView {
     status: LocationStatus;
     lastSeenAt: number | null;
     channelId: string | null;
+    lastFailure: LastFailure | null;
 }
 
 /** A team's locations, the server's own first. No token, nor its hash. */
@@ -75,6 +77,7 @@ export async function locationsOf(db: any, orgId: string, now: number): Promise<
             status: "online",
             lastSeenAt: null,
             channelId: null,
+            lastFailure: null,
         },
         ...rows
             .filter((r) => r.tokenHash !== null)
@@ -85,6 +88,7 @@ export async function locationsOf(db: any, orgId: string, now: number): Promise<
                 status: statusOfLocation(r, now),
                 lastSeenAt: r.lastSeenAt,
                 channelId: r.channelId,
+                lastFailure: r.lastFailure,
             })),
     ];
 }

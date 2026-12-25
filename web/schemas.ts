@@ -230,6 +230,14 @@ export const Detail = Schema.Struct({
 });
 export type Detail = typeof Detail.Type;
 
+const Named = Schema.Struct({ id: Schema.String, name: Schema.String });
+const LastFailure = Schema.Struct({
+    at: Schema.Number,
+    reason: Schema.String,
+    monitor: Schema.NullOr(Named),
+    location: Schema.NullOr(Named),
+});
+
 export const Location = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
@@ -237,11 +245,10 @@ export const Location = Schema.Struct({
     status: Schema.String,
     lastSeenAt: NullNumber,
     channelId: Schema.NullOr(Schema.String),
+    lastFailure: Schema.NullOr(LastFailure),
     monitors: Schema.Number,
 });
 export type Location = typeof Location.Type;
-
-const Named = Schema.Struct({ id: Schema.String, name: Schema.String });
 
 export const Channel = Schema.Struct({
     id: Schema.String,
@@ -249,14 +256,7 @@ export const Channel = Schema.Struct({
     kind: Schema.String,
     config: Schema.Record(Schema.String, Schema.String),
     sendOnRecovery: Schema.Boolean,
-    lastFailure: Schema.NullOr(
-        Schema.Struct({
-            at: Schema.Number,
-            reason: Schema.String,
-            monitor: Schema.NullOr(Named),
-            location: Schema.NullOr(Named),
-        }),
-    ),
+    lastFailure: Schema.NullOr(LastFailure),
 });
 export type Channel = typeof Channel.Type;
 

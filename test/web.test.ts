@@ -2383,7 +2383,7 @@ describe("locations", () => {
     const places = [
         { id: "server", name: "This server", builtin: true, status: "online" },
         { id: "fra", name: "Frankfurt", builtin: false, status: "offline" },
-    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, monitors: 0 }));
+    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, lastFailure: null, monitors: 0 }));
 
     it("starts a new monitor on the server, and saves that as no choice at all", () => {
         const opened = update(
