@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
+import { APPRISE_URL } from "./channels";
 import {
     ImportError,
     bool,
@@ -42,7 +43,8 @@ const APPRISE_NEEDS_SERVER =
 
 /** Only an `apprise://` or `apprises://` URL names an Apprise API server and a key on it. */
 function kumaApprise(address: string) {
-    if (!/^apprises?:\/\/\S+$/i.test(address) || !URL.canParse(address))
+    // Kuma hands the whole field to Apprise, which also reads a list; a channel holds one server and key.
+    if (!/^apprises?:/i.test(address) || !APPRISE_URL.test(address) || !URL.canParse(address))
         return APPRISE_NEEDS_SERVER;
     const url = new URL(address);
     const path = url.pathname.split("/").filter(Boolean);

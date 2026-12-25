@@ -15,7 +15,7 @@ const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding"
 
 const APPRISE_KEY = /^[\w-]{1,128}$/;
 /** One URL and no more: Apprise splits a line at spaces and commas, and skips what it cannot read. */
-const APPRISE_URL = /^(?!.*,[a-z][a-z0-9+.-]*:\/\/)[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+export const APPRISE_URL = /^(?!.*,[a-z][a-z0-9+.-]*:\/\/)[a-z][a-z0-9+.-]*:\/\/\S+$/i;
 export const appriseUrls = (text: string) =>
     text
         .split("\n")

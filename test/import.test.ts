@@ -177,6 +177,8 @@ describe("Uptime Kuma backup", () => {
                     notification(3, "discord://1/SECRETTOKEN"),
                     notification(4, "apprise://a.test/team discord://1/SECRETTOKEN"),
                     notification(5, "apprise://a.test"),
+                    notification(6, "apprise://a.test/team,discord://1/SECRETTOKEN"),
+                    notification(7, "apprise://a.test,discord://1/SECRETTOKEN"),
                 ],
                 monitorList: [],
             }),
@@ -188,7 +190,7 @@ describe("Uptime Kuma backup", () => {
                 { server: "https://a.test/sub", key: "team", tag: "ops", login: "me:p@ss" },
             ],
         ]);
-        expect(made.skipped.map((s) => s.name)).toEqual(["n3", "n4", "n5"]);
+        expect(made.skipped.map((s) => s.name)).toEqual(["n3", "n4", "n5", "n6", "n7"]);
         for (const s of made.skipped) {
             expect(s.reason).toStartWith("apprise notifications need an Apprise API server");
             expect(s.reason).not.toContain("SECRETTOKEN");
