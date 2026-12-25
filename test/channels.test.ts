@@ -697,11 +697,12 @@ describe.skipIf(!hasDatabase)("a delivery that fails", () => {
             secret: "s".repeat(40),
             net: fakeNet({ "mail.test": ["93.184.216.34"] }, () => true),
             selfHosted: false,
-            env: { SMTP_URL: "smtp://u:SECRET-pw@mail.test", MAIL_FROM: "a@b.co" },
+            env: { SMTP_URL: "smtp://u:XYZZY@mail.test", MAIL_FROM: "a@b.co" },
             createTransport: (() => ({
                 sendMail: async (m: { to: string }) => {
-                    throw Object.assign(new Error(`550 no such user <${m.to}>`), {
-                        response: "550 no such user",
+                    // Postgres refuses a NUL byte.
+                    throw Object.assign(new Error(`550 no such\0user <${m.to}>`), {
+                        response: `550 no such\0user <${m.to}>`,
                         command: "RCPT TO",
                     });
                 },

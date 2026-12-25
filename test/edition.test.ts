@@ -256,47 +256,141 @@ describe("mailer", () => {
         );
     });
 
-    // A real nodemailer against a server that repeats what it was sent.
-    it("says why a mail server turned a mail down, without the password or the address", async () => {
-        const reasonWhen = async (refused: "AUTH" | "RCPT") => {
-            const server = createServer((socket) => {
-                socket.write("220 mail.test\r\n");
-                socket.on("data", (data) => {
-                    for (const line of data.toString().split("\r\n").filter(Boolean)) {
-                        const verb = line.split(" ")[0]!.toUpperCase();
-                        if (verb === "EHLO") socket.write("250-mail.test\r\n250 AUTH PLAIN\r\n");
-                        else if (verb === refused)
-                            socket.write(`${verb === "AUTH" ? 535 : 550} no: ${line}\r\n`);
-                        else socket.write(verb === "AUTH" ? "235 ok\r\n" : "250 ok\r\n");
-                    }
-                });
+    // A real nodemailer against a server that answers as `answer` says, and "ok" where it says nothing.
+    const reasonWhen = async (
+        answer: (line: string, seen: string[]) => string | undefined,
+        { login = "PLAIN", password = "hunter2", text = "t" } = {},
+    ) => {
+        const server = createServer((socket) => {
+            const seen: string[] = [];
+            let inMessage = false;
+            socket.on("error", () => {});
+            socket.write("220 mail.test\r\n");
+            socket.on("data", (data) => {
+                for (const line of data.toString().split("\r\n").filter(Boolean)) {
+                    seen.push(line);
+                    if (inMessage && line !== ".") continue;
+                    const verb = line.split(" ")[0]!.toUpperCase();
+                    const usual =
+                        verb === "EHLO"
+                            ? `250-mail.test\r\n250 AUTH ${login}`
+                            : line === "AUTH LOGIN" || seen.at(-2) === "AUTH LOGIN"
+                              ? "334 go on"
+                              : verb === "AUTH" || seen.at(-3) === "AUTH LOGIN"
+                                ? "235 ok"
+                                : verb === "DATA"
+                                  ? "354 go on"
+                                  : "250 ok";
+                    const said = answer(line, seen) ?? usual;
+                    inMessage = verb === "DATA" && said.startsWith("354");
+                    socket.write(`${said}\r\n`);
+                }
             });
-            await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-            const { port } = server.address() as AddressInfo;
-            const mailer = createMailer({
-                db: null,
-                secret: "s".repeat(40),
-                net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
-                selfHosted: false,
-                env: { SMTP_URL: `smtp://user:hunter2@mail.test:${port}`, MAIL_FROM: "a@b.co" },
-            });
-            try {
-                return await Effect.runPromise(
-                    Effect.gen(function* () {
-                        yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text: "t" });
-                    }).pipe(
-                        Effect.provide(mailer.layer),
-                        Effect.match({ onFailure: (e) => e.message, onSuccess: () => "sent" }),
-                    ),
-                );
-            } finally {
-                server.close();
-            }
-        };
-        // The AUTH line holds the password in base64, and the server repeats it.
-        expect(await reasonWhen("AUTH")).toBe("the mail server refused the login (535)");
-        const refused = await reasonWhen("RCPT");
-        expect(refused).toContain("550 no: RCPT TO:<o***@y.co>");
-        expect(refused).not.toContain("ops@y.co");
+        });
+        await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const { port } = server.address() as AddressInfo;
+        const mailer = createMailer({
+            db: null,
+            secret: "s".repeat(40),
+            net: fakeNet({ "mail.test": ["127.0.0.1"] }, () => true),
+            selfHosted: false,
+            env: {
+                SMTP_URL: `smtp://user:${encodeURIComponent(password)}@mail.test:${port}`,
+                MAIL_FROM: "a@b.co",
+            },
+        });
+        try {
+            return await Effect.runPromise(
+                Effect.gen(function* () {
+                    yield* (yield* Mailer).send({ to: "ops@y.co", subject: "s", text });
+                }).pipe(
+                    Effect.provide(mailer.layer),
+                    Effect.match({ onFailure: (e) => e.message, onSuccess: () => "sent" }),
+                ),
+            );
+        } finally {
+            server.close();
+        }
+    };
+    const auth = (seen: string[]) => seen.find((line) => line.startsWith("AUTH PLAIN"))!;
+    const at = (step: string, said: (line: string, seen: string[]) => string) =>
+        ((line, seen) => (line.startsWith(step) ? said(line, seen) : undefined)) as Parameters<
+            typeof reasonWhen
+        >[0];
+
+    it("quotes why a mail server turned the recipient down, with the address masked", async () => {
+        const said = await reasonWhen(at("RCPT", (line) => `550 no: ${line}`));
+        expect(said).toContain("550 no: RCPT TO:<o***@y.co>");
+        expect(said).not.toContain("ops@y.co");
+    });
+
+    it("never quotes a reply that repeats the password, at any step and in any shape", async () => {
+        const recipient = "the mail server refused the recipient (550)";
+        const sender = "the mail server refused the sender (550)";
+        const split = (text: string, size: number) =>
+            text
+                .match(new RegExp(`.{1,${size}}`, "g"))!
+                .map((part, i, all) => `550${i < all.length - 1 ? "-" : " "}${part}`)
+                .join("\r\n");
+        const cases: [string, Promise<string>][] = [
+            [
+                "the mail server refused the login (535)",
+                reasonWhen(at("AUTH", (line) => `535 no: ${line}`)),
+            ],
+            [recipient, reasonWhen(at("RCPT", (_, seen) => `550 session was <${auth(seen)}>`))],
+            [recipient, reasonWhen(at("RCPT", (_, seen) => split(auth(seen), 3)))],
+            [recipient, reasonWhen(at("RCPT", (_, seen) => `550 ${auth(seen).slice(0, -6)}`))],
+            [recipient, reasonWhen(at("RCPT", (_, seen) => `550 ${[...auth(seen)].join("\0")}`))],
+            [
+                recipient,
+                reasonWhen(
+                    at("RCPT", (_, seen) => `550 was ${seen[seen.indexOf("AUTH LOGIN") + 2]}`),
+                    { login: "LOGIN" },
+                ),
+            ],
+            [sender, reasonWhen(at("MAIL", () => "550 user logged in with hunter2"))],
+            [sender, reasonWhen(at("MAIL", () => "550 user logged in with HUNTER2"))],
+            [sender, reasonWhen(at("MAIL", () => split("hunter2", 2)))],
+            [
+                sender,
+                // A byte that is not UTF-8 makes nodemailer read the whole reply as Latin-1.
+                reasonWhen(
+                    at("MAIL", () => "550 пароль \ud800"),
+                    { password: "пароль" },
+                ),
+            ],
+            [sender, reasonWhen(at("AUTH", (line) => `235 ok\r\n550 session was <${line}>`))],
+        ];
+        expect(await Promise.all(cases.map(([, said]) => said))).toEqual(cases.map(([is]) => is));
+    });
+
+    it("does not quote a reply to the message, which can hold a reset link", async () => {
+        const text = "https://up.test/reset?token=RESET-TOKEN";
+        const message = "the mail server refused the message (554)";
+        expect(
+            await reasonWhen(
+                at("DATA", () => `554 no: ${text}`),
+                { text },
+            ),
+        ).toBe(message);
+        expect(
+            await reasonWhen(
+                at(".", (_, seen) => `554 spam: ${seen.find((l) => l.includes("RESET"))}`),
+                { text },
+            ),
+        ).toBe(message);
+    });
+
+    it("keeps a quoted reply short and free of control characters", async () => {
+        const said = await reasonWhen(
+            at("RCPT", () => `550 no\0 such\x1b[31m ${"x".repeat(200_000)}`),
+        );
+        expect(said).toContain("550 no");
+        expect(said.length).toBe(300);
+        expect(said).not.toMatch(/\p{C}/u);
+        const long = `${"o".repeat(60)}@y.co`;
+        const many = await reasonWhen(at("RCPT", () => `550 ${`<${long}> `.repeat(2000)}`));
+        expect(many).toContain("<o***@y.co> <o***@y.co>");
+        expect(many).not.toContain("oo");
     });
 });

@@ -70,23 +70,55 @@ export interface MailerOptions {
 
 const TTL_MS = 30_000;
 
-// A reply about the connection or the login can repeat the password, so only these are quoted.
-const QUOTED_REPLIES = ["MAIL FROM", "RCPT TO", "DATA"];
-const ADDRESS = /[^\s<>()"',;:]+@[^\s<>()"',;:]+/g;
+const REFUSED: Record<string, string> = {
+    "MAIL FROM": "the sender",
+    "RCPT TO": "the recipient",
+    DATA: "the message",
+};
+// It starts only where a word does: a match tried at every letter takes minutes on a very long reply.
+const ADDRESS = /(?<![^\s<>()"',;:])[^\s<>()"',;:]+@[^\s<>()"',;:]+/g;
+const MAX_REASON = 300;
 
-/** Why a mail was not sent, fit for the log: no password, and addresses masked. */
-function failureReason(cause: unknown): string {
-    if (!(cause instanceof Error)) return "the mail could not be sent";
+const base64 = (text: string) => Buffer.from(text).toString("base64");
+
+/** Whether a mail server's reply holds the password, or four characters of it in a row, as typed or as a login sends it. */
+function repeatsPassword(reply: string, { user, password }: Smtp): boolean {
+    if (!password) return false;
+    const bare = (text: string) => text.replace(/[\s\p{C}]/gu, "").toLowerCase();
+    const said = bare(reply.replace(/^\d{3}[- ]/gm, ""));
+    return [
+        password,
+        // How nodemailer reads a reply that is not all UTF-8.
+        Buffer.from(password).toString("latin1"),
+        base64(password),
+        base64(`\0${user}\0${password}`),
+    ].some((sent) => {
+        const text = bare(sent);
+        for (let i = 0; i === 0 || i + 4 <= text.length; i++)
+            if (said.includes(text.slice(i, i + 4))) return true;
+        return false;
+    });
+}
+
+/** Why a mail was not sent, fit for the log and the database: no password, nothing of the mail, addresses masked. */
+function failureReason(cause: unknown, smtp: Smtp): string {
     const {
+        message,
         response,
         responseCode,
         command = "",
     } = cause as Error & { response?: string; responseCode?: number; command?: string };
-    if (response && !QUOTED_REPLIES.includes(command)) {
-        const what = command.startsWith("AUTH") ? "the login" : "the connection";
-        return `the mail server refused ${what}${responseCode ? ` (${responseCode})` : ""}`;
+    // Only these come after the login and before the mail, whose text can hold a reset link.
+    const quotable = command === "MAIL FROM" || command === "RCPT TO";
+    if (response && (!quotable || repeatsPassword(response, smtp))) {
+        const what = command.startsWith("AUTH") ? "the login" : REFUSED[command];
+        return `the mail server refused ${what ?? "the connection"}${responseCode ? ` (${responseCode})` : ""}`;
     }
-    return cause.message.replace(ADDRESS, maskEmail);
+    // Postgres refuses a NUL.
+    return message
+        .replace(ADDRESS, maskEmail)
+        .replace(/\p{C}+/gu, " ")
+        .slice(0, MAX_REASON);
 }
 
 export function createMailer({
@@ -155,9 +187,14 @@ export function createMailer({
                 if (error) throw new Error(error);
                 if (!config)
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
-                await deliver(config, mail);
+                await deliver(config, mail).catch((cause) => {
+                    throw new Error(failureReason(cause, config));
+                });
             },
-            catch: (cause) => new NotifyFailed({ reason: failureReason(cause) }),
+            catch: (cause) =>
+                new NotifyFailed({
+                    reason: cause instanceof Error ? cause.message : "the mail could not be sent",
+                }),
         });
     return {
         layer: Layer.succeed(Mailer, { send }),
