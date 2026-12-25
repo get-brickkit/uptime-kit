@@ -32,7 +32,7 @@ export const workspace = uptime.action({
                 .orderBy(asc(member.createdAt)),
         );
         const smtp = yield* Smtp;
-        const mail = yield* Effect.promise(() => smtp.configured());
+        const mail = yield* Effect.promise(() => smtp.ready());
         const current = orgs.find((o) => o.id === org.id)!;
         return { userId: me.id, org: current, role: org.role, orgs, mail };
     },

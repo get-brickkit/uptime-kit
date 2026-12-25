@@ -14,6 +14,7 @@ import {
     pushOverdue,
     reminderDue,
     statusAccepted,
+    storable,
     utcDay,
     type Window,
 } from "./logic";
@@ -217,8 +218,10 @@ export function createChecks(deps: {
             return yield* record(m, yield* judge(m), now);
         });
 
-    const record = (m: MonitorRow, outcome: Outcome, now = Date.now()) =>
+    const record = (m: MonitorRow, seen: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
+            // The error can quote a push message or an answer. One that is not stored is a failure that is lost.
+            const outcome = { ...seen, error: seen.error && storable(seen.error) };
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
             yield* q(() =>
