@@ -19,11 +19,11 @@ const CUSTOM_DOMAIN =
     "Point your status page's own address here: add the TXT record the import report shows (it is also on the status page's settings), add a CNAME from the address (such as status.example.com) to this server's host name, then press Verify on the page. Until it is verified the page is served at `/status/<slug>`.";
 
 const COMMON_STEPS = (tool: string, upload: string): string[] => [
-    "Sign in to Wakebird and open Import in the sidebar.",
+    "Sign in to Wakebird and press Import on the Monitors page.",
     `Choose ${tool}, ${upload}, and press Read the file.`,
     "Check the preview: what will be created, what is left out and why, and the warnings. Nothing is created yet.",
     "Press Import now. Only owners and admins can. The report lists what was created, what already existed, and anything that failed.",
-    "Open each channel and press Test to make sure alerts reach you, then switch your old tool off.",
+    "Choose Send test on each channel, under Notifications, to make sure alerts reach you, then switch your old tool off.",
 ];
 
 export const GUIDES: readonly Guide[] = [
@@ -33,8 +33,8 @@ export const GUIDES: readonly Guide[] = [
         summary:
             "Bring your monitors, alert channels, status pages, maintenance and 90 days of history from a backup or kuma.db.",
         why: [
-            "Nothing to host, patch or back up: Wakebird runs checks and keeps the history for you, or you can self-host it with Postgres.",
-            "Accounts and teams from the start: owners, admins and members, passkeys, and API keys for scripts.",
+            "Checks from several places: a monitor is down only when most of its locations fail, or any or all if you choose so, and the alert says where.",
+            "Accounts and teams: owners, admins and members, passkeys, and API keys for scripts.",
             "An MCP endpoint, so an agent can set up monitors, move you over from your old tool and write status updates.",
         ],
         mapping: [
@@ -118,7 +118,7 @@ export const GUIDES: readonly Guide[] = [
             "Individual heartbeats, response time history and past incidents. Daily uptime carries over, per-check detail does not.",
             "Email settings: Wakebird sends mail from its own server, so only the recipient is kept.",
             "A custom webhook body, status page logos, certificate alerts (add a certificate monitor).",
-            "Checks run no more often than the plan's minimum: faster monitors are slowed to it and the report says so.",
+            "Checks run at most every 20 seconds: faster monitors are slowed to that and the report says so.",
         ],
         mcp: 'Ask your agent: "import my Uptime Kuma backup". It reads the JSON, shows a dry run first, then imports. A kuma.db is too large for a message: use the Import page.',
     },
@@ -200,7 +200,7 @@ export const GUIDES: readonly Guide[] = [
             "Endpoints with a scheme Wakebird cannot check are listed as left out.",
             'Conditions with no equivalent are dropped with a warning. An exact body match becomes "contains".',
             "Gatus stores no history that can be read from the config, so charts start empty.",
-            "Checks run no more often than the plan's minimum, so a 10 second interval is slowed to it.",
+            "Checks run at most every 20 seconds, so a 10 second interval is slowed to that.",
         ],
         mcp: 'Ask your agent: "import my Gatus config", and paste or point it at config.yaml. It shows a dry run, then imports once you agree.',
     },
@@ -227,7 +227,7 @@ export const GUIDES: readonly Guide[] = [
             ["DNS", "DNS monitor with the record type and resolver", "yes"],
             ["Heartbeat", "Push monitor, with a new push URL", "yes"],
             ["WebSocket", "WebSocket monitor", "yes"],
-            ["Interval in milliseconds", "Seconds, at least the plan's minimum", "yes"],
+            ["Interval in milliseconds", "Seconds, at least 20", "yes"],
             ["Group and tags", "Group and tags", "yes"],
             [
                 "Notifications: email, webhook, Slack, Discord, PagerDuty, Matrix, Telegram, ntfy",

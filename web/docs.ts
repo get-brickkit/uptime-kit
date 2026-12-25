@@ -890,7 +890,7 @@ Ask your agent: "Monitor https://example.com and https://api.example.com/health,
 
 ## Start an import
 
-- In the app, open Import from the sidebar. Choose the tool, add the file, review the plan, then apply it.
+- In the app, press Import on the Monitors page. Choose the tool, add the file, review the plan, then apply it.
 - Or ask an agent to call \`import_config\`. A dry run shows the plan and the import creates it. See [MCP for agents](/docs/mcp).
 
 Importing needs an owner or admin. It works on a self-hosted server too.
