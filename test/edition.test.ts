@@ -8,7 +8,7 @@ import { createMailer, decryptSecret, encryptSecret, parseSmtpUrl } from "../src
 import { Mailer } from "../src/notify";
 import { instanceSettings } from "../src/schema";
 import { fakeNet, expectStatus, open, type Account } from "./helpers";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 
 const ADMIN = {
     ADMIN_EMAIL: "Admin@Example.com",
@@ -41,7 +41,7 @@ const smtp = {
     from: "Uptime <alerts@example.com>",
 };
 
-describe.skipIf(!hasDatabase)("editions", () => {
+describeDatabase("editions", () => {
     it("says what it is, and cloud sign-up stays open", async () => {
         const x = await open({ edition: "cloud" });
         const response = await x.send("/api/uptime/instance", "GET");
@@ -118,7 +118,7 @@ describe.skipIf(!hasDatabase)("editions", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("mail server settings", () => {
+describeDatabase("mail server settings", () => {
     it("stores the password sealed and never returns it", async () => {
         const { x, db, admin } = await server();
         const empty = await admin.call("/api/uptime/smtp-settings");

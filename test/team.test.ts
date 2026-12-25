@@ -1,8 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { expect, it } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Mailer } from "../src/notify";
 import { crudOf, expectStatus, open, type Account } from "./helpers";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 
 async function team() {
     const mails: { to: string; text: string }[] = [];
@@ -29,7 +29,7 @@ async function team() {
     return { x, owner, mails, invite, accept };
 }
 
-describe.skipIf(!hasDatabase)("teams", () => {
+describeDatabase("teams", () => {
     it("gives every account an organization it owns, and works in it", async () => {
         const x = await open();
         const a = await x.signUp("ann@example.com");

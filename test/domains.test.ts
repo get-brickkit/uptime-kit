@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { hasToken, txtName, normalizeDomain } from "../src/domains";
-import { hasDatabase } from "./db";
+import { describeDatabase } from "./db";
 import { expectStatus, open } from "./helpers";
 
 describe("domain names", () => {
@@ -26,7 +26,7 @@ describe("domain names", () => {
     });
 });
 
-describe.skipIf(!hasDatabase)("custom domains", () => {
+describeDatabase("custom domains", () => {
     it("serves a page on its domain only once the TXT record proves it, and only for one page", async () => {
         const records = new Map<string, string[][]>();
         const x = await open({ txt: async (name) => records.get(name) ?? [] });
