@@ -41,7 +41,10 @@ export interface ImportInput {
 
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8").decode(bytes);
 
-/** A channel whose settings cannot be saved is skipped with the reason, so the preview says what the import does. */
+/**
+ * A channel whose settings cannot be saved is skipped with the reason, so the preview says it too. Addresses are not
+ * looked up here: one that is private is refused by the import itself, as for a monitor.
+ */
 export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
     const plan = await readPlan(input, net);
     const channels = plan.channels.filter(({ name, kind, config }) => {

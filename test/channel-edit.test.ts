@@ -204,6 +204,11 @@ describe("the channel edit form", () => {
         expect(names(saved)).not.toContain("TestChannel");
     });
 
+    it("knows of a signing secret made a moment ago", () => {
+        const made = update(page(hook), Message.CreatedChannelSecret({ name: "n", secret: "s" }));
+        expect(names(made)).toEqual(["LoadAdmin"]);
+    });
+
     it("a late answer does not close or empty the form of another channel", () => {
         const other = { ...ntfy, id: "c2", name: "Second" };
         const m = save({ ...opened(ntfy), channels: [ntfy, other] }).model;

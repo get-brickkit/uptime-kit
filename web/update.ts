@@ -776,6 +776,7 @@ export const update = (model: Model, message: Message): Result =>
                 busy: model.busy.filter((b) => !b.startsWith("sign:")),
                 newKey: { name, secret },
             },
+            commands: [LoadAdmin()],
         }),
         ClickedToggleWindow: ({ id, active }) =>
             mutate(model, "form:list", "updateWindow", { id, data: { active } }),
