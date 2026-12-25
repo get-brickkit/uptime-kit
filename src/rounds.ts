@@ -24,7 +24,7 @@ import { timingOf } from "../web/shared/timing";
 import { isNoVote, type MonitorRow, type Outcome, type Target } from "./check";
 import type { uptimeEvents } from "./events";
 import type { LastFailure } from "./last-failure";
-import { DAY_MS, isDue, retryWait, storable } from "./logic";
+import { cut, DAY_MS, isDue, retryWait } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
 import { organization } from "./auth-schema";
 import { channels, checks, locationChecks, locations, monitors } from "./schema";
@@ -191,7 +191,7 @@ const columnsOf = (r: Outcome | Result) => ({
     status: r.status,
     latencyMs: r.latencyMs,
     certDaysLeft: r.certDaysLeft === null ? null : clamp(r.certDaysLeft),
-    error: r.error === null ? null : storable(r.error.slice(0, 200)),
+    error: r.error === null ? null : cut(r.error, 200),
     ...timingOf((part) => {
         const ms = r.timing?.[part];
         return typeof ms === "number" && ms >= 0 && ms <= 3_600_000 ? ms : null;

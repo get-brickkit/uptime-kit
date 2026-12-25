@@ -9,7 +9,7 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "./channels";
-import { listNames } from "./logic";
+import { cut, listNames, shorten } from "./logic";
 import { retryAfter } from "./pace";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
@@ -21,6 +21,8 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly permanent?: boolean;
     /** The service takes no more calls for now (429). It may say for how many ms, and that has no limit yet. */
     readonly limited?: { readonly waitMs: number | undefined };
+    /** The service does not take this message (400, 413 or 422), so something in it may be wrong. */
+    readonly rejected?: boolean;
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {
@@ -182,6 +184,16 @@ const appriseAnswer = (test: boolean, name: string) => (status: number, body: st
     return null;
 };
 
+/** Slack reads `<!channel>` and `<@U1>` as mentions, and asks for these three to be escaped. It shows them as they were. */
+const slackText = (text: string) =>
+    text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/**
+ * A name such as `@all` must not call anybody. These services have no switch for that, so a space without a width
+ * follows the sign. An email address stays as it is.
+ */
+const withoutMentions = (text: string) =>
+    text.replace(/(?<![\w.+-])@(?=\w)/g, "@\u200b").replace(/<(?=[!@]|users\/)/g, "<\u200b");
+
 export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
@@ -213,12 +225,13 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             return [{ url: c.url!, method: "POST", headers, body }];
         }
         case "slack":
+            return [json(c.url!, { text: slackText(text) })];
         case "mattermost":
         case "rocketchat":
         case "google_chat":
-            return [json(c.url!, { text })];
+            return [json(c.url!, { text: withoutMentions(text) })];
         case "discord":
-            return [json(c.url!, { content: text })];
+            return [json(c.url!, { content: text, allowed_mentions: { parse: [] } })];
         case "teams":
             return [
                 json(c.url!, {
@@ -249,7 +262,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             return [
                 json(`https://api.telegram.org/bot${c.botToken}/sendMessage`, {
                     chat_id: c.chatId,
-                    text,
+                    text: withoutMentions(text),
                     ...(c.threadId ? { message_thread_id: Number(c.threadId) || c.threadId } : {}),
                 }),
             ];
@@ -261,7 +274,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 event_action: "trigger",
                 dedup_key: key,
                 payload: {
-                    summary: notice.text.slice(0, 1000),
+                    summary: cut(notice.text, 1000),
                     source: notice.monitor?.name ?? notice.location?.name ?? "wakebird",
                     severity: test ? "info" : "critical",
                     timestamp: new Date(notice.at).toISOString(),
@@ -334,7 +347,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                     url: `${c.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(c.roomId!)}/send/m.room.message/${txn}`,
                     method: "PUT",
                     headers: { ...JSON_HEADERS, authorization: `Bearer ${c.accessToken}` },
-                    body: JSON.stringify({ msgtype: "m.text", body: text }),
+                    body: JSON.stringify({ msgtype: "m.text", body: text, "m.mentions": {} }),
                 },
             ];
         }
@@ -346,7 +359,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             const create = json(
                 `${api}/v2/alerts`,
                 {
-                    message: notice.title.slice(0, 130),
+                    message: cut(notice.title, 130),
                     alias,
                     description: notice.text,
                     priority: "P1",
@@ -432,7 +445,10 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
                 cause instanceof TargetRefused ||
                 (cause instanceof Error && cause.message.startsWith("answered"))
             )
-                return new NotifyFailed({ reason: cause.message });
+                return new NotifyFailed({
+                    reason: cause.message,
+                    rejected: /^answered HTTP (400|413|422)$/.test(cause.message),
+                });
             // The error's own words can hold the address or a header. Its code cannot.
             const code = (cause as { code?: unknown }).code;
             return new NotifyFailed({
@@ -567,64 +583,95 @@ export const upNotice = (
 
 const MOST_NAMES = 20;
 /** With the rest of the message it stays under 1,024 characters, the least that a service takes (Pushover). */
-const NAMES_LENGTH = 700;
+const MOST_TEXT = 1000;
 const NAME_LENGTH = 60;
 
-/** "a, b and 78 more". */
+/** "a, b and 78 more", and how many it names. */
 const shortList = (names: readonly string[], room: number) => {
     const shown: string[] = [];
     for (const name of names) {
-        const short = name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH - 1)}…` : name;
+        const short = shorten(name, NAME_LENGTH);
         if (shown.length === MOST_NAMES || (shown.length > 0 && short.length + 2 > room)) break;
         room -= short.length + 2;
         shown.push(short);
     }
     const rest = names.length - shown.length;
-    return rest > 0
-        ? `${shown.join(", ")} and ${rest} more`
-        : `${shown.slice(0, -1).join(", ")}${shown.length > 1 ? " and " : ""}${shown.at(-1)}`;
+    const text =
+        rest > 0
+            ? `${shown.join(", ")} and ${rest} more`
+            : `${shown.slice(0, -1).join(", ")}${shown.length > 1 ? " and " : ""}${shown.at(-1)}`;
+    return { text, count: shown.length };
 };
 const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
-/** One message about many monitors, each with where it is now. */
-export const manyNotice = (
-    { down, unreadable, up }: Record<"down" | "unreadable" | "up", readonly string[]>,
+const STATES = {
+    down: {
+        tag: "[DOWN]",
+        says: (n: number) => counted(n, "monitor is down", "monitors are down"),
+    },
+    unreadable: {
+        tag: "[NO ANSWER]",
+        says: (n: number) =>
+            counted(n, "status page cannot be read", "status pages cannot be read"),
+    },
+    up: {
+        tag: "[UP]",
+        says: (n: number) => counted(n, "monitor is back up", "monitors are back up"),
+    },
+    readable: {
+        tag: "[ANSWERS AGAIN]",
+        says: (n: number) =>
+            `${counted(n, "status page", "status pages")} can be read again, with no outage`,
+    },
+    quiet: {
+        tag: "[NO REPEAT]",
+        says: (n: number) =>
+            `${counted(n, "monitor", "monitors")} had alerts that were dropped without a repeat or a resolved notice. This does not mean that ${n === 1 ? "it is" : "they are"} back up`,
+    },
+};
+/** Where a monitor is now. `readable` and `quiet` end an outage too, and are no recovery. */
+export type MonitorState = keyof typeof STATES;
+const ORDER = Object.keys(STATES) as MonitorState[];
+
+/** Of the end of an outage. */
+export const endedAs = ({ note = "", reason = "" }: { note?: string; reason?: string } = {}) =>
+    isUnreadable(reason) ? "readable" : /(^|\. )Dropped after /.test(note) ? "quiet" : "up";
+
+/** One message about many monitors, each with where it is now. `named` are those it has the names of. */
+export const manyNotice = <T extends { name: string; state: MonitorState }>(
+    monitors: readonly T[],
     link: string,
     many: string,
     at: number,
-): Notice => {
-    const parts = [
-        {
-            names: down,
-            tag: "[DOWN]",
-            says: (n: number) => counted(n, "monitor is down", "monitors are down"),
-        },
-        {
-            names: unreadable,
-            tag: "[NO ANSWER]",
-            says: (n: number) =>
-                counted(n, "status page cannot be read", "status pages cannot be read"),
-        },
-        {
-            names: up,
-            tag: "[UP]",
-            says: (n: number) => counted(n, "monitor is back up", "monitors are back up"),
-        },
-    ].filter((part) => part.names.length > 0);
+): { notice: Notice; named: T[] } => {
+    const parts = ORDER.map((state) => ({
+        ...STATES[state],
+        state,
+        of: monitors.filter((m) => m.state === state),
+    })).filter((part) => part.of.length > 0);
+    const title = parts
+        .map((part) => `${part.tag} ${counted(part.of.length, "monitor", "monitors")}`)
+        .join(", ");
+    const begins = parts.map((part) => `${part.says(part.of.length)}: `);
+    const rest =
+        [title, ...begins, link].join("\n").length + parts.length * " and 1000 more.".length;
+    const lists = parts.map((part) =>
+        shortList(
+            part.of.map((m) => m.name),
+            (MOST_TEXT - rest) / parts.length,
+        ),
+    );
     return {
-        event: down.length + unreadable.length > 0 ? "monitor.down" : "monitor.up",
-        title: parts
-            .map(({ tag, names }) => `${tag} ${counted(names.length, "monitor", "monitors")}`)
-            .join(", "),
-        text: [
-            ...parts.map(
-                ({ says, names }) =>
-                    `${says(names.length)}: ${shortList(names, NAMES_LENGTH / parts.length)}.`,
-            ),
-            link,
-        ].join("\n"),
-        many,
-        at,
+        notice: {
+            event: parts.some(({ state }) => state === "down" || state === "unreadable")
+                ? "monitor.down"
+                : "monitor.up",
+            title,
+            text: [...lists.map(({ text }, i) => `${begins[i]}${text}.`), link].join("\n"),
+            many,
+            at,
+        },
+        named: parts.flatMap((part, i) => part.of.slice(0, lists[i]!.count)),
     };
 };
 

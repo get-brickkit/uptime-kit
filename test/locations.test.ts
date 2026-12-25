@@ -1687,10 +1687,12 @@ suite("a location that stops calling", () => {
             await x.db.delete(locations).where(eq(locations.id, bom.id));
             await x.sweep(later());
             await x.settle();
-            expect(tries).toBe(permanent ? 1 : 8);
+            // One that is not refused for good is tried for an hour.
+            if (permanent) expect(tries).toBe(1);
+            else expect(tries).toBeGreaterThan(8);
             const [row] = await crudOf(a, "channel").list();
             expect(row.lastFailure).toMatchObject({
-                reason: "refused",
+                reason: permanent ? "refused" : "refused, for an hour",
                 monitor: null,
                 location: { id: fra.id, name: "Frankfurt" },
             });

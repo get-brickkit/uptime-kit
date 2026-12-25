@@ -5,7 +5,7 @@ import { join, normalize, sep } from "node:path";
 import { Effect } from "effect";
 import { MAX_WEBHOOK_BYTES, parseWebhook } from "./alertmanager";
 import { badgeContent, badgeSvg, type BadgeKind } from "./badges";
-import { DAY_MS, storable } from "./logic";
+import { cut, DAY_MS, storable } from "./logic";
 import { pageLink, rssFeed } from "./pages";
 import { SYNC_PATH } from "./protocol";
 import { firstPaint } from "../web/shared/designs";
@@ -207,7 +207,7 @@ export function mountEndpoints(app: Brick.App, options: { staticDir?: string } =
                         latencyMs: ping > 0 ? Math.round(Math.min(ping, DAY_MS)) : 0,
                         certDaysLeft: null,
                         error: down
-                            ? storable(url.searchParams.get("msg") ?? "").slice(0, 200) ||
+                            ? cut(storable(url.searchParams.get("msg") ?? ""), 200) ||
                               "reported down"
                             : null,
                     },

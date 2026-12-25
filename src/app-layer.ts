@@ -42,6 +42,7 @@ export interface MonitorAppOptions {
     mailer?: Layer.Layer<Mailer>;
     edition?: Edition;
     sso?: Sso;
+    pace?: ReturnType<typeof makePace>;
 }
 
 export const editionFromEnv = (): Edition => {
@@ -111,7 +112,7 @@ export function appLayer(options: MonitorAppOptions = {}) {
         }),
     );
 
-    const pace = Layer.sync(Pace)(makePace);
+    const pace = Layer.sync(Pace)(() => options.pace ?? makePace());
 
     const auth = Layer.effect(Auth)(
         Effect.gen(function* () {

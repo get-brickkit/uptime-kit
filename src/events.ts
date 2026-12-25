@@ -1,11 +1,15 @@
 import { Schema } from "effect";
 
-/** Set in the outbox when an alert waits for one channel of its monitor. See src/waiting-alerts.ts. */
-const channelId = Schema.optional(Schema.String);
+/** Set in the outbox when an alert waits for one channel of its monitor. See `AlertPayload` in src/waiting-alerts.ts. */
+const waiting = {
+    channelId: Schema.optional(Schema.String),
+    alone: Schema.optional(Schema.Boolean),
+    notBefore: Schema.optional(Schema.Number),
+};
 
 export const uptimeEvents = {
     monitorDown: Schema.Struct({
-        channelId,
+        ...waiting,
         orgId: Schema.String,
         monitorId: Schema.String,
         name: Schema.String,
@@ -17,7 +21,7 @@ export const uptimeEvents = {
         replaces: Schema.optional(Schema.Boolean),
     }),
     monitorReminder: Schema.Struct({
-        channelId,
+        ...waiting,
         orgId: Schema.String,
         monitorId: Schema.String,
         name: Schema.String,
@@ -62,7 +66,7 @@ export const uptimeEvents = {
         at: Schema.Number,
     }),
     monitorUp: Schema.Struct({
-        channelId,
+        ...waiting,
         orgId: Schema.String,
         monitorId: Schema.String,
         name: Schema.String,

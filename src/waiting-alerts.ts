@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, sql, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import { q } from "./services/uptime/shared";
 import { notificationLog } from "./services/uptime/tables/notification-log.table";
@@ -7,7 +7,8 @@ import { outbox } from "./services/uptime/tables/outbox.table";
 /**
  * Alerts that wait stay in Brick's outbox. Waiting there takes none of its slots, so a slow channel holds up nobody. An
  * event is one row for all channels of its monitor. A channel that has to wait or that failed gets a row of its own,
- * with its own tries, or takes over the row when it is the only one.
+ * with its own tries, or takes over the row when it is the only one. Those that wait are due far in the future, and
+ * whoever is done with the channel wakes one of them.
  */
 export interface AlertPayload {
     orgId: string;
@@ -23,18 +24,19 @@ export interface AlertPayload {
     durationMs: number;
     /** Only for this channel. */
     channelId?: string;
+    /** A service took no message that named this one among others, so it goes by itself. */
+    alone?: boolean;
+    /** Not woken before: some of the Apprise URLs got it, and the others get their next try then. */
+    notBefore?: number;
 }
 export interface WaitingAlert {
     id: string;
     name: string;
     payload: AlertPayload;
     attempts: number;
-    availableAt?: Date;
 }
 /** Postgres takes 65,535 values in one statement. */
 const MOST_AT_ONCE = 5000;
-/** Older than this, an alert that is still refused is given up. */
-export const GIVE_UP_MS = 60 * 60_000;
 
 /** What an alert to a channel is logged under. A row of its own has it as its id. */
 export const alertKey = (id: string, channelId: string) =>
@@ -44,50 +46,57 @@ const mine = (row: Pick<WaitingAlert, "id" | "attempts">) =>
     // The number of tries too: after a slow minute, the row can be in the hands of another server.
     and(eq(outbox.id, row.id), eq(outbox.status, "claimed"), eq(outbox.attempts, row.attempts));
 
-/** Puts an alert back until `at`. Brick counts a try when it hands an event out, and here none was made. */
+/** What becomes of an alert that was not told. */
+export interface Later {
+    at: number;
+    /** This try is used up. Brick counts one when it hands an event out, also when none was made. */
+    counts: boolean;
+    reason?: string;
+    /** No try is left. */
+    dead?: boolean;
+    set?: Pick<AlertPayload, "alone" | "notBefore">;
+}
+const attemptsAfter = (row: Pick<WaitingAlert, "attempts">, { counts }: Later) =>
+    counts ? row.attempts : row.attempts - 1;
+
+/** Puts an alert back into the outbox. */
 export const putBack = (
     db: any,
     row: Pick<WaitingAlert, "id" | "attempts">,
-    at: number,
+    later: Later,
     channelId?: string,
 ) =>
     q(() =>
         db
             .update(outbox)
             .set({
-                status: "pending",
+                status: later.dead ? "dead" : "pending",
                 claimedAt: null,
-                attempts: row.attempts - 1,
-                availableAt: new Date(at),
-                ...(channelId === undefined
-                    ? {}
-                    : {
-                          payload: sql`${outbox.payload} || jsonb_build_object('channelId', ${channelId}::text)`,
-                      }),
+                attempts: attemptsAfter(row, later),
+                availableAt: new Date(later.at),
+                ...(later.reason === undefined ? {} : { lastError: later.reason }),
+                payload: sql`${outbox.payload} || ${JSON.stringify({ ...(channelId === undefined ? {} : { channelId }), ...later.set })}::jsonb`,
             })
             .where(mine(row)),
     );
 
-/** Gives one channel of an event a row of its own. `failed`: this try is used up. */
+/** Gives one channel of an event a row of its own. */
 export const handOver = (
     db: any,
     row: Pick<WaitingAlert, "id" | "attempts">,
     channelId: string,
-    at: number,
-    failed?: { reason: string; dead: boolean },
-) => {
-    const attempts = failed ? row.attempts : row.attempts - 1;
-    const status = failed?.dead ? "dead" : "pending";
-    return q(() =>
+    later: Later,
+) =>
+    q(() =>
         db.execute(sql`
             insert into ${outbox} (id, event_id, listener, name, payload, trace_id, source, occurred_at, status, attempts, last_error, available_at)
             select ${alertKey(row.id, channelId)}::text, event_id, listener, name,
-                   payload || jsonb_build_object('channelId', ${channelId}::text), trace_id, source, occurred_at,
-                   ${status}::text, ${attempts}::int, ${failed?.reason ?? null}::text, ${new Date(at).toISOString()}::timestamptz
+                   payload || ${JSON.stringify({ channelId, ...later.set })}::jsonb, trace_id, source, occurred_at,
+                   ${later.dead ? "dead" : "pending"}::text, ${attemptsAfter(row, later)}::int, ${later.reason ?? null}::text,
+                   ${new Date(later.at).toISOString()}::timestamptz
             from ${outbox} where id = ${row.id}
             on conflict (id) do nothing`),
     );
-};
 
 /** The channels of an event that have a row of their own already, from a try that was cut off. */
 export const handedOver = (db: any, id: string, channelIds: readonly string[]) =>
@@ -116,7 +125,7 @@ const older = (
         where o.listener = 'notify' and o.status in ('pending', 'claimed') and ${which} and o.id <> ${except}::text
           and o.payload->>'monitorId' = ${monitorId} and (o.payload->>'at')::numeric < ${at}
           and coalesce(o.payload->>'channelId', ${channelId}::text) = ${channelId}::text
-          and exists (select 1 from monitors m where m.id = o.payload->>'monitorId' and jsonb_exists(m.channel_ids, ${channelId}::text))
+          and (select jsonb_exists(m.channel_ids, ${channelId}::text) from monitors m where m.id = ${monitorId})
           and not exists (
               select 1 from notification_log l
               where l.id in (${sql.join(
@@ -169,17 +178,82 @@ export const olderNoticeWaits = (db: any, id: string, locationId: string, at: nu
         return rows.length > 0;
     });
 
+const waitsFor = (channelId: string, now: number) =>
+    and(
+        eq(outbox.listener, "notify"),
+        eq(outbox.status, "pending"),
+        sql`${outbox.payload}->>'channelId' = ${channelId}`,
+        sql`coalesce((${outbox.payload}->>'notBefore')::numeric, 0) <= ${now}::numeric`,
+    )!;
+
 /**
- * Takes the alerts that wait for a channel, when there are at least `least`. It claims them as Brick does, so no other
- * server sends them, and Brick hands them out again if this server dies.
+ * Wakes one of the alerts that wait for a channel, and says whether any waits. An alert that was tried comes after the
+ * others, and else chance decides, so that one which the service never takes cannot hold up the rest. Of a monitor, the
+ * oldest goes first.
+ */
+export const wakeOne = (db: any, channelId: string, at: number) =>
+    q(async () => {
+        const waiting = waitsFor(channelId, at);
+        const [row] = await db.execute(sql`
+            with pick as (
+                select ${outbox.payload}->>'monitorId' as monitor from ${outbox} where ${waiting}
+                order by ${outbox.attempts}, random() limit 1
+            ), woken as (
+                update ${outbox} set available_at = ${new Date(at).toISOString()}::timestamptz
+                where ${outbox.status} = 'pending' and ${outbox.id} = (
+                    select ${outbox.id} from ${outbox} where ${waiting}
+                    and ${outbox.payload}->>'monitorId' = (select monitor from pick)
+                    order by (${outbox.payload}->>'at')::numeric limit 1
+                )
+            )
+            select count(*)::int as found from pick`);
+        return row.found > 0;
+    });
+
+/** Keeps the alerts asleep that would come before the channel may be asked again. */
+export const holdBack = (db: any, channelId: string, until: number) =>
+    q(() =>
+        db
+            .update(outbox)
+            .set({
+                availableAt: sql`${new Date(until + 2 * 60_000).toISOString()}::timestamptz + random() * interval '1 minute'`,
+            })
+            .where(
+                and(waitsFor(channelId, until), lt(outbox.availableAt, new Date(until + 30_000))),
+            ),
+    );
+
+/** Gives up the alerts from `before` that wait for a channel. */
+export const giveUp = (db: any, channelId: string, before: number, reason: string) =>
+    q((): Promise<Pick<WaitingAlert, "id" | "payload">[]> =>
+        db
+            .update(outbox)
+            .set({ status: "dead", lastError: reason })
+            .where(
+                and(
+                    waitsFor(channelId, Number.MAX_SAFE_INTEGER),
+                    sql`(${outbox.payload}->>'at')::numeric <= ${before}::numeric`,
+                ),
+            )
+            .returning({ id: outbox.id, payload: outbox.payload }),
+    );
+
+/**
+ * Takes alerts that wait for a channel. It claims them as Brick does, so no other server sends them, and Brick hands
+ * them out again if this server dies.
  */
 export const takeWaiting = (
     db: any,
     channelId: string,
-    /** The one that will speak for them. */
-    self: string,
-    least: number,
     claimedAt: Date,
+    options:
+        | {
+              /** The one that will speak for them all in one message. */
+              speaker: string;
+              least: number;
+          }
+        /** Each goes by itself, so none may have an older one about its monitor. */
+        | { most: number },
 ) =>
     q(async (): Promise<WaitingAlert[]> =>
         db.transaction(async (tx: any) => {
@@ -189,20 +263,34 @@ export const takeWaiting = (
                 monitorId: sql`${outbox.payload}->>'monitorId'`,
                 at: sql`(${outbox.payload}->>'at')::float8`,
             };
+            const speaks = "speaker" in options;
+            const self = speaks ? options.speaker : "";
+            // One message can hold both, unless the older one is not in it.
+            const which = speaks
+                ? sql`(o.status = 'claimed' or not o.payload ? 'channelId' or o.payload ? 'alone')`
+                : sql`true`;
+            const waits = waitsFor(channelId, claimedAt.getTime());
             const waiting = and(
-                eq(outbox.listener, "notify"),
-                eq(outbox.status, "pending"),
-                sql`${outbox.payload}->>'channelId' = ${channelId}`,
-                sql`not ${older(channelId, sql`${outbox.payload}->>'monitorId'`, sql`(${outbox.payload}->>'at')::numeric`, sql`(o.status = 'claimed' or not o.payload ? 'channelId')`, self)}`,
+                waits,
+                speaks
+                    ? sql`not ${outbox.payload} ? 'alone'`
+                    : // To look for an older one is slow for thousands, so only the next few are looked at.
+                      sql`${outbox.id} = any(array(
+                          select id from ${outbox} where ${waits} order by attempts, seq limit ${options.most * 3}::int
+                      ))`,
+                sql`not ${older(channelId, sql`${outbox.payload}->>'monitorId'`, sql`(${outbox.payload}->>'at')::numeric`, which, self)}`,
             );
             const locked: Row[] = await tx
                 .select(fields)
                 .from(outbox)
                 .where(waiting)
-                .limit(MOST_AT_ONCE)
+                .orderBy(outbox.attempts, outbox.seq)
+                .limit(speaks ? MOST_AT_ONCE : options.most)
                 .for("update", { skipLocked: true });
             // Brick is taking these right now, so what is newer about the same monitor has to come after them.
-            const seen: Row[] = await tx.select(fields).from(outbox).where(waiting);
+            const seen: Row[] = speaks
+                ? await tx.select(fields).from(outbox).where(waiting)
+                : locked;
             const ids = new Set(locked.map((row) => row.id));
             const taken = new Map<string, number>();
             for (const { id, monitorId, at } of seen)
@@ -213,7 +301,7 @@ export const takeWaiting = (
             const rows = locked.filter(
                 (row) => still.has(row.id) && row.at < (taken.get(row.monitorId) ?? Infinity),
             );
-            if (rows.length < least) return [];
+            if (rows.length < (speaks ? options.least : 1)) return [];
             return tx
                 .update(outbox)
                 .set({
@@ -232,7 +320,6 @@ export const takeWaiting = (
                     name: outbox.name,
                     payload: outbox.payload,
                     attempts: outbox.attempts,
-                    availableAt: outbox.availableAt,
                 });
         }),
     );
@@ -271,38 +358,25 @@ export const logAll = (db: any, channelId: string, told: readonly WaitingAlert[]
 /** Ends the claim of `takeWaiting` on some of its rows, unless another server took them over meanwhile. */
 export const release = (
     db: any,
-    rows: readonly WaitingAlert[],
+    rows: readonly Pick<WaitingAlert, "id">[],
     claimedAt: Date,
-    outcome:
-        | { status: "delivered" }
-        | { status: "dead"; reason: string }
-        /** `counts`: the try is used up, and the wait doubles with each. */
-        | { status: "pending"; at: number; reason: string; counts: boolean }
-        /** Its next try was not due yet, so this one did not count and that one stays. */
-        | { status: "pending"; at: null },
+    outcome: "delivered" | Later,
 ) => {
     if (rows.length === 0) return Effect.void;
     const set =
-        outcome.status === "delivered"
-            ? { deliveredAt: new Date(), lastError: null }
-            : outcome.status === "dead"
-              ? { lastError: outcome.reason }
-              : outcome.at === null
-                ? { attempts: sql`${outbox.attempts} - 1` }
-                : outcome.counts
-                  ? {
-                        lastError: outcome.reason,
-                        availableAt: sql`${new Date(outcome.at).toISOString()}::timestamptz + interval '1 second' * power(2, ${outbox.attempts} - 1)`,
-                    }
-                  : {
-                        lastError: outcome.reason,
-                        availableAt: new Date(outcome.at),
-                        attempts: sql`${outbox.attempts} - 1`,
-                    };
+        outcome === "delivered"
+            ? { status: "delivered", deliveredAt: new Date(), lastError: null }
+            : {
+                  status: outcome.dead ? "dead" : "pending",
+                  availableAt: new Date(outcome.at),
+                  ...(outcome.reason === undefined ? {} : { lastError: outcome.reason }),
+                  ...(outcome.counts ? {} : { attempts: sql`${outbox.attempts} - 1` }),
+                  payload: sql`${outbox.payload} || ${JSON.stringify(outcome.set ?? {})}::jsonb`,
+              };
     return q(() =>
         db
             .update(outbox)
-            .set({ status: outcome.status, claimedAt: null, ...set })
+            .set({ ...set, claimedAt: null })
             .where(
                 and(
                     inArray(

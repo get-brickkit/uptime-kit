@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import * as Brick from "@brickkit/core";
-import { eq } from "drizzle-orm";
+import { and, eq, lte, min } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
@@ -11,6 +11,7 @@ import { jwks, member } from "../src/auth-schema";
 import { outbox } from "../src/schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
+import { makePace } from "../src/pace";
 import { Probe, ProbeFailed } from "../src/probe";
 import type { Timing } from "../web/shared/timing";
 import { Auth, Checks, Db } from "../src/services/uptime/context";
@@ -141,6 +142,8 @@ export async function open(
     const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
+    let ahead = 0;
+    const pace = makePace(() => Date.now() + ahead);
     const { dispatch, staticDir, clientIp: given, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
@@ -155,6 +158,7 @@ export async function open(
                 probe: fakeProbe(w),
                 notifier: notifier.layer,
                 net: fakeNet({}, () => true),
+                pace,
                 ...layerOptions,
             }),
             ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ DATABASE_URL: databaseUrl }), {
@@ -237,23 +241,57 @@ export async function open(
             url: "https://site.test/",
             ...fields,
         });
+    /** Time passes for the pace of the channels, and all that waits is due. */
+    const later = async (ms: number) => {
+        ahead += ms;
+        await made.db
+            .update(outbox)
+            .set({ availableAt: new Date() })
+            .where(eq(outbox.status, "pending"));
+        await made.app.events!.drain();
+    };
+    /** Time passes until the first of the alerts that wait is due, and no longer. */
+    const next = async () => {
+        const pending = eq(outbox.status, "pending");
+        const [{ at }] = await made.db
+            .select({ at: min(outbox.availableAt) })
+            .from(outbox)
+            .where(pending);
+        if (at === null) return;
+        ahead = Math.max(ahead, at.getTime() - Date.now());
+        await made.db
+            .update(outbox)
+            .set({ availableAt: new Date() })
+            .where(and(pending, lte(outbox.availableAt, at)));
+        await made.app.events!.drain();
+    };
     const settle = async () => {
-        // A chat channel takes five calls in three seconds, so its eight tries need more.
-        for (const end = performance.now() + 10_000; performance.now() < end;) {
-            // An alert that waits for its next try or its channel does not have to here.
-            await made.db
-                .update(outbox)
-                .set({ availableAt: new Date() })
-                .where(eq(outbox.status, "pending"));
-            await made.app.events!.drain();
+        // A channel that fails is given up after an hour, and each of these is a minute of it.
+        for (let round = 0; round < 1000; round++) {
+            await later(round === 0 ? 0 : 60_000);
             const counts = await made.app.events!.counts();
-            if (!counts.pending && !counts.claimed) return;
+            if (!counts.pending && !counts.claimed) {
+                ahead = 0;
+                return;
+            }
             await new Promise((resolve) => setTimeout(resolve, 3));
         }
         throw new Error("deliveries did not settle");
     };
     const rows = (table: unknown) => made.db.select().from(table);
-    const result = { ...made, world: w, notifier, send, signUp, signIn, addMonitor, settle, rows };
+    const result = {
+        ...made,
+        world: w,
+        notifier,
+        send,
+        signUp,
+        signIn,
+        addMonitor,
+        later,
+        next,
+        settle,
+        rows,
+    };
     opened.push(app);
     return result;
 }

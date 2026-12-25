@@ -17,6 +17,7 @@ import {
     type Plan,
     type PlanChannel,
 } from "./import-plan";
+import { cut } from "./logic";
 import { MAX_PATTERN } from "./regex";
 import { DNS_TYPES, JSON_OPS } from "./schema";
 import type { MonitorSpec } from "./writes";
@@ -561,7 +562,7 @@ export function parseGatusConfig(yamlText: string): Plan {
                 plan.monitors.push({
                     ref: `e:${i}:cert`,
                     spec: {
-                        name: `${name} certificate`.slice(0, 100),
+                        name: cut(`${name} certificate`, 100),
                         type: "cert",
                         url,
                         certWarnDays: certDays,

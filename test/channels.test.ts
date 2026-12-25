@@ -61,6 +61,7 @@ describe("what each kind sends", () => {
 
     it("discord posts content", () => {
         expect(body(only(cfg("discord", { url: "https://d.test/h" }), down))).toEqual({
+            allowed_mentions: { parse: [] },
             content: text,
         });
     });
@@ -165,7 +166,7 @@ describe("what each kind sends", () => {
             `https://m.test/_matrix/client/v3/rooms/${encodeURIComponent("!room:m.test")}/send/m.room.message/uk-monitor.down-m1-${AT}`,
         );
         expect(o.headers).toEqual({ ...JSON_TYPE, authorization: "Bearer syt" });
-        expect(body(o)).toEqual({ msgtype: "m.text", body: text });
+        expect(body(o)).toEqual({ msgtype: "m.text", body: text, "m.mentions": {} });
         expect(only(c, down).url).toBe(o.url);
         expect(only(c, up).url).not.toBe(o.url);
     });

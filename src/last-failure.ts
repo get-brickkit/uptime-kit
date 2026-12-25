@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Clock, Effect, Exit, Schema } from "effect";
 import { isDeepStrictEqual } from "node:util";
+import { shorten } from "./logic";
 import type { NotifyFailed } from "./notify";
 import { q } from "./services/uptime/shared";
 import { channels } from "./services/uptime/resources/channel/channels.table";
@@ -22,11 +23,11 @@ export type LastFailure = typeof LastFailure.Type;
 type Channel = typeof channels.$inferSelect;
 /**
  * `url` counts from 1 in a channel that sends to several, and is 0 in any other. `refused` is a part that an earlier
- * try was refused for good, so this one left it out. `limited` is a part that goes out later and uses up no try.
+ * try was refused for good, so this one left it out.
  */
 export type Part = {
     url: number;
-    result: "sent" | "skipped" | "refused" | "limited" | NotifyFailed;
+    result: "sent" | "skipped" | "refused" | NotifyFailed;
 };
 
 export const ALERT_ATTEMPTS = 8;
@@ -84,12 +85,12 @@ const reasonOf = (failed: readonly { url: number; result: NotifyFailed }[]) => {
         .sort((a, b) => a.url - b.url)
         .map(({ url, result }) => (url ? `URL ${url}: ${result.reason}` : result.reason));
     const text = [...new Set(reasons)].join("; ");
-    return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
+    return shorten(text, MAX_REASON);
 };
 
 /**
- * Runs one try of an alert to one channel, or to the owners. A failure is saved only when no try is left or the refusal
- * is final, so a hiccup that a retry repairs is never shown.
+ * Runs one try of an alert to one channel, or to the owners. A failure is saved only when no try is left, the refusal is
+ * final or the channel has failed for a while, so a hiccup that a retry repairs is never shown.
  */
 export const keepLastFailure = <P extends Part, E, R>(
     db: any,
@@ -100,6 +101,8 @@ export const keepLastFailure = <P extends Part, E, R>(
     keys: readonly string[],
     about: Pick<LastFailure, "monitor" | "location">,
     send: Effect.Effect<readonly P[], E, R>,
+    /** What to add to the reason of a failure that is to be shown. Null: not yet. */
+    shown: () => string | null = () => (attempt >= ALERT_ATTEMPTS ? "" : null),
 ) => {
     const last = attempt >= ALERT_ATTEMPTS;
     const fail = (reason: string) =>
@@ -119,15 +122,14 @@ export const keepLastFailure = <P extends Part, E, R>(
             const failed = parts.flatMap(({ url, result }) =>
                 typeof result === "string" ? [] : [{ url, result }],
             );
+            const final = shown();
             if (failed.length === 0)
                 return parts.some((p) => p.result === "sent") &&
-                    !parts.some((p) => p.result === "refused" || p.result === "limited")
+                    !parts.some((p) => p.result === "refused")
                     ? save(null)
                     : Effect.void;
-            // With one that is limited, this try does not count.
-            const final = last && !parts.some((p) => p.result === "limited");
-            const lost = final ? failed : failed.filter((p) => p.result.permanent);
-            return lost.length > 0 ? fail(reasonOf(lost)) : Effect.void;
+            const lost = final === null ? failed.filter((p) => p.result.permanent) : failed;
+            return lost.length > 0 ? fail(reasonOf(lost) + (final ?? "")) : Effect.void;
         }),
         // The dispatcher interrupts a try that takes too long, and gives the delivery up after the last one.
         Effect.onExit((exit) => (last && Exit.isFailure(exit) ? cutOff : Effect.void)),

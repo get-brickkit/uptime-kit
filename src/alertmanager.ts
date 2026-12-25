@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import { storable } from "./logic";
+import { cut, storable } from "./logic";
 import { MAX_PATTERN, REGEX_TIMEOUT_MS, testRegexAll } from "./regex";
 
 export const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
@@ -37,7 +37,6 @@ export interface Alert {
     readonly endsAt: number | null;
 }
 
-export const cut = (text: string, length: number) => storable(text.slice(0, length));
 const time = (text: string | undefined): number | null => {
     const ms = Date.parse(text ?? "");
     return ms > 0 ? ms : null;
