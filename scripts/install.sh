@@ -29,7 +29,7 @@ env_lines() {
             return 0
         }
         quote != "" { print NR, "+"; if (closes($0)) quote = ""; next }
-        !match($0, /^[ \t]*(export[ \t]+)?[A-Za-z0-9_.-]+[ \t]*[=:][ \t]*/) { print NR, "-"; next }
+        !match($0, /^[ \t]*(export[ \t]+)?[^ \t=:#]+[ \t]*[=:][ \t]*/) { print NR, "-"; next }
         {
             value = substr($0, RLENGTH + 1)
             name = $0
@@ -46,6 +46,13 @@ env_lines() {
             exit 1
         }' "$ENV_FILE"
 }
+# Left behind only when an earlier run could not finish writing .env, which may have lost its secrets.
+if [ -e "$ENV_FILE.new" ]; then
+    echo "An earlier run stopped while it saved your settings. All of them are in $DIR/$ENV_FILE.new." >&2
+    echo "Check that the disk is not full, put them back with this, and run the install command again:" >&2
+    echo "  cd $folder && cat $ENV_FILE.new > $ENV_FILE && rm $ENV_FILE.new" >&2
+    exit 1
+fi
 lines=
 if [ -s "$ENV_FILE" ]; then lines=$(env_lines) || exit 1; fi
 
@@ -248,9 +255,10 @@ EOF
 }
 
 umask 077
-rm -f "$ENV_FILE.new"
-if [ -s "$ENV_FILE" ]; then changed_env >"$ENV_FILE.new"; else new_env >"$ENV_FILE.new"; fi
-# Written into the old file, which may be a link and has an owner. When the disk is full, .env.new still has it all.
+rm -f "$ENV_FILE.part"
+if [ -s "$ENV_FILE" ]; then changed_env >"$ENV_FILE.part"; else new_env >"$ENV_FILE.part"; fi
+mv "$ENV_FILE.part" "$ENV_FILE.new"
+# Written into the old file, which may be a link and has an owner. When this fails, .env.new still has it all.
 cat "$ENV_FILE.new" >"$ENV_FILE"
 rm -f "$ENV_FILE.new"
 echo "Saved $DIR/$ENV_FILE."

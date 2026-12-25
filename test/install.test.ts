@@ -225,6 +225,19 @@ describe("install.sh", () => {
         expect(statSync(kept).mode & 0o777).toBe(0o640);
     });
 
+    it("stops when an earlier run left the only full copy, and says where it is", async () => {
+        instance = { setupNeeded: false };
+        const { dir, env } = await install();
+        const file = join(dir, ".env");
+        writeFileSync(file, env.slice(0, 200));
+        writeFileSync(`${file}.new`, env);
+        await expect(install({}, dir)).rejects.toThrow(`All of them are in ${file}.new.`);
+        expect(readFileSync(file, "utf8")).toBe(env.slice(0, 200));
+        expect(readFileSync(`${file}.new`, "utf8")).toBe(env);
+        renameSync(`${file}.new`, file);
+        expect((await install({}, dir)).env).toBe(env);
+    });
+
     it("drops the pin on the old name once a version is chosen", async () => {
         instance = { setupNeeded: false };
         const { dir } = await install();
