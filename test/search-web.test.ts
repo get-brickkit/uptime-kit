@@ -241,6 +241,14 @@ describe("the Ctrl+K menu", () => {
         expect(finished(true).search.said).toBeNull();
     });
 
+    it("does not start a second check of a monitor that is being checked", () => {
+        const picking = enter(typed("check a", { monitors: [monitor("api")] })).model;
+        const second = enter({ ...picking, busy: ["check:api"] });
+        expect(second.commands ?? []).toEqual([]);
+        expect(second.model.busy).toEqual(["check:api"]);
+        expect(second.model.search.said).toEqual({ text: "Checking api…", failed: false });
+    });
+
     it("drops the answer of an action that comes back after a sign-out", () => {
         const out = signedIn({ session: SESSION.SignedOut });
         const late = send(

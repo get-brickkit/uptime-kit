@@ -310,25 +310,19 @@ export function searchUpdate(
                         close(),
                         Message.ClickedAskDelete({ kind: "signout", id: "", name: "" }),
                     );
-                case "act":
+                case "act": {
+                    const next = to(
+                        { said: { text: `${WORKING[go.mode]} ${go.name}…`, failed: false } },
+                        close(),
+                    );
+                    const key = go.mode === "check" ? `check:${go.id}` : null;
+                    // The page's own button is off while a check runs: the menu starts no second one.
+                    if (key && model.busy.includes(key)) return { model: next };
                     return {
-                        model: {
-                            ...to(
-                                {
-                                    said: {
-                                        text: `${WORKING[go.mode]} ${go.name}…`,
-                                        failed: false,
-                                    },
-                                },
-                                close(),
-                            ),
-                            busy:
-                                go.mode === "check"
-                                    ? [...model.busy, `check:${go.id}`]
-                                    : model.busy,
-                        },
+                        model: key ? { ...next, busy: [...model.busy, key] } : next,
                         commands: [Act({ act: go.mode, id: go.id, name: go.name })],
                     };
+                }
             }
         },
         Finished: ({ monitorId, text, failed, unauthorized }) => {
