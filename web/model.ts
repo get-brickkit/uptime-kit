@@ -3,6 +3,7 @@ import { defineMessageUnion } from "foldkit/message";
 import { UrlRequest } from "foldkit/navigation";
 import { Url } from "foldkit/url";
 import { AppRoute } from "./route";
+import { Search, SearchMessage } from "./search-model";
 import {
     ApiKey,
     Channel,
@@ -84,6 +85,7 @@ export const Model = Schema.Struct({
 
     demo: Schema.Literals(["idle", "down", "recovered"]),
     notice: Schema.NullOr(Schema.String),
+    search: Search,
 });
 export type Model = typeof Model.Type;
 
@@ -225,5 +227,7 @@ export const Message = defineMessageUnion({
 
     LoadedPublic: { page: PublicPage },
     FailedPublic: { notFound: Schema.Boolean },
+
+    GotSearch: { message: SearchMessage },
 });
 export type Message = typeof Message.Type;

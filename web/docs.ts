@@ -32,6 +32,10 @@ Add a channel under Notifications (email, Slack, Discord, and others), send a te
 
 Under Status pages, make a page, pick the monitors it shows and group them. The page is public at \`/status/<slug>\`. See [Status pages](/docs/status-pages).
 
+## Find anything with the keyboard
+
+Press Ctrl+K, or Cmd+K on a Mac, or use the search button at the top. Type part of a monitor's name, address, tag or group, or the name of a page, and press Enter. The same menu adds a monitor, checks, pauses or resumes one, adds a channel, makes a status page, starts maintenance and signs you out. On a Mac, Ctrl+K inside a text field keeps its usual job; use Cmd+K there.
+
 ## Limits
 
 There is no cap on monitors, channels or status pages. A check runs at most every 20 seconds.
