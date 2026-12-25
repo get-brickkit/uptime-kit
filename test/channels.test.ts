@@ -361,7 +361,7 @@ describe("apprise", () => {
                 normalizeConfig("apprise", { server: "https://b.test" }, { ...saved, ...kept })
                     .problem,
             ).toBe(
-                `Enter the ${name} and the login again: the server address changed. To save without, send "login": "".`,
+                `Enter the ${name} and the login again: the server address changed. Or remove what is optional (in the API, send "login": "").`,
             );
     });
 

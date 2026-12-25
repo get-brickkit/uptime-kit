@@ -1,6 +1,7 @@
 import * as Brick from "@brickkit/core";
 import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { isFraming } from "../web/shared/address";
 import type { Timing } from "../web/shared/timing";
 import type { uptimeEvents } from "./events";
 import {
@@ -13,6 +14,7 @@ import {
     pushOverdue,
     reminderDue,
     statusAccepted,
+    storable,
     utcDay,
     type Window,
 } from "./logic";
@@ -168,7 +170,10 @@ const probeIt = (m: Target): Effect.Effect<Outcome, ProbeFailed, Probe> =>
                     timeoutMs: m.timeoutMs,
                     wantBody: m.keyword !== "" || m.jsonPath !== "",
                     method: m.method,
-                    headers: Object.fromEntries(m.headers.map((h) => [h.name, h.value])),
+                    // A monitor saved before these were refused is still checked, without them.
+                    headers: Object.fromEntries(
+                        m.headers.filter((h) => !isFraming(h.name)).map((h) => [h.name, h.value]),
+                    ),
                     body: m.body,
                     ignoreTls: m.ignoreTls,
                     followRedirects: m.followRedirects,
@@ -214,8 +219,10 @@ export function createChecks(deps: {
             return yield* record(m, yield* judge(m), now);
         });
 
-    const record = (m: MonitorRow, outcome: Outcome, now = Date.now()) =>
+    const record = (m: MonitorRow, seen: Outcome, now = Date.now()) =>
         Effect.gen(function* () {
+            // The error can quote a push message or an answer. One that is not stored is a failure that is lost.
+            const outcome = { ...seen, error: seen.error && storable(seen.error) };
             const quiet = inMaintenance(yield* windows(m.orgId), m.id, now);
 
             yield* q(() =>

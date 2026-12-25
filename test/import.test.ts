@@ -571,6 +571,90 @@ describe.skipIf(!hasDatabase)("importing", () => {
         expect(again.status).toBe(400);
     });
 
+    it("the preview says which channels cannot be saved: a login in the server address", async () => {
+        const x = await open();
+        const ann = await x.signUp();
+        const notification = (id: number, name: string, config: Record<string, string>) => ({
+            id,
+            name,
+            config: JSON.stringify({ name, ...config }),
+        });
+        const text = JSON.stringify({
+            version: "1.23.0",
+            notificationList: [
+                notification(1, "N", {
+                    type: "ntfy",
+                    ntfyserverurl: "https://me:PASSWORD@ntfy.example.com",
+                    ntfytopic: "ops",
+                }),
+                notification(2, "G", {
+                    type: "gotify",
+                    gotifyserverurl: "https://me:PASSWORD@gotify.example.com",
+                    gotifyapplicationToken: "t",
+                }),
+                notification(3, "M", {
+                    type: "matrix",
+                    homeserverUrl: "https://me:PASSWORD@matrix.example.com",
+                    internalRoomId: "!r:example.com",
+                    accessToken: "t",
+                }),
+                notification(4, "Fine", {
+                    type: "ntfy",
+                    ntfyserverurl: "https://ntfy.example.com",
+                    ntfytopic: "ops",
+                }),
+            ],
+            monitorList: [
+                {
+                    id: 1,
+                    name: "Site",
+                    type: "http",
+                    url: "https://site.example.com/",
+                    interval: 60,
+                    active: 1,
+                    headers: JSON.stringify({ "Content-Length": "3", "X-Env": "prod" }),
+                    notificationIDList: { 1: true, 4: true },
+                },
+            ],
+        });
+        const preview = await previewOf(x, ann, { source: "uptime-kuma", text });
+        expect(preview.channels).toEqual([{ name: "Fine", kind: "ntfy" }]);
+        expect(preview.counts.channels).toBe(1);
+        expect(preview.skipped).toEqual(
+            ["N", "G", "M"].map((name) => ({
+                kind: "channel",
+                name,
+                reason: expect.stringContaining("without a login"),
+            })),
+        );
+        expect(JSON.stringify(preview)).not.toContain("PASSWORD");
+        expect(preview.warnings).toContainEqual(expect.stringContaining("header"));
+
+        const report = await ann.call("/api/uptime/import-apply", { token: preview.token });
+        expect(report.created).toMatchObject({ monitors: 1, channels: 1 });
+        expect(report.errors).toEqual([]);
+        const [site] = await x.rows(monitors);
+        expect(site.headers).toEqual([{ name: "X-Env", value: "prod" }]);
+        expect(site.channelIds).toHaveLength(1);
+    });
+
+    it("imports a monitor with a tag cut in the middle of an emoji, and a NUL byte in its name", async () => {
+        const x = await open();
+        const ann = await x.signUp();
+        const backup = JSON.parse(fixture("kuma-1.23-backup.json"));
+        const site = backup.monitorList.find((m: any) => m.name === "Website");
+        site.name = "Web\0site";
+        site.tags = [{ name: `${"x".repeat(29)}\u{1f525}`, color: "#059669" }];
+        backup.monitorList = [site];
+        const text = JSON.stringify(backup);
+        const { token } = await previewOf(x, ann, { source: "uptime-kuma", text });
+        const report = await ann.call("/api/uptime/import-apply", { token });
+        expect(report.errors).toEqual([]);
+        expect(await x.rows(monitors)).toMatchObject([
+            { name: "Website", tags: [{ name: `${"x".repeat(29)}\ufffd` }] },
+        ]);
+    });
+
     it("skips what is already there, and says so, when the same file is imported twice", async () => {
         const x = await open();
         const ann = await x.signUp();

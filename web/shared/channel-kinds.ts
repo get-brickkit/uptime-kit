@@ -30,6 +30,8 @@ export interface FieldSpec {
     choices?: readonly (readonly [string, string])[];
     placeholder?: string;
     hint?: string;
+    /** A channel needs one of the settings marked so, so none of them can be removed. */
+    oneOf?: boolean;
 }
 
 const url = (label = "Webhook URL", placeholder = "https://"): FieldSpec => ({
@@ -201,6 +203,7 @@ export const CHANNEL_SPECS: Record<
             },
             {
                 ...secret("key", "Configuration key", false),
+                oneOf: true,
                 hint: "A key saved on that server. Give this or Apprise URLs, not both.",
             },
             {
@@ -214,6 +217,7 @@ export const CHANNEL_SPECS: Record<
                 label: "Apprise URLs, one per line",
                 input: "textarea",
                 secret: true,
+                oneOf: true,
                 placeholder: "discord://webhook_id/webhook_token",
             },
             {
@@ -231,3 +235,12 @@ export const PUBLIC_FIELDS: ReadonlySet<string> = new Set(
 );
 
 export const SIGNING_FIELD = "secret";
+
+/** A setting's name inside a sentence: its label without the notes, as in "access token". */
+export const inWords = (f: FieldSpec): string => {
+    const label = f.label.split(/[,(]/)[0]!.trim();
+    // Apprise is a name, and keeps its capital.
+    return /^(?!Apprise)[A-Z][a-z]/.test(label)
+        ? `${label[0]!.toLowerCase()}${label.slice(1)}`
+        : label;
+};

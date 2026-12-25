@@ -67,7 +67,7 @@ Each monitor has one type. All of them record a result, a response time and the 
 
 ## HTTP options
 
-- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
+- Method, request headers and request body. Header values are secrets: they are never shown again, only the names. Wakebird sets \`Content-Length\` and \`Transfer-Encoding\` itself and refuses them here. When the address moves to another scheme, host or port, type the values again: the saved ones are not sent there. Adding, changing or removing a \`Host\` header counts the same, and then type the address again too if it has a query. Another path on the same server keeps them.
 - Ignore TLS errors, for a self-signed certificate.
 - Accepted status codes, as a list and ranges: \`200-299,301\`. The default is \`200-399\`.
 - Follow redirects, on by default, up to 5 hops. Headers and body are dropped on a redirect to another origin, and every hop is checked against the address rules.
@@ -133,7 +133,7 @@ Monitor addresses are checked when you save and again when the check runs. Loopb
 
 When a monitor goes down (after its retries), Wakebird opens an incident and sends a notice to every channel attached to the monitor. When it comes back, the incident closes with its duration and the channels get an "up" notice. While it stays down, a monitor with reminders on alerts again at the interval you set.
 
-A channel is a place to send notices. You make channels under Notifications, attach them to monitors, and each has "Send test".
+A channel is a place to send notices. You make channels under Notifications, attach them to monitors, and each has "Send test". To change one, choose Edit in its menu: it stays attached to its monitors. The kind cannot change; for another kind, add a new channel. "Save and test" saves first and then sends the test, because a test always goes through what is saved.
 
 Every kind sends the same four notices: down, still down (a reminder), up and test.
 
@@ -181,7 +181,13 @@ Wakebird checks the address of the Apprise server, not the addresses inside your
 
 Webhook URLs, keys, tokens, header values and the signing secret are secret. After you save, a channel shows only a hint: the host of a URL, the last four characters of a key, or the scheme of an Apprise URL. Edit a channel and leave a secret empty to keep the saved one.
 
-A saved secret is only sent where it was saved for. A server address takes no \`user:password@\`. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), send the token, key, URLs or login again with it. For an optional one, send it as \`""\` to save without it. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else. Its extra headers must be sent again, or as \`""\`. Its signing secret cannot move: send \`"secret": ""\` and make a new one.
+To take an optional secret away, tick "Remove the saved ..." under it. An Apprise channel always needs its key or its URLs: to swap one for the other, type the new one.
+
+A saved secret is only sent where it was saved for. When a server address changes its scheme, host or port (ntfy, Gotify, Matrix, Apprise), type the token, key or URLs again. A generic webhook counts the whole address, path and query too, because on a shared host another path belongs to someone else: type its extra headers again. Its signing secret cannot move: remove it, and make a new one after saving. The form says what it needs before you save.
+
+A server address takes no login (\`user:password@\`), which was never sent. If an older channel was saved with one, the form shows the address without it, and saving removes it.
+
+Over the API, an empty or missing setting keeps the saved one, and \`null\` removes it or puts its default back. \`""\` also removes an optional secret, but only together with a new address.
 
 ## Send on recovery
 
@@ -363,7 +369,7 @@ The public page then shows a "Get updates" form. It always answers the same, so 
 
 Owners and admins see the addresses in the page's editor, remove one, and export the confirmed ones as CSV. Members and agents see only the count. Deleting the page deletes them.
 
-Mails go out four at a time and never hold up checks or alerts. One address that fails is retried alone, up to 20 times over about an hour, so a mail server that is down for longer loses the mails. An outage mail that is still waiting is dropped if the page no longer sends outages or no longer shows the monitor. When the mail server takes a mail in and never answers, it is not sent again. In rare cases, such as a crash just after sending, a mail can arrive twice.
+Mails go out four at a time and never hold up checks or alerts. One address that fails is retried alone, up to 20 times over about an hour, so a mail server that is down for longer loses the mails. When the mail server refuses the address or the mail for good (a 5xx answer), that mail is not tried again. An outage mail that is still waiting is dropped if the page no longer sends outages or no longer shows the monitor. When the mail server takes a mail in and never answers, or the app stops before it does, it is not sent again. In rare cases, such as a crash just after sending, a mail can arrive twice.
 
 ## RSS feed
 
