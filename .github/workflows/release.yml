@@ -1,5 +1,3 @@
-# Run by hand (Actions → release → Run workflow). The top "## <version>" section of CHANGELOG.md is the release:
-# if v<version> is already released nothing runs; otherwise the image is built and pushed, then the release is made.
 name: release
 on:
   workflow_dispatch:
@@ -34,7 +32,6 @@ jobs:
             echo "CHANGELOG_NOTES"
           } >> "$GITHUB_OUTPUT"
 
-  # Each platform builds on its own kind of machine. Under emulation the arm64 build took 5 minutes, not 20 seconds.
   build:
     needs: changelog
     if: needs.changelog.outputs.version != ''
@@ -59,9 +56,8 @@ jobs:
         id: build
         with:
           context: .
-          # No tag yet: the image job tags both platforms together.
           outputs: type=image,name=ghcr.io/get-brickkit/wakebird,push-by-digest=true,name-canonical=true,push=true
-          # docker/build-push-action adds provenance and SBOM manifests by default, each a separate digest.
+          # docker/build-push-action attaches provenance by default.
           provenance: false
           sbom: false
       - id: digest
@@ -79,13 +75,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - env:
           VERSION: ${{ needs.changelog.outputs.version }}
+          IMAGE: ghcr.io/get-brickkit/wakebird
+          IMAGE_BEFORE_RENAME: ghcr.io/get-brickkit/uptime-kit
           AMD64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.amd64 }}
           ARM64: ghcr.io/get-brickkit/wakebird@${{ needs.build.outputs.arm64 }}
-        # The first name too, so an install that still names it keeps getting updates.
         run: |
-          for name in wakebird uptime-kit; do
-            docker buildx imagetools create "$AMD64" "$ARM64" \
-              -t "ghcr.io/get-brickkit/$name:$VERSION" -t "ghcr.io/get-brickkit/$name:latest"
+          for image in "$IMAGE" "$IMAGE_BEFORE_RENAME"; do
+            docker buildx imagetools create "$AMD64" "$ARM64" -t "$image:$VERSION" -t "$image:latest"
           done
 
   release:
