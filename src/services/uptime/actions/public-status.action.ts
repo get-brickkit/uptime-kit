@@ -1,9 +1,9 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
 import { safeCss, unlocked } from "../../../pages";
 import { PublicPage } from "../../../queries";
 import { SLUG } from "../shared";
-import { Queries, Settings } from "../context";
+import { Queries, Settings, Smtp } from "../context";
 import { lockRow } from "../helpers";
 import { uptime } from "../uptime.service";
 
@@ -37,6 +37,7 @@ export const publicStatus = uptime.action({
                 customCss: safeCss(row.customCss),
                 theme: row.theme,
                 locked: true,
+                subscribe: false,
                 overall: "unknown" as const,
                 groups: [],
                 incidents: [],
@@ -45,6 +46,8 @@ export const publicStatus = uptime.action({
             };
         const page = yield* queries.publicPage(input.slug);
         if (!page) return yield* new Brick.NotFound({ message: "No such status page" });
-        return page;
+        const smtp = yield* Smtp;
+        const mail = page.subscribe && (yield* Effect.promise(() => smtp.configured()));
+        return { ...page, subscribe: mail };
     },
 });

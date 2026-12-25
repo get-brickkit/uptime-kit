@@ -2881,6 +2881,18 @@ ui-menu-item.danger {
 .pub-lock {
     max-width: 360px;
 }
+.pub-subscribe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--s-2);
+}
+.pub-subscribe > :first-child {
+    flex: 1 1 220px;
+}
+.pub-subscribe .btn {
+    height: var(--h-control-md);
+}
 .pub-footer {
     white-space: pre-line;
 }

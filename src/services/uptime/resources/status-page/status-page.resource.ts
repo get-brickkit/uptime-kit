@@ -1,12 +1,14 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import * as Brick from "@brickkit/core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER, safeCss } from "../../../../pages";
-import { PAGE_THEMES } from "../../../../schema";
+import { EMAIL_UPDATES, PAGE_THEMES } from "../../../../schema";
 import { monitors } from "../monitor/monitors.table";
 import { statusPages } from "./status-pages.table";
 import { statusPosts } from "../status-post/status-posts.table";
+import { statusSubscribers } from "../../tables/status-subscribers.table";
 import { Actor } from "../../actor";
+import { Settings, Smtp } from "../../context";
 import { error, oneOf, SLUG, Ids, inOrg, ownIds } from "../../shared";
 import { uptime } from "../../uptime.service";
 
@@ -20,6 +22,18 @@ const cleanCss = (data: Record<string, unknown>) => {
         error.BAD_REQUEST(`Custom CSS can be ${MAX_CSS_BYTES / 1024} KB at most`);
     data.customCss = safeCss(data.customCss);
 };
+
+/** Turning email updates on needs a mail server. A page that already has them on can still be saved without one. */
+const needsMail = (wanted: unknown, current: string) =>
+    Effect.gen(function* () {
+        if (wanted === undefined || wanted === "off" || current !== "off") return;
+        const smtp = yield* Smtp;
+        if (yield* Effect.promise(() => smtp.configured())) return;
+        const { edition } = yield* Settings;
+        error.BAD_REQUEST(
+            `Email updates need a mail server. ${edition === "self-hosted" ? "Set one up under Settings, Mail server" : "Set SMTP_URL and MAIL_FROM on the server"}`,
+        );
+    });
 
 export const statusPage = Brick.crud(uptime, {
     name: "statusPage",
@@ -81,6 +95,7 @@ export const statusPage = Brick.crud(uptime, {
         theme: { read: true, create: true, update: true, schema: oneOf(PAGE_THEMES) },
         showCertExpiry: { read: true, create: true, update: true },
         noindex: { read: true, create: true, update: true },
+        emailUpdates: { read: true, create: true, update: true, schema: oneOf(EMAIL_UPDATES) },
         locked: { read: true },
         domain: { read: true },
         domainToken: { read: true },
@@ -98,6 +113,7 @@ export const statusPage = Brick.crud(uptime, {
             if (!(yield* ownIds(tx, monitors, monitorIdsOf(data.groups), org)))
                 error.BAD_REQUEST("Unknown monitor");
             cleanCss(data);
+            yield* needsMail(data.emailUpdates, "off");
         },
         beforeUpdate: function* ({ id, data, tx }) {
             const org = (yield* Actor).org.id;
@@ -115,9 +131,20 @@ export const statusPage = Brick.crud(uptime, {
                 !(yield* ownIds(tx, monitors, monitorIdsOf(data.groups), org))
             )
                 error.BAD_REQUEST("Unknown monitor");
+            if (data.emailUpdates !== undefined) {
+                const [row] = (yield* tx
+                    .select({ emailUpdates: statusPages.emailUpdates })
+                    .from(statusPages)
+                    .where(and(eq(statusPages.id, String(id)), eq(statusPages.orgId, org)))) as {
+                    emailUpdates: string;
+                }[];
+                // A page of another team is refused by the write itself.
+                if (row) yield* needsMail(data.emailUpdates, row.emailUpdates);
+            }
         },
         afterDelete: function* ({ id, tx }) {
             yield* tx.delete(statusPosts).where(eq(statusPosts.pageId, String(id)));
+            yield* tx.delete(statusSubscribers).where(eq(statusSubscribers.pageId, String(id)));
         },
     },
 });
