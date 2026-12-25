@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { SETTINGS_ID } from "../../mail";
 import { Actor } from "./actor";
 import { Db, Settings } from "./context";
+import { channels } from "./resources/channel/channels.table";
 import { statusPages } from "./resources/status-page/status-pages.table";
 import type { LookSettings } from "../../../web/shared/designs";
 import { instanceSettings } from "./tables/instance-settings.table";
@@ -45,6 +46,31 @@ export const mailAdmin = Effect.gen(function* () {
             message: "Only an owner or admin can change the mail server",
         });
 });
+
+export const locationAdmin = Effect.gen(function* () {
+    const { org } = yield* Actor;
+    if (!isAdmin(org.role))
+        return yield* new Brick.Forbidden({
+            message: "Only an owner or admin can change locations",
+        });
+    return org.id;
+});
+
+/** A channel id that may be saved on this team's location: one of its own, or none. */
+export const ownChannel = (id: string | null | undefined, org: string) =>
+    Effect.gen(function* () {
+        if (!id) return null;
+        const db = yield* Db;
+        const found = yield* Effect.promise((): Promise<unknown[]> =>
+            db
+                .select({ id: channels.id })
+                .from(channels)
+                .where(and(eq(channels.id, id), eq(channels.orgId, org))),
+        );
+        if (found.length === 0)
+            return yield* new Brick.BadRequest({ message: "Unknown notification channel" });
+        return id;
+    });
 
 export const SmtpView = Schema.Struct({
     host: Schema.String,

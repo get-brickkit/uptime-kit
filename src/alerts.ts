@@ -71,17 +71,19 @@ export const storeVerdicts = (tx: any, m: Held, verdicts: Rematched) =>
     Effect.gen(function* () {
         for (const { ids, matches, matchedBy } of verdicts)
             if (ids.length > 0)
-                yield* tx
-                    .update(monitorAlerts)
-                    .set({ matches, matchedBy })
-                    // Never over a row that another look has since settled.
-                    .where(
-                        and(
-                            own(m),
-                            inArray(monitorAlerts.id, ids),
-                            ne(monitorAlerts.matchedBy, m.matchers),
-                        ),
-                    );
+                yield* (
+                    tx
+                        .update(monitorAlerts)
+                        .set({ matches, matchedBy })
+                        // Never over a row that another look has since settled.
+                        .where(
+                            and(
+                                own(m),
+                                inArray(monitorAlerts.id, ids),
+                                ne(monitorAlerts.matchedBy, m.matchers),
+                            ),
+                        )
+                );
     });
 
 export const applyCall = (
@@ -164,14 +166,16 @@ const held = (m: Held) =>
  */
 export const openHeld = (tx: any, m: Held, now: number) =>
     Effect.gen(function* () {
-        yield* tx
-            .update(monitorAlerts)
-            // It starts after the resolved notice already heard, so that a repeat of that one does not end it.
-            .set({
-                startsAt: sql`least(greatest(${monitorAlerts.startsAt}, ${monitorAlerts.endsAt} + 1), ${now}::bigint)`,
-                endsAt: null,
-            })
-            .where(and(held(m), lte(monitorAlerts.seenAt, now - HOLD_MS)));
+        yield* (
+            tx
+                .update(monitorAlerts)
+                // It starts after the resolved notice already heard, so that a repeat of that one does not end it.
+                .set({
+                    startsAt: sql`least(greatest(${monitorAlerts.startsAt}, ${monitorAlerts.endsAt} + 1), ${now}::bigint)`,
+                    endsAt: null,
+                })
+                .where(and(held(m), lte(monitorAlerts.seenAt, now - HOLD_MS)))
+        );
         const [next] = (yield* tx
             .select({ seenAt: monitorAlerts.seenAt })
             .from(monitorAlerts)

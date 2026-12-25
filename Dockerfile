@@ -10,7 +10,7 @@ ARG RECORD_START=
 # One executable, compiled ahead of time. It holds no JavaScript interpreter, so code made from a string does not run.
 RUN bun run build && node_modules/.bin/brick build --outdir .tmp-build
 
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # The ping monitor runs the system ping binary (no raw sockets in Bun); Docker's default ping_group_range lets it run
 # unprivileged. pg_dump (Postgres 17 client) makes the backups when S3 or R2 credentials are set. The executable needs
 # the C++ runtime.
@@ -30,5 +30,5 @@ ENV NODE_ENV=production \
 USER uptime
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=5 \
-  CMD wget -qO- "http://127.0.0.1:$PORT/_health" >/dev/null || exit 1
+  CMD test "$WAKEBIRD_ROLE" = worker || wget -qO- "http://127.0.0.1:$PORT/_health" >/dev/null || exit 1
 CMD ["./wakebird"]

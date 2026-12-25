@@ -1,5 +1,5 @@
 diff --git a/dist/context/global.mjs b/dist/context/global.mjs
-index 93c1c808fffc8dfb1db8fdba9a6e39e997b1d00e..8aa6b2fc11d0b61c1574934268fcf84583becec8 100644
+index 9fc0303d7e4a92bbc4dd0fb217076f9785e273ea..56bb7adf6f6361f10dba97822b27ac346883d055 100644
 --- a/dist/context/global.mjs
 +++ b/dist/context/global.mjs
 @@ -1,5 +1,4 @@
@@ -7,8 +7,8 @@ index 93c1c808fffc8dfb1db8fdba9a6e39e997b1d00e..8aa6b2fc11d0b61c1574934268fcf845
 -const symbol = Symbol.for("better-auth:global");
  let bind = null;
  const __context = {};
- const __betterAuthVersion = "1.7.27";
-@@ -14,20 +13,20 @@ const __betterAuthVersion = "1.7.27";
+ const __betterAuthVersion = "1.7.30";
+@@ -14,20 +13,20 @@ const __betterAuthVersion = "1.7.30";
  * @internal
  */
  function __getBetterAuthGlobal() {

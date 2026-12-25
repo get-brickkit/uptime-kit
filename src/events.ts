@@ -32,6 +32,22 @@ export const uptimeEvents = {
             }),
         ),
     }),
+    locationOffline: Schema.Struct({
+        orgId: Schema.String,
+        locationId: Schema.String,
+        name: Schema.String,
+        /** The last time it called. */
+        since: Schema.Number,
+        at: Schema.Number,
+        upgrade: Schema.Boolean,
+    }),
+    locationOnline: Schema.Struct({
+        orgId: Schema.String,
+        locationId: Schema.String,
+        name: Schema.String,
+        since: Schema.Number,
+        at: Schema.Number,
+    }),
     monitorUp: Schema.Struct({
         orgId: Schema.String,
         monitorId: Schema.String,

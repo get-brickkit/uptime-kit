@@ -53,7 +53,7 @@ export const badgeContent = (kind: BadgeKind, f: BadgeFigures, label?: string) =
         case "status":
             return {
                 label: label ?? f.name,
-                value: f.state,
+                value: f.state === "unchecked" ? "not checked" : f.state,
                 color:
                     f.state === "up"
                         ? BADGE_COLORS.up

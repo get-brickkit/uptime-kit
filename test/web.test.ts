@@ -8,6 +8,7 @@ import {
     bucketOf,
     chartGeometry,
     formatPct,
+    isLocalUrl,
     stats,
     statusOf,
     summarize,
@@ -66,6 +67,10 @@ const monitor = (id: string, extra: Partial<MonitorView> = {}): MonitorView => (
     degradedIsDown: false,
     alertLastCallAt: null,
     channelIds: [],
+    locationIds: [],
+    locationRule: "most",
+    unchecked: false,
+    undecided: false,
     paused: false,
     state: "up",
     failures: 0,
@@ -2183,5 +2188,170 @@ describe("email subscribers in the app", () => {
         expect(removed.commands?.[0]).toMatchObject({
             args: { op: "deleteSubscriber", payload: { id: "s1" } },
         });
+    });
+});
+
+describe("locations", () => {
+    const places = [
+        { id: "server", name: "This server", builtin: true, status: "online" },
+        { id: "fra", name: "Frankfurt", builtin: false, status: "offline" },
+    ].map((l) => ({ ...l, lastSeenAt: null, channelId: null, monitors: 0 }));
+
+    it("starts a new monitor on the server, and saves that as no choice at all", () => {
+        const opened = update(
+            signedIn({ locations: places }),
+            Message.ClickedOpenCreate({ kind: "monitor" }),
+        ).model;
+        expect(opened.picks["monitor.new.locations"]).toEqual(["server"]);
+        // The Ctrl+K menu opens it from another page by going to the list.
+        const away = signedIn({ locations: places });
+        const arrived = update(
+            { ...away, search: { ...away.search, opening: "monitor" } },
+            Message.ChangedUrl({ url: url("/") }),
+        ).model;
+        expect(arrived.creating).toBe("monitor");
+        expect(arrived.picks["monitor.new.locations"]).toEqual(["server"]);
+        const fields = { "monitor.new.name": "a", "monitor.new.url": "https://a.test" };
+        const payload = (locations: string[], type = "http") =>
+            monitorPayload(
+                "monitor.new",
+                { ...fields, "monitor.new.type": type },
+                { "monitor.new.locations": locations },
+                { creating: true },
+            );
+        const alone = payload(["server"]);
+        expect(alone.ok && "locationIds" in alone.value).toBe(false);
+        expect(payload(["server", "fra"])).toMatchObject({
+            ok: true,
+            value: { locationIds: ["server", "fra"], locationRule: "most" },
+        });
+        expect(payload([])).toMatchObject({ ok: false, error: "Choose at least one location" });
+        for (const type of ["push", "alertmanager", "statuspage"]) {
+            // Ticked for another type before this one was chosen.
+            const other = payload(["server", "fra"], type);
+            expect(other).toMatchObject({ ok: true, value: { type } });
+            expect(other.ok && "locationIds" in other.value).toBe(false);
+            expect(payload([], type)).toMatchObject({ ok: true });
+        }
+        const offered = (type: string) =>
+            JSON.stringify(
+                monitorPage(
+                    Html.inertHtml as never,
+                    { ...arrived, fields: { "monitor.new.type": type } },
+                    "none",
+                ),
+            ).includes("Check it from");
+        expect(["http", "ping", "push", "alertmanager", "statuspage"].map(offered)).toEqual([
+            true,
+            true,
+            false,
+            false,
+            false,
+        ]);
+    });
+
+    it("goes back to the server alone when an edit unticks the others", () => {
+        const m = monitor("a", { locationIds: ["server", "fra"], locationRule: "any" });
+        const editing = update(
+            signedIn({ monitors: [m], locations: places }),
+            Message.ClickedEditMonitor({ id: "a" }),
+        ).model;
+        expect(editing.fields["set.locationRule"]).toBe("any");
+        const off = update(
+            editing,
+            Message.ToggledPick({ key: "set.locations", value: "fra" }),
+        ).model;
+        expect(monitorPayload("set", off.fields, off.picks, { creating: false })).toMatchObject({
+            ok: true,
+            value: { locationIds: [] },
+        });
+    });
+
+    it("goes by the saved locations at once, before the list has loaded again", () => {
+        const answered = (locationIds: string[]) => {
+            const old = { locationIds: ["fra"], unchecked: true, undecided: true };
+            const answer = { id: "a", type: "http", url: "https://a.test", headers: [] };
+            const { model } = update(
+                signedIn({ monitors: [monitor("a", old)], locations: places, editing: "a" }),
+                Message.SucceededMutation({
+                    op: "updateMonitor",
+                    scope: "form:settings",
+                    answer: { ...answer, locationIds, locationRule: "any" },
+                }),
+            );
+            const again = update(model, Message.ClickedEditMonitor({ id: "a" })).model;
+            expect(again.fields["set.locationRule"]).toBe("any");
+            return { row: model.monitors[0], picks: again.picks["set.locations"] };
+        };
+        const kept = answered(["server", "fra"]);
+        expect(kept.picks).toEqual(["server", "fra"]);
+        expect(kept.row).toMatchObject({ unchecked: true, undecided: true });
+        // The server alone waits for no location.
+        const alone = answered([]);
+        expect(alone.picks).toEqual(["server"]);
+        expect(alone.row).toMatchObject({ unchecked: false, undecided: false });
+    });
+
+    it("closes the form of a location when it is saved", () => {
+        const open = update(
+            signedIn({ locations: places }),
+            Message.ClickedEditLocation({ id: "fra" }),
+        ).model;
+        expect(open.editing).toBe("location:fra");
+        const saved = Message.SucceededMutation({ op: "saveLocation", scope: "form:locationEdit" });
+        const { model } = update(open, saved);
+        expect(model.editing).toBeNull();
+        expect(model.fields["location.edit.name"]).toBeUndefined();
+        // Another form may be open by the time of the answer.
+        expect(update({ ...open, editing: "a" }, saved).model.editing).toBe("a");
+        const adding = { ...open, fields: { ...open.fields, "location.new.name": "Mumbai" } };
+        expect(update(adding, saved).model.fields).toEqual({ "location.new.name": "Mumbai" });
+        const made = Message.CreatedLocation({ name: "Mumbai", command: "x" });
+        expect(update(adding, made).model.fields).toEqual(open.fields);
+        const settings = { op: "updateMonitor", scope: "form:settings" };
+        expect(update(open, Message.SucceededMutation(settings)).model.editing).toBe(
+            "location:fra",
+        );
+        const saving = signedIn({ locations: places, busy: ["form:locationEdit"] });
+        expect(update(saving, Message.ClickedEditLocation({ id: "fra" })).model.editing).toBeNull();
+    });
+
+    it("never calls a monitor that nothing checks up", () => {
+        const lost = monitor("a", { unchecked: true });
+        expect(statusOf(lost)).toEqual({ tone: "warn", label: "Not checked" });
+        expect(statusOf({ ...lost, state: "down" }).label).toBe("Down");
+        expect(summarize([lost, monitor("b")])).toEqual({
+            tone: "warn",
+            text: "1 monitor is not checked",
+        });
+        expect(stats([lost, monitor("b")]).up).toBe(1);
+        expect(bucketOf(lost)).toBe("unchecked");
+    });
+
+    it("knows an address that no other machine can call", () => {
+        for (const url of ["http://localhost:8080", "http://127.0.0.1", "http://[::1]:80"])
+            expect(isLocalUrl(url)).toBe(true);
+        for (const url of ["https://uptime.example.com", "http://192.168.1.5:8080", "", "x"])
+            expect(isLocalUrl(url)).toBe(false);
+    });
+
+    it("says when too few locations answered, and does not count the monitor as down", () => {
+        const open = monitor("a", { undecided: true });
+        expect(statusOf(open)).toEqual({ tone: "warn", label: "Too few answers" });
+        expect(statusOf({ ...open, state: "down" }).label).toBe("Down");
+        expect(summarize([open, monitor("b")]).text).toBe(
+            "Too few locations answered for 1 monitor",
+        );
+        expect(stats([open]).down).toBe(0);
+    });
+
+    it("shows the command of a new location once, and forgets it on the way out", () => {
+        const made = update(
+            signedIn({ route: AppRoute.Settings({ tab: "locations" }), creating: "location" }),
+            Message.CreatedLocation({ name: "Frankfurt", command: "docker run" }),
+        ).model;
+        expect(made).toMatchObject({ creating: null, newLocation: { command: "docker run" } });
+        const left = update(made, Message.ChangedUrl({ url: url("/settings/team") })).model;
+        expect(left.newLocation).toBeNull();
     });
 });

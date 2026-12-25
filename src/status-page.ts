@@ -219,8 +219,15 @@ const instatusStatus = words(
     "unknown",
 );
 const wakebirdStatus = words(
-    { up: "operational", maintenance: "maintenance", down: "outage", unknown: "unknown" },
-    "none",
+    {
+        up: "operational",
+        maintenance: "maintenance",
+        down: "outage",
+        pending: "none",
+        paused: "none",
+    },
+    // Also "unchecked", and whatever a later version says: a word Wakebird does not know is not "up".
+    "unknown",
 );
 
 /** "degraded" is what a Wakebird page says when some of its monitors are down. */
