@@ -252,13 +252,32 @@ describe("import page", () => {
             "Ready to import",
             "2 monitors, 1 notification channels",
             "The discord alert uses a placeholder.",
-            "broker: ssh endpoints are not supported",
+            "Left out (1)",
+            "1 monitor: ",
+            "ssh endpoints are not supported",
+            "broker",
             "Nothing has been created yet",
         ])
             expect(text).toContain(word);
         const applied = update(loaded, Message.ClickedImportApply());
         expect(applied.commands![0]).toMatchObject({ name: "ApplyImport", args: { token: "tok" } });
         expect(applied.model.busy).toContain("import:apply");
+    });
+
+    it("names everything that is left out and every warning before the monitors, also when there are many", () => {
+        const skipped = Array.from({ length: 150 }, (_, i) => ({
+            kind: "monitor",
+            name: `box-${i}`,
+            reason: i % 2 ? "docker monitors are not supported" : "MQTT monitors are not supported",
+        }));
+        const warnings = Array.from({ length: 150 }, (_, i) => `Warning ${i}`);
+        const { text } = textOf(owner({ importPreview: { ...PREVIEW, skipped, warnings } }));
+        expect(text).toContain("Left out (150)");
+        expect(text.match(/75 monitors: /g)).toHaveLength(2);
+        expect(text).toContain("box-149");
+        expect(text).toContain("Warning 149");
+        expect(text.indexOf("box-149")).toBeLessThan(text.indexOf("https://example.org"));
+        expect(text.indexOf("Warning 149")).toBeLessThan(text.indexOf("https://example.org"));
     });
 
     it("tells a member that only owners and admins can import", () => {

@@ -911,6 +911,24 @@ Each guide says how to export from the tool, what maps and what does not, and ho
 | Gatus | \`config.yaml\` as text or a file, up to 5 MB |
 | Checkmate | A monitors export JSON (up to 5 MB), or a live pull with the server's address and a login. A live pull also reads notifications, status pages and maintenance windows |
 
+## What the plan says
+
+Check these two lists before you import. They stand above the monitors:
+
+- **Left out** is everything that will not be created, with the reason.
+- **Warnings** are settings that are lost or changed, such as a sign-in or a proxy. There is one for each kind of loss, with the names of the monitors, channels or pages. A password or token is never shown.
+
+An entry that cannot be read is left out by name, and the rest is imported.
+
+## If you imported with 0.2.1 or older
+
+The import from Uptime Kuma stopped at the first DNS monitor for a CAA, SRV, PTR or SOA record. The monitors after it, and with \`kuma.db\` also their places on status pages and in maintenance windows, are missing. The plan did not say so.
+
+To find out, look for such a DNS monitor in Uptime Kuma. If you have one, import the same file again. Monitors and channels that are already there are kept, and the missing monitors are created. Status pages and maintenance windows are created a second time:
+
+- **Maintenance:** keep the new window, which has all its monitors, and delete the old one.
+- **Status pages:** the old page keeps its address and its domain. Add the missing monitors to it, and delete the new page.
+
 ## What the report says
 
 Items fail alone, so one bad monitor does not stop the rest. The report lists:

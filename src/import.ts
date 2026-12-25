@@ -54,6 +54,14 @@ export async function parseImport(input: ImportInput, net: Net): Promise<Plan> {
         if (problem !== null) plan.skipped.push({ kind: "channel", name, reason: problem });
         return problem === null;
     });
+    const kept = new Set(channels.map((c) => c.ref));
+    const silent = plan.monitors.filter(
+        (m) => m.channelRefs.length > 0 && !m.channelRefs.some((ref) => kept.has(ref)),
+    );
+    if (silent.length > 0)
+        plan.warnings.unshift(
+            `None of their notification channels can be imported, so these monitors alert nobody until you add one: ${silent.map((m) => m.spec.name).join(", ")}`,
+        );
     return { ...plan, channels };
 }
 
@@ -133,6 +141,7 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
 
         const monitorIds = new Map<string, string>();
         const fresh = new Set<string>();
+        const made = new Set<string>();
         let slowed = false;
         for (const m of plan.monitors) {
             const name = m.spec.name ?? "Monitor";
@@ -140,7 +149,12 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                 const fields = monitorFields(m.spec);
                 const existing = await findMonitor(db, orgId, fields);
                 const type = (fields.type ?? "http") as MonitorType;
-                if (existing && MONITOR_KINDS[type].address !== "secret") {
+                // Two monitors of one file may watch the same target, each in its own way.
+                if (
+                    existing &&
+                    !made.has(existing.id) &&
+                    MONITOR_KINDS[type].address !== "secret"
+                ) {
                     monitorIds.set(m.ref, existing.id);
                     report.skipped.push({
                         kind: "monitor",
@@ -154,16 +168,19 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                 const linked = m.channelRefs
                     .map((ref) => channelIds.get(ref))
                     .filter((id): id is string => id !== undefined);
-                const made = await call("monitor.create", {
+                const created = await call("monitor.create", {
                     ...fields,
                     intervalSec: Math.max(wanted, MIN_INTERVAL_SEC),
                     ...(m.paused ? { paused: true } : {}),
                     ...(linked.length ? { channelIds: [...new Set(linked)] } : {}),
                 });
-                monitorIds.set(m.ref, made.id);
+                monitorIds.set(m.ref, created.id);
+                made.add(created.id);
                 fresh.add(m.ref);
                 report.created.monitors++;
-                const address = made.pushToken ? secretUrl(baseURL, type, made.pushToken) : null;
+                const address = created.pushToken
+                    ? secretUrl(baseURL, type, created.pushToken)
+                    : null;
                 if (address) report.pushUrls.push({ name, url: address });
             } catch (cause) {
                 fail("monitor", name, cause);
@@ -201,6 +218,9 @@ export function createApplier({ db, baseURL }: { db: any; baseURL: string }) {
                 } catch (cause) {
                     if (p.slug === undefined || statusOf(cause) !== 409) throw cause;
                     made = await writes.pages.create(call, data);
+                    report.warnings.push(
+                        `${p.title}: the address /status/${p.slug} is taken, so the page is at /status/${made.slug}.`,
+                    );
                 }
                 report.created.pages++;
                 if (p.domain) {

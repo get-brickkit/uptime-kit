@@ -1,23 +1,28 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import { APPRISE_URL } from "./channels";
 import {
     ImportError,
+    Losses,
     bool,
     clamp,
+    eachRow,
     emptyPlan,
     headerList,
     isObject,
-    objectOf,
+    readArray,
+    readObject,
     str,
     tagColor,
     toNumber,
     warn,
     type Plan,
+    type PlanWindow,
 } from "./import-plan";
 import { validTimezone, zonedToUtc } from "../web/shared/maintenance";
 import { DNS_TYPES, JSON_OPS } from "./schema";
@@ -96,7 +101,7 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
         case "slack":
             return need("slack", { url: s("slackwebhookURL", "slackWebhookURL") });
         case "webhook": {
-            const headers = Object.entries(objectOf(config.webhookAdditionalHeaders))
+            const headers = Object.entries(readObject(config.webhookAdditionalHeaders) ?? {})
                 .map(([k, v]) => `${k}: ${str(v)}`)
                 .join("\n");
             return need("webhook", {
@@ -159,14 +164,131 @@ function kumaChannel(config: Row): { kind: ChannelKind; config: ChannelConfig } 
     }
 }
 
-interface KumaTag {
-    name: string;
-    color: string;
-    value?: string;
+type Option = readonly [key: string, label: string, ...defaults: unknown[]];
+/** Settings of a notification that Wakebird has no place for, with the values that Uptime Kuma saves by itself. */
+const NOT_COPIED: Record<string, readonly Option[]> = {
+    discord: [
+        ["discordUsername", "bot name"],
+        ["discordPrefixMessage", "message prefix"],
+        ["discordChannelType", "thread or forum post", "channel"],
+        ["threadId", "thread or forum post"],
+        ["postName", "thread or forum post"],
+        ["discordUseMessageTemplate", "message template"],
+        ["discordMessageFormat", "message format", "normal"],
+        ["discordSuppressNotifications", "silent messages"],
+        ["disableUrl", "hidden address"],
+    ],
+    slack: [
+        ["slackchannel", "channel"],
+        ["slackusername", "bot name"],
+        ["slackiconemo", "icon"],
+        ["slackchannelnotify", "channel mention"],
+        ["slackbutton", "button"],
+        ["slackUseTemplate", "message template"],
+        ["slackIncludeGroupName", "group name"],
+    ],
+    webhook: [
+        ["httpMethod", "HTTP method", "post", "POST"],
+        ["webhookContentType", "body format", "json"],
+        ["webhookCustomBody", "custom body"],
+    ],
+    telegram: [
+        ["telegramSendSilently", "silent messages"],
+        ["telegramProtectContent", "content protection"],
+        ["telegramServerUrl", "own Bot API server", "https://api.telegram.org"],
+        ["telegramUseTemplate", "message template"],
+    ],
+    smtp: [
+        ["smtpCC", "CC"],
+        ["smtpBCC", "BCC"],
+        ["customSubject", "subject"],
+        ["customBody", "body"],
+        ["smtpAdditionalHeaders", "extra headers"],
+    ],
+    teams: [["teamsEnableTags", "tags"]],
+    pagerduty: [
+        [
+            "pagerdutyIntegrationUrl",
+            "service address, such as the EU region",
+            "https://events.pagerduty.com/v2/enqueue",
+        ],
+        ["pagerdutyPriority", "severity", "warning"],
+        ["pagerdutyAutoResolve", "auto resolve", "0"],
+    ],
+    pushover: [
+        ["pushoverdevice", "device"],
+        ["pushovertitle", "title"],
+        ["pushoversounds", "sound", "pushover"],
+        ["pushoversounds_up", "recovery sound", "pushover"],
+        ["pushoverttl", "expiry"],
+    ],
+    ntfy: [
+        ["ntfyusername", "user name and password"],
+        ["ntfypassword", "user name and password"],
+        ["ntfyIcon", "icon"],
+        ["ntfyCall", "phone call"],
+        ["ntfyPriorityDown", "priority when down"],
+        ["ntfyUseTemplate", "message template"],
+    ],
+    googlechat: [["googleChatUseTemplate", "message template"]],
+    matrix: [["matrixUseTemplate", "message template"]],
+    mattermost: [
+        ["mattermostchannel", "channel"],
+        ["mattermostusername", "bot name"],
+        ["mattermosticonemo", "icon"],
+        ["mattermosticonurl", "icon"],
+    ],
+    "rocket.chat": [
+        ["rocketchannel", "channel"],
+        ["rocketusername", "bot name"],
+        ["rocketiconemo", "icon"],
+        ["rocketbutton", "button"],
+    ],
+    apprise: [["title", "custom title"]],
+    opsgenie: [["opsgeniePriority", "priority", "3"]],
+};
+
+/** Whether a setting was changed. `0`, `"0"` and `false` are how Uptime Kuma writes "off". */
+const isSet = (value: unknown, defaults: readonly unknown[] = []) =>
+    !["", "0", "false", "[]", "{}"].includes(str(value).trim()) && !defaults.includes(value);
+
+function channelLosses(losses: Losses, name: string, config: Row) {
+    const type = str(config.type).toLowerCase();
+    for (const [key, label, ...defaults] of NOT_COPIED[type] ?? [])
+        if (isSet(config[key], defaults))
+            losses.add("Channel settings that were not copied", name, label);
+    if (type === "smtp") {
+        losses.add(
+            "Email alerts keep only the recipient: Wakebird sends mail from its own server, so the SMTP settings were not copied",
+            name,
+        );
+        if (
+            str(config.smtpTo)
+                .split(/[,;\s]+/)
+                .filter(Boolean).length > 1
+        )
+            losses.add(
+                "An email channel has one address, so only the first recipient gets alerts. Add a channel for each of the others",
+                name,
+            );
+    }
+    if (type === "webhook") {
+        losses.add(
+            "Webhooks get Wakebird's own JSON, not Uptime Kuma's. Change what receives them, or set a body template",
+            name,
+        );
+        if (readObject(config.webhookAdditionalHeaders) === null)
+            losses.add("The extra headers could not be read and were left out", name);
+    }
+    // An apprise:// query key that starts with + is a header for the Apprise server.
+    if (type === "apprise" && /[?&](\+|%2B)/i.test(str(config.appriseURL)))
+        losses.add("Channel settings that were not copied", name, "custom headers in the URL");
 }
+
 interface KumaData {
-    notifications: { id: unknown; name: string; config: Row }[];
-    monitors: (Row & { tags?: KumaTag[]; notificationIDList?: Record<string, unknown> })[];
+    notifications: unknown;
+    monitors: unknown;
+    proxies: unknown;
 }
 
 const NO_MONITOR: Record<string, string> = {
@@ -192,169 +314,421 @@ const NO_MONITOR: Record<string, string> = {
     "group-sla": "group",
 };
 
-function kumaToPlan(plan: Plan, data: KumaData) {
-    for (const n of data.notifications) {
-        const made = kumaChannel(n.config);
-        if (typeof made === "string") {
-            plan.skipped.push({ kind: "channel", name: n.name, reason: made });
-            continue;
-        }
-        if (n.config.type === "smtp")
-            warn(
-                plan,
-                "Email alerts keep only the recipient: Wakebird sends mail from its own server, so the SMTP settings were not copied.",
-            );
-        if (str(n.config.type).toLowerCase() === "webhook" && n.config.webhookCustomBody)
-            warn(
-                plan,
-                `${n.name}: the custom webhook body was not copied. Set a body template on the channel if you need one.`,
-            );
-        if (made.kind === "apprise" && str(n.config.title))
-            warn(
-                plan,
-                `${n.name}: the custom title was not copied. Wakebird titles its own alerts.`,
-            );
-        // An apprise:// query key that starts with + is a header for the Apprise server.
-        if (made.kind === "apprise" && /[?&](\+|%2B)/i.test(str(n.config.appriseURL)))
-            warn(plan, `${n.name}: the custom headers in its URL were not copied.`);
-        plan.channels.push({
-            ref: `n:${n.id}`,
-            name: n.name.slice(0, 100) || "Notification",
-            sendOnRecovery: true,
-            ...made,
+const AUTH: Record<string, string> = {
+    mtls: "a client certificate (mTLS)",
+    ntlm: "NTLM",
+    "oauth2-cc": "OAuth2",
+};
+const CONTENT_TYPE: Record<string, string> = {
+    json: "application/json",
+    form: "application/x-www-form-urlencoded",
+    xml: "text/xml; charset=utf-8",
+};
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
+const SIMPLE_PATH = /^\$?(\.?[\w-]+|\[\d+\])*$/;
+
+const nameOf = (m: Row) => text(m, "name") || `Monitor ${m.id}`;
+
+/** What Uptime Kuma does for a website and Wakebird does not. */
+function httpLosses(losses: Losses, name: string, m: Row, type: string) {
+    if (isSet(pick(m, "cacheBust", "cache_bust")))
+        losses.add(
+            "Uptime Kuma added a random value to the address to get past caches. Wakebird does not",
+            name,
+        );
+    if (![0, 10].includes(int(m, 10, "maxredirects")))
+        losses.add("The limit on redirects was not copied. Wakebird follows up to 5", name);
+    if (isSet(pick(m, "saveResponse", "save_response")))
+        losses.add("Wakebird does not save responses", name);
+    if (
+        type === "json-query" &&
+        isSet(pick(m, "retryOnlyOnStatusCodeFailure", "retry_only_on_status_code_failure"))
+    )
+        losses.add("Retries happen after every failure, not only after a bad status code", name);
+}
+
+/** What Uptime Kuma sends along with the headers a person typed. */
+function sentByKuma(losses: Losses, name: string, m: Row, hasBody: boolean) {
+    const sent: { name: string; value: string }[] = [];
+    const method = text(m, "authMethod", "auth_method");
+    const user = str(pick(m, "basic_auth_user", "basicAuthUser"));
+    const password = str(pick(m, "basic_auth_pass", "basicAuthPass"));
+    const token = text(m, "bearer_token", "bearerToken");
+    if (method === "basic" && (user || password))
+        sent.push({
+            name: "Authorization",
+            value: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
         });
+    else if (method === "bearer" && token)
+        sent.push({ name: "Authorization", value: `Bearer ${token}` });
+    else if (method !== "" && method !== "null")
+        losses.add(
+            "The sign-in was not copied, so these monitors may report a refused request as down",
+            name,
+            AUTH[method] ??
+                (["basic", "bearer"].includes(method) ? "it is empty" : "an unknown kind"),
+        );
+    if (hasBody) {
+        const encoding = text(m, "httpBodyEncoding", "http_body_encoding") || "json";
+        const type = CONTENT_TYPE[encoding];
+        if (type) sent.push({ name: "Content-Type", value: type });
+        else losses.add("The encoding of the request body was not copied", name);
     }
-    const groupNames = new Map(
-        data.monitors.filter((m) => m.type === "group").map((m) => [String(m.id), str(m.name)]),
-    );
-    let certAlerts = 0;
-    for (const m of data.monitors) {
-        const name = text(m, "name") || `Monitor ${m.id}`;
-        const type = text(m, "type");
-        const skip = (reason: string) => plan.skipped.push({ kind: "monitor", name, reason });
-        if (type === "group") continue;
-        const spec: MonitorSpec = { name, description: text(m, "description").slice(0, 500) };
-        const hostname = text(m, "hostname");
-        const url = text(m, "url");
-        const port = int(m, 0, "port");
-        switch (type) {
-            case "http":
-            case "keyword":
-            case "json-query":
-                spec.type = "http";
-                spec.url = url;
-                break;
-            case "port":
-                spec.url = `tcp://${hostname}:${port}`;
-                break;
-            case "ping":
-                spec.type = "ping";
-                spec.url = hostname;
-                break;
-            case "dns": {
-                const record = text(m, "dns_resolve_type", "dnsResolveType") || "A";
-                if (!(DNS_TYPES as readonly string[]).includes(record))
-                    return void skip(`${record} DNS records are not supported`);
-                spec.type = "dns";
-                spec.url = hostname;
-                spec.dnsType = record as (typeof DNS_TYPES)[number];
-                const server = text(m, "dns_resolve_server", "dnsResolveServer");
-                if (/^[\d.]+$|:/.test(server)) spec.dnsServer = server;
-                break;
+    return sent;
+}
+
+function acceptedCodes(losses: Losses, name: string, m: Row) {
+    const list = readArray(pick(m, "accepted_statuscodes", "accepted_statuscodes_json"));
+    if (list === null) {
+        losses.add("The accepted status codes could not be read. 200-299 is used", name);
+        return undefined;
+    }
+    const codes = list.map(str);
+    const accepted = codes.filter((c) => /^\d{3}(-\d{3})?$/.test(c));
+    if (accepted.length < codes.length)
+        losses.add("An accepted status code that is not one was dropped", name);
+    return accepted.length ? accepted.join(",") : undefined;
+}
+
+function dnsServer(losses: Losses, name: string, m: Row) {
+    const servers = text(m, "dns_resolve_server", "dnsResolveServer")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    const server = servers.find((s) => isIP(s));
+    if (servers.length > 0 && !server)
+        losses.add(
+            "The resolver has a name and not an IP address. Wakebird asks its own resolver",
+            name,
+        );
+    else if (servers.length > 1) losses.add("Only one resolver was kept", name);
+    if (![0, 53].includes(int(m, 53, "port")))
+        losses.add("Resolvers are asked on port 53, not on their own port", name);
+    return server;
+}
+
+function tagsOf(losses: Losses, name: string, raw: unknown) {
+    const list = raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw : [null];
+    const tags = list.flatMap((t: unknown) => {
+        const label = isObject(t) ? str(t.name).trim() : "";
+        if (!isObject(t) || !label) {
+            losses.add("A tag could not be read and was left out", name);
+            return [];
+        }
+        const value = str(t.value);
+        const full = value ? `${label}:${value}` : label;
+        return [{ name: losses.cut(full, 30, name, "a tag"), color: tagColor(t.color) }];
+    });
+    if (tags.length > 10) losses.add("Only the first 10 tags were kept", name);
+    return tags.slice(0, 10);
+}
+
+/** The monitors by id, with the groups above and below them. Uptime Kuma lets what is set on a group count for all in it. */
+function familyOf(monitors: unknown) {
+    const rows = (Array.isArray(monitors) ? monitors : []).filter(isObject);
+    const byId = new Map(rows.map((m) => [String(m.id), m]));
+    const parentOf = (m: Row) => {
+        const parent = byId.get(String(m.parent));
+        return parent?.type === "group" ? parent : undefined;
+    };
+    const above = (m: Row): Row[] => {
+        const list: Row[] = [];
+        for (let p = parentOf(m); p && !list.includes(p); p = parentOf(p)) list.push(p);
+        return list;
+    };
+    return {
+        parentOf,
+        above,
+        groups: rows.filter((m) => m.type === "group"),
+        isGroup: (id: unknown) => byId.get(String(id))?.type === "group",
+        nameOf: (id: unknown) => {
+            const m = byId.get(String(id));
+            return m ? nameOf(m) : `Monitor ${id}`;
+        },
+        /** The monitor, or every monitor in the group and in the groups below it. */
+        within: (id: unknown): Row[] => {
+            const row = byId.get(String(id));
+            if (row?.type !== "group") return row ? [row] : [];
+            return rows.filter((m) => m.type !== "group" && above(m).includes(row));
+        },
+    };
+}
+
+const isPaused = (m: Row) => pick(m, "active") !== undefined && !bool(pick(m, "active"));
+const linkedTo = (m: Row) =>
+    Object.entries(readObject(m.notificationIDList) ?? {})
+        .filter(([, on]) => on)
+        .map(([id]) => `n:${id}`);
+
+function kumaToPlan(plan: Plan, losses: Losses, data: KumaData) {
+    eachRow(
+        plan,
+        "channel",
+        data.notifications,
+        (n) => n.name,
+        (n) => {
+            const name = str(n.name).trim() || `Notification ${n.id}`;
+            const config = readObject(n.config);
+            const made = config ? kumaChannel(config) : "its settings could not be read";
+            if (!config || typeof made === "string") {
+                const reason = typeof made === "string" ? made : "";
+                plan.skipped.push({ kind: "channel", name, reason });
+                return;
             }
-            case "push":
-                spec.type = "push";
-                break;
-            case "websocket-upgrade":
-                spec.type = "websocket";
-                spec.url = url;
-                break;
-            default:
-                skip(
-                    NO_MONITOR[type]
-                        ? `${NO_MONITOR[type]} monitors are not supported`
-                        : `${type || "this"} monitors are not supported`,
+            channelLosses(losses, name, config);
+            if (bool(pick(n, "isDefault", "is_default")))
+                losses.add(
+                    "Wakebird has no channels that are on for every new monitor. Choose them when you add one",
+                    name,
                 );
-                continue;
-        }
-        const interval = clamp(int(m, 60, "interval"), 20, 86_400);
-        spec.intervalSec = interval;
-        spec.retries = clamp(int(m, 0, "maxretries"), 0, 10);
-        const retryInterval = int(m, 0, "retryInterval", "retry_interval");
-        if (retryInterval > 0) spec.retryIntervalSec = clamp(retryInterval, 20, 86_400);
-        // Uptime Kuma repeats after this many beats; ours repeats after this many minutes.
-        const resend = int(m, 0, "resendInterval", "resend_interval");
-        if (resend > 0) spec.resendMinutes = clamp(Math.ceil((resend * interval) / 60), 1, 10_080);
-        const timeout = toNumber(pick(m, "timeout"));
-        if (timeout) spec.timeoutMs = clamp(Math.round(timeout * 1000), 1000, 60_000);
-        if (spec.type === "http" || type === "keyword" || type === "json-query") {
-            spec.method = (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const).find(
-                (x) => x === text(m, "method").toUpperCase(),
+            plan.channels.push({
+                ref: `n:${n.id}`,
+                name: losses.cut(name, 100, name, "name"),
+                sendOnRecovery: true,
+                ...made,
+            });
+        },
+    );
+
+    const family = familyOf(data.monitors);
+    eachRow(plan, "monitor", data.monitors, nameOf, (m) => {
+        const type = text(m, "type");
+        if (type !== "group") readMonitor(plan, losses, family, m, type);
+    });
+
+    const imported = new Set(plan.monitors.map((m) => m.ref));
+    for (const g of family.groups) {
+        const name = nameOf(g);
+        const parent = family.parentOf(g);
+        if (parent)
+            losses.add(
+                "Wakebird has no groups inside groups. Each monitor keeps the nearest one",
+                name,
+                `was in ${nameOf(parent)}`,
             );
-            const body = str(pick(m, "body"));
-            if (body) spec.body = body.slice(0, 10_000);
-            const headers = headerList(plan, name, pick(m, "headers"));
-            const user = text(m, "basic_auth_user", "basicAuthUser");
-            if (user && text(m, "auth_method", "authMethod") === "basic")
-                headers.push({
-                    name: "Authorization",
-                    value: `Basic ${Buffer.from(`${user}:${str(pick(m, "basic_auth_pass", "basicAuthPass"))}`).toString("base64")}`,
-                });
-            if (headers.length) spec.headers = headers;
-            spec.ignoreTls = bool(pick(m, "ignoreTls", "ignore_tls"));
-            if (int(m, 10, "maxredirects") === 0) spec.followRedirects = false;
-            const codes = pick(m, "accepted_statuscodes", "accepted_statuscodes_json");
-            const list = Array.isArray(codes)
-                ? codes
-                : (JSON.parse(str(codes) || "[]") as unknown[]);
-            const accepted = list.map(str).filter((c) => /^\d{3}(-\d{3})?$/.test(c));
-            if (accepted.length) spec.acceptedStatus = accepted.join(",");
-            if (type === "keyword") {
-                spec.keyword = text(m, "keyword").slice(0, 200);
-                spec.keywordMode = bool(pick(m, "invertKeyword", "invert_keyword"))
-                    ? "exclude"
-                    : "include";
-            }
-            if (type === "json-query") {
-                spec.jsonPath = text(m, "jsonPath", "json_path").slice(0, 200);
-                spec.jsonExpected = text(m, "expectedValue", "expected_value").slice(0, 500);
-                const op = text(m, "jsonPathOperator", "json_path_operator") || "==";
-                const known = (JSON_OPS as readonly string[]).includes(op);
-                spec.jsonOp = (known ? op : op === "<=" ? "<" : op === ">=" ? ">" : "==") as never;
-                if (!known)
-                    warn(
-                        plan,
-                        `${name}: the "${op}" comparison was approximated as "${spec.jsonOp}".`,
-                    );
-            }
-            if (
-                bool(pick(m, "expiryNotification", "expiry_notification")) &&
-                url.startsWith("https")
-            )
-                certAlerts++;
-        }
-        spec.invert = bool(pick(m, "upsideDown", "upside_down"));
-        const parent = pick(m, "parent");
-        if (parent != null && groupNames.has(String(parent)))
-            spec.group = groupNames.get(String(parent))!.slice(0, 60);
-        const tags = (m.tags ?? []).slice(0, 10).map((t) => ({
-            name: (t.value ? `${t.name}:${t.value}` : t.name).slice(0, 30),
-            color: tagColor(t.color),
-        }));
-        if (tags.length) spec.tags = tags;
-        plan.monitors.push({
-            ref: `m:${m.id}`,
-            spec,
-            paused: pick(m, "active") !== undefined && !bool(pick(m, "active")),
-            channelRefs: Object.entries(m.notificationIDList ?? {})
-                .filter(([, on]) => on)
-                .map(([id]) => `n:${id}`),
-        });
+        if (linkedTo(g).length > 0)
+            losses.add(
+                "A group sends no alerts of its own in Wakebird, only its monitors do",
+                name,
+            );
+        if (text(g, "description") || (Array.isArray(g.tags) && g.tags.length > 0))
+            losses.add("The description and tags of a group were not copied", name);
+        if (!family.within(g.id).some((m) => imported.has(`m:${m.id}`)))
+            plan.skipped.push({
+                kind: "monitor",
+                name,
+                reason: "the group has no monitor that can be imported",
+            });
     }
-    if (certAlerts > 0)
-        warn(
-            plan,
-            `${certAlerts} monitor(s) had certificate expiry alerts. Add a certificate monitor for each host to get them.`,
+
+    eachRow(
+        plan,
+        "monitor",
+        data.proxies,
+        () => "A proxy",
+        (p) => {
+            const address = `${str(p.host)}:${str(p.port)}`;
+            losses.add(
+                "Wakebird has no proxies, so these were not copied",
+                PLAIN_HOST.test(address) ? address : `Proxy ${p.id}`,
+            );
+        },
+    );
+    return family;
+}
+
+function readMonitor(
+    plan: Plan,
+    losses: Losses,
+    family: ReturnType<typeof familyOf>,
+    m: Row,
+    type: string,
+) {
+    const name = nameOf(m);
+    const skip = (reason: string) => void plan.skipped.push({ kind: "monitor", name, reason });
+    const spec: MonitorSpec = { name: losses.cut(name, 100, name, "name") };
+    const hostname = text(m, "hostname");
+    const url = text(m, "url");
+    switch (type) {
+        case "http":
+        case "keyword":
+        case "json-query":
+            spec.type = "http";
+            spec.url = url;
+            break;
+        case "port":
+            spec.url = `tcp://${hostname}:${int(m, 0, "port")}`;
+            break;
+        case "ping":
+            spec.type = "ping";
+            spec.url = hostname;
+            break;
+        case "dns": {
+            const record = text(m, "dns_resolve_type", "dnsResolveType") || "A";
+            if (!(DNS_TYPES as readonly string[]).includes(record))
+                return skip(`${record} DNS records are not supported`);
+            spec.type = "dns";
+            spec.url = hostname;
+            spec.dnsType = record as (typeof DNS_TYPES)[number];
+            const server = dnsServer(losses, name, m);
+            if (server) spec.dnsServer = server;
+            break;
+        }
+        case "push":
+            spec.type = "push";
+            losses.add(
+                "Push monitors get new push URLs. Point each job at its new address after the import",
+                name,
+            );
+            break;
+        case "websocket-upgrade":
+            spec.type = "websocket";
+            spec.url = url;
+            break;
+        default:
+            return skip(
+                NO_MONITOR[type]
+                    ? `${NO_MONITOR[type]} monitors are not supported`
+                    : `${type || "this"} monitors are not supported`,
+            );
+    }
+    const isHttp = spec.type === "http";
+    spec.description = losses.cut(text(m, "description"), 500, name, "description");
+    const interval = Math.round(
+        losses.fit(int(m, 60, "interval"), 20, 86_400, name, "seconds between checks"),
+    );
+    spec.intervalSec = interval;
+    spec.retries = losses.fit(int(m, 0, "maxretries"), 0, 10, name, "retries");
+    const retryInterval = int(m, 0, "retryInterval", "retry_interval");
+    if (retryInterval > 0)
+        spec.retryIntervalSec =
+            spec.retries > 0
+                ? losses.fit(retryInterval, 20, 86_400, name, "seconds between retries")
+                : clamp(retryInterval, 20, 86_400);
+    // Uptime Kuma repeats after this many beats; ours repeats after this many minutes.
+    const resend = int(m, 0, "resendInterval", "resend_interval");
+    if (resend > 0)
+        spec.resendMinutes = losses.fit(
+            Math.ceil((resend * interval) / 60),
+            1,
+            10_080,
+            name,
+            "minutes between reminders",
+        );
+    const given = toNumber(pick(m, "timeout"));
+    if (given !== null && type !== "push") {
+        // Uptime Kuma reads no timeout as this part of the interval.
+        const seconds = given > 0 ? given : interval * 0.8;
+        const timed = isHttp || type === "ping" || type === "websocket-upgrade";
+        spec.timeoutMs = Math.round(
+            1000 *
+                (timed && given > 0
+                    ? losses.fit(seconds, 1, 60, name, "seconds of timeout")
+                    : clamp(seconds, 1, 60)),
+        );
+    }
+    if (isSet(pick(m, "proxyId", "proxy_id")))
+        losses.add("These monitors used a proxy. Wakebird connects to them directly", name);
+    if (isSet(pick(m, "ipFamily", "ip_family")))
+        losses.add("The choice between IPv4 and IPv6 was not copied", name);
+    if (isSet(pick(m, "domainExpiryNotification", "domain_expiry_notification")))
+        losses.add("Wakebird does not watch when a domain expires", name);
+    if (type === "dns") {
+        const conditions = readArray(pick(m, "conditions"));
+        if (conditions === null || conditions.length > 0)
+            losses.add(
+                "Conditions on DNS records were not copied. Any answer counts as up, unless you set a keyword",
+                name,
+            );
+    }
+    if (
+        type === "ping" &&
+        (int(m, 56, "packetSize", "packet_size") !== 56 ||
+            int(m, 1, "ping_count", "pingCount") > 1 ||
+            int(m, 2, "ping_per_request_timeout", "pingPerRequestTimeout") !== 2)
+    )
+        losses.add("The packet size and the number of packets of a ping were not copied", name);
+    if (type === "websocket-upgrade") {
+        spec.ignoreTls = bool(pick(m, "ignoreTls", "ignore_tls"));
+        const codes = readArray(pick(m, "accepted_statuscodes", "accepted_statuscodes_json"));
+        const method = text(m, "authMethod", "auth_method");
+        const lost = {
+            headers: isSet(pick(m, "headers")),
+            "sign-in": method !== "" && method !== "null",
+            subprotocol: isSet(pick(m, "wsSubprotocol", "ws_subprotocol")),
+            "close codes": !["", "1000", "200-299"].includes((codes ?? ["?"]).map(str).join()),
+            "accepting a wrong Sec-WebSocket-Accept": isSet(
+                pick(
+                    m,
+                    "wsIgnoreSecWebsocketAcceptHeader",
+                    "ws_ignore_sec_websocket_accept_header",
+                ),
+            ),
+        };
+        for (const [what, isLost] of Object.entries(lost))
+            if (isLost) losses.add("WebSocket settings that were not copied", name, what);
+    }
+    if (isHttp) {
+        const method = text(m, "method").toUpperCase();
+        spec.method = METHODS.find((x) => x === method);
+        if (method && !spec.method)
+            losses.add("The request method is not supported. GET is used", name);
+        const body = str(pick(m, "body"));
+        if (body.trim()) spec.body = losses.cut(body, 10_000, name, "request body");
+        const sent = sentByKuma(losses, name, m, spec.body !== undefined);
+        const headers = headerList(losses, name, pick(m, "headers"), sent);
+        if (headers.length) spec.headers = headers;
+        spec.ignoreTls = bool(pick(m, "ignoreTls", "ignore_tls"));
+        if (int(m, 10, "maxredirects") === 0) spec.followRedirects = false;
+        const accepted = acceptedCodes(losses, name, m);
+        if (accepted) spec.acceptedStatus = accepted;
+        if (type === "keyword") {
+            spec.keyword = losses.cut(text(m, "keyword"), 200, name, "keyword");
+            spec.keywordMode = bool(pick(m, "invertKeyword", "invert_keyword"))
+                ? "exclude"
+                : "include";
+        }
+        if (type === "json-query") jsonQuery(losses, name, m, spec);
+        httpLosses(losses, name, m, type);
+        if (isSet(pick(m, "expiryNotification", "expiry_notification")) && url.startsWith("https"))
+            losses.add(
+                "Certificate expiry alerts come from a monitor of their own. Add a certificate monitor for each host",
+                name,
+            );
+    }
+    spec.invert = bool(pick(m, "upsideDown", "upside_down"));
+    const parent = family.parentOf(m);
+    if (parent) spec.group = losses.cut(nameOf(parent), 60, name, "group name");
+    const tags = tagsOf(losses, name, m.tags);
+    if (tags.length) spec.tags = tags;
+    if (readObject(m.notificationIDList) === null)
+        losses.add("The list of notifications could not be read, so these alert nobody", name);
+    plan.monitors.push({
+        ref: `m:${m.id}`,
+        spec,
+        paused: [m, ...family.above(m)].some(isPaused),
+        channelRefs: linkedTo(m),
+    });
+}
+
+function jsonQuery(losses: Losses, name: string, m: Row, spec: MonitorSpec) {
+    const path = text(m, "jsonPath", "json_path");
+    if (!SIMPLE_PATH.test(path))
+        losses.add(
+            "The JSON query is an expression, and Wakebird reads a plain path such as data.items[0].status. Check these",
+            name,
+        );
+    spec.jsonPath = losses.cut(path, 200, name, "JSON path");
+    const expected = text(m, "expectedValue", "expected_value");
+    spec.jsonExpected = losses.cut(expected, 500, name, "expected value");
+    const op = text(m, "jsonPathOperator", "json_path_operator") || "==";
+    const known = JSON_OPS.find((x) => x === op);
+    spec.jsonOp = known ?? (op === "<=" ? "<" : op === ">=" ? ">" : "==");
+    if (!known)
+        losses.add(
+            "The comparison of a JSON value is not supported, so a near one is used",
+            name,
+            ["<=", ">="].includes(op) ? `${op} became ${spec.jsonOp}` : `it became ${spec.jsonOp}`,
         );
 }
 
@@ -365,14 +739,13 @@ export function parseKumaBackup(json: unknown): Plan {
             "This is not an Uptime Kuma backup: it has no monitorList. Export it from Settings > Backup.",
         );
     const plan = emptyPlan("uptime-kuma");
-    kumaToPlan(plan, {
-        notifications: ((data.notificationList ?? []) as Row[]).map((n) => ({
-            id: n.id,
-            name: str(n.name),
-            config: objectOf(n.config),
-        })),
+    const losses = new Losses(plan);
+    kumaToPlan(plan, losses, {
+        notifications: data.notificationList,
         monitors: data.monitorList,
+        proxies: data.proxyList,
     });
+    losses.report();
     warn(
         plan,
         "A backup JSON holds no status pages, maintenance or history. Upload data/kuma.db to bring those too.",
@@ -430,123 +803,257 @@ function readKumaDb(db: Database, now: number): Plan {
     );
     if (!tables.has("monitor"))
         throw new ImportError("This database has no monitor table: is it Uptime Kuma's kuma.db?");
-    const all = (table: string, order = ""): Row[] =>
-        tables.has(table) ? (db.query(`SELECT * FROM "${table}" ${order}`).all() as Row[]) : [];
     const plan = emptyPlan("uptime-kuma");
+    const losses = new Losses(plan);
+    const all = (table: string, order = ""): Row[] => {
+        if (!tables.has(table)) return [];
+        try {
+            return db.query(`SELECT * FROM "${table}" ${order}`).all() as Row[];
+        } catch {
+            if (table === "monitor")
+                throw new ImportError("The monitors in that database could not be read.");
+            losses.add("Parts of the database could not be read and were left out", table);
+            return [];
+        }
+    };
 
-    const tagNames = new Map(all("tag").map((t) => [t.id, t]));
-    const tagsOf = new Map<unknown, KumaTag[]>();
-    for (const mt of all("monitor_tag")) {
-        const tag = tagNames.get(mt.tag_id);
-        if (tag)
-            tagsOf.set(mt.monitor_id, [
-                ...(tagsOf.get(mt.monitor_id) ?? []),
-                { name: str(tag.name), color: str(tag.color), value: str(mt.value) },
-            ]);
-    }
-    const linked = new Map<unknown, Record<string, boolean>>();
-    for (const mn of all("monitor_notification"))
-        linked.set(mn.monitor_id, {
-            ...linked.get(mn.monitor_id),
-            [String(mn.notification_id)]: true,
-        });
+    const monitors = all("monitor", "ORDER BY id");
+    const tagRows = new Map(all("tag").map((t) => [t.id, t]));
+    const tagLinks = all("monitor_tag");
+    const tagsBy = Map.groupBy(tagLinks, (link) => link.monitor_id);
+    const used = new Set(tagLinks.map((link) => link.tag_id));
+    for (const [id, tag] of tagRows)
+        if (!used.has(id))
+            losses.add("Tags that no monitor uses were not copied", str(tag.name) || `Tag ${id}`);
+    const channelsBy = Map.groupBy(all("monitor_notification"), (link) => link.monitor_id);
 
-    kumaToPlan(plan, {
-        notifications: all("notification").map((n) => ({
-            id: n.id,
-            name: str(n.name),
-            config: objectOf(n.config),
-        })),
-        monitors: all("monitor", "ORDER BY id").map((m) => ({
+    const family = kumaToPlan(plan, losses, {
+        notifications: all("notification"),
+        monitors: monitors.map((m) => ({
             ...m,
-            tags: tagsOf.get(m.id) ?? [],
-            notificationIDList: linked.get(m.id) ?? {},
+            tags: (tagsBy.get(m.id) ?? []).map((link) => ({
+                name: tagRows.get(link.tag_id)?.name,
+                color: tagRows.get(link.tag_id)?.color,
+                value: link.value,
+            })),
+            notificationIDList: Object.fromEntries(
+                (channelsBy.get(m.id) ?? []).map((link) => [String(link.notification_id), true]),
+            ),
         })),
+        proxies: all("proxy"),
     });
+    for (const table of ["docker_host", "remote_browser"])
+        for (const row of all(table))
+            losses.add(
+                "Docker hosts and remote browsers were not copied",
+                str(row.name) || `${table} ${row.id}`,
+            );
 
-    const monitorRef = (id: unknown) => plan.monitors.find((m) => m.ref === `m:${id}`)?.ref;
+    const imported = new Set(plan.monitors.map((m) => m.ref));
+    const refsWithin = (id: unknown) =>
+        family
+            .within(id)
+            .map((m) => `m:${m.id}`)
+            .filter((ref) => imported.has(ref));
 
     const groups = all("group", "ORDER BY weight, id");
     const inGroup = all("monitor_group", "ORDER BY weight, id");
     const domains = all("status_page_cname");
-    for (const p of all("status_page", "ORDER BY id")) {
-        const slug = str(p.slug);
-        const page = {
-            title: str(p.title).slice(0, 120) || slug || "Status",
-            slug: /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) ? slug : slugOf(str(p.title) || slug),
-            description: str(p.description).slice(0, 1000),
-            theme:
-                (["light", "dark"] as const).find((x) => x === str(p.theme)) ?? ("auto" as const),
-            footer: str(p.footer_text).slice(0, 500),
-            customCss: str(p.custom_css).slice(0, 10_240),
-            noindex: pick(p, "search_engine_index") !== undefined && !bool(p.search_engine_index),
-            domain: str(domains.find((d) => d.status_page_id === p.id)?.domain) || undefined,
-            groups: groups
-                .filter((g) => g.status_page_id === p.id)
-                .map((g) => ({
-                    name: str(g.name).slice(0, 100) || "Services",
-                    monitorRefs: inGroup
-                        .filter((x) => x.group_id === g.id)
-                        .map((x) => monitorRef(x.monitor_id))
-                        .filter((r): r is string => r !== undefined),
-                }))
-                .filter((g) => g.monitorRefs.length > 0),
-        };
-        plan.statusPages.push(page);
-    }
+    const incidents = all("incident");
+    const pages = all("status_page", "ORDER BY id");
+    eachRow(
+        plan,
+        "page",
+        pages,
+        (p) => p.title,
+        (p) => {
+            const slug = str(p.slug);
+            const title = str(p.title).trim() || slug || "Status";
+            const lose = (kind: string, detail?: string) => losses.add(kind, title, detail);
+            const isSlug = /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug);
+            if (!isSlug) lose("The address of the status page had to change");
+            const names = domains
+                .filter((d) => d.status_page_id === p.id)
+                .map((d) => str(d.domain))
+                .filter(Boolean);
+            if (names.length > 1)
+                lose(
+                    "A status page has one domain. These were left out",
+                    names.slice(1).join(", "),
+                );
+            if (isSet(p.icon, ["/icon.svg"]))
+                lose("The logo was not copied. Set its address on the status page");
+            if (isSet(p.password))
+                lose("The password was not copied, so the page is open to anyone");
+            if (pick(p, "published") !== undefined && !bool(p.published))
+                lose("Not published in Uptime Kuma, but anyone can open it in Wakebird");
+            const settings = {
+                "showing tags": isSet(p.show_tags),
+                "showing certificate expiry": isSet(p.show_certificate_expiry),
+                "showing only the last heartbeat": isSet(p.show_only_last_heartbeat),
+                "hiding “Powered by”":
+                    pick(p, "show_powered_by") !== undefined && !bool(p.show_powered_by),
+                analytics: isSet(pick(p, "analytics_id", "google_analytics_tag_id")),
+                "refresh interval": isSet(p.auto_refresh_interval, [300]),
+                "RSS title": isSet(p.rss_title),
+            };
+            for (const [what, isLost] of Object.entries(settings))
+                if (isLost) lose("Status page settings that were not copied", what);
+            const posts = incidents.filter((x) => x.status_page_id === p.id).length;
+            if (posts > 0) lose("Incidents posted on a status page were not copied", String(posts));
 
-    const forWindow = all("monitor_maintenance");
-    for (const w of all("maintenance", "ORDER BY id")) {
-        const title = str(w.title).slice(0, 200) || `Maintenance ${w.id}`;
-        const skip = (reason: string) => plan.skipped.push({ kind: "window", name: title, reason });
-        const strategy = str(w.strategy);
-        const tz = validTimezone(str(w.timezone)) ? str(w.timezone) : "UTC";
-        const monitorRefs = forWindow
-            .filter((x) => x.maintenance_id === w.id)
-            .map((x) => monitorRef(x.monitor_id))
-            .filter((r): r is string => r !== undefined);
-        const base = { title, active: bool(w.active), monitorRefs };
-        const startT = /^(\d{1,2}):(\d{2})/.exec(str(w.start_time));
-        const endT = /^(\d{1,2}):(\d{2})/.exec(str(w.end_time));
-        const duration = (() => {
-            if (!startT || !endT) return toNumber(w.duration) ?? 60;
-            const d = +endT[1]! * 60 + +endT[2]! - (+startT[1]! * 60 + +startT[2]!);
-            return d > 0 ? d : d + 1440;
-        })();
-        const timing = {
-            startTime: startT ? `${startT[1]!.padStart(2, "0")}:${startT[2]}` : "00:00",
-            durationMin: clamp(duration, 1, 10_080),
-            timezone: tz,
-            activeFrom: civil(str(w.start_date)) ? str(w.start_date).slice(0, 10) : undefined,
-            activeUntil: civil(str(w.end_date)) ? str(w.end_date).slice(0, 10) : undefined,
-        };
-        if (strategy === "manual") plan.maintenance.push({ ...base, kind: "manual" });
-        else if (strategy === "single") {
-            const a = civil(str(w.start_date));
-            const b = civil(str(w.end_date));
-            if (!a || !b) skip("it has no start or end date");
-            else
-                plan.maintenance.push({
-                    ...base,
-                    kind: "once",
-                    startsAt: zonedToUtc({ y: a.y, m: a.m, d: a.d }, a.hh, a.mm, tz),
-                    endsAt: zonedToUtc({ y: b.y, m: b.m, d: b.d }, b.hh, b.mm, tz),
+            const pageGroups = groups
+                .filter((g) => g.status_page_id === p.id)
+                .flatMap((g) => {
+                    const name = str(g.name).trim() || "Services";
+                    const shown = inGroup.filter((x) => x.group_id === g.id);
+                    for (const x of shown) {
+                        // Its monitors were not public one by one, so they are not made so here.
+                        if (family.isGroup(x.monitor_id))
+                            lose(
+                                "A group of monitors cannot be one line on a status page. Add its monitors yourself",
+                                family.nameOf(x.monitor_id),
+                            );
+                        if (isSet(x.send_url) || isSet(x.custom_url))
+                            lose(
+                                "Links from a status page to its monitors were not copied",
+                                family.nameOf(x.monitor_id),
+                            );
+                    }
+                    const monitorRefs = shown
+                        .map((x) => `m:${x.monitor_id}`)
+                        .filter((ref) => imported.has(ref));
+                    if (monitorRefs.length === 0) {
+                        lose("Groups with no imported monitor were left off the page", name);
+                        return [];
+                    }
+                    return [{ name: losses.cut(name, 100, title, "group name"), monitorRefs }];
                 });
-        } else if (strategy === "recurring-interval") {
-            if (int(w, 1, "interval_day") !== 1)
-                skip("repeating every several days is not supported");
-            else plan.maintenance.push({ ...base, ...timing, kind: "daily" });
-        } else if (strategy === "recurring-weekday") {
-            const days = (JSON.parse(str(w.weekdays) || "[]") as number[]).map((d) => d % 7);
-            plan.maintenance.push({ ...base, ...timing, kind: "weekly", weekdays: days });
-        } else if (strategy === "recurring-day-of-month") {
-            const days = (JSON.parse(str(w.days_of_month) || "[]") as unknown[]).filter(
-                (d): d is number => typeof d === "number",
+            plan.statusPages.push({
+                title: losses.cut(title, 120, title, "title"),
+                slug: isSlug ? slug : slugOf(str(p.title) || slug),
+                description: losses.cut(str(p.description), 1000, title, "description"),
+                theme:
+                    (["light", "dark"] as const).find((x) => x === str(p.theme)) ??
+                    ("auto" as const),
+                footer: losses.cut(str(p.footer_text), 500, title, "footer"),
+                customCss: losses.cut(str(p.custom_css), 10_240, title, "custom CSS"),
+                noindex:
+                    pick(p, "search_engine_index") !== undefined && !bool(p.search_engine_index),
+                domain: names[0],
+                groups: pageGroups,
+            });
+        },
+    );
+    const pageIds = new Set(pages.map((p) => p.id));
+    for (const x of incidents)
+        if (!pageIds.has(x.status_page_id))
+            losses.add(
+                "Incidents posted on a status page were not copied",
+                str(x.title) || `Incident ${x.id}`,
             );
-            if (days.length === 0) skip("it repeats on the last day of the month only");
-            else plan.maintenance.push({ ...base, ...timing, kind: "monthly", monthDays: days });
-        } else skip(`${strategy || "this"} maintenance is not supported`);
-    }
+
+    // The settings hold secrets too, so only this one is read.
+    const saved = all("setting").find((s) => s.key === "serverTimezone");
+    const serverZone = str(saved?.value).replace(/^"(.*)"$/, "$1");
+    const forWindow = all("monitor_maintenance");
+    eachRow(
+        plan,
+        "window",
+        all("maintenance", "ORDER BY id"),
+        (w) => w.title,
+        (w) => {
+            const name = str(w.title).trim() || `Maintenance ${w.id}`;
+            const skip = (reason: string) =>
+                void plan.skipped.push({ kind: "window", name, reason });
+            const strategy = str(w.strategy);
+            const wanted = str(w.timezone);
+            const zone = wanted === "" || wanted === "SAME_AS_SERVER" ? serverZone : wanted;
+            const tz = validTimezone(zone) ? zone : "UTC";
+            const monitorRefs = [
+                ...new Set(
+                    forWindow
+                        .filter((x) => x.maintenance_id === w.id)
+                        .flatMap((x) => refsWithin(x.monitor_id)),
+                ),
+            ];
+            const startT = /^(\d{1,2}):(\d{2})/.exec(str(w.start_time));
+            const endT = /^(\d{1,2}):(\d{2})/.exec(str(w.end_time));
+            const duration = (() => {
+                if (!startT || !endT) return Math.round((toNumber(w.duration) ?? 3600) / 60);
+                const d = +endT[1]! * 60 + +endT[2]! - (+startT[1]! * 60 + +startT[2]!);
+                return d > 0 ? d : d + 1440;
+            })();
+            const timing = {
+                startTime: startT ? `${startT[1]!.padStart(2, "0")}:${startT[2]}` : "00:00",
+                durationMin: clamp(duration, 1, 10_080),
+                timezone: tz,
+                activeFrom: civil(str(w.start_date)) ? str(w.start_date).slice(0, 10) : undefined,
+                activeUntil: civil(str(w.end_date)) ? str(w.end_date).slice(0, 10) : undefined,
+            };
+            const window = ((): Omit<PlanWindow, "title" | "active" | "monitorRefs"> | string => {
+                switch (strategy) {
+                    case "manual":
+                        return { kind: "manual" };
+                    case "single": {
+                        const a = civil(str(w.start_date));
+                        const b = civil(str(w.end_date));
+                        if (!a || !b) return "it has no start or end date";
+                        return {
+                            kind: "once",
+                            startsAt: zonedToUtc({ y: a.y, m: a.m, d: a.d }, a.hh, a.mm, tz),
+                            endsAt: zonedToUtc({ y: b.y, m: b.m, d: b.d }, b.hh, b.mm, tz),
+                        };
+                    }
+                    case "recurring-interval":
+                        return int(w, 1, "interval_day") === 1
+                            ? { ...timing, kind: "daily" }
+                            : "repeating every several days is not supported";
+                    case "recurring-weekday": {
+                        const weekdays = readArray(w.weekdays)
+                            ?.map(toNumber)
+                            .filter((d) => d !== null)
+                            .map((d) => d % 7);
+                        if (!weekdays) return "its weekdays could not be read";
+                        if (weekdays.length === 0) return "it has no weekdays";
+                        return { ...timing, kind: "weekly", weekdays };
+                    }
+                    case "recurring-day-of-month": {
+                        const days = readArray(w.days_of_month);
+                        if (!days) return "its days of the month could not be read";
+                        const monthDays = days.filter((d): d is number => typeof d === "number");
+                        if (monthDays.length === 0)
+                            return days.length > 0
+                                ? "it repeats on the last day of the month only"
+                                : "it has no days of the month";
+                        if (monthDays.length < days.length)
+                            losses.add(
+                                "Maintenance on the last day of the month was not copied, only on the numbered days",
+                                name,
+                            );
+                        return { ...timing, kind: "monthly", monthDays };
+                    }
+                    default:
+                        return `${strategy || "this"} maintenance is not supported`;
+                }
+            })();
+            if (typeof window === "string") return skip(window);
+            if (monitorRefs.length === 0) return skip("none of its monitors can be imported");
+            if (tz !== zone && strategy !== "manual")
+                losses.add(
+                    "The time zone of the server is not in the file, or is not a known one, so the times were read as UTC. Check these windows",
+                    name,
+                );
+            if (str(w.description).trim())
+                losses.add("The description of a maintenance window was not copied", name);
+            plan.maintenance.push({
+                title: losses.cut(name, 200, name, "title"),
+                active: bool(w.active),
+                monitorRefs,
+                ...window,
+            });
+        },
+    );
 
     // v2 keeps a daily table, v1 only heartbeats.
     const since = dayOf(now - HISTORY_DAYS * DAY_MS);
@@ -562,12 +1069,18 @@ function readKumaDb(db: Database, now: number): Plan {
                 latencySum: Math.max(0, Math.round(lat)),
             });
     };
+    const days = (sql: string): Row[] => {
+        try {
+            return db.query(sql).all(since) as Row[];
+        } catch {
+            warn(plan, "Some of the history could not be read and was left out.");
+            return [];
+        }
+    };
     const daily = tables.has("stat_daily")
-        ? (db
-              .query(
-                  "SELECT monitor_id, date(timestamp, 'unixepoch') AS day, up, down, ping FROM stat_daily WHERE date(timestamp, 'unixepoch') >= ?",
-              )
-              .all(since) as Row[])
+        ? days(
+              "SELECT monitor_id, date(timestamp, 'unixepoch') AS day, up, down, ping FROM stat_daily WHERE date(timestamp, 'unixepoch') >= ?",
+          )
         : [];
     if (daily.length > 0)
         for (const r of daily)
@@ -579,20 +1092,23 @@ function readKumaDb(db: Database, now: number): Plan {
                 (r.ping ?? 0) * (r.up ?? 0),
             );
     else if (tables.has("heartbeat"))
-        for (const r of db
-            .query(
-                `SELECT monitor_id, substr(time, 1, 10) AS day,
+        for (const r of days(
+            `SELECT monitor_id, substr(time, 1, 10) AS day,
                     sum(CASE WHEN status IN (0, 1) THEN 1 ELSE 0 END) AS total,
                     sum(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS up,
                     sum(CASE WHEN status = 1 AND ping IS NOT NULL THEN ping ELSE 0 END) AS lat
                  FROM heartbeat WHERE time >= ? GROUP BY monitor_id, day`,
-            )
-            .all(since) as Row[])
+        ))
             add(r.monitor_id, r.day, r.total, r.up, r.lat);
     if (plan.history.length === 0 && plan.monitors.length > 0)
         warn(
             plan,
             "This database has no heartbeats from the last 90 days, so no history was carried over.",
         );
+    losses.report();
+    warn(
+        plan,
+        "A kuma.db also holds things that never come along: single heartbeats, history older than 90 days, the Uptime Kuma login and its two-factor sign-in, API keys and general settings.",
+    );
     return plan;
 }

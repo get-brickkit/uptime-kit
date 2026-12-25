@@ -207,9 +207,8 @@ describe("Uptime Kuma backup", () => {
             expect(s.reason).not.toContain("SECRETTOKEN");
         }
         expect(made.warnings).toContain(
-            "n1: the custom title was not copied. Wakebird titles its own alerts.",
+            "Channel settings that were not copied: n1 (custom title), n2 (custom headers in the URL)",
         );
-        expect(made.warnings).toContain("n2: the custom headers in its URL were not copied.");
         expect(made.warnings.join()).not.toContain("HDRSECRET");
     });
 
@@ -752,6 +751,41 @@ describeDatabase("importing", () => {
         const again = await apply(ann);
         expect(again.created.monitors).toBe(0);
         expect(await x.rows(dailyStats)).toHaveLength(4);
+    });
+
+    it("creates both when two monitors of one file watch the same target, and says when a page moved", async () => {
+        const x = await open();
+        const [ann, bob] = [await x.signUp(), await x.signUp()];
+        const text = JSON.stringify({
+            monitorList: [
+                { id: 1, name: "Up", type: "http", url: "https://site.example.com/" },
+                {
+                    id: 2,
+                    name: "Says hello",
+                    type: "keyword",
+                    keyword: "hello",
+                    url: "https://site.example.com/",
+                },
+            ],
+        });
+        const run = async () => {
+            const { token } = await previewOf(x, ann, { source: "uptime-kuma", text });
+            return ann.call("/api/uptime/import-apply", { token });
+        };
+        expect((await run()).created.monitors).toBe(2);
+        const again = await run();
+        expect(again.created.monitors).toBe(0);
+        expect(again.skipped).toHaveLength(2);
+
+        const file = { name: "kuma.db", bytes: kumaDb(1) };
+        const reports = [];
+        for (const who of [ann, bob]) {
+            const { token } = await previewOf(x, who, { source: "uptime-kuma" }, file);
+            reports.push(await who.call("/api/uptime/import-apply", { token }));
+        }
+        const moved = /Acme status: the address \/status\/main is taken, so the page is at /;
+        expect(reports[0].warnings.some((w: string) => moved.test(w))).toBe(false);
+        expect(reports[1].warnings.some((w: string) => moved.test(w))).toBe(true);
     });
 
     it("lets a member preview but not apply", async () => {

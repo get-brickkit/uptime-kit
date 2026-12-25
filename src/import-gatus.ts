@@ -1,15 +1,16 @@
 import type { ChannelConfig, ChannelKind } from "../web/shared/channel-kinds";
 import {
     ImportError,
+    Losses,
     bool,
-    clamp,
     durationSec,
+    eachRow,
     emptyPlan,
     headerList,
     isObject,
-    objectOf,
+    readObject,
     str,
-    warn,
+    toNumber,
     type Plan,
     type PlanChannel,
 } from "./import-plan";
@@ -37,8 +38,16 @@ const inner = (v: string, fn: string) => {
     return m ? m[1]! : null;
 };
 
-function provider(type: string, c: Obj): { kind: ChannelKind; config: ChannelConfig } | string {
-    const get = (name: string) => str(c[name]).trim();
+/** `read` collects the settings that were looked at: what is left over was not copied. */
+function provider(
+    type: string,
+    c: Obj,
+    read: Set<string>,
+): { kind: ChannelKind; config: ChannelConfig } | string {
+    const get = (name: string) => {
+        read.add(name);
+        return str(c[name]).trim();
+    };
     const need = (kind: ChannelKind, values: Record<string, string>) => {
         const lacking = Object.entries(values).find(([, v]) => v === "");
         return lacking
@@ -91,7 +100,8 @@ function provider(type: string, c: Obj): { kind: ChannelKind; config: ChannelCon
         case "opsgenie":
             return need("opsgenie", { apiKey: get("api-key") });
         case "custom": {
-            const headers = Object.entries(objectOf(c.headers))
+            read.add("headers");
+            const headers = Object.entries(readObject(c.headers) ?? {})
                 .map(([k, v]) => `${k}: ${str(v)}`)
                 .join("\n");
             const body = get("body");
@@ -106,23 +116,31 @@ function provider(type: string, c: Obj): { kind: ChannelKind; config: ChannelCon
     }
 }
 
-function acceptedStatus(plan: Plan, name: string, rules: [string, string][]): string | undefined {
+const DROPPED = "Conditions that Wakebird cannot check were dropped";
+const CHANGED = "Conditions were replaced with a near one. Check these";
+/** What a condition compares may be a secret, so only the part that names the value is ever shown. */
+const subject = (raw: unknown, index: number) =>
+    /^(\w+\()?\[[A-Z_]+\][\w.[\]-]*\)?(?=\s|$)/.exec(str(raw).trim())?.[0] ??
+    `condition ${index + 1}`;
+
+function acceptedStatus(
+    losses: Losses,
+    name: string,
+    rules: [string, string][],
+): string | undefined {
     let lo = 0;
     let hi = 599;
     const exact: number[] = [];
     for (const [op, right] of rules) {
         const any = inner(right, "any");
         const values = (any ?? right).split(",").map((v) => Number(unwrap(v)));
-        if (values.some((n) => !Number.isInteger(n))) {
-            warn(plan, `${name}: the status condition "${op} ${right}" was not understood.`);
-            continue;
-        }
-        if (op === "==") exact.push(...values);
+        if (values.some((n) => !Number.isInteger(n)) || op === "!=")
+            losses.add(DROPPED, name, "[STATUS]");
+        else if (op === "==") exact.push(...values);
         else if (op === "<") hi = Math.min(hi, values[0]! - 1);
         else if (op === "<=") hi = Math.min(hi, values[0]!);
         else if (op === ">") lo = Math.max(lo, values[0]! + 1);
-        else if (op === ">=") lo = Math.max(lo, values[0]!);
-        else warn(plan, `${name}: a status "!=" condition has no equivalent and was dropped.`);
+        else lo = Math.max(lo, values[0]!);
     }
     if (exact.length) return [...new Set(exact)].join(",");
     if (lo === 0 && hi === 599) return undefined;
@@ -136,19 +154,22 @@ const patToRegex = (pat: string) =>
         .map((p) => p.replace(REGEX_CHARS, "\\$&"))
         .join(".*")}$`;
 
-function conditions(plan: Plan, name: string, spec: MonitorSpec, list: unknown[]) {
+function conditions(losses: Losses, name: string, spec: MonitorSpec, list: unknown[]) {
     const status: [string, string][] = [];
     let certDays: number | null = null;
-    let usedJson = false;
-    for (const raw of list) {
+    const isHttp = spec.type === "http";
+    for (const [i, raw] of list.entries()) {
+        const what = subject(raw, i);
+        const drop = () => losses.add(DROPPED, name, what);
+        const change = () => losses.add(CHANGED, name, what);
         const m = CONDITION.exec(str(raw).trim());
         if (!m) {
-            warn(plan, `${name}: the condition "${str(raw)}" was not understood and was dropped.`);
+            drop();
             continue;
         }
         const [, left, op, right] = m as unknown as [string, string, string, string];
         const key = left.toUpperCase();
-        if (key === "[STATUS]") status.push([op, right]);
+        if (key === "[STATUS]" && isHttp) status.push([op, right]);
         else if (key === "[RESPONSE_TIME]") {
             const secs = durationSec(unwrap(right));
             const value = /^\d+$/.test(unwrap(right))
@@ -156,79 +177,110 @@ function conditions(plan: Plan, name: string, spec: MonitorSpec, list: unknown[]
                 : secs === null
                   ? null
                   : secs * 1000;
-            if (value !== null && (op === "<" || op === "<="))
-                spec.maxResponseMs = clamp(Math.round(value), 0, 60_000);
-            else warn(plan, `${name}: only "[RESPONSE_TIME] < N" is supported.`);
+            if (value !== null && (op === "<" || op === "<=") && spec.type !== "cert")
+                spec.maxResponseMs = losses.fit(
+                    Math.round(value),
+                    0,
+                    60_000,
+                    name,
+                    "milliseconds to answer",
+                );
+            else drop();
         } else if (key === "[CERTIFICATE_EXPIRATION]") {
             const secs = durationSec(unwrap(right));
-            if (secs !== null && (op === ">" || op === ">="))
-                certDays = clamp(Math.ceil(secs / 86_400), 1, 365);
-            else warn(plan, `${name}: only "[CERTIFICATE_EXPIRATION] > 240h" is supported.`);
-        } else if (key === "[CONNECTED]" || key === "[DNS_RCODE]") {
-            if (!(op === "==" && ["true", "NOERROR"].includes(unwrap(right))))
-                warn(
-                    plan,
-                    `${name}: the condition "${str(raw)}" has no equivalent and was dropped.`,
+            const watched = spec.type === "cert" || /^https:/i.test(spec.url ?? "");
+            if (secs !== null && (op === ">" || op === ">=") && watched)
+                certDays = losses.fit(
+                    Math.ceil(secs / 86_400),
+                    1,
+                    365,
+                    name,
+                    "days before a certificate expires",
                 );
-        } else if (key === "[BODY]") {
+            else drop();
+        } else if (key === "[CONNECTED]" || key === "[DNS_RCODE]") {
+            if (!(op === "==" && ["true", "NOERROR"].includes(unwrap(right)))) drop();
+        } else if (key === "[BODY]" && (isHttp || spec.type === "dns")) {
             const pat = inner(right, "pat");
-            if (pat !== null && (op === "==" || op === "!=")) {
-                const core = pat.replace(/^\*+|\*+$/g, "");
-                if (core.includes("*"))
-                    warn(
-                        plan,
-                        `${name}: the pattern "${pat}" was cut to "${core.split("*").sort((a, b) => b.length - a.length)[0]}".`,
-                    );
-                spec.keyword = (
-                    core.includes("*")
-                        ? core.split("*").sort((a, b) => b.length - a.length)[0]!
-                        : core
-                ).slice(0, 200);
-                spec.keywordMode = op === "==" ? "include" : "exclude";
-            } else if (op === "==" || op === "!=") {
-                spec.keyword = unwrap(right).slice(0, 200);
-                spec.keywordMode = op === "==" ? "include" : "exclude";
-                if (spec.type !== "dns")
-                    warn(plan, `${name}: an exact body match was approximated as "contains".`);
-            } else warn(plan, `${name}: the body condition "${str(raw)}" was dropped.`);
-        } else if (/^\[BODY\]\./i.test(left)) {
-            if (usedJson) {
-                warn(plan, `${name}: only one JSON condition is kept; "${str(raw)}" was dropped.`);
+            const isMatch = op === "==" || op === "!=";
+            if (!isMatch || spec.keyword !== undefined) {
+                drop();
                 continue;
             }
-            usedJson = true;
-            spec.jsonPath = left.slice("[BODY].".length).slice(0, 200);
+            const core = pat?.replace(/^\*+|\*+$/g, "") ?? unwrap(right);
+            const parts = pat === null ? [core] : core.split("*");
+            if (parts.length > 1 || (pat === null && spec.type !== "dns")) change();
+            const longest = parts.sort((a, b) => b.length - a.length)[0]!;
+            spec.keyword = losses.cut(longest, 200, name, "keyword");
+            spec.keywordMode = op === "==" ? "include" : "exclude";
+        } else if (/^\[BODY\][.[]/i.test(left) && isHttp) {
+            if (spec.jsonPath !== undefined) {
+                drop();
+                continue;
+            }
+            spec.jsonPath = losses.cut(
+                left.slice("[BODY]".length).replace(/^\./, ""),
+                200,
+                name,
+                "JSON path",
+            );
             const any = inner(right, "any");
             const pat = inner(right, "pat");
             if (any !== null || pat !== null) {
                 spec.jsonOp = "regex";
-                spec.jsonExpected = (
+                const pattern =
                     any !== null
                         ? `^(${any
                               .split(",")
                               .map((v) => unwrap(v).replace(REGEX_CHARS, "\\$&"))
                               .join("|")})$`
-                        : patToRegex(pat!)
-                ).slice(0, 500);
-                if (op === "!=")
-                    warn(plan, `${name}: a negated pattern on a JSON value was kept as a match.`);
+                        : patToRegex(pat!);
+                spec.jsonExpected = losses.cut(pattern, 500, name, "expected value");
+                if (op !== "==") change();
             } else {
                 const mapped = op === "<=" ? "<" : op === ">=" ? ">" : op;
-                spec.jsonOp = (JSON_OPS as readonly string[]).includes(mapped)
-                    ? (mapped as never)
-                    : "==";
-                spec.jsonExpected = unwrap(right).slice(0, 500);
-                if (mapped !== op)
-                    warn(plan, `${name}: "${op}" on a JSON value was approximated as "${mapped}".`);
+                spec.jsonOp = JSON_OPS.find((x) => x === mapped) ?? "==";
+                spec.jsonExpected = losses.cut(unwrap(right), 500, name, "expected value");
+                if (mapped !== op) change();
             }
-        } else
-            warn(plan, `${name}: the condition "${str(raw)}" has no equivalent and was dropped.`);
+        } else drop();
     }
-    if (spec.type === "http" || spec.type === undefined) {
-        const accepted = acceptedStatus(plan, name, status);
+    if (isHttp) {
+        const accepted = acceptedStatus(losses, name, status);
         if (accepted) spec.acceptedStatus = accepted;
     }
     return { certDays };
+}
+
+/** What only a Gatus server needs, and Wakebird sets up in its own way. */
+const SERVER_KEYS = [
+    "storage",
+    "security",
+    "ui",
+    "web",
+    "metrics",
+    "remote",
+    "connectivity",
+    "tunneling",
+    "announcements",
+];
+const COPIED_CLIENT = ["timeout", "insecure", "ignore-redirect"];
+
+function endpointLosses(losses: Losses, name: string, e: Obj) {
+    const client = isObject(e.client) ? e.client : {};
+    // The names of the settings are Gatus's own. Their values can be secrets and are not shown.
+    for (const key of Object.keys(client))
+        if (!COPIED_CLIENT.includes(key) && client[key])
+            losses.add("Client settings that were not copied", name, key);
+    if (bool(e.graphql))
+        losses.add(
+            "GraphQL requests were not wrapped. Put the query in a JSON body yourself",
+            name,
+        );
+    if (Array.isArray(e["maintenance-windows"]) && e["maintenance-windows"].length > 0)
+        losses.add("Maintenance windows of a single endpoint were not copied", name);
+    if (isObject(e["extra-labels"])) losses.add("Labels for metrics were not copied", name);
+    if (isObject(e.ui)) losses.add("Display settings of an endpoint were not copied", name);
 }
 
 export function parseGatusConfig(yamlText: string): Plan {
@@ -244,31 +296,53 @@ export function parseGatusConfig(yamlText: string): Plan {
     )
         throw new ImportError("This is not a Gatus config: it has no endpoints.");
     const plan = emptyPlan("gatus");
+    const losses = new Losses(plan);
     const alerting = isObject(config.alerting) ? config.alerting : {};
 
+    const usedTypes = new Set<string>();
     const channelFor = (name: string, type: string, override: unknown, recover: boolean) => {
         const base = isObject(alerting[type]) ? alerting[type] : null;
         if (!base) {
-            warn(plan, `${name} alerts through "${type}", which is not set up under alerting.`);
+            losses.add(
+                "These alert through a provider that is not set up under alerting",
+                name,
+                type || "no type",
+            );
             return null;
         }
+        usedTypes.add(type);
         const ref = `a:${type}:${JSON.stringify(override ?? "")}`;
         const found = plan.channels.find((c) => c.ref === ref);
         if (found) {
             found.sendOnRecovery ||= recover;
             return ref;
         }
-        const { "default-alert": _drop, ...settings } = base;
-        const made = provider(type, { ...settings, ...(isObject(override) ? override : {}) });
+        const { "default-alert": _drop, overrides, ...settings } = base;
+        const merged = { ...settings, ...(isObject(override) ? override : {}) };
+        const read = new Set<string>();
+        const made = provider(type, merged, read);
         if (typeof made === "string") {
             if (!plan.skipped.some((s) => s.name === type))
                 plan.skipped.push({ kind: "channel", name: type, reason: made });
-            return null;
+            return ref;
         }
+        for (const key of Object.keys(merged))
+            if (!read.has(key)) losses.add("Alert settings that were not copied", type, key);
+        if (type === "email" && /[,;]/.test(str(merged.to)))
+            losses.add(
+                "An email channel has one address, so only the first recipient gets alerts. Add a channel for each of the others",
+                type,
+            );
+        if (Array.isArray(overrides) && overrides.length > 0)
+            losses.add(
+                "Some groups sent their alerts elsewhere (overrides). In Wakebird they all go to the main address",
+                type,
+                overrides.map((o) => str(o?.group)).join(", "),
+            );
         if (Object.values(made.config).some((v) => ENV.test(v)))
-            warn(
-                plan,
-                `The ${type} alert uses a \${...} placeholder. Gatus filled it from the environment: replace it with the real value in Notifications.`,
+            losses.add(
+                "Alerts with a ${...} placeholder, which Gatus filled from the environment. Put the real value in Notifications",
+                type,
             );
         const channel: PlanChannel = {
             ref,
@@ -283,161 +357,255 @@ export function parseGatusConfig(yamlText: string): Plan {
     const alertsOf = (name: string, endpoint: Obj) => {
         const refs: string[] = [];
         let threshold = 0;
-        for (const a of Array.isArray(endpoint.alerts) ? endpoint.alerts : []) {
-            if (!isObject(a) || a.enabled === false) continue;
+        const list = endpoint.alerts ?? [];
+        if (!Array.isArray(list)) losses.add("The alerts could not be read", name);
+        for (const a of Array.isArray(list) ? list : []) {
+            if (!isObject(a)) {
+                losses.add("The alerts could not be read", name);
+                continue;
+            }
             const type = str(a.type);
             const defaults = isObject(alerting[type]?.["default-alert"])
                 ? alerting[type]["default-alert"]
                 : {};
-            const recover = bool(a["send-on-resolved"] ?? defaults["send-on-resolved"]);
-            const ref = channelFor(name, type, a["provider-override"], recover);
-            if (ref) refs.push(ref);
-            threshold = Math.max(
-                threshold,
-                Number(a["failure-threshold"] ?? defaults["failure-threshold"] ?? 3),
+            const setting = (key: string) => a[key] ?? defaults[key];
+            if (setting("enabled") === false) {
+                losses.add("Alerts that are switched off were left out", name, type);
+                continue;
+            }
+            const ref = channelFor(
+                name,
+                type,
+                a["provider-override"],
+                bool(setting("send-on-resolved")),
             );
+            if (ref) refs.push(ref);
+            threshold = Math.max(threshold, toNumber(setting("failure-threshold")) ?? 3);
+            if (setting("description")) losses.add("Alert texts were not copied", name);
+            if (setting("minimum-reminder-interval"))
+                losses.add("Reminders were not copied. Set them on the monitor", name);
+            if ((toNumber(setting("success-threshold")) ?? 2) !== 2)
+                losses.add("Wakebird reports a recovery after the first good check", name);
         }
         return {
             refs: [...new Set(refs)],
-            retries: threshold > 0 ? clamp(threshold - 1, 0, 10) : undefined,
+            retries:
+                threshold > 0
+                    ? losses.fit(Math.round(threshold) - 1, 0, 10, name, "retries")
+                    : undefined,
         };
     };
+    const labelOf = (e: Obj, fallback: string) => {
+        const name = str(e.name) || fallback;
+        return str(e.group) ? `${str(e.group)}/${name}` : name;
+    };
 
-    for (const [i, e] of ((config.endpoints ?? []) as unknown[]).entries()) {
-        if (!isObject(e)) continue;
-        const group = str(e.group).slice(0, 60);
-        const name = str(e.name) || `Endpoint ${i + 1}`;
-        const url = str(e.url).trim();
-        const label = group ? `${group}/${name}` : name;
-        const skip = (reason: string) =>
-            plan.skipped.push({ kind: "monitor", name: label, reason });
-        if (e.enabled === false)
-            warn(plan, `${label} is disabled in Gatus and was imported paused.`);
-        for (const text of [url, str(e.body), JSON.stringify(e.headers ?? {})])
-            if (ENV.test(text))
-                warn(
-                    plan,
-                    `${label} uses a \${...} placeholder. Gatus filled it from the environment: replace it with the real value after the import.`,
-                );
-
-        const spec: MonitorSpec = { name: name.slice(0, 100) };
-        if (group) spec.group = group;
-        const interval = durationSec(e.interval ?? "60s");
-        spec.intervalSec = clamp(Math.round(interval ?? 60), 20, 86_400);
-        const client = isObject(e.client) ? e.client : {};
-        const timeout = durationSec(client.timeout ?? "");
-        if (timeout) spec.timeoutMs = clamp(Math.round(timeout * 1000), 1000, 60_000);
-        if (bool(client.insecure)) spec.ignoreTls = true;
-        if (bool(client["ignore-redirect"])) spec.followRedirects = false;
-
-        const scheme = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(url);
-        const kind = scheme?.[1]!.toLowerCase();
-        const rest = scheme?.[2] ?? url;
-        if (isObject(e.dns)) {
-            const record = str(e.dns["query-type"]) || "A";
-            if (!(DNS_TYPES as readonly string[]).includes(record)) {
-                skip(`${record} DNS records are not supported`);
-                continue;
-            }
-            spec.type = "dns";
-            spec.url = str(e.dns["query-name"]).replace(/\.$/, "");
-            spec.dnsType = record as (typeof DNS_TYPES)[number];
-            if (/^[\d.]+$|:/.test(rest.split(":")[0]!) || /^[\d.]+(:\d+)?$/.test(rest))
-                spec.dnsServer = rest.replace(/:\d+$/, "");
-        } else if (kind === "http" || kind === "https") {
-            spec.type = "http";
-            spec.url = url;
-            spec.method = (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const).find(
-                (m) => m === str(e.method).toUpperCase(),
+    const checkedEvery = (value: unknown, fallback: number, label: string) => {
+        const seconds = durationSec(value);
+        if (value !== undefined && value !== "" && seconds === null)
+            losses.add(
+                "The interval could not be read, so a usual one is used",
+                label,
+                `${fallback} seconds`,
             );
-            if (e.body !== undefined) spec.body = str(e.body).slice(0, 10_000);
-            const headers = headerList(plan, label, e.headers);
-            if (headers.length) spec.headers = headers;
-        } else if (kind === "tcp") spec.url = `tcp://${rest}`;
-        else if (kind === "icmp") {
-            spec.type = "ping";
-            spec.url = rest;
-        } else if (kind === "ws" || kind === "wss") {
-            spec.type = "websocket";
-            spec.url = url;
-        } else if (kind === "tls") {
-            spec.type = "cert";
-            spec.url = `https://${rest}`;
-        } else {
-            skip(`${kind ?? "this kind of"} endpoints are not supported`);
-            continue;
-        }
-
-        const { certDays } = conditions(
-            plan,
-            label,
-            spec,
-            Array.isArray(e.conditions) ? e.conditions : [],
+        return Math.round(
+            losses.fit(seconds ?? fallback, 20, 86_400, label, "seconds between checks"),
         );
-        const { refs, retries } = alertsOf(label, e);
-        if (retries !== undefined) spec.retries = retries;
-        if (certDays !== null && spec.type === "cert") spec.certWarnDays = certDays;
-        plan.monitors.push({
-            ref: `e:${i}`,
-            spec,
-            paused: e.enabled === false,
-            channelRefs: refs,
-        });
-        if (certDays !== null && spec.type === "http" && url.startsWith("https"))
+    };
+
+    eachRow(
+        plan,
+        "monitor",
+        config.endpoints,
+        (e) => labelOf(e, ""),
+        (e, i) => {
+            const name = str(e.name) || `Endpoint ${i + 1}`;
+            const label = labelOf(e, name);
+            const url = str(e.url).trim();
+            const skip = (reason: string) =>
+                void plan.skipped.push({ kind: "monitor", name: label, reason });
+
+            const spec: MonitorSpec = { name: losses.cut(name, 100, label, "name") };
+            const group = losses.cut(str(e.group), 60, label, "group name");
+            if (group) spec.group = group;
+            const client = isObject(e.client) ? e.client : {};
+
+            const scheme = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(url);
+            const kind = scheme?.[1]!.toLowerCase();
+            const rest = scheme?.[2] ?? url;
+            if (isObject(e.dns)) {
+                const record = str(e.dns["query-type"]) || "A";
+                if (!(DNS_TYPES as readonly string[]).includes(record))
+                    return skip(`${record} DNS records are not supported`);
+                spec.type = "dns";
+                spec.url = str(e.dns["query-name"]).replace(/\.$/, "");
+                spec.dnsType = record as (typeof DNS_TYPES)[number];
+                if (/^[\d.]+$|:/.test(rest.split(":")[0]!) || /^[\d.]+(:\d+)?$/.test(rest))
+                    spec.dnsServer = rest.replace(/:\d+$/, "");
+                else if (rest)
+                    losses.add(
+                        "The resolver has a name and not an IP address. Wakebird asks its own resolver",
+                        label,
+                    );
+                if (/^[\d.]+:(?!53$)\d+$/.test(rest))
+                    losses.add("Resolvers are asked on port 53, not on their own port", label);
+            } else if (kind === "http" || kind === "https") {
+                spec.type = "http";
+                spec.url = url;
+                const method = str(e.method).toUpperCase();
+                spec.method = (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const).find(
+                    (m) => m === method,
+                );
+                if (method && !spec.method)
+                    losses.add("The request method is not supported. GET is used", label);
+                if (e.body !== undefined)
+                    spec.body = losses.cut(str(e.body), 10_000, label, "request body");
+                const headers = headerList(losses, label, e.headers);
+                if (headers.length) spec.headers = headers;
+            } else if (kind === "tcp") spec.url = `tcp://${rest}`;
+            else if (kind === "icmp") {
+                spec.type = "ping";
+                spec.url = rest;
+            } else if (kind === "ws" || kind === "wss") {
+                spec.type = "websocket";
+                spec.url = url;
+            } else if (kind === "tls") {
+                spec.type = "cert";
+                spec.url = `https://${rest}`;
+            } else return skip(`${kind ?? "this kind of"} endpoints are not supported`);
+
+            if (e.enabled === false)
+                losses.add("Disabled in Gatus, so these are imported paused", label);
+            for (const text of [url, str(e.body), JSON.stringify(e.headers ?? {})])
+                if (ENV.test(text))
+                    losses.add(
+                        "Monitors with a ${...} placeholder, which Gatus filled from the environment. Put the real value in after the import",
+                        label,
+                    );
+            if (spec.type !== "http" && (e.body !== undefined || e.headers !== undefined))
+                losses.add("A body and headers are only sent to websites", label);
+            spec.intervalSec = checkedEvery(e.interval, 60, label);
+            const timeout = durationSec(client.timeout ?? "");
+            if (timeout)
+                spec.timeoutMs = Math.round(
+                    1000 * losses.fit(timeout, 1, 60, label, "seconds of timeout"),
+                );
+            if (bool(client.insecure)) spec.ignoreTls = true;
+            if (bool(client["ignore-redirect"])) spec.followRedirects = false;
+            endpointLosses(losses, label, e);
+
+            if (e.conditions !== undefined && !Array.isArray(e.conditions))
+                losses.add("The conditions could not be read", label);
+            const { certDays } = conditions(
+                losses,
+                label,
+                spec,
+                Array.isArray(e.conditions) ? e.conditions : [],
+            );
+            const { refs, retries } = alertsOf(label, e);
+            if (retries !== undefined) spec.retries = retries;
+            if (certDays !== null && spec.type === "cert") spec.certWarnDays = certDays;
             plan.monitors.push({
-                ref: `e:${i}:cert`,
+                ref: `e:${i}`,
+                spec,
+                paused: e.enabled === false,
+                channelRefs: refs,
+            });
+            if (certDays !== null && spec.type === "http")
+                plan.monitors.push({
+                    ref: `e:${i}:cert`,
+                    spec: {
+                        name: `${name} certificate`.slice(0, 100),
+                        type: "cert",
+                        url,
+                        certWarnDays: certDays,
+                        ...(group ? { group } : {}),
+                    },
+                    paused: e.enabled === false,
+                    channelRefs: refs,
+                });
+        },
+    );
+
+    eachRow(
+        plan,
+        "monitor",
+        config["external-endpoints"],
+        (e) => labelOf(e, ""),
+        (e, i) => {
+            const name = str(e.name) || `External ${i + 1}`;
+            const label = labelOf(e, name);
+            const heartbeat = isObject(e.heartbeat) ? e.heartbeat.interval : undefined;
+            const { refs, retries } = alertsOf(label, e);
+            const group = losses.cut(str(e.group), 60, label, "group name");
+            endpointLosses(losses, label, e);
+            if (e.enabled === false)
+                losses.add("Disabled in Gatus, so these are imported paused", label);
+            plan.monitors.push({
+                ref: `x:${i}`,
                 spec: {
-                    name: `${name} certificate`.slice(0, 100),
-                    type: "cert",
-                    url,
-                    certWarnDays: certDays,
+                    type: "push",
+                    name: losses.cut(name, 100, label, "name"),
+                    intervalSec: checkedEvery(heartbeat, 300, label),
+                    ...(retries !== undefined ? { retries } : {}),
                     ...(group ? { group } : {}),
                 },
                 paused: e.enabled === false,
                 channelRefs: refs,
             });
-    }
+            losses.add(
+                "External endpoints became push monitors with new addresses. Point each job at its new push URL",
+                label,
+            );
+        },
+    );
 
-    for (const [i, e] of ((config["external-endpoints"] ?? []) as unknown[]).entries()) {
-        if (!isObject(e)) continue;
-        const name = str(e.name) || `External ${i + 1}`;
-        const heartbeat = durationSec(isObject(e.heartbeat) ? e.heartbeat.interval : "");
-        const { refs, retries } = alertsOf(name, e);
-        plan.monitors.push({
-            ref: `x:${i}`,
-            spec: {
-                type: "push",
-                name: name.slice(0, 100),
-                intervalSec: clamp(Math.round(heartbeat ?? 300), 20, 86_400),
-                ...(retries !== undefined ? { retries } : {}),
-                ...(str(e.group) ? { group: str(e.group).slice(0, 60) } : {}),
-            },
-            paused: e.enabled === false,
-            channelRefs: refs,
-        });
-    }
-    if (config["external-endpoints"])
-        warn(
-            plan,
-            "External endpoints became push monitors with new addresses: point each job at its new push URL.",
-        );
+    eachRow(
+        plan,
+        "monitor",
+        config.suites,
+        (suite) => suite.name,
+        (suite, i) =>
+            void plan.skipped.push({
+                kind: "monitor",
+                name: str(suite.name) || `Suite ${i + 1}`,
+                reason: "suites are not supported",
+            }),
+    );
+    for (const type of Object.keys(alerting))
+        if (!usedTypes.has(type))
+            losses.add("Alert providers that no endpoint uses were left out", type);
+    for (const key of SERVER_KEYS)
+        if (config[key] !== undefined && config[key] !== null)
+            losses.add("Settings of the Gatus server that were not copied", key);
 
     const m = isObject(config.maintenance) ? config.maintenance : null;
-    if (m && m.enabled !== false && plan.monitors.length > 0) {
+    if (m && m.enabled === false)
+        plan.skipped.push({ kind: "window", name: "Maintenance", reason: "it is switched off" });
+    else if (m && plan.monitors.length > 0) {
         const minutes = Math.round((durationSec(m.duration ?? "1h") ?? 3600) / 60);
-        const every = (Array.isArray(m.every) ? m.every : [])
+        const named = Array.isArray(m.every) ? m.every : [];
+        const every = named
             .map((d: unknown) => DAYS.indexOf(str(d).toLowerCase()))
             .filter((d: number) => d >= 0);
+        const start = str(m.start);
+        const isTime = /^\d{2}:\d{2}$/.test(start);
+        if (every.length < named.length || !isTime)
+            losses.add(
+                "Maintenance has a day or a start time that could not be read",
+                "Maintenance",
+            );
         plan.maintenance.push({
             title: "Maintenance",
             kind: every.length > 0 && every.length < 7 ? "weekly" : "daily",
-            startTime: /^\d{2}:\d{2}$/.test(str(m.start)) ? str(m.start) : "00:00",
-            durationMin: clamp(minutes, 1, 10_080),
+            startTime: isTime ? start : "00:00",
+            durationMin: losses.fit(minutes, 1, 10_080, "Maintenance", "minutes"),
             timezone: str(m.timezone) || "UTC",
             weekdays: every.length > 0 && every.length < 7 ? every : undefined,
             active: true,
             monitorRefs: plan.monitors.map((x) => x.ref),
         });
     }
+    losses.report();
     return plan;
 }

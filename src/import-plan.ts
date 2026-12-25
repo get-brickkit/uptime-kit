@@ -85,6 +85,77 @@ export const warn = (plan: Plan, text: string) => {
 
 export class ImportError extends Error {}
 
+/**
+ * What an import loses: one warning for each kind of loss, with the names it happened to. The kind and the detail are
+ * shown to the team, so neither may hold a value from the file that could be a secret.
+ */
+export class Losses {
+    private readonly kinds = new Map<string, Map<string, Set<string>>>();
+    constructor(private readonly plan: Plan) {}
+
+    add(kind: string, name: string, detail?: string) {
+        const names = this.kinds.get(kind) ?? new Map<string, Set<string>>();
+        const details = names.get(name) ?? new Set<string>();
+        if (detail) details.add(detail);
+        this.kinds.set(kind, names.set(name, details));
+    }
+
+    cut(value: string, max: number, name: string, what: string) {
+        if (value.length > max)
+            this.add("Longer than Wakebird allows, so the end was cut off", name, what);
+        return value.slice(0, max);
+    }
+
+    fit(value: number, lo: number, hi: number, name: string, what: string) {
+        const fitted = clamp(value, lo, hi);
+        if (fitted !== value)
+            this.add(
+                "Outside Wakebird's limits, so the nearest allowed value is used",
+                name,
+                `${what}: ${value} became ${fitted}`,
+            );
+        return fitted;
+    }
+
+    /** Call it once, when everything has been read. */
+    report() {
+        for (const [kind, names] of this.kinds)
+            warn(
+                this.plan,
+                `${kind}: ${[...names]
+                    .map(([name, details]) =>
+                        details.size ? `${name} (${[...details].join(", ")})` : name,
+                    )
+                    .join(", ")}`,
+            );
+    }
+}
+
+/** Reads a list one entry at a time: an entry that cannot be read is named as left out, and the next one is read. */
+export function eachRow(
+    plan: Plan,
+    kind: Skipped["kind"],
+    rows: unknown,
+    nameOf: (row: Record<string, any>) => unknown,
+    read: (row: Record<string, any>, index: number) => void,
+) {
+    if (rows === undefined || rows === null) return;
+    if (!Array.isArray(rows)) {
+        plan.skipped.push({ kind, name: `Every ${kind}`, reason: "the list could not be read" });
+        return;
+    }
+    for (const [i, row] of rows.entries()) {
+        let name = `Entry ${i + 1}`;
+        try {
+            if (!isObject(row)) throw new Error("not an object");
+            name = str(nameOf(row)).trim() || name;
+            read(row, i);
+        } catch {
+            plan.skipped.push({ kind, name, reason: "it could not be read" });
+        }
+    }
+}
+
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const num = (v: unknown): number | null => {
     const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
@@ -94,14 +165,27 @@ export const toNumber = num;
 export const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
 export const isObject = (v: unknown): v is Record<string, any> =>
     typeof v === "object" && v !== null && !Array.isArray(v);
-export const objectOf = (v: unknown): Record<string, any> => {
-    if (isObject(v)) return v;
-    if (typeof v !== "string" || v.trim() === "") return {};
+/** An object, or the JSON text of one. Nothing at all is an empty object, and what cannot be read is `null`. */
+export const readObject = (v: unknown): Record<string, any> | null => {
+    if (v === undefined || v === null) return {};
+    if (typeof v !== "string") return isObject(v) ? v : null;
+    if (v.trim() === "") return {};
     try {
-        const parsed = JSON.parse(v);
-        return isObject(parsed) ? parsed : {};
+        const parsed: unknown = JSON.parse(v);
+        return parsed === null ? {} : isObject(parsed) ? parsed : null;
     } catch {
-        return {};
+        return null;
+    }
+};
+/** An array, or the JSON text of one, by the same rules. */
+export const readArray = (v: unknown): unknown[] | null => {
+    if (v === undefined || v === null || v === "") return [];
+    if (Array.isArray(v)) return v;
+    try {
+        const parsed: unknown = JSON.parse(str(v));
+        return Array.isArray(parsed) ? parsed : null;
+    } catch {
+        return null;
     }
 };
 export const bool = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
@@ -132,20 +216,30 @@ export const tagColor = (color: unknown) => {
     return HEX.test(text) ? text : (NAMED[text.toLowerCase()] ?? "#6b7280");
 };
 
+type Header = { name: string; value: string };
 const HEADER_NAME = /^[A-Za-z0-9-]{1,100}$/;
+/** `extra` holds what the old tool sent by itself. A header of the same name in the list wins, as it did there. */
 export function headerList(
-    plan: Plan,
+    losses: Losses,
     monitor: string,
     raw: unknown,
-): { name: string; value: string }[] {
-    const pairs: [string, string][] = Array.isArray(raw)
-        ? raw.map((h) => [str(h?.name ?? h?.key), str(h?.value)] as [string, string])
-        : Object.entries(objectOf(raw)).map(([k, v]) => [k, str(v)] as [string, string]);
-    const ok = pairs.filter(([name]) => HEADER_NAME.test(name) && !isFraming(name));
+    extra: readonly Header[] = [],
+): Header[] {
+    const object = Array.isArray(raw) ? null : readObject(raw);
+    if (!Array.isArray(raw) && object === null)
+        losses.add("The request headers could not be read and were left out", monitor);
+    const given: Header[] = Array.isArray(raw)
+        ? raw.map((h) => ({ name: str(h?.name ?? h?.key), value: str(h?.value) }))
+        : Object.entries(object ?? {}).map(([name, v]) => ({ name, value: str(v) }));
+    const has = (name: string) => given.some((h) => h.name.toLowerCase() === name.toLowerCase());
+    const pairs = [...extra.filter((h) => !has(h.name)), ...given];
+    const ok = pairs.filter(({ name }) => HEADER_NAME.test(name) && !isFraming(name));
     if (ok.length < pairs.length)
-        warn(plan, `${monitor}: a header with a name Wakebird cannot send was dropped`);
-    if (ok.length > 20) warn(plan, `${monitor}: only the first 20 headers were kept`);
-    return ok.slice(0, 20).map(([name, value]) => ({ name, value: value.slice(0, 2000) }));
+        losses.add("A header with a name Wakebird cannot send was dropped", monitor);
+    if (ok.length > 20) losses.add("Only the first 20 headers were kept", monitor);
+    return ok
+        .slice(0, 20)
+        .map(({ name, value }) => ({ name, value: losses.cut(value, 2000, monitor, "a header") }));
 }
 
 export function previewOf(plan: Plan) {

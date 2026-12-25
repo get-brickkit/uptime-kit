@@ -47,38 +47,43 @@ const isAdmin = (model: Model) =>
 const SHOWN = 100;
 
 const table = (h: H, head: readonly string[], rows: readonly (readonly string[])[]): Html =>
-    h.table(
-        [h.Class("dns")],
+    h.div(
+        [h.Class("import-table"), h.Tabindex(0), h.Role("region"), h.AriaLabel(head.join(", "))],
         [
-            h.thead(
-                [],
+            h.table(
+                [h.Class("dns")],
                 [
-                    h.tr(
+                    h.thead(
                         [],
-                        head.map((c) => h.th([], [c])),
+                        [
+                            h.tr(
+                                [],
+                                head.map((c) => h.th([], [c])),
+                            ),
+                        ],
+                    ),
+                    h.tbody(
+                        [],
+                        rows
+                            .slice(0, SHOWN)
+                            .map((r) =>
+                                h.tr(
+                                    [],
+                                    r.map((c) => h.td([], [c])),
+                                ),
+                            )
+                            .concat(
+                                rows.length > SHOWN
+                                    ? [h.tr([], [h.td([], [`and ${rows.length - SHOWN} more`])])]
+                                    : [],
+                            ),
                     ),
                 ],
-            ),
-            h.tbody(
-                [],
-                rows
-                    .slice(0, SHOWN)
-                    .map((r) =>
-                        h.tr(
-                            [],
-                            r.map((c) => h.td([], [c])),
-                        ),
-                    )
-                    .concat(
-                        rows.length > SHOWN
-                            ? [h.tr([], [h.td([], [`and ${rows.length - SHOWN} more`])])]
-                            : [],
-                    ),
             ),
         ],
     );
 
-const list = (h: H, title: string, items: readonly string[], tone = "muted"): Html =>
+const list = (h: H, title: string, items: readonly string[]): Html =>
     items.length === 0
         ? h.empty
         : h.section(
@@ -86,8 +91,59 @@ const list = (h: H, title: string, items: readonly string[], tone = "muted"): Ht
               [
                   h.h3([], [title]),
                   h.ul(
-                      [h.Class(tone)],
-                      items.slice(0, SHOWN).map((i) => h.li([], [i])),
+                      [h.Class("muted")],
+                      items
+                          .slice(0, SHOWN)
+                          .concat(items.length > SHOWN ? [`and ${items.length - SHOWN} more`] : [])
+                          .map((i) => h.li([], [i])),
+                  ),
+              ],
+          );
+
+const KINDS: Record<string, readonly [one: string, many: string]> = {
+    monitor: ["monitor", "monitors"],
+    channel: ["notification channel", "notification channels"],
+    page: ["status page", "status pages"],
+    window: ["maintenance window", "maintenance windows"],
+};
+
+/** Never cut short: what is not listed here would be lost without a word. One entry for each reason keeps it readable. */
+const leftOut = (h: H, title: string, skipped: ImportPreview["skipped"]): Html => {
+    if (skipped.length === 0) return h.empty;
+    const reasons = Map.groupBy(skipped, (x) => `${x.kind}\n${x.reason}`);
+    return h.section(
+        [h.Class("import-list")],
+        [
+            h.h3([], [`${title} (${skipped.length})`]),
+            h.ul(
+                [],
+                [...reasons.values()].map((all) => {
+                    const { kind, reason } = all[0]!;
+                    const [one, many] = KINDS[kind] ?? [kind, kind];
+                    return h.li(
+                        [],
+                        [
+                            h.strong([], [`${all.length} ${all.length === 1 ? one : many}: `]),
+                            `${reason}. `,
+                            h.span([h.Class("muted")], [all.map((x) => x.name).join(", ")]),
+                        ],
+                    );
+                }),
+            ),
+        ],
+    );
+};
+
+const warningList = (h: H, warnings: readonly string[]): Html =>
+    warnings.length === 0
+        ? h.empty
+        : h.section(
+              [h.Class("import-list")],
+              [
+                  h.h3([], [`Warnings (${warnings.length})`]),
+                  h.ul(
+                      [h.Class("warnings")],
+                      warnings.map((w) => h.li([], [w])),
                   ),
               ],
           );
@@ -205,7 +261,8 @@ const previewView = (h: H, model: Model, p: ImportPreview): Html => {
             description: `${c.monitors} monitors, ${c.channels} notification channels, ${c.pages} status pages and ${c.windows} maintenance windows${c.historyDays > 0 ? `, with ${c.historyDays} days of history` : ""}. Nothing has been created yet. Monitors that are already there are kept.`,
         },
         [
-            list(h, "Warnings", p.warnings, "warnings"),
+            leftOut(h, "Left out", p.skipped),
+            warningList(h, p.warnings),
             p.monitors.length > 0
                 ? table(
                       h,
@@ -230,11 +287,6 @@ const previewView = (h: H, model: Model, p: ImportPreview): Html => {
                 h,
                 "Maintenance",
                 p.windows.map((x) => `${x.title} (${x.kind})`),
-            ),
-            list(
-                h,
-                "Left out",
-                p.skipped.map((x) => `${x.name}: ${x.reason}`),
             ),
             isAdmin(model)
                 ? h.empty
@@ -307,12 +359,8 @@ const reportView = (h: H, r: ImportReport): Html => {
                   ],
               )
             : h.empty,
-        list(h, "Warnings", r.warnings, "warnings"),
-        list(
-            h,
-            "Left as it was",
-            r.skipped.map((x) => `${x.name}: ${x.reason}`),
-        ),
+        leftOut(h, "Left out or already there", r.skipped),
+        warningList(h, r.warnings),
         formFooter(h, [
             button(h, "Import another", Message.ClickedImportAgain()),
             h.span([h.Class("grow")], []),

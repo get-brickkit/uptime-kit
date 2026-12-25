@@ -3151,6 +3151,13 @@ ui-menu-item.danger {
     gap: var(--s-1);
 }
 
+.import-table {
+    min-width: 0;
+    overflow-x: auto;
+}
+.import-list li {
+    overflow-wrap: anywhere;
+}
 .import-list h3 {
     font-size: var(--t-sm);
     font-weight: 600;
