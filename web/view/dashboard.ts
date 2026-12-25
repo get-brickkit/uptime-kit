@@ -494,7 +494,10 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
         })),
         ...listed,
     ];
-    const q = (model.fields[`${prefix}.componentFilter`] ?? "").trim().toLowerCase();
+    const searchable = all.length > LIST_WITHOUT_FILTER;
+    const q = searchable
+        ? (model.fields[`${prefix}.componentFilter`] ?? "").trim().toLowerCase()
+        : "";
     const filtered = all.filter((c) => `${c.name} ${c.group}`.toLowerCase().includes(q));
     const said = !look
         ? [h.span([h.Class("muted")], [`Works with ${READABLE_KINDS}.`])]
@@ -532,7 +535,7 @@ const pageFields = (h: H, model: Model, prefix: string, saved?: MonitorView): Ht
                                       : `${chosen.length} chosen. The rest of the page does not count.`,
                               ],
                           ),
-                          all.length > LIST_WITHOUT_FILTER
+                          searchable
                               ? h.input([
                                     h.Type("search"),
                                     h.Value(model.fields[`${prefix}.componentFilter`] ?? ""),
@@ -1134,7 +1137,7 @@ const detailBody = (h: H, model: Model, m: MonitorView): readonly Html[] => {
                   [h.Class(`banner ${isUnreadable(m.last?.error) ? "warn" : "problem"}`)],
                   [
                       isUnreadable(m.last?.error)
-                          ? `${m.last!.error}. Tried for ${formatDuration(model.now - m.downSince)}. This does not mean that the service is down.`
+                          ? `${m.last!.error}. This does not mean that the service is down.`
                           : `Down for ${formatDuration(model.now - m.downSince)}${m.last?.error ? `: ${m.last.error}` : ""}`,
                   ],
               )

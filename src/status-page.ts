@@ -99,7 +99,7 @@ export const plain = (text: string, length = MAX_NAME): string =>
             .replace(/<[^<>]*>/g, "")
             .replace(/[<>\p{Surrogate}\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
             .replace(/[\p{Cc}\s]+/gu, " ")
-            .replace(/@(?=(?:everyone|here|channel|all)\b)/gi, "")
+            .replace(/@+(?=(?:everyone|here|channel|all)\b)/gi, "")
             .trim(),
         length,
     );
@@ -194,7 +194,7 @@ const instatusStatus = words(
     "unknown",
 );
 const wakebirdStatus = words(
-    { up: "operational", maintenance: "maintenance", down: "outage" },
+    { up: "operational", maintenance: "maintenance", down: "outage", unknown: "unknown" },
     "none",
 );
 
@@ -418,19 +418,21 @@ export interface LookOptions {
 
 /** Looks at pages, each at most once a minute for a team: in between, the last answer is given again. */
 export function createPageReader(net: Net) {
-    type Asked = { at: number; kind?: PageKind; failed: boolean; look: Promise<Look> };
+    type Asked = { at: number; failed: boolean; look: Promise<Look> };
     const asked = new Map<string, Asked>();
+    const kinds = new Map<string, { at: number; kind: PageKind }>();
 
     const ask = (key: string, address: URL, now: number): Asked => {
-        for (const [old, { at }] of asked) if (now - at > FORGET_MS) asked.delete(old);
+        // An answer can be large, so it is held no longer than it is given again.
+        for (const [old, { at }] of asked) if (now - at >= ASK_EVERY_MS) asked.delete(old);
+        for (const [old, { at }] of kinds) if (now - at > FORGET_MS) kinds.delete(old);
         const started = performance.now();
         const entry: Asked = {
             at: now,
-            kind: asked.get(key)?.kind,
             failed: false,
-            look: read(net, address, asked.get(key)?.kind, AbortSignal.timeout(ASK_EVERY_MS)).then(
+            look: read(net, address, kinds.get(key)?.kind, AbortSignal.timeout(ASK_EVERY_MS)).then(
                 (page): Look => {
-                    entry.kind = page.kind;
+                    kinds.set(key, { at: now, kind: page.kind });
                     return { at: now, page, latencyMs: Math.round(performance.now() - started) };
                 },
                 (cause): Look => {

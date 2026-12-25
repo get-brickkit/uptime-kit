@@ -399,16 +399,27 @@ export const monitor = Brick.crud(uptime, {
                         data,
                         yield* pageToFollow(org, String(data.url ?? seen.url), wanted),
                     );
-                else if (data.components !== undefined)
-                    data.components = wanted.map((c) => saved.get(c.id)!);
+                else {
+                    if (data.url !== undefined) data.url = seen.url;
+                    if (data.components !== undefined)
+                        data.components = wanted.map((c) => saved.get(c.id)!);
+                }
+                const other = wanted.length !== saved.size || wanted.some((c) => !saved.has(c.id));
                 // Looked at again within seconds, so the change shows.
-                if (moved || data.components !== undefined || data.degradedIsDown !== undefined)
+                if (
+                    moved ||
+                    other ||
+                    (data.degradedIsDown ?? seen.degradedIsDown) !== seen.degradedIsDown
+                )
                     data.lastCheckedAt = null;
             }
             // Locked after the DNS lookup, which can be slow and would hold back this monitor's checks. Until the
             // write, another update must not change the address or the headers read here.
             const [row]: (typeof monitors.$inferSelect)[] = yield* current().for("update");
             if (!row) return;
+            // The components were looked up on the page as it was read above.
+            if (MONITOR_KINDS[row.type].source === "page" && row.url !== seen.url)
+                error.CONFLICT("Someone else changed the address just now. Try again");
             if (MONITOR_KINDS[row.type].source === "alerts") {
                 Object.assign(data, ALERT_MONITOR);
                 // Looked at again within seconds, so the change shows without waiting for a call.

@@ -660,14 +660,18 @@ describe("forms", () => {
                     degradedIsDown: false,
                 },
             });
-            // Another page has other components.
+            // Another page has another name and other components.
             const elsewhere = type(chosen, "monitor.new.url", "status.other.test").model;
-            const other = { ...PAGE, components: [PAGE.components[0]!] };
+            const other = { ...PAGE, name: "Other", components: [PAGE.components[0]!] };
             const next = update(
                 elsewhere,
                 Message.LookedAtPage({ url: "status.other.test", page: other }),
             ).model;
             expect(next.picks["monitor.new.components"]).toEqual([]);
+            expect(next.fields["monitor.new.name"]).toBe("Other");
+            const named = type(found, "monitor.new.name", "Mine").model;
+            const kept = type(named, "monitor.new.url", "status.other.test").model;
+            expect(kept.fields["monitor.new.name"]).toBe("Mine");
         });
 
         it("says at once when it is not a page that can be followed", () => {
@@ -698,6 +702,24 @@ describe("forms", () => {
             expect(view).toContain("Payouts");
             const back = update(opened.model, Message.LookedAtPage({ url, page: PAGE })).model;
             expect(back.picks["set.components"]).toEqual(["9"]);
+            const retyped = type(opened.model, "set.url", "status.pay.test").model;
+            const same = Message.LookedAtPage({ url: "status.pay.test", page: PAGE });
+            expect(update(retyped, same).model.picks["set.components"]).toEqual(["9"]);
+            // An answer that comes after the form was closed goes nowhere.
+            const closed = update(opened.model, Message.ClickedCancelEdit()).model;
+            const late = update(closed, Message.LookedAtPage({ url, page: PAGE })).model;
+            expect(late.fields["monitor.new.name"]).toBeUndefined();
+        });
+
+        it("is looked at again when the form opens from the search with an address left in it", () => {
+            const left = typed("status.pay.test").model;
+            const away = { ...left, look: null, creating: null };
+            const search = { ...away.search, opening: "monitor" };
+            const opened = update(
+                { ...away, search },
+                Message.ChangedUrl({ url: url("/") as never }),
+            );
+            expect(names(opened)).toContain("WaitForTyping");
         });
     });
 

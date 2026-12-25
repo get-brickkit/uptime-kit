@@ -184,7 +184,7 @@ describe("the text of another company's page", () => {
             "API is down alert(1)",
         );
         expect(plain("a\u202eb\u2066c\u200bd\ufeff")).toBe("abcd");
-        expect(plain("<!channel> @everyone look")).toBe("everyone look");
+        expect(plain("<!channel> @everyone look @@@here")).toBe("everyone look here");
         expect(plain("lone \ud83d half")).toBe("lone half");
     });
 
@@ -431,6 +431,18 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         expect((await row(id)).failures).toBe(2);
     });
 
+    it("counts one answer once, also when two checks wait for it together", async () => {
+        const { x, at, make, row } = await start({ [SUMMARY]: summary([]) });
+        const { id } = await made(await make({ retries: 5 }));
+        const t = Date.now() + 2 * MINUTE;
+        at.answers[SUMMARY] = async () => {
+            await Bun.sleep(100);
+            return new Response("", { status: 503 });
+        };
+        await Promise.all([x.checkDue(t), Bun.sleep(20).then(() => x.checkDue(t + 20))]);
+        expect((await row(id)).failures).toBe(1);
+    });
+
     it("reports a page it cannot read in other words, and tells nobody that the service is down", async () => {
         const { x, a, at, make, row, sweep, mails } = await start({
             [SUMMARY]: summary([component("API")]),
@@ -485,24 +497,31 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
             "[DOWN] Pay",
         ]);
         expect(mails.map((m) => m.subject)).toEqual([expect.stringContaining("Pay is down")]);
-        expect(await x.rows(incidents)).toHaveLength(1);
+        const both = await x.db.select().from(incidents).orderBy(incidents.startedAt);
+        expect(both).toMatchObject([
+            { startedAt: t + MINUTE, resolvedAt: t + 3 * MINUTE },
+            { startedAt: t + 3 * MINUTE, resolvedAt: null, reason: "Major outage: API" },
+        ]);
         expect((await seen()).page.groups[0].monitors[0].state).toBe("down");
         at.answers[SUMMARY] = summary([component("API")]);
         await sweep(t + 5 * MINUTE);
-        expect(x.notifier.sent.at(-1)!.notice.text).toContain("is back up");
+        expect(x.notifier.sent.at(-1)!.notice.text).toContain("is back up after 2 min");
         expect((await row(id)).state).toBe("up");
     });
 
     it("says that the page can be read again when that is all that happened", async () => {
         const { x, at, make, sweep } = await start({ [SUMMARY]: summary([]) });
-        await made(await make({ retries: 0 }));
-        const t = Date.now() + MINUTE;
+        await made(await make({ retries: 0, resendMinutes: 1 }));
+        const t = Date.now();
         at.answers[SUMMARY] = () => new Response("", { status: 503 });
-        await sweep(t);
-        at.answers[SUMMARY] = summary([]);
         await sweep(t + MINUTE);
+        await sweep(t + 2 * MINUTE);
+        expect(x.notifier.sent).toHaveLength(2);
+        expect(x.notifier.sent[1]!.notice.text).not.toContain("still down");
+        at.answers[SUMMARY] = summary([]);
+        await sweep(t + 3 * MINUTE);
         expect(x.notifier.sent.at(-1)!.notice.text).toBe(
-            "Pay: the status page can be read again after 1 min, and reports no outage.",
+            "Pay: the status page can be read again after 2 min, and reports no outage.",
         );
     });
 
@@ -527,11 +546,23 @@ describe.skipIf(!hasDatabase)("a monitor that follows a status page", () => {
         await sweep(Date.now());
         expect((await row(id)).state).toBe("down");
         at.answers[SUMMARY] = () => new Response("", { status: 500 });
+        // The good answer is kept for a minute: the failure takes its place.
+        const later = Date.now() + 2 * MINUTE;
+        await sweep(later);
         await expectStatus(
-            await crud.update(id, { name: "Docs", components: [{ id: "id-Docs", name: "" }] }),
+            await crud.update(id, {
+                name: "Docs",
+                url: at.url.replace("http://", "HTTP://").replace(/\/$/, "/history"),
+                components: [{ id: "id-Docs", name: "" }],
+            }),
             200,
         );
-        expect((await row(id)).components).toEqual([{ id: "id-Docs", name: "Docs" }]);
+        // Nothing about the page changed, so its last answer is not counted once more.
+        expect(await row(id)).toMatchObject({
+            url: at.url,
+            components: [{ id: "id-Docs", name: "Docs" }],
+            lastCheckedAt: later,
+        });
         const elsewhere = provider({ [SUMMARY]: summary([component("API")]) });
         const moved = await crud.update(id, { url: elsewhere.url });
         expect(moved.status).toBe(400);

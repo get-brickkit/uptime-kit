@@ -159,15 +159,20 @@ const lookWhenTyped = (model: Model, key: string): Result => {
     const form = lookForm(key);
     if (!form) return { model };
     const type = model.fields[`${form}.type`] ?? "";
-    if (!isMonitorType(type) || !hasSetting(type, "statusPage"))
-        return { model: { ...model, look: null } };
+    const follows = isMonitorType(type) && hasSetting(type, "statusPage");
     const saved = model.monitors.find((m) => form === "set" && m.id === model.editing);
     const url = model.fields[`${form}.url`]?.trim() || (saved?.target ?? "");
-    if (model.look?.url === url) return { model };
+    if (follows && model.look?.url === url) return { model };
+    // The name that came from the last page goes with it. One that was typed stays.
+    const name = `${form}.name`;
+    const taken =
+        form === "monitor.new" && model.look?.page && model.fields[name] === model.look.page.name;
+    const fields = taken ? withoutKey(model.fields, name) : model.fields;
     // Until there is a dot, as in status.example.com, it is not an address yet.
-    if (!/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url)) return { model: { ...model, look: null } };
+    if (!follows || !/[^.]\.[^.]|^https?:\/\/[^/]/i.test(url))
+        return { model: { ...model, fields, look: null } };
     return {
-        model: { ...model, look: { url, page: null, error: null } },
+        model: { ...model, fields, look: { url, page: null, error: null } },
         commands: [WaitForTyping({ url })],
     };
 };
@@ -274,11 +279,13 @@ export const update = (model: Model, message: Message): Result =>
             const redirect =
                 model.session === SESSION.SignedIn &&
                 (route._tag === "SignIn" || route._tag === "SignUp");
+            const opened =
+                opening === "monitor" ? lookWhenTyped(next, "monitor.new.url") : { model: next };
             return {
-                model: next,
+                model: opened.model,
                 commands: redirect
                     ? [Navigate({ href: "/" })]
-                    : [...enter(next, route), ...scrollToHash(url)],
+                    : [...enter(next, route), ...scrollToHash(url), ...(opened.commands ?? [])],
             };
         },
         ClickedLink: ({ request }) => {
@@ -551,7 +558,7 @@ export const update = (model: Model, message: Message): Result =>
                 errors: withError(model, CREATE.channel.scope, null),
             },
         }),
-        ClickedCloseCreate: () => ({ model: { ...model, creating: null } }),
+        ClickedCloseCreate: () => ({ model: { ...model, creating: null, look: null } }),
         ClickedAskDelete: ({ kind, id, name }) => ({
             model: { ...model, editing: null, confirm: { kind, id, name } },
         }),
@@ -615,7 +622,8 @@ export const update = (model: Model, message: Message): Result =>
             const listed = new Set(page.components.map((c) => c.id));
             const saved = model.monitors.find((m) => m.id === model.editing);
             // A choice made on another page is dropped. One the saved page no longer lists stays, to be seen.
-            const kept = saved && url === saved.target ? saved.components.map((c) => c.id) : [];
+            const kept =
+                saved && page.url === saved.target ? saved.components.map((c) => c.id) : [];
             const name = `${form}.name`;
             return {
                 model: {
@@ -868,7 +876,7 @@ export const update = (model: Model, message: Message): Result =>
                   )
                 : { model };
         },
-        ClickedCancelEdit: () => ({ model: { ...model, editing: null } }),
+        ClickedCancelEdit: () => ({ model: { ...model, editing: null, look: null } }),
         SubmittedNewMonitor: () =>
             submit(
                 model,

@@ -254,6 +254,13 @@ const isCheckDue = (m: MonitorRow, now: number): boolean => {
     }
 };
 
+/**
+ * A status page is asked once a minute, and an answer from before the last check is already written down: counted
+ * again, one failed request would use up the retries.
+ */
+const alreadyCounted = (m: MonitorRow, { askedAt }: Outcome): boolean =>
+    askedAt !== undefined && m.lastCheckedAt !== null && askedAt <= m.lastCheckedAt;
+
 export function createChecks(deps: {
     db: any;
     /** Brick's own database: `emitEvent` joins a transaction on it. */
@@ -274,13 +281,7 @@ export function createChecks(deps: {
     const checkMonitor = (m: MonitorRow, now = Date.now()) =>
         Effect.gen(function* () {
             const outcome = yield* judge(m, now);
-            // The page is asked once a minute. An answer from before the last check is already written down:
-            // counted again, one failed request would use up the retries.
-            const counted =
-                outcome.askedAt !== undefined &&
-                m.lastCheckedAt !== null &&
-                outcome.askedAt <= m.lastCheckedAt;
-            return counted ? outcome : yield* record(m, outcome, now);
+            return alreadyCounted(m, outcome) ? outcome : yield* record(m, outcome, now);
         });
 
     /** The statements that keep one check: its row, and its day's totals when it says something about them. */
@@ -361,10 +362,11 @@ export function createChecks(deps: {
                 .where(eq(monitors.id, id))
                 .for("update") as Effect.Effect<MonitorRow[], Error>;
             if (!m || (m.lastCheckedAt !== null && now < m.lastCheckedAt)) return;
+            if (alreadyCounted(m, outcome)) return;
 
             const next = nextState(m, outcome.ok, quiet);
             let alerted: number | null = m.lastAlertAt;
-            const failingSince = quiet
+            let failingSince = quiet
                 ? m.failingSince
                 : outcome.ok
                   ? null
@@ -373,8 +375,19 @@ export function createChecks(deps: {
                     : (m.failingSince ?? now);
 
             // A page that can be read again and now does report an outage is news, though the state stays "down".
+            // The outage gets an incident of its own: nobody knows of one from before.
             const learned =
                 next.state === "down" && !quiet && (yield* wasUnreadable(tx, m, outcome));
+            if (learned) {
+                yield* tx
+                    .update(incidents)
+                    .set({ resolvedAt: now, durationMs: now - m.failingSince! })
+                    .where(eq(incidents.id, `${m.id}-${m.failingSince}`)) as Effect.Effect<
+                    unknown,
+                    Error
+                >;
+                failingSince = now;
+            }
 
             if (next.transition === "down" || learned) {
                 const since = failingSince ?? now;

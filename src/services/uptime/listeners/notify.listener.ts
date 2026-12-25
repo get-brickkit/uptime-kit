@@ -7,6 +7,7 @@ import { incidents } from "../resources/incident/incidents.table";
 import { monitors } from "../resources/monitor/monitors.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { q } from "../shared";
+import { isUnreadable } from "../../../../web/shared/status-page";
 import { Db } from "../context";
 import { uptime } from "../uptime.service";
 
@@ -72,7 +73,7 @@ export const notify = uptime.listener({
                 ? upNotice(who, p.durationMs, p.at, incident)
                 : downNotice(
                       who,
-                      delivery.name === events.monitorReminder.name
+                      delivery.name === events.monitorReminder.name && !isUnreadable(p.reason)
                           ? `${p.reason} (still down)`
                           : p.reason,
                       p.at,
