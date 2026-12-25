@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { MONITOR_TYPES } from "./shared/monitor-types";
+import { Timing } from "./shared/timing";
 
 const NullNumber = Schema.NullOr(Schema.Number);
 
@@ -14,6 +16,7 @@ export const Workspace = Schema.Struct({
     org: Schema.Struct({ id: Schema.String, name: Schema.String }),
     role: Schema.String,
     orgs: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    mail: Schema.Boolean,
 });
 export type Workspace = typeof Workspace.Type;
 
@@ -88,10 +91,29 @@ export const Heartbeat = Schema.Struct({
     maintenance: Schema.Boolean,
 });
 
+/** A provider's status page, as `lookAtStatusPage` describes it. */
+export const PageView = Schema.Struct({
+    kind: Schema.String,
+    name: Schema.String,
+    url: Schema.String,
+    problem: Schema.NullOr(Schema.String),
+    degraded: Schema.NullOr(Schema.String),
+    components: Schema.Array(
+        Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            group: Schema.String,
+            status: Schema.String,
+            down: Schema.Literals(["yes", "degraded", "no"]),
+        }),
+    ),
+});
+export type PageView = typeof PageView.Type;
+
 export const MonitorView = Schema.Struct({
     id: Schema.String,
     name: Schema.String,
-    type: Schema.String,
+    type: Schema.Literals(MONITOR_TYPES),
     target: Schema.String,
     host: Schema.String,
     port: Schema.Number,
@@ -111,6 +133,11 @@ export const MonitorView = Schema.Struct({
     dnsType: Schema.String,
     dnsServer: Schema.String,
     pushToken: Schema.String,
+    matchers: Schema.String,
+    alertExpiryHours: Schema.Number,
+    components: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    degradedIsDown: Schema.Boolean,
+    alertLastCallAt: NullNumber,
     badgeToken: Schema.String,
     retryIntervalSec: Schema.Number,
     resendMinutes: Schema.Number,
@@ -121,6 +148,10 @@ export const MonitorView = Schema.Struct({
     keywordMode: Schema.String,
     certWarnDays: Schema.Number,
     channelIds: Schema.Array(Schema.String),
+    locationIds: Schema.Array(Schema.String),
+    locationRule: Schema.String,
+    unchecked: Schema.Boolean,
+    undecided: Schema.Boolean,
     paused: Schema.Boolean,
     state: Schema.String,
     failures: Schema.Number,
@@ -146,10 +177,38 @@ export type MonitorView = typeof MonitorView.Type;
 
 const Day = Schema.Struct({ day: Schema.String, uptime: NullNumber });
 
+const Series = Schema.Array(
+    Schema.Struct({
+        t: Schema.Number,
+        latencyMs: NullNumber,
+        down: Schema.Boolean,
+        timing: Schema.NullOr(Timing),
+    }),
+);
+
 export const Detail = Schema.Struct({
-    series: Schema.Array(
-        Schema.Struct({ t: Schema.Number, latencyMs: NullNumber, down: Schema.Boolean }),
+    series: Series,
+    locations: Schema.Array(
+        Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            status: Schema.String,
+            series: Series,
+            timing: Schema.NullOr(Timing),
+            avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
+            recent: Schema.Array(Heartbeat),
+            last: Schema.NullOr(
+                Schema.Struct({
+                    ok: Schema.Boolean,
+                    latencyMs: Schema.Number,
+                    error: Schema.NullOr(Schema.String),
+                    at: Schema.Number,
+                }),
+            ),
+        }),
     ),
+    timing: Schema.NullOr(Timing),
+    avgTimingOf: Schema.NullOr(Schema.Literals(["successful", "failed"])),
     days: Schema.Array(Day),
     incidents: Schema.Array(
         Schema.Struct({
@@ -158,10 +217,22 @@ export const Detail = Schema.Struct({
             resolvedAt: NullNumber,
             durationMs: NullNumber,
             reason: Schema.String,
+            note: Schema.String,
         }),
     ),
 });
 export type Detail = typeof Detail.Type;
+
+export const Location = Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    builtin: Schema.Boolean,
+    status: Schema.String,
+    lastSeenAt: NullNumber,
+    channelId: Schema.NullOr(Schema.String),
+    monitors: Schema.Number,
+});
+export type Location = typeof Location.Type;
 
 export const Channel = Schema.Struct({
     id: Schema.String,
@@ -194,8 +265,33 @@ export const StatusPage = Schema.Struct({
     showCertExpiry: Schema.Boolean,
     noindex: Schema.Boolean,
     locked: Schema.Boolean,
+    emailUpdates: Schema.String,
+    design: Schema.String,
+    brandColor: Schema.String,
+    brandUp: Schema.Boolean,
+    corners: Schema.String,
+    width: Schema.String,
+    history: Schema.String,
+    headerUrl: Schema.String,
 });
 export type StatusPage = typeof StatusPage.Type;
+
+export const Subscribers = Schema.Struct({
+    confirmed: Schema.Number,
+    pending: Schema.Number,
+    /** Null for a member, who sees the count only. */
+    items: Schema.NullOr(
+        Schema.Array(
+            Schema.Struct({
+                id: Schema.String,
+                email: Schema.String,
+                createdAt: Schema.Number,
+                confirmedAt: Schema.NullOr(Schema.Number),
+            }),
+        ),
+    ),
+});
+export type Subscribers = typeof Subscribers.Type;
 
 export const Post = Schema.Struct({
     id: Schema.String,
@@ -234,7 +330,17 @@ export const PublicPage = Schema.Struct({
     footer: Schema.String,
     customCss: Schema.String,
     theme: Schema.String,
+    look: Schema.Struct({
+        design: Schema.String,
+        brandColor: Schema.String,
+        brandUp: Schema.Boolean,
+        corners: Schema.String,
+        width: Schema.String,
+        history: Schema.String,
+        headerUrl: Schema.String,
+    }),
     locked: Schema.Boolean,
+    subscribe: Schema.Boolean,
     overall: Schema.String,
     groups: Schema.Array(
         Schema.Struct({
@@ -244,6 +350,7 @@ export const PublicPage = Schema.Struct({
                     name: Schema.String,
                     state: Schema.String,
                     uptime90d: NullNumber,
+                    uptime30d: NullNumber,
                     certDaysLeft: NullNumber,
                     days: Schema.Array(Day),
                 }),

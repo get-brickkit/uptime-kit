@@ -5,7 +5,9 @@ import { SETTINGS_ID } from "../../mail";
 import type { PAGE_THEMES } from "../../schema";
 import { Actor } from "./actor";
 import { Db, Settings } from "./context";
+import { channels } from "./resources/channel/channels.table";
 import { statusPages } from "./resources/status-page/status-pages.table";
+import type { LookSettings } from "../../../web/shared/designs";
 import { instanceSettings } from "./tables/instance-settings.table";
 
 export const pageForDomain = (domain: string) =>
@@ -34,14 +36,42 @@ export const ownPage = (id: string, org: string) =>
         });
     });
 
+export const isAdmin = (role: string) =>
+    role.split(",").some((r) => r === "owner" || r === "admin");
+
 export const mailAdmin = Effect.gen(function* () {
     const { edition } = yield* Settings;
     if (edition !== "self-hosted") return yield* new Brick.NotFound({ message: "Not found" });
-    if (!(yield* Actor).org.role.split(",").some((r) => r === "owner" || r === "admin"))
+    if (!isAdmin((yield* Actor).org.role))
         return yield* new Brick.Forbidden({
             message: "Only an owner or admin can change the mail server",
         });
 });
+
+export const locationAdmin = Effect.gen(function* () {
+    const { org } = yield* Actor;
+    if (!isAdmin(org.role))
+        return yield* new Brick.Forbidden({
+            message: "Only an owner or admin can change locations",
+        });
+    return org.id;
+});
+
+/** A channel id that may be saved on this team's location: one of its own, or none. */
+export const ownChannel = (id: string | null | undefined, org: string) =>
+    Effect.gen(function* () {
+        if (!id) return null;
+        const db = yield* Db;
+        const found = yield* Effect.promise((): Promise<unknown[]> =>
+            db
+                .select({ id: channels.id })
+                .from(channels)
+                .where(and(eq(channels.id, id), eq(channels.orgId, org))),
+        );
+        if (found.length === 0)
+            return yield* new Brick.BadRequest({ message: "Unknown notification channel" });
+        return id;
+    });
 
 export const SmtpView = Schema.Struct({
     host: Schema.String,
@@ -85,12 +115,19 @@ export const lockRow = (slug: string) =>
                     footer: statusPages.footer,
                     customCss: statusPages.customCss,
                     theme: statusPages.theme,
+                    design: statusPages.design,
+                    brandColor: statusPages.brandColor,
+                    brandUp: statusPages.brandUp,
+                    corners: statusPages.corners,
+                    width: statusPages.width,
+                    history: statusPages.history,
+                    headerUrl: statusPages.headerUrl,
                     passwordHash: statusPages.passwordHash,
                 })
                 .from(statusPages)
                 .where(eq(statusPages.slug, slug));
             return row as
-                | {
+                | (LookSettings & {
                       id: string;
                       title: string;
                       logoUrl: string;
@@ -98,7 +135,7 @@ export const lockRow = (slug: string) =>
                       customCss: string;
                       theme: (typeof PAGE_THEMES)[number];
                       passwordHash: string | null;
-                  }
+                  })
                 | undefined;
         });
     });

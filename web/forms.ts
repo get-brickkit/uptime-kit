@@ -1,6 +1,12 @@
-import { CHANNEL_SPECS, type ChannelKind } from "./shared/channel-kinds";
-import type { StatusPage } from "./schemas";
+import { isHost, samePlace } from "./shared/address";
+import { CHANNEL_SPECS, SIGNING_FIELD, type ChannelKind } from "./shared/channel-kinds";
+import type { SavedMonitor } from "./commands";
+import type { Channel, MonitorView, StatusPage } from "./schemas";
+import { hasLocations, isLocated, SERVER_LOCATION } from "./shared/locations";
+import { HEX_PATTERN } from "./shared/color";
 import { MIN_INTERVAL_SEC } from "./shared/logic";
+import { MAX_FOLLOWED } from "./shared/status-page";
+import { hasSetting, isMonitorType, MONITOR_KINDS } from "./shared/monitor-types";
 import { browserZone, fromLocalInput } from "./domain";
 
 export type Fields = Readonly<Record<string, string>>;
@@ -84,6 +90,14 @@ function parseHeaders(text: string): Built<{ name: string; value: string }[]> {
     return headers.length > 20 ? fail("Use at most 20 headers") : { ok: true, value: headers };
 }
 
+/** Whether the headers typed may ask for another site: a `Host` line added, removed or given a value. */
+export function touchesHost(savedNames: readonly string[], text: string): boolean {
+    const typed = parseHeaders(text);
+    if (!typed.ok) return false;
+    const hosts = typed.value.filter((h) => isHost(h.name));
+    return hosts.length !== savedNames.filter(isHost).length || hosts.some((h) => h.value !== "");
+}
+
 function parseTags(text: string): Built<{ name: string; color: string }[]> {
     const tags: { name: string; color: string }[] = [];
     for (const part of text.split(",")) {
@@ -107,46 +121,54 @@ export function monitorPayload(
     options: { creating: boolean },
 ): Built<Record<string, unknown>> {
     const f = (name: string) => fields[`${prefix}.${name}`]?.trim() ?? "";
-    const type = options.creating ? f("type") || "http" : undefined;
+    const chosen = f("type") || "http";
+    if (!isMonitorType(chosen)) return fail("Choose what to check");
     const name = f("name");
     if (name === "") return fail("Give the monitor a name");
     const data: Record<string, unknown> = { name };
-    if (options.creating) data.type = type;
+    if (options.creating) data.type = chosen;
 
-    const effectiveType = type ?? f("type");
-    if (["tcp", "ping", "dns"].includes(effectiveType)) {
+    const { address, source } = MONITOR_KINDS[chosen];
+    if (address === "host" || address === "hostPort") {
         const host = f("host");
         if (host === "")
             return fail(
-                effectiveType === "dns"
+                chosen === "dns"
                     ? "Enter the name to resolve"
-                    : `A ${effectiveType.toUpperCase()} monitor needs a host`,
+                    : `A ${chosen.toUpperCase()} monitor needs a host`,
             );
         data.host = host;
     }
-    if (effectiveType === "tcp") {
+    if (address === "hostPort") {
         const port = int(f("port"), "Port", 1, 65535);
         if (!port.ok) return port;
         data.port = port.value;
     }
-    if (["http", "cert", "websocket", ""].includes(effectiveType)) {
+    if (address === "url") {
         const url = f("url");
         if (options.creating && url === "") return fail("Enter the address to check");
         if (url !== "") data.url = url;
     }
 
-    const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
-    if (!interval.ok) return interval;
-    data.intervalSec = interval.value;
-    const retries = int(f("retries") || "1", "Retries", 0, 10);
-    if (!retries.ok) return retries;
-    data.retries = retries.value;
-    const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
-    if (!timeout.ok) return timeout;
-    data.timeoutMs = timeout.value * 1000;
-    const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
-    if (!retryInterval.ok) return retryInterval;
-    data.retryIntervalSec = retryInterval.value;
+    if (source === "alerts") {
+        const expiry = int(f("alertExpiry") || "24", "Drop after (hours)", 1, 720);
+        if (!expiry.ok) return expiry;
+        data.matchers = fields[`${prefix}.matchers`]?.trim() ?? "";
+        data.alertExpiryHours = expiry.value;
+    } else {
+        const interval = int(f("interval") || "60", "Interval", MIN_INTERVAL_SEC, 86_400);
+        if (!interval.ok) return interval;
+        data.intervalSec = interval.value;
+        const retries = int(f("retries") || "1", "Retries", 0, 10);
+        if (!retries.ok) return retries;
+        data.retries = retries.value;
+        const timeout = int(f("timeout") || "10", "Timeout", 1, 60);
+        if (!timeout.ok) return timeout;
+        data.timeoutMs = timeout.value * 1000;
+        const retryInterval = int(f("retryInterval") || "0", "Retry interval", 0, 86_400);
+        if (!retryInterval.ok) return retryInterval;
+        data.retryIntervalSec = retryInterval.value;
+    }
     const resend = int(f("resend") || "0", "Reminder", 0, 10_080);
     if (!resend.ok) return resend;
     data.resendMinutes = resend.value;
@@ -156,14 +178,14 @@ export function monitorPayload(
     data.group = f("group");
     data.description = f("description");
 
-    if (effectiveType !== "push" && effectiveType !== "cert") {
+    if (hasSetting(chosen, "maxResponse")) {
         const slow = int(f("maxResponse") || "0", "Slowest response (ms)", 0, 60_000);
         if (!slow.ok) return slow;
         data.maxResponseMs = slow.value;
     }
-    if (effectiveType !== "push") data.invert = f("invert") === "true";
+    if (source === "probe") data.invert = f("invert") === "true";
 
-    if (effectiveType === "http" || effectiveType === "") {
+    if (hasSetting(chosen, "request")) {
         const codes = f("statusCodes") || "200-399";
         if (!STATUS_CODES.test(codes)) return fail("Accepted status codes look like 200-299,301");
         data.acceptedStatus = codes.replace(/\s+/g, "");
@@ -172,48 +194,104 @@ export function monitorPayload(
         if (!headers.ok) return headers;
         data.headers = headers.value;
         data.body = fields[`${prefix}.body`] ?? "";
-        data.ignoreTls = f("ignoreTls") === "true";
         data.followRedirects = f("followRedirects") !== "false";
+    }
+    if (hasSetting(chosen, "ignoreTls")) data.ignoreTls = f("ignoreTls") === "true";
+    if (hasSetting(chosen, "keyword")) {
         data.keyword = f("keyword");
         data.keywordMode = f("keywordMode") === "exclude" ? "exclude" : "include";
+    }
+    if (hasSetting(chosen, "json")) {
         data.jsonPath = f("jsonPath");
         data.jsonOp = f("jsonOp") || "==";
         data.jsonExpected = f("jsonExpected");
         if (data.jsonPath !== "" && data.jsonExpected === "")
             return fail("Enter the value the JSON path should have");
     }
-    if (effectiveType === "websocket") data.ignoreTls = f("ignoreTls") === "true";
-    if (effectiveType === "dns") {
+    if (hasSetting(chosen, "dnsRecord")) {
         data.dnsType = f("dnsType") || "A";
         data.dnsServer = f("dnsServer");
-        data.keyword = f("keyword");
-        data.keywordMode = f("keywordMode") === "exclude" ? "exclude" : "include";
     }
-    if (effectiveType === "cert") {
+    if (hasSetting(chosen, "certWarn")) {
         const days = int(f("certWarn") || "14", "Warn under (days)", 1, 365);
         if (!days.ok) return days;
         data.certWarnDays = days.value;
     }
+    if (hasSetting(chosen, "statusPage")) {
+        const components = picks[`${prefix}.components`] ?? [];
+        if (components.length > MAX_FOLLOWED)
+            return fail(`Choose at most ${MAX_FOLLOWED} components, or none for the whole page`);
+        data.components = components.map((id) => ({ id, name: "" }));
+        data.degradedIsDown = f("degradedIsDown") === "true";
+    }
     data.channelIds = picks[`${prefix}.channels`] ?? [];
+    const places = picks[`${prefix}.locations`];
+    if (places !== undefined && hasLocations(chosen)) {
+        if (places.length === 0) return fail("Choose at least one location");
+        if (places.some((id) => id !== SERVER_LOCATION)) {
+            data.locationIds = [...places];
+            data.locationRule = f("locationRule") || "most";
+        } else if (!options.creating) data.locationIds = [];
+    }
     return { ok: true, value: data };
 }
 
-export function channelPayload(fields: Fields): Built<Record<string, unknown>> {
-    const name = (fields["channel.name"] ?? "").trim();
-    const kind = (fields["channel.kind"] || "slack") as ChannelKind;
+/**
+ * Without `saved` it is a new channel. With it, only what changed is sent: the server keeps the rest, or drops what
+ * does not fit a new setting. `null` takes a setting away.
+ */
+export function channelPayload(fields: Fields, saved?: Channel): Built<Record<string, unknown>> {
+    const get = (key: string) =>
+        (fields[`${saved ? "channelset" : "channel"}.${key}`] ?? "").trim();
+    const name = get("name");
+    const kind = (saved?.kind ?? (get("kind") || "slack")) as ChannelKind;
     if (name === "") return fail("Give the channel a name");
-    const config: Record<string, string> = {};
+    const config: Record<string, string | null> = {};
     for (const f of CHANNEL_SPECS[kind].fields) {
-        const value = (fields[`channel.${f.name}`] ?? "").trim();
-        if (value === "" && f.required && f.fallback === undefined)
+        const value = get(f.name);
+        const kept = saved?.config[f.name];
+        // An address is always sent: an old one may have been saved with a login, which the form does not have.
+        if (value !== "") {
+            if (f.secret || f.input === "url" || value !== kept) config[f.name] = value;
+        } else if (kept && (f.secret ? removes(fields, f.name) : !f.required || f.fallback))
+            config[f.name] = null;
+        else if (f.required && f.fallback === undefined && !(kept && f.secret))
             return fail(`${f.label} is required`);
-        if (value !== "") config[f.name] = value;
     }
-    return {
-        ok: true,
-        value: { name, kind, config, sendOnRecovery: fields["channel.recovery"] !== "no" },
-    };
+    if (saved?.config[SIGNING_FIELD] && removes(fields, SIGNING_FIELD))
+        config[SIGNING_FIELD] = null;
+    const data = { name, config, sendOnRecovery: get("recovery") !== "no" };
+    return { ok: true, value: saved ? { id: saved.id, data } : { ...data, kind } };
 }
+
+/** The key of the box that takes a saved secret away. It counts only while nothing new is typed. */
+export const removeKey = (name: string) => `channelset.remove.${name}`;
+export const removes = (fields: Fields, name: string) =>
+    fields[removeKey(name)] === "yes" && !fields[`channelset.${name}`]?.trim();
+
+/** What the edit form starts with. A secret is not in it: the browser only has a hint of it. */
+export const channelFields = (c: Channel): Record<string, string> => ({
+    "channelset.name": c.name,
+    "channelset.recovery": c.sendOnRecovery ? "yes" : "no",
+    ...Object.fromEntries(
+        CHANNEL_SPECS[c.kind as ChannelKind].fields
+            .filter((f) => !f.secret)
+            .map((f) => [`channelset.${f.name}`, c.config[f.name] ?? f.fallback ?? ""]),
+    ),
+});
+
+/**
+ * Whether the form names another address, which the saved secrets are not sent to. Only the server knows an address
+ * that is itself a secret, so any typed there counts.
+ */
+export const channelMoved = (fields: Fields, saved: Channel): boolean =>
+    CHANNEL_SPECS[saved.kind as ChannelKind].fields.some((f) => {
+        if (f.input !== "url") return false;
+        const typed = fields[`channelset.${f.name}`]?.trim() ?? "";
+        if (f.secret) return typed !== "";
+        const next = typed || (f.fallback ?? "");
+        return URL.canParse(next) && !samePlace(saved.config[f.name] ?? f.fallback ?? "", next);
+    });
 
 export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     const slug = (fields["page.slug"] ?? "").trim().toLowerCase();
@@ -229,44 +307,61 @@ export function pagePayload(fields: Fields): Built<Record<string, unknown>> {
     };
 }
 
+/** The page as the editor's fields would leave it: what Save sends and what the preview shows. */
+export function draftOf(page: StatusPage, fields: Fields): StatusPage {
+    const get = (name: string, saved: string) => fields[`pageset.${page.id}.${name}`] ?? saved;
+    const yes = (name: string, saved: boolean) => get(name, saved ? "yes" : "no") === "yes";
+    return {
+        ...page,
+        title: get("title", page.title).trim(),
+        slug: get("slug", page.slug).trim().toLowerCase(),
+        description: get("description", page.description).trim(),
+        logoUrl: get("logo", page.logoUrl).trim(),
+        footer: get("footer", page.footer).trim(),
+        customCss: get("css", page.customCss),
+        theme: get("theme", page.theme),
+        design: get("design", page.design),
+        brandColor: get("brand", page.brandColor).trim(),
+        brandUp: yes("brandUp", page.brandUp),
+        corners: get("corners", page.corners),
+        width: get("width", page.width),
+        history: get("history", page.history),
+        headerUrl: get("header", page.headerUrl).trim(),
+        showCertExpiry: yes("cert", page.showCertExpiry),
+        noindex: yes("noindex", page.noindex),
+        emailUpdates: get("email", page.emailUpdates),
+    };
+}
+
 export function pageSettingsPayload(
     page: StatusPage,
     fields: Fields,
 ): Built<Record<string, unknown>> {
-    const get = (name: string, saved: string) => fields[`pageset.${page.id}.${name}`] ?? saved;
-    const title = get("title", page.title).trim();
-    if (title === "") return fail("Give the page a title");
-    const slug = get("slug", page.slug).trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug))
+    const draft = draftOf(page, fields);
+    if (draft.title === "") return fail("Give the page a title");
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(draft.slug))
         return fail(
             "The address uses lowercase letters, digits and dashes, and starts with a letter or digit",
         );
-    const logoUrl = get("logo", page.logoUrl).trim();
-    if (logoUrl !== "" && !/^https:\/\/\S+$/.test(logoUrl))
+    if (draft.logoUrl !== "" && !/^https:\/\/\S+$/.test(draft.logoUrl))
         return fail("The logo address must start with https://");
-    const footer = get("footer", page.footer).trim();
-    if (footer.length > 500) return fail("The footer can be 500 characters at most");
-    const customCss = get("css", page.customCss);
-    if (new TextEncoder().encode(customCss).length > 10 * 1024)
+    if (draft.headerUrl !== "" && !/^https:\/\/\S+$/.test(draft.headerUrl))
+        return fail("The header image address must start with https://");
+    if (!new RegExp(HEX_PATTERN).test(draft.brandColor))
+        return fail("The brand colour is a # and six hex digits, such as #0f766e");
+    if (draft.footer.length > 500) return fail("The footer can be 500 characters at most");
+    if (new TextEncoder().encode(draft.customCss).length > 10 * 1024)
         return fail("Custom CSS can be 10 KB at most");
-    const yes = (name: string, saved: boolean) => get(name, saved ? "yes" : "no") === "yes";
-    return {
-        ok: true,
-        value: {
-            id: page.id,
-            data: {
-                title,
-                slug,
-                description: get("description", page.description).trim(),
-                logoUrl,
-                footer,
-                customCss,
-                theme: get("theme", page.theme),
-                showCertExpiry: yes("cert", page.showCertExpiry),
-                noindex: yes("noindex", page.noindex),
-            },
-        },
-    };
+    const {
+        id,
+        groups: _groups,
+        domain: _domain,
+        domainToken: _token,
+        domainVerifiedAt: _verified,
+        locked: _locked,
+        ...data
+    } = draft;
+    return { ok: true, value: { id, data } };
 }
 
 export function postPayload(pageId: string, fields: Fields): Built<Record<string, unknown>> {
@@ -384,8 +479,13 @@ export function settingsFields(m: {
     keyword: string;
     keywordMode: string;
     certWarnDays: number;
+    locationRule: string;
+    matchers: string;
+    alertExpiryHours: number;
+    degradedIsDown: boolean;
 }): Record<string, string> {
     return {
+        "set.locationRule": m.locationRule,
         "set.name": m.name,
         "set.type": m.type,
         "set.url": "",
@@ -415,12 +515,45 @@ export function settingsFields(m: {
         "set.keyword": m.keyword,
         "set.keywordMode": m.keywordMode,
         "set.certWarn": String(m.certWarnDays),
+        "set.matchers": m.matchers,
+        "set.alertExpiry": String(m.alertExpiryHours),
+        "set.degradedIsDown": String(m.degradedIsDown),
     };
 }
 
+/** A monitor of the list with what the server answered to an update of it. The next list brings the rest. */
+export function withSaved(m: MonitorView, answer: SavedMonitor): MonitorView {
+    const { headers, url, pushToken, badgeToken, ...row } = answer;
+    const now = { ...m, ...row };
+    // Only a monitor with locations can wait for their answers.
+    const located = isLocated(now);
+    return {
+        ...now,
+        unchecked: m.unchecked && located,
+        undecided: m.undecided && located,
+        target:
+            url ||
+            (MONITOR_KINDS[row.type].address === "hostPort"
+                ? `${row.host}:${row.port}`
+                : row.host) ||
+            m.target,
+        headerNames: headers.map((h) => h.name),
+        pushToken: pushToken ?? "",
+        badgeToken: badgeToken ?? "",
+    };
+}
+
+type SavedSmtp = { host: string; port: number; secure: boolean; user: string; from: string };
+
+/** Whether the form names another mail server, which the saved password is not sent to. */
+export const smtpMoved = (fields: Fields, saved: SavedSmtp) =>
+    (fields["smtp.host"] ?? saved.host).trim().toLowerCase() !== saved.host.toLowerCase() ||
+    Number(fields["smtp.port"] ?? saved.port) !== saved.port ||
+    ((fields["smtp.secure"] ?? (saved.secure ? "tls" : "starttls")) === "tls") !== saved.secure;
+
 export function smtpPayload(
     fields: Fields,
-    saved: { host: string; port: number; secure: boolean; user: string; from: string } | null,
+    saved: SavedSmtp | null,
 ): Built<Record<string, unknown>> {
     const f = (name: string, fallback: string) => (fields[`smtp.${name}`] ?? fallback).trim();
     const host = f("host", saved?.host ?? "");
@@ -430,15 +563,18 @@ export function smtpPayload(
     const from = f("from", saved?.from ?? "");
     if (from === "") return fail("Enter the address mail comes from");
     const password = fields["smtp.password"] ?? "";
+    const user = f("user", saved?.user ?? "");
+    // A new server with no login: say so, or the server asks for the old password again.
+    const noLogin = user === "" && saved !== null && smtpMoved(fields, saved);
     return {
         ok: true,
         value: {
             host,
             port: port.value,
             secure: f("secure", saved?.secure ? "tls" : "starttls") === "tls",
-            user: f("user", saved?.user ?? ""),
+            user,
             from,
-            ...(password === "" ? {} : { password }),
+            ...(password === "" && !noLogin ? {} : { password }),
         },
     };
 }

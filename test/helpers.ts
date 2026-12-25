@@ -4,11 +4,13 @@ import { eq } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import "../_brick/services.gen";
 import { appLayer, type MonitorAppOptions } from "../src/app-layer";
+import { symmetricEncrypt } from "better-auth/crypto";
 import { clientIp } from "../src/client-ip";
-import { member } from "../src/auth-schema";
+import { jwks, member } from "../src/auth-schema";
 import { mountEndpoints } from "../src/endpoints";
 import { Notifier, NotifyFailed, type Notice } from "../src/notify";
 import { Probe, ProbeFailed } from "../src/probe";
+import type { Timing } from "../web/shared/timing";
 import { Auth, Checks, Db } from "../src/services/uptime/context";
 import { uptime } from "../src/services/uptime/uptime.service";
 import type { Net } from "../src/ssrf";
@@ -22,6 +24,7 @@ export interface World {
     body: string;
     certDays: number;
     latencyMs: number;
+    timing: Timing | null;
     records: string[];
     lastHttp?: unknown;
 }
@@ -31,6 +34,7 @@ export const world = (): World => ({
     body: "",
     certDays: 90,
     latencyMs: 12,
+    timing: null,
     records: ["93.184.216.34"],
 });
 
@@ -43,6 +47,7 @@ export const fakeProbe = (w: World) =>
                       status: w.status,
                       body: w.body,
                       latencyMs: w.latencyMs,
+                      timing: w.timing,
                   }),
         tcp: ({ host, port }) =>
             w.down.has(`${host}:${port}`)
@@ -60,6 +65,8 @@ export const fakeProbe = (w: World) =>
             w.down.has(url)
                 ? Effect.fail(new ProbeFailed({ reason: "no upgrade" }))
                 : Effect.succeed({ latencyMs: w.latencyMs }),
+        statusPage: ({ now = Date.now() }) =>
+            Effect.succeed({ at: now, error: "no status page here" }),
         cert: ({ host }) =>
             w.down.has(host)
                 ? Effect.fail(new ProbeFailed({ reason: "handshake failed" }))
@@ -92,22 +99,24 @@ export interface Sent {
 export const fakeNotifier = () => {
     const sent: Sent[] = [];
     const failing = new Set<string>();
+    /** Targets whose server takes the request and never answers. */
+    const hanging = new Set<string>();
     const layer = Layer.succeed(Notifier, {
         send: (channel, notice) => {
-            const target = channel.config.url ?? channel.config.email ?? "";
+            const target = channel.config.url ?? channel.config.email ?? channel.config.urls ?? "";
+            if (hanging.has(target)) return Effect.never;
             return failing.has(target)
                 ? Effect.fail(new NotifyFailed({ reason: "boom" }))
                 : Effect.sync(() => void sent.push({ ...channel, target, notice }));
         },
     });
-    return { sent, failing, layer };
+    return { sent, failing, hanging, layer };
 };
 
 const opened: { app: Brick.App; test?: string }[] = [];
 const closeApps = async (keep?: string) => {
     for (const made of opened.filter((m) => m.test !== keep)) {
         opened.splice(opened.indexOf(made), 1);
-        await made.app.events?.stop();
         await made.app.stop();
     }
 };
@@ -129,18 +138,22 @@ export async function open(
     options: Partial<MonitorAppOptions> & {
         dispatch?: Brick.DispatchOptions;
         staticDir?: string;
+        clientIp?: Brick.ClientIp;
+        /** A database the test made, used as it is. */
+        databaseUrl?: string;
     } = {},
 ) {
     const test = (expect as any).getState().currentTestName as string;
     await closeApps(test);
-    const databaseUrl = await prepareDatabase();
+    const databaseUrl = options.databaseUrl ?? (await prepareDatabase());
     const w = world();
     const notifier = fakeNotifier();
-    const { dispatch, staticDir, ...layerOptions } = options;
+    const { dispatch, staticDir, clientIp: given, databaseUrl: _, ...layerOptions } = options;
     const app = Brick.App({
         services: [uptime],
         storage: Brick.Storage({ driver: Brick.memory() }),
-        clientIp,
+        // `app.handle` has no socket, so this names the peer: a proxy on a private address, as in front of a real server.
+        clientIp: given ?? (({ request, peer }) => clientIp({ request, peer: peer ?? "10.0.0.1" })),
         layer: Layer.provideMerge(
             appLayer({
                 maxConnections: 2,
@@ -160,6 +173,8 @@ export async function open(
         docs: false,
     });
     mountEndpoints(app, { staticDir });
+    // Event delivery and schedules stay off: a test drives them with `settle` and `checkDue`.
+    await app.start();
     const { auth, db, checks } = await app.runPromise(
         Effect.all({ auth: Auth, db: Db, checks: Checks }),
     );
@@ -168,6 +183,8 @@ export async function open(
         auth,
         db,
         checkDue: (now?: number) => app.runPromise(checks.checkDue(now)),
+        sweep: (now?: number) => app.runPromise(checks.rounds.sweep(now)),
+        pruneLocations: (now?: number) => app.runPromise(checks.rounds.prune(now)),
     };
     const send = (path: string, method: string, body?: unknown, headers: HeadersInit = {}) =>
         made.app.handle(
@@ -228,7 +245,7 @@ export async function open(
             ...fields,
         });
     const settle = async () => {
-        for (let i = 0; i < 20; i++) {
+        for (let i = 0; i < 50; i++) {
             await made.app.events!.drain();
             const counts = await made.app.events!.counts();
             if (!counts.pending && !counts.claimed) return;
@@ -241,6 +258,21 @@ export async function open(
     opened.push({ ...result, test });
     return result;
 }
+
+/** Signing keys that no secret of the tests opens, each newer than the keys already there. */
+export const hideKeys = async (db: any, count: number) => {
+    const privateKey = JSON.stringify(await symmetricEncrypt({ key: "z".repeat(40), data: "{}" }));
+    if (count > 0)
+        await db.insert(jwks).values(
+            Array.from({ length: count }, (_, i) => ({
+                id: `hidden-${i}`,
+                publicKey: "{}",
+                privateKey,
+                createdAt: new Date(),
+                alg: "EdDSA",
+            })),
+        );
+};
 
 export const expectStatus = async (response: Response, status: number) => {
     const text = await response.clone().text();

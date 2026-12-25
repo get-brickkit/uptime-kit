@@ -1,0 +1,28 @@
+{
+    "receiver": "w",
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "Flap"
+            },
+            "annotations": {},
+            "startsAt": "2026-12-25T06:04:12Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "",
+            "fingerprint": "44be2f510384df29"
+        }
+    ],
+    "notification_reason": "first notification",
+    "groupLabels": {},
+    "commonLabels": {
+        "alertname": "Flap"
+    },
+    "commonAnnotations": {},
+    "routeLabels": {},
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}:{}",
+    "truncatedAlerts": 0
+}

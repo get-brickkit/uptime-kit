@@ -3,14 +3,27 @@ import { Effect, Schema } from "effect";
 import { ApiError, type ReadApi } from "./api";
 import { MCP_WRITE_SCOPE } from "./auth";
 import { CHANNEL_SPECS } from "../web/shared/channel-kinds";
+import { LOCATION_RULES } from "../web/shared/locations";
 import { MIN_INTERVAL_SEC } from "../web/shared/logic";
-import { LOGO_PATTERN, MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
-import { CHANNEL_KINDS, DNS_TYPES, HTTP_METHODS, JSON_OPS, PAGE_THEMES } from "./schema";
+import { MAX_FOLLOWED } from "../web/shared/status-page";
+import { MAX_CSS_BYTES, MAX_FOOTER } from "./pages";
+import { CORNERS, DESIGNS, DESIGN_IDS, HISTORY, WIDTHS } from "../web/shared/designs";
+import { BrandColor, ImageUrl, oneOf } from "./services/uptime/shared";
+import {
+    CHANNEL_KINDS,
+    DNS_TYPES,
+    EMAIL_UPDATES,
+    HTTP_METHODS,
+    JSON_OPS,
+    PAGE_THEMES,
+} from "./schema";
 import type { Importer as ImportApi } from "./import";
 import type { Call, WriteApi } from "./writes";
 import { Actor } from "./services/uptime/actor";
 import { callAs } from "./services/uptime/call";
 import { Importer, Reads, Settings, Writes } from "./services/uptime/context";
+
+export { oneOf };
 
 export const SLUG = "^[a-z0-9][a-z0-9-]{0,62}$";
 export const id = (what: string) =>
@@ -19,13 +32,12 @@ export const ids = (description: string) =>
     Schema.Array(Schema.String.check(Schema.isMaxLength(100)))
         .check(Schema.isMaxLength(100))
         .annotate({ description });
-export const oneOf = (values: readonly string[]) => Schema.Literals(values);
 
 export const CHANNEL_HELP = CHANNEL_KINDS.map(
     (kind) =>
         `${kind} (${CHANNEL_SPECS[kind].fields
             .map((f) => f.name + (f.required || f.fallback ? "" : "?"))
-            .join(", ")})`,
+            .join(", ")}${CHANNEL_SPECS[kind].note ? `; ${CHANNEL_SPECS[kind].note}` : ""})`,
 ).join("; ");
 
 export const MONITOR_FIELDS = {
@@ -153,8 +165,48 @@ export const MONITOR_FIELDS = {
             Schema.isLessThanOrEqualTo(365),
         ).annotate({ description: "cert: down when fewer days than this are left. Default 14" }),
     ),
+    matchers: Schema.optional(
+        Schema.String.check(Schema.isMaxLength(1000)).annotate({
+            description:
+                'alertmanager: which alerts count, such as severity=critical, service=~"api|web". Empty counts all',
+        }),
+    ),
+    alertExpiryHours: Schema.optional(
+        Schema.Int.check(
+            Schema.isGreaterThanOrEqualTo(1),
+            Schema.isLessThanOrEqualTo(720),
+        ).annotate({
+            description:
+                "alertmanager: drop a firing alert that is not repeated for this many hours. Default 24; keep it above repeat_interval",
+        }),
+    ),
+    components: Schema.optional(
+        Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(250)))
+            .check(Schema.isMaxLength(MAX_FOLLOWED))
+            .annotate({
+                description:
+                    "statuspage: follow only these components, by name (Group/Name when two share a name) or id, from read_status_page. Empty follows the whole page",
+            }),
+    ),
+    degradedIsDown: Schema.optional(
+        Schema.Boolean.annotate({
+            description:
+                "statuspage: also down when the provider says degraded performance. Default false",
+        }),
+    ),
     channelIds: Schema.optional(
         ids("Channels (from list_channels) to alert when it goes down or up"),
+    ),
+    locationIds: Schema.optional(
+        ids(
+            "Where to check it from (ids from list_locations; `server` is the server itself). Empty: the server alone. Not for push, alertmanager or statuspage monitors",
+        ),
+    ),
+    locationRule: Schema.optional(
+        oneOf(LOCATION_RULES).annotate({
+            description:
+                "With two or more locations, down when any, most (more than half, the default) or all of them fail",
+        }),
     ),
 };
 export const GROUPS = Schema.optional(
@@ -169,10 +221,9 @@ export const GROUPS = Schema.optional(
 );
 export const PAGE_SETTINGS = {
     logoUrl: Schema.optional(
-        Schema.String.check(
-            Schema.isPattern(new RegExp(LOGO_PATTERN)),
-            Schema.isMaxLength(2000),
-        ).annotate({ description: "An https address of a logo for the header. Empty for none" }),
+        ImageUrl.annotate({
+            description: "An https address of a logo for the header. Empty for none",
+        }),
     ),
     footer: Schema.optional(
         Schema.String.check(Schema.isMaxLength(MAX_FOOTER)).annotate({
@@ -185,7 +236,38 @@ export const PAGE_SETTINGS = {
                 "CSS for the public page, up to 10 KB. @import, remote url() and backslash escapes are removed",
         }),
     ),
-    theme: Schema.optional(oneOf(PAGE_THEMES)),
+    theme: Schema.optional(
+        oneOf(PAGE_THEMES).annotate({
+            description: "Light, dark, or auto to follow the visitor's system",
+        }),
+    ),
+    design: Schema.optional(
+        oneOf(DESIGN_IDS).annotate({
+            description: `The page's theme, its whole layout. ${DESIGN_IDS.map((id) => `${id}: ${DESIGNS[id].about}`).join(" ")}`,
+        }),
+    ),
+    brandColor: Schema.optional(
+        BrandColor.annotate({
+            description:
+                "The brand colour as six hex digits, such as #7c3aed. An empty string removes it. Text on it is chosen for you",
+        }),
+    ),
+    brandUp: Schema.optional(
+        Schema.Boolean.annotate({
+            description:
+                "Show Operational in the brand colour instead of green. Ignored where the colour looks like a warning",
+        }),
+    ),
+    corners: Schema.optional(oneOf(CORNERS)),
+    width: Schema.optional(oneOf(WIDTHS)),
+    history: Schema.optional(
+        oneOf(HISTORY).annotate({ description: "Show or hide the daily history" }),
+    ),
+    headerUrl: Schema.optional(
+        ImageUrl.annotate({
+            description: `An https address of a header image, used by these themes: ${DESIGN_IDS.filter((id) => DESIGNS[id].image).join(", ")}. Empty for none`,
+        }),
+    ),
     showCertExpiry: Schema.optional(
         Schema.Boolean.annotate({
             description: "Show the days left on certificates of cert monitors",
@@ -193,6 +275,12 @@ export const PAGE_SETTINGS = {
     ),
     noindex: Schema.optional(
         Schema.Boolean.annotate({ description: "Ask search engines not to list the page" }),
+    ),
+    emailUpdates: Schema.optional(
+        oneOf(EMAIL_UPDATES).annotate({
+            description:
+                "Let visitors subscribe by email: posts (status updates only) or all (also outages of the page's monitors). off is the default. Needs a mail server",
+        }),
     ),
     password: Schema.optional(
         Schema.String.check(Schema.isMaxLength(200)).annotate({

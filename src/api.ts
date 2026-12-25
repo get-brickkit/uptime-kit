@@ -1,8 +1,10 @@
+import { isLocated } from "../web/shared/locations";
 import { badgeUrls } from "./badges";
 import { asc, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import type { Auth } from "./auth";
 import { member } from "./auth-schema";
+import { MONITOR_KINDS } from "../web/shared/monitor-types";
 import type { MonitorView, createQueries } from "./queries";
 
 type Queries = ReturnType<typeof createQueries>;
@@ -30,6 +32,9 @@ export const errorResponse = (
     headers?: HeadersInit,
 ) => jsonResponse({ error: { code, message } }, status, headers);
 
+/** An Alertmanager monitor is never asked anything, so it has no response time to report. */
+const timed = (m: typeof MonitorView.Type) => MONITOR_KINDS[m.type].source !== "alerts";
+
 const monitorSummary = (m: typeof MonitorView.Type) => ({
     id: m.id,
     name: m.name,
@@ -41,15 +46,35 @@ const monitorSummary = (m: typeof MonitorView.Type) => ({
     state: m.state,
     paused: m.paused,
     maintenance: m.maintenance,
+    // Only for a monitor checked from more than the server. `checked` false: its state is old news.
+    // `decided` false: too few locations answered the last round, so the state is the one before.
+    ...(!isLocated(m)
+        ? {}
+        : {
+              locationIds: m.locationIds,
+              locationRule: m.locationRule,
+              checked: !m.unchecked,
+              decided: !m.undecided,
+          }),
     uptime24h: m.uptime24h,
     uptime30d: m.uptime30d,
     avgResponseMs: m.avgLatencyMs,
+    ...(timed(m)
+        ? {}
+        : {
+              matchers: m.matchers,
+              alertExpiryHours: m.alertExpiryHours,
+              lastCallAt: isoOrNull(m.alertLastCallAt),
+          }),
+    ...(MONITOR_KINDS[m.type].source === "page"
+        ? { components: m.components.map((c) => c.name), degradedIsDown: m.degradedIsDown }
+        : {}),
     lastCheck: m.last
         ? {
               at: iso(m.last.at),
               ok: m.last.ok,
               status: m.last.status,
-              responseMs: m.last.latencyMs,
+              responseMs: timed(m) ? m.last.latencyMs : null,
               error: m.last.error,
           }
         : null,
@@ -79,6 +104,10 @@ export function createReadApi(queries: Queries, baseURL = "") {
             slug,
             title: page.title,
             description: page.description,
+            theme: page.theme,
+            ...page.look,
+            emailUpdates: own!.emailUpdates,
+            subscribers: await run(queries.subscriberCount(own!.id)),
             overall: page.overall,
             groups: page.groups.map((g) => ({
                 name: g.name,
@@ -117,16 +146,40 @@ export function createReadApi(queries: Queries, baseURL = "") {
             const detail = await run(queries.detail(orgId, id, now));
             return {
                 ...monitorSummary(found),
-                badges: found.badgeToken ? badgeUrls(baseURL, found.badgeToken) : null,
+                lastCheck: found.last
+                    ? { ...monitorSummary(found).lastCheck, timing: found.last.timing }
+                    : null,
+                avgTiming: detail?.timing ?? null,
+                avgTimingOf: detail?.avgTimingOf ?? null,
+                ...(!isLocated(found)
+                    ? {}
+                    : {
+                          locations: (detail?.locations ?? []).map((l) => ({
+                              id: l.id,
+                              name: l.name,
+                              status: l.status,
+                              lastCheck: l.last
+                                  ? {
+                                        at: iso(l.last.at),
+                                        ok: l.last.ok,
+                                        responseMs: l.last.latencyMs,
+                                        error: l.last.error,
+                                    }
+                                  : null,
+                          })),
+                      }),
+                badges: found.badgeToken
+                    ? badgeUrls(baseURL, found.badgeToken, timed(found))
+                    : null,
                 recentChecks: found.heartbeats
                     .map((b) => ({
                         at: iso(b.at),
                         ok: b.ok,
-                        responseMs: b.latencyMs,
+                        responseMs: timed(found) ? b.latencyMs : null,
                         maintenance: b.maintenance,
                     }))
                     .reverse(),
-                responseTimes: (detail?.series ?? []).map((s) => ({
+                responseTimes: (timed(found) ? (detail?.series ?? []) : []).map((s) => ({
                     at: iso(s.t),
                     avgResponseMs: s.latencyMs,
                     down: s.down,
@@ -138,6 +191,20 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     resolvedAt: isoOrNull(i.resolvedAt),
                     durationMs: i.durationMs,
                     reason: i.reason,
+                    note: i.note,
+                })),
+            };
+        },
+
+        listLocations: async (orgId: string) => {
+            const list = await run(queries.locations(orgId, Date.now()));
+            return {
+                locations: list.map((l) => ({
+                    id: l.id,
+                    name: l.name,
+                    builtin: l.builtin,
+                    status: l.status,
+                    lastSeenAt: isoOrNull(l.lastSeenAt),
                 })),
             };
         },
@@ -162,6 +229,7 @@ export function createReadApi(queries: Queries, baseURL = "") {
                     resolvedAt: isoOrNull(i.resolvedAt),
                     durationMs: i.durationMs,
                     reason: i.reason,
+                    note: i.note,
                 })),
             };
         },
@@ -256,6 +324,7 @@ export async function readRoute(api: ReadApi, caller: Caller, request: Request):
                     since: param("since"),
                 }),
             );
+        if (path === "/locations") return jsonResponse(await api.listLocations(caller.orgId));
         if (path === "/status-pages") return jsonResponse(await api.listStatusPages(caller.orgId));
         return errorResponse(404, "not_found", "No such endpoint");
     } catch (cause) {

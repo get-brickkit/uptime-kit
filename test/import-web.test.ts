@@ -45,7 +45,7 @@ const owner = (extra: Partial<ModelType> = {}): ModelType => ({
     ...emptyModel(AppRoute.Import(), 0),
     session: SESSION.SignedIn,
     user: { id: "u", email: "a@b.co", name: "a" },
-    workspace: { userId: "u", org: { id: "o", name: "Acme" }, role: "owner", orgs: [] },
+    workspace: { userId: "u", org: { id: "o", name: "Acme" }, role: "owner", orgs: [], mail: true },
     ...extra,
 });
 
@@ -260,7 +260,13 @@ describe("import page", () => {
     it("tells a member that only owners and admins can import", () => {
         const member = owner({
             importPreview: PREVIEW,
-            workspace: { userId: "u", org: { id: "o", name: "Acme" }, role: "member", orgs: [] },
+            workspace: {
+                userId: "u",
+                org: { id: "o", name: "Acme" },
+                role: "member",
+                orgs: [],
+                mail: true,
+            },
         });
         expect(textOf(member).text).toContain("Only an owner or admin can import");
     });

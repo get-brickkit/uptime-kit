@@ -1,12 +1,16 @@
 import { createBrickClient } from "@brickkit/core/client";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { Effect, Schema } from "effect";
-import { Command, Navigation } from "foldkit";
+import { Effect, Option, Schema } from "effect";
+import { Command, Dom, Navigation } from "foldkit";
 import { contract } from "../_brick/contract";
 import { Message } from "./model";
-import { ApiKey, Passkey } from "./schemas";
+import { ApiKey, Passkey, type Channel } from "./schemas";
 
-const api = () => createBrickClient({ baseUrl: location.origin, contract });
+export const api = () => createBrickClient({ baseUrl: location.origin, contract });
+
+export type SavedMonitor = Awaited<
+    ReturnType<ReturnType<typeof api>["uptime"]["monitor"]["update"]>
+>;
 
 export function describe(cause: unknown): { error: string; unauthorized: boolean } {
     const e = ((cause as { cause?: unknown })?.cause ?? cause) as {
@@ -14,7 +18,16 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
         message?: string;
         status?: number;
         errors?: { path?: string; message?: string }[];
+        code?: string;
+        details?: { retryAfterSeconds?: number };
     };
+    if (e?.code === "RATE_LIMITED" && e.details?.retryAfterSeconds) {
+        const minutes = Math.ceil(e.details.retryAfterSeconds / 60);
+        return {
+            error: `Too many tries. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+            unauthorized: false,
+        };
+    }
     if (e?.name === "ActionExecutionError")
         return { error: e.message ?? "The request failed", unauthorized: e.status === 401 };
     if (e?.name === "ValidationError") {
@@ -26,11 +39,17 @@ export function describe(cause: unknown): { error: string; unauthorized: boolean
             unauthorized: false,
         };
     }
-    return { error: e instanceof Error ? e.message : String(e), unauthorized: false };
+    // Better Auth also answers 401 to a wrong password or a missing right. Only this code says there is no session.
+    const unauthorized = e?.status === 401 && e.code === "UNAUTHORIZED";
+    return { error: e instanceof Error ? e.message : String(e), unauthorized };
 }
 
 const failed = (scope: string) => (cause: unknown) =>
     Effect.succeed(Message.FailedRequest({ scope, ...describe(cause) }));
+
+/** For a request that changes something: a person whose session ended is told that it was not saved. */
+const failedChange = (scope: string) => (cause: unknown) =>
+    Effect.succeed(Message.FailedRequest({ scope, ...describe(cause), change: true }));
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
@@ -46,6 +65,7 @@ async function authRequest(path: string, body?: unknown) {
     if (!response.ok)
         throw Object.assign(new Error(json?.message ?? `Request failed (${response.status})`), {
             status: response.status,
+            code: json?.code,
         });
     return json;
 }
@@ -226,7 +246,12 @@ export const AddPasskey = Command.define("AddPasskey", {
         const optionsJSON = await authRequest("passkey/generate-register-options");
         const response = await startRegistration({ optionsJSON });
         await authRequest("passkey/verify-registration", { response });
-    }).pipe(Effect.as(Message.CompletedAddPasskey()), Effect.catch(authError("passkey"))),
+    }).pipe(
+        Effect.as(Message.CompletedAddPasskey()),
+        Effect.catch((cause) =>
+            (describe(cause).unauthorized ? failedChange : authError)("passkey")(cause),
+        ),
+    ),
 });
 
 export const RequestPasswordReset = Command.define("RequestPasswordReset", {
@@ -266,6 +291,24 @@ export const LoadMonitors = Command.define("LoadMonitors", {
         Effect.map((overview) => Message.LoadedMonitors({ monitors: overview.monitors })),
         Effect.catch(failed("overview")),
     ),
+});
+
+export const LoadLocations = Command.define("LoadLocations", {
+    messages: [Message.LoadedLocations, Message.FailedRequest],
+    execute: call(() => api().uptime.locations()).pipe(
+        Effect.map(({ items }) => Message.LoadedLocations({ locations: items })),
+        Effect.catch(failed("locations")),
+    ),
+});
+
+export const AddLocation = Command.define("AddLocation", {
+    args: { name: Schema.String, channelId: Schema.NullOr(Schema.String) },
+    messages: [Message.CreatedLocation, Message.FailedRequest],
+    execute: ({ name, channelId }) =>
+        call(() => api().uptime.addLocation({ name, channelId })).pipe(
+            Effect.map(({ command }) => Message.CreatedLocation({ name, command })),
+            Effect.catch(failedChange("form:location")),
+        ),
 });
 
 export const LoadWorkspace = Command.define("LoadWorkspace", {
@@ -389,7 +432,7 @@ export const CreateApiKey = Command.define("CreateApiKey", {
     execute: ({ payload }) =>
         call(() => api().uptime.createApiKey(payload as any)).pipe(
             Effect.map((made) => Message.CreatedApiKey({ name: made.name, secret: made.key })),
-            Effect.catch(failed("form:apikey")),
+            Effect.catch(failedChange("form:apikey")),
         ),
 });
 
@@ -479,12 +522,15 @@ export const LoadAdmin = Command.define("LoadAdmin", {
                     orderBy: [{ field: "startsAt", direction: "desc" }],
                 }),
             ),
+            call(() => api().uptime.locations()),
         ],
         { concurrency: 4 },
     ).pipe(
-        Effect.map(([channels, pages, posts, windows]) =>
+        Effect.map(([channels, pages, posts, windows, locations]) =>
             Message.LoadedAdmin({
-                channels: channels.items,
+                locations: locations.items,
+                // Only a write may hold null: it takes a setting away.
+                channels: channels.items as readonly Channel[],
                 pages: pages.items,
                 posts: posts.items,
                 windows: windows.items,
@@ -520,6 +566,49 @@ export const LoadPublic = Command.define("LoadPublic", {
         ),
 });
 
+export const Subscribe = Command.define("Subscribe", {
+    args: { slug: Schema.String, email: Schema.String },
+    messages: [Message.Subscribed, Message.FailedRequest],
+    execute: ({ slug, email }) =>
+        call(() => api().uptime.subscribe({ slug, email, token: savedToken(slug) })).pipe(
+            Effect.map(() => Message.Subscribed()),
+            Effect.catch(failed("subscribe")),
+        ),
+});
+
+export const LoadSubscribers = Command.define("LoadSubscribers", {
+    args: { pageId: Schema.String },
+    messages: [Message.LoadedSubscribers, Message.FailedRequest],
+    execute: ({ pageId }) =>
+        call(() => api().uptime.subscribers({ pageId })).pipe(
+            Effect.map((list) => Message.LoadedSubscribers({ pageId, list })),
+            Effect.catch(failed("subscribers")),
+        ),
+});
+
+export const LoadPagePreview = Command.define("LoadPagePreview", {
+    args: { pageId: Schema.String },
+    messages: [Message.LoadedPagePreview, Message.FailedRequest],
+    execute: ({ pageId }) =>
+        call(() => api().uptime.previewStatusPage({ id: pageId })).pipe(
+            Effect.map((page) => Message.LoadedPagePreview({ pageId, page })),
+            Effect.catch(failed(`preview:${pageId}`)),
+        ),
+});
+
+export const DownloadCsv = Command.define("DownloadCsv", {
+    args: { name: Schema.String, text: Schema.String },
+    messages: [Message.ExportedSubscribers],
+    execute: ({ name, text }) =>
+        Effect.sync(() => {
+            const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+            const link = Object.assign(document.createElement("a"), { href: url, download: name });
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            return Message.ExportedSubscribers();
+        }),
+});
+
 export const UnlockPage = Command.define("UnlockPage", {
     args: { slug: Schema.String, password: Schema.String },
     messages: [Message.UnlockedPage, Message.FailedRequest],
@@ -543,6 +632,24 @@ export const CheckMonitor = Command.define("CheckMonitor", {
         ),
 });
 
+export const WaitForTyping = Command.define("WaitForTyping", {
+    args: { url: Schema.String },
+    messages: [Message.PausedTyping],
+    execute: ({ url }) => Effect.sleep(500).pipe(Effect.as(Message.PausedTyping({ url }))),
+});
+
+export const LookAtPage = Command.define("LookAtPage", {
+    args: { url: Schema.String },
+    messages: [Message.LookedAtPage, Message.FailedLook],
+    execute: ({ url }) =>
+        call(() => api().uptime.lookAtStatusPage({ url })).pipe(
+            Effect.map((page) => Message.LookedAtPage({ url, page })),
+            Effect.catch((cause) =>
+                Effect.succeed(Message.FailedLook({ url, ...describe(cause) })),
+            ),
+        ),
+});
+
 export const SignChannel = Command.define("SignChannel", {
     args: { id: Schema.String, name: Schema.String },
     messages: [Message.CreatedChannelSecret, Message.FailedRequest],
@@ -554,7 +661,7 @@ export const SignChannel = Command.define("SignChannel", {
                     secret: made.secret,
                 }),
             ),
-            Effect.catch(failed(`sign:${id}`)),
+            Effect.catch(failedChange(`sign:${id}`)),
         ),
 });
 
@@ -599,15 +706,19 @@ export const ApplyImport = Command.define("ApplyImport", {
     execute: ({ token }) =>
         call(() => api().uptime.importApply({ token })).pipe(
             Effect.map((report) => Message.LoadedImportReport({ report })),
-            Effect.catch(failed("import:apply")),
+            Effect.catch(failedChange("import:apply")),
         ),
 });
 
 const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createMonitor: (p) => api().uptime.monitor.create(p),
+    saveLocation: (p) => api().uptime.saveLocation(p),
+    deleteLocation: ({ id }) => api().uptime.removeLocation({ id }),
     updateMonitor: ({ id, data }) => api().uptime.monitor.update({ id, data }),
     deleteMonitor: ({ id }) => api().uptime.monitor.delete({ id }),
     createChannel: (p) => api().uptime.channel.create(p),
+    updateChannel: ({ id, data }) => api().uptime.channel.update({ id, data }),
+    saveAndTestChannel: ({ id, data }) => api().uptime.channel.update({ id, data }),
     deleteChannel: ({ id }) => api().uptime.channel.delete({ id }),
     createPage: (p) => api().uptime.statusPage.create(p),
     updatePage: ({ id, data }) => api().uptime.statusPage.update({ id, data }),
@@ -615,6 +726,7 @@ const mutations: Record<string, (p: any) => Promise<unknown>> = {
     createPost: (p) => api().uptime.statusPost.create(p),
     updatePost: ({ id, data }) => api().uptime.statusPost.update({ id, data }),
     deletePost: ({ id }) => api().uptime.statusPost.delete({ id }),
+    deleteSubscriber: ({ id }) => api().uptime.removeSubscriber({ id }),
     createWindow: (p) => api().uptime.maintenance.create(p),
     updateWindow: ({ id, data }) => api().uptime.maintenance.update({ id, data }),
     deleteWindow: ({ id }) => api().uptime.maintenance.delete({ id }),
@@ -641,8 +753,8 @@ export const RunMutation = Command.define("RunMutation", {
     messages: [Message.SucceededMutation, Message.FailedRequest],
     execute: ({ op, scope, payload }) =>
         call(() => mutations[op]!(payload)).pipe(
-            Effect.map(() => Message.SucceededMutation({ op, scope })),
-            Effect.catch(failed(scope)),
+            Effect.map((answer) => Message.SucceededMutation({ op, scope, answer })),
+            Effect.catch(failedChange(scope)),
         ),
 });
 
@@ -683,6 +795,22 @@ export const Navigate = Command.define("Navigate", {
             Effect.as(Message.CompletedNavigate()),
         ),
 });
+
+export const ScrollTo = Command.define("ScrollTo", {
+    args: { id: Schema.String },
+    messages: [Message.CompletedNavigate],
+    // The app draws the page after the browser has looked for the anchor, so it has to be scrolled to here.
+    execute: ({ id }) =>
+        Effect.suspend(() => {
+            const selector = `#${CSS.escape(id)}`;
+            return Dom.scrollIntoViewAfterPaint(selector, { block: "start" }).pipe(
+                Effect.andThen(Dom.focus(selector, { preventScroll: true, makeFocusable: true })),
+            );
+        }).pipe(Effect.ignore, Effect.as(Message.CompletedNavigate())),
+});
+
+export const scrollToHash = (url: { hash: Option.Option<string> }) =>
+    Option.match(url.hash, { onNone: () => [], onSome: (id) => [ScrollTo({ id })] });
 
 export const Replace = Command.define("Replace", {
     args: { href: Schema.String },

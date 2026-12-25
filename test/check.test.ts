@@ -24,6 +24,9 @@ const base: Target = {
     dnsType: "A",
     dnsServer: "",
     intervalSec: 60,
+    orgId: "team",
+    components: [],
+    degradedIsDown: false,
     keyword: "",
     keywordMode: "include",
     certWarnDays: 14,
@@ -39,6 +42,7 @@ describe("http", () => {
             latencyMs: 12,
             certDaysLeft: null,
             error: null,
+            timing: null,
         });
         const w = world();
         w.status = 399;

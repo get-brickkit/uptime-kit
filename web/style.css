@@ -10,6 +10,12 @@
     --line-strong: #cdc9bc;
     --accent: #2745d9;
     --on-ink: #ffffff;
+    /* The parts of a check, in order: one hue, in even steps. */
+    --part-1: #8da5f5;
+    --part-2: #6680ea;
+    --part-3: #4660de;
+    --part-4: #2b41b4;
+    --part-5: #1c2b7c;
     --btn-ink: #15171c;
     --frame: #ebe9e1;
     --sidebar-w: 240px;
@@ -87,6 +93,11 @@
         --line-strong: #394050;
         --accent: #8ea2ff;
         --on-ink: #0e1013;
+        --part-1: #4c5fb5;
+        --part-2: #6478d6;
+        --part-3: #8296f5;
+        --part-4: #a9b8ff;
+        --part-5: #d5dcff;
         --btn-ink: #eceef2;
         --frame: #090a0c;
 
@@ -527,7 +538,24 @@ input.mono {
     align-items: center;
     font-size: var(--t-base);
 }
+.page-look {
+    grid-column: 1 / -1;
+}
+.page-look p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.component-list {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 2px;
+}
+.component-list .check span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 .check input {
+    flex: none;
     width: 16px;
     height: 16px;
     margin: 0;
@@ -1023,13 +1051,6 @@ ui-dialog-backdrop {
 ui-dialog-backdrop:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-    ui-menu-content.menu,
-    ui-dialog-content.dialog,
-    ui-dialog-backdrop {
-        transition: none;
-    }
-}
 ui-menu-group-label {
     display: block;
     padding: var(--s-1-5) var(--s-2);
@@ -1177,6 +1198,14 @@ ui-dialog-content.dialog {
         opacity 0.2s var(--ease-out),
         scale 0.2s var(--ease-out);
 }
+/* After the rules above: a media query does not make a rule stronger. */
+@media (prefers-reduced-motion: reduce) {
+    ui-menu-content.menu,
+    ui-dialog-content.dialog,
+    ui-dialog-backdrop {
+        transition: none;
+    }
+}
 ui-dialog-content.dialog.lg {
     width: min(var(--w-dialog-lg), calc(100% - 32px));
 }
@@ -1203,15 +1232,21 @@ ui-dialog-content.dialog.lg {
     min-height: 0;
 }
 .dialog-body {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--s-4);
-    align-content: start;
     min-height: 0;
     padding: var(--s-4) var(--s-5);
     overflow-y: auto;
 }
 .dialog-body:empty {
     display: none;
+}
+/* The error is the last thing in the body, so on a short screen it would sit below the fold. */
+.dialog-body > .problem {
+    position: sticky;
+    bottom: 0;
+    background: linear-gradient(var(--down-bg), var(--down-bg)), var(--surface);
 }
 .dialog-foot {
     display: flex;
@@ -1249,6 +1284,9 @@ ui-dialog-content.dialog.lg {
     padding: var(--s-6) var(--s-8) 64px;
     display: grid;
     gap: var(--s-6);
+}
+.page > * {
+    min-width: 0;
 }
 .page.narrow > * {
     max-width: var(--w-form);
@@ -1381,6 +1419,7 @@ ui-dialog-content.dialog.lg {
 }
 .seg {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--line);
@@ -1391,7 +1430,7 @@ ui-dialog-content.dialog.lg {
     display: inline-flex;
     align-items: center;
     gap: var(--s-1-5);
-    height: 25px;
+    min-height: 25px;
     padding: 0 10px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -1780,8 +1819,22 @@ ui-dialog-content.dialog.lg {
     visibility: hidden;
     pointer-events: none;
 }
-.chart-col:hover > * {
+.chart-col:hover > *,
+.chart-keys:focus + .chart-plot .chart-col.at > * {
     visibility: visible;
+}
+/* Seen only by the keyboard and screen readers: the plot shows where it is. */
+input.chart-keys {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.chart-keys:focus + .chart-plot {
+    outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    outline-offset: var(--s-1);
+    border-radius: var(--radius-sm);
 }
 .chart-cross {
     top: 0;
@@ -1817,6 +1870,19 @@ ui-dialog-content.dialog.lg {
 .chart-tip strong {
     color: var(--ink);
     font-size: var(--t-sm);
+}
+.timing-bar {
+    display: flex;
+    gap: 2px;
+    height: 14px;
+}
+.timing-bar > span {
+    flex-basis: 0;
+    min-width: 2px;
+}
+.timing-legend {
+    margin-top: 0;
+    font-variant-numeric: tabular-nums;
 }
 .px {
     fill: var(--accent);
@@ -2778,9 +2844,13 @@ ui-menu-item.danger {
 
 .pub {
     --pub-bg: #f3f5f8;
+    --w: 740px;
+    /* A long word breaks rather than widen the page or be cut off. */
+    overflow-wrap: anywhere;
     min-height: 100vh;
     background: var(--pub-bg);
-    padding: clamp(48px, 8vw, 96px) var(--gutter);
+    /* Never less than 80px below the footer: the badge sits there. */
+    padding: clamp(48px, 8vw, 96px) var(--gutter) max(clamp(48px, 8vw, 96px), 80px);
 }
 @media (prefers-color-scheme: dark) {
     .pub {
@@ -2794,13 +2864,6 @@ ui-menu-item.danger {
 }
 .pub[data-theme="light"] {
     color-scheme: light;
-    --pub-bg: #f3f5f8;
-    --surface: #ffffff;
-    --surface-2: #faf9f5;
-    --ink: #15171c;
-    --muted: #5d6370;
-    --line: #e4e1d8;
-    --accent: #2745d9;
     --up: #17814f;
     --up-bg: #e1f3e9;
     --down: #c62f2b;
@@ -2812,15 +2875,17 @@ ui-menu-item.danger {
     --idle: #6f7585;
     --idle-bg: #ebe9e2;
 }
+.pub[data-theme="light"]:where(:not([data-skin])) {
+    --pub-bg: #f3f5f8;
+    --surface: #ffffff;
+    --surface-2: #faf9f5;
+    --ink: #15171c;
+    --muted: #5d6370;
+    --line: #e4e1d8;
+    --accent: #2745d9;
+}
 .pub[data-theme="dark"] {
     color-scheme: dark;
-    --pub-bg: #0f1216;
-    --surface: #16191f;
-    --surface-2: #1b1f26;
-    --ink: #eceef2;
-    --muted: #9aa1ae;
-    --line: #272c35;
-    --accent: #8ea2ff;
     --up: #46c685;
     --up-bg: #13281e;
     --down: #ff7a73;
@@ -2832,6 +2897,15 @@ ui-menu-item.danger {
     --idle: #8b92a1;
     --idle-bg: #20242c;
 }
+.pub[data-theme="dark"]:where(:not([data-skin])) {
+    --pub-bg: #0f1216;
+    --surface: #16191f;
+    --surface-2: #1b1f26;
+    --ink: #eceef2;
+    --muted: #9aa1ae;
+    --line: #272c35;
+    --accent: #8ea2ff;
+}
 .pub-logo {
     display: block;
     max-height: 56px;
@@ -2841,11 +2915,26 @@ ui-menu-item.danger {
 .pub-lock {
     max-width: 360px;
 }
+.pub-subscribe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--s-2);
+}
+.pub-subscribe + :is(.done, .problem) {
+    margin-top: var(--s-2);
+}
+.pub-subscribe > :first-child {
+    flex: 1 1 220px;
+}
+.pub-subscribe .btn {
+    height: var(--h-control-md);
+}
 .pub-footer {
     white-space: pre-line;
 }
 .pub-demo {
-    max-width: 740px;
+    max-width: var(--w);
     margin: 0 auto var(--s-5);
     padding: var(--s-2) var(--s-3);
     border: 1px dashed var(--line);
@@ -2869,7 +2958,7 @@ ui-menu-item.danger {
 .pub > header,
 .pub > main,
 .pub > footer {
-    max-width: 740px;
+    max-width: var(--w);
     margin: 0 auto;
 }
 .pub > .pub-head {
@@ -3225,6 +3314,78 @@ ui-menu-item.danger {
         border-bottom: 1px solid var(--line);
     }
 }
+.release-follow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2) var(--s-4);
+    margin-top: var(--s-5);
+}
+.release-follow a,
+.release-source {
+    color: var(--muted);
+    text-underline-offset: 3px;
+}
+.release-follow a:hover,
+.release-source:hover {
+    color: var(--ink);
+}
+.release {
+    padding-block: clamp(24px, 4vw, 40px) clamp(40px, 6vw, 64px);
+}
+/* The anchor moves focus to the release: its version lights up, not a box around the whole entry. */
+.release:focus {
+    outline: none;
+}
+.release:focus h2 {
+    color: var(--accent);
+}
+.release-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-3);
+    margin-bottom: var(--s-6);
+    padding: var(--s-3) 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+}
+.release-head h2 {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: var(--t-xl);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+}
+.release-anchor {
+    margin-left: calc(-1 * var(--s-2));
+    padding: 0 var(--s-1);
+    color: var(--muted);
+    text-decoration: none;
+}
+.release-anchor:hover {
+    color: var(--ink);
+}
+.release-source {
+    margin-left: auto;
+}
+/* Where the header takes two lines, the second starts under the version. */
+@media (max-width: 479px) {
+    .release-source {
+        margin-left: 0;
+    }
+}
+.release .guide-prose > p:first-child {
+    font-size: var(--t-lg);
+    line-height: 1.45;
+    text-wrap: balance;
+}
+.release .guide-prose h3 {
+    font-weight: 600;
+}
+
 .built-with {
     position: fixed;
     right: 16px;
@@ -3245,6 +3406,13 @@ ui-menu-item.danger {
     transition:
         border-color 0.15s ease,
         transform 0.15s ease;
+}
+/* At the end of a status page, not over it: it must not cover what a service's state is. */
+div:has(> .pub) {
+    position: relative;
+}
+.pub ~ .built-with {
+    position: absolute;
 }
 .built-with:hover {
     border-color: #444a56;

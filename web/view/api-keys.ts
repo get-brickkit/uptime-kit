@@ -26,7 +26,7 @@ const canManage = (model: Model) =>
 const origin = () =>
     typeof location === "undefined" ? "https://uptime.example.com" : location.origin;
 
-const snippet = (h: H, model: Model, id: string, title: string, text: string): Html =>
+export const snippet = (h: H, model: Model, id: string, title: string, text: string): Html =>
     h.div(
         [h.Class("snippet")],
         [

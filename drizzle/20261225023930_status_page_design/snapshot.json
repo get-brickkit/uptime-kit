@@ -1,0 +1,252 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4baea3a8-23da-4e52-9745-11b069fdd73f",
+  "prevIds": [
+    "dc485e29-56f5-4cdb-a977-2dd9352005d6",
+    "f1c92bf2-4d3b-40ac-a115-721f7557b1d9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "design"
+      ],
+      "writes": [
+        "s|col|public.status_pages.design",
+        "n|col|public.status_pages.design",
+        "e|col|public.status_pages.design"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "brand_color"
+      ],
+      "writes": [
+        "s|col|public.status_pages.brand_color",
+        "n|col|public.status_pages.brand_color",
+        "e|col|public.status_pages.brand_color"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "brand_up"
+      ],
+      "writes": [
+        "s|col|public.status_pages.brand_up",
+        "n|col|public.status_pages.brand_up",
+        "e|col|public.status_pages.brand_up"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "corners"
+      ],
+      "writes": [
+        "s|col|public.status_pages.corners",
+        "n|col|public.status_pages.corners",
+        "e|col|public.status_pages.corners"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "width"
+      ],
+      "writes": [
+        "s|col|public.status_pages.width",
+        "n|col|public.status_pages.width",
+        "e|col|public.status_pages.width"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "history"
+      ],
+      "writes": [
+        "s|col|public.status_pages.history",
+        "n|col|public.status_pages.history",
+        "e|col|public.status_pages.history"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "status_pages",
+        "header_url"
+      ],
+      "writes": [
+        "s|col|public.status_pages.header_url",
+        "n|col|public.status_pages.header_url",
+        "e|col|public.status_pages.header_url"
+      ],
+      "reads": [
+        "n|tbl|public.status_pages",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "design",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'signal'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "brand_color",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "brand_up",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "corners",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'default'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "width",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'default'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "history",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'default'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "status_pages",
+        "name": "header_url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}
