@@ -21,7 +21,7 @@ import {
     type LocationStatus,
 } from "../web/shared/locations";
 import { timingOf } from "../web/shared/timing";
-import type { MonitorRow, Outcome, Target } from "./check";
+import { isBroken, type MonitorRow, type Outcome, type Target } from "./check";
 import type { uptimeEvents } from "./events";
 import { DAY_MS, isDue, retryWait, storable } from "./logic";
 import { PROTOCOL, Result, SyncRequest, type Job, type SyncResponse } from "./protocol";
@@ -567,6 +567,13 @@ export function createRounds<J, E, R>(deps: {
                 );
                 if (!result) {
                     console.warn(`[uptime] ${l.name} sent a result of the wrong shape`);
+                    continue;
+                }
+                // A worker of 0.2.0 sends the crash of a check as a failure. It says nothing about the site.
+                if (isBroken(result)) {
+                    console.warn(
+                        `[uptime] A check broke at ${l.name}: ${JSON.stringify(result.error!.slice(0, 200))}`,
+                    );
                     continue;
                 }
                 const filled = yield* accept(l.id, result.lease, result, now);

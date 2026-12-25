@@ -499,6 +499,62 @@ suite("locations over MCP", () => {
     });
 });
 
+suite("a check that breaks at one location", () => {
+    /** What a location of version 0.2.0 sends when the check itself crashed there. */
+    const crash = { status: null, latencyMs: 0, error: "the check broke: Maximum call stack size" };
+    /** With one round behind it, in which every location was up and so got its vote. */
+    const voted = async (fields: Record<string, unknown>) => {
+        const made = await start();
+        const { x, fra, bom, add } = made;
+        await add(fields);
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        await x.db.update(monitors).set({ lastCheckedAt: 1 });
+        return made;
+    };
+    const closed = (x: Opened) => x.sweep(Date.now() + 30_000);
+
+    it("is no vote for down, also under the rule any", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "any" });
+        await x.checkDue();
+        await fra.answer(false, crash);
+        await bom.answer(true);
+        await closed(x);
+        await x.settle();
+        expect(await view()).toMatchObject({ state: "up", undecided: true });
+        expect(await x.rows(incidents)).toEqual([]);
+        expect(JSON.stringify(await x.rows(locationChecks))).not.toContain("broke");
+    });
+
+    it("leaves the decision to the others when they are enough", async () => {
+        const { x, fra, bom, view } = await voted({ locationRule: "most" });
+        x.world.down.add("https://site.test/");
+        await x.checkDue();
+        await fra.answer(false, crash);
+        await bom.answer(false);
+        await closed(x);
+        expect((await view()).last.error).toBe(
+            "Down from This server and Mumbai, no answer from Frankfurt: connection refused",
+        );
+    });
+
+    it("still counts as a failure on the server itself", async () => {
+        const { x, fra, bom, view } = await voted({
+            locationRule: "any",
+            jsonPath: "a",
+            jsonExpected: "ok",
+        });
+        x.world.body = `{"a":${"[".repeat(400_000)}${"]".repeat(400_000)}}`;
+        await x.checkDue();
+        await fra.answer(true);
+        await bom.answer(true);
+        expect((await view()).last.error).toStartWith(
+            "Down from This server, up from Frankfurt and Mumbai: the check broke: ",
+        );
+    });
+});
+
 suite("a monitor with no other location", () => {
     it("is checked as before: at once, with one row and no round", async () => {
         const { x, a, view } = await start();

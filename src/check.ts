@@ -245,16 +245,24 @@ const probeIt = (m: Target, now: number): Effect.Effect<Outcome, ProbeFailed, Pr
         }
     });
 
-export const judge = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
+const BROKE = "the check broke: ";
+/** Whether this is the word of a check that crashed, and not of what it looked at. */
+export const isBroken = (o: Pick<Outcome, "ok" | "error">): boolean =>
+    !o.ok && (o.error?.startsWith(BROKE) ?? false);
+
+/** What a check saw. One that crashes dies here, and has seen nothing. */
+export const examine = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
     probeIt(m, now).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
         Effect.map((o) =>
             m.invert && MONITOR_KINDS[m.type].source === "probe" ? upsideDown(o) : o,
         ),
-        // After `invert`: a check that broke says nothing about the monitor, and must not count as up.
-        Effect.catchDefect((defect) =>
-            Effect.succeed(failed(`the check broke: ${errorMessage(defect)}`)),
-        ),
+    );
+
+/** As `examine`, but a check that crashes is a failure, so that it does not stop in silence. */
+export const judge = (m: Target, now = Date.now()): Effect.Effect<Outcome, never, Probe> =>
+    examine(m, now).pipe(
+        Effect.catchDefect((defect) => Effect.succeed(failed(BROKE + errorMessage(defect)))),
     );
 
 const isCheckDue = (m: MonitorRow, now: number): boolean => {
@@ -402,7 +410,7 @@ export function createChecks(deps: {
             const [heard] = yield* q(
                 () =>
                     db
-                        .select({ error: checks.error, at: checks.checkedAt })
+                        .select({ ok: checks.ok, error: checks.error, at: checks.checkedAt })
                         .from(checks)
                         .where(
                             and(
@@ -411,9 +419,13 @@ export function createChecks(deps: {
                             ),
                         )
                         .orderBy(desc(checks.checkedAt))
-                        .limit(1) as Promise<{ error: string | null; at: number }[]>,
+                        .limit(1) as Promise<{ ok: boolean; error: string | null; at: number }[]>,
             );
-            return !heard?.error || isUnreadable(heard.error) || now - heard.at >= REPORT_TTL_MS
+            // A report from before a check that crashed is not used: the choice of components may be another since.
+            return !heard?.error ||
+                isBroken(heard) ||
+                isUnreadable(heard.error) ||
+                now - heard.at >= REPORT_TTL_MS
                 ? outcome
                 : { ...outcome, error: `${heard.error}${AS_REPORTED}${outcome.error}` };
         });

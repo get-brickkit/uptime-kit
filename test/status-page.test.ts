@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Effect, Layer } from "effect";
 import { Mailer, type Mail } from "../src/notify";
-import { probeLayer } from "../src/probe";
+import { Probe, probeLayer } from "../src/probe";
 import { checks, dailyStats, incidents, monitors, statusSubscribers } from "../src/schema";
 import { Checks, Queries } from "../src/services/uptime/context";
 import { isRefusedAddress, type Net } from "../src/ssrf";
@@ -540,13 +540,13 @@ describe("asking a page once a minute", () => {
 });
 
 describeDatabase("a monitor that follows a status page", () => {
-    const start = async (answers: Record<string, Answer>) => {
+    const start = async (answers: Record<string, Answer>, probe = probeLayer(net)) => {
         const at = provider(answers);
         const mails: Mail[] = [];
         const mailer = Layer.succeed(Mailer, {
             send: (mail) => Effect.sync(() => void mails.push(mail)),
         });
-        const x = await open({ net, probe: probeLayer(net), mailer });
+        const x = await open({ net, probe, mailer });
         const a = await x.signUp();
         const channel = await a.call("/api/uptime/channel", {
             name: "s",
@@ -800,6 +800,49 @@ describeDatabase("a monitor that follows a status page", () => {
         expect(x.notifier.sent.map((s) => s.notice.text)).toEqual([
             "Pay is down: Major outage: API, as last reported. Cannot read the status page: it answered with status 503",
         ]);
+    });
+
+    it("does not repeat the text of a check that broke as something the page reported", async () => {
+        const probes = probeLayer(net);
+        let breaks = false;
+        const probe = Layer.effect(
+            Probe,
+            Effect.map(Probe, (real) => ({
+                ...real,
+                statusPage: (options: Parameters<typeof real.statusPage>[0]) =>
+                    breaks ? Effect.die(new Error("boom")) : real.statusPage(options),
+            })),
+        ).pipe(Layer.provide(probes));
+        const { x, at, make, row, sweep } = await start(
+            { [SUMMARY]: summary([component("API", "major_outage")]) },
+            probe,
+        );
+        const outage = await made(await make({ retries: 0 }));
+        const t = Date.now();
+        await sweep(t);
+        at.answers[SUMMARY] = summary([component("API")]);
+        const fine = await made(await make({ name: "Fine", retries: 0, components: [] }));
+        const last = async (id: string) =>
+            (await x.db.select().from(checks).where(eq(checks.monitorId, id)))
+                .sort((a: any, b: any) => b.checkedAt - a.checkedAt)
+                .at(0).error;
+        breaks = true;
+        await sweep(t + 2 * MINUTE);
+        expect(await last(outage.id)).toBe("the check broke: boom");
+        breaks = false;
+        at.answers[SUMMARY] = () => new Response("", { status: 503 });
+        await sweep(t + 4 * MINUTE);
+        const silent = "Cannot read the status page: it answered with status 503";
+        // Nor is an outage from before the crash: it may have been one of components chosen earlier.
+        expect(await last(outage.id)).toBe(silent);
+        expect(await last(fine.id)).toBe(silent);
+        expect((await row(fine.id)).state).toBe("down");
+        const days = (await x.rows(dailyStats)) as any[];
+        const total = days
+            .filter((d) => d.monitorId === fine.id)
+            .reduce((sum, d) => sum + d.total, 0);
+        // The check that broke. The silent page is in no uptime figure.
+        expect(total).toBe(1);
     });
 
     it("says no answer again after a day without the page", async () => {
