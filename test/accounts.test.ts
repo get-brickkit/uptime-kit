@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { isRefusedAddress } from "../src/ssrf";
-import { hasDatabase } from "./db";
+import { hasDatabase, TEST_DATABASE_URL } from "./db";
+import { jwks } from "../src/auth-schema";
 import { crudOf, expectStatus, fakeNet, open } from "./helpers";
 
 const suite = describe.skipIf(!hasDatabase);
@@ -35,6 +36,52 @@ suite("accounts", () => {
             .join("; ");
         await expectStatus(await x.send("/api/uptime/overview", "GET", undefined, { cookie }), 200);
     });
+
+    it("lets people sign in again after the auth secret changed, and loses nothing when it is put back", async () => {
+        const start = (authSecret: string) =>
+            open({ authSecret, databaseUrl: TEST_DATABASE_URL!, maxConnections: 4 });
+        const x = await open();
+        const ann = await x.signUp("ann@example.com");
+        const session = (at: typeof x, cookie: string) =>
+            at.send("/api/auth/get-session", "GET", undefined, { cookie });
+        await expectStatus(await session(x, ann.cookie), 200);
+        const first = (await x.rows(jwks)) as { id: string }[];
+        expect(first).toHaveLength(1);
+
+        const warned: string[] = [];
+        const spy = spyOn(console, "warn").mockImplementation(
+            (...args) => void warned.push(args.join(" ")),
+        );
+        try {
+            // Two processes start at once.
+            const changed = await Promise.all([start("y".repeat(40)), start("y".repeat(40))]);
+            const again = await Promise.all(
+                changed.map((at) => at.signIn("ann@example.com", "correct horse battery")),
+            );
+            for (const at of changed)
+                for (const { cookie } of again) {
+                    await expectStatus(await session(at, cookie), 200);
+                    await expectStatus(
+                        await at.send("/api/uptime/overview", "GET", undefined, { cookie }),
+                        200,
+                    );
+                }
+            const told = warned.filter((line) => line.includes("AUTH_SECRET is not the one"));
+            expect(told.length).toBeGreaterThanOrEqual(1);
+            expect(told.length).toBeLessThanOrEqual(2);
+
+            const back = await start("x".repeat(40));
+            await expectStatus(await session(back, ann.cookie), 200);
+            await expectStatus(
+                await back.send("/api/uptime/overview", "GET", undefined, { cookie: ann.cookie }),
+                200,
+            );
+            const { keys } = await (await back.send("/api/auth/jwks", "GET")).json();
+            expect(keys.map((k: { kid: string }) => k.kid)).toEqual(first.map((k) => k.id));
+        } finally {
+            spy.mockRestore();
+        }
+    }, 30_000);
 
     it("refuses a wrong password, a short password and a taken email", async () => {
         const x = await open();

@@ -4,11 +4,13 @@ import { dirname } from "node:path";
 import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mcp } from "@better-auth/mcp";
+import { getCurrentAdapter } from "@better-auth/core/context";
 import { passkey } from "@better-auth/passkey";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { symmetricDecrypt } from "better-auth/crypto";
 import { betterAuth } from "better-auth/minimal";
-import { jwt, organization } from "better-auth/plugins";
+import { jwt, organization, type Jwk, type JwtOptions } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import {
     adminAc,
@@ -41,6 +43,39 @@ export interface AuthOptions {
     baseURL: string;
     selfHosted?: boolean;
     sendMail: (mail: { to: string; subject: string; text: string }) => Promise<void>;
+}
+
+/**
+ * The signing keys that this secret opens. Better Auth fails on any other, and then nobody can sign in after the secret
+ * changed. With none left it makes a new one. The old ones stay in the table for the day their secret is put back.
+ */
+function openableKeys(): NonNullable<NonNullable<JwtOptions["adapter"]>["getJwks"]> {
+    let told = false;
+    return async ({ context }) => {
+        const adapter = await getCurrentAdapter(context.adapter);
+        const keys = await adapter.findMany<Jwk>({ model: "jwks" });
+        const opens = await Promise.all(
+            keys.map(async ({ privateKey }) => {
+                try {
+                    await symmetricDecrypt({
+                        key: context.secretConfig,
+                        data: JSON.parse(privateKey),
+                    });
+                    return true;
+                } catch {
+                    return false;
+                }
+            }),
+        );
+        const usable = keys.filter((_, i) => opens[i]);
+        if (keys.length > 0 && usable.length === 0 && !told) {
+            told = true;
+            console.warn(
+                "[uptime] AUTH_SECRET is not the one this database was used with. Everyone has to sign in again, and a mail password saved in the app has to be entered again. Nothing was deleted: with the old secret back, the old sign-ins work again, and so does a mail password that was not entered again.",
+            );
+        }
+        return usable;
+    };
 }
 
 function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOptions) {
@@ -90,7 +125,7 @@ function buildAuth({ db, secret, baseURL, sendMail, selfHosted = false }: AuthOp
                 rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 120 },
                 permissions: { defaultPermissions: { monitors: ["read"] } },
             }),
-            jwt(),
+            jwt({ adapter: { getJwks: openableKeys() } }),
             mcp({
                 loginPage: "/signin",
                 consentPage: "/oauth/consent",

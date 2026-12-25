@@ -6,6 +6,7 @@ import type { uptimeEvents } from "./events";
 import {
     DAY_MS,
     PUSH_GRACE_SEC,
+    errorMessage,
     inMaintenance,
     isDue,
     jsonQueryError,
@@ -191,6 +192,10 @@ export const judge = (m: Target): Effect.Effect<Outcome, never, Probe> =>
     probeIt(m).pipe(
         Effect.catchTag("ProbeFailed", (e: ProbeFailed) => Effect.succeed(failed(e.reason))),
         Effect.map((o) => (m.invert && m.type !== "push" ? upsideDown(o) : o)),
+        // After `invert`: a check that broke says nothing about the monitor, and must not count as up.
+        Effect.catchDefect((defect) =>
+            Effect.succeed(failed(`the check broke: ${errorMessage(defect)}`)),
+        ),
     );
 
 export function createChecks(deps: {
@@ -254,7 +259,8 @@ export function createChecks(deps: {
                             set: {
                                 total: sql`${dailyStats.total} + 1`,
                                 up: sql`${dailyStats.up} + ${up}`,
-                                latencySum: sql`${dailyStats.latencySum} + ${latency}`,
+                                // The column is 32 bits wide: past that an average is a little low, and no check is lost.
+                                latencySum: sql`least(${dailyStats.latencySum}::bigint + ${latency}, 2147483647)`,
                             },
                         }),
                 );
