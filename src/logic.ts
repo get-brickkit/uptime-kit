@@ -132,7 +132,7 @@ export async function jsonQueryError(
         default:
             return `unknown operator ${op}`;
     }
-    return ok ? null : `${path} is ${text.slice(0, 60)}, expected ${op} ${expected}`;
+    return ok ? null : `${path} is ${cut(text, 60)}, expected ${op} ${expected}`;
 }
 
 export interface Tracked {
@@ -213,11 +213,7 @@ export function combine(
         latencyMs: meanLatency(side),
         certDaysLeft: days.length === 0 ? null : Math.min(...days),
         timing: meanTiming(side),
-        error: !down
-            ? null
-            : reason.length > MAX_REASON
-              ? `${reason.slice(0, MAX_REASON - 1)}…`
-              : reason,
+        error: !down ? null : shorten(reason, MAX_REASON),
     };
 }
 
@@ -252,9 +248,16 @@ export function redactUrl(value: string, hidePath = false): string {
  */
 export const storable = (text: string): string => text.replaceAll("\0", "").toWellFormed();
 
+/** At most `length` long, without half an emoji at the end: many services refuse a message that has one. */
+export const cut = (text: string, length: number): string =>
+    storable(text.slice(0, length).replace(/[\ud800-\udbff]$/, ""));
+/** The same, and it shows that something is missing. */
+export const shorten = (text: string, length: number): string =>
+    text.length > length ? `${cut(text, length - 1)}…` : text;
+
 export const errorMessage = (cause: unknown): string => {
     const message = cause instanceof Error ? cause.message : String(cause);
-    return message.slice(0, 200);
+    return cut(message, 200);
 };
 
 export { inMaintenance, isActive, type Window } from "../web/shared/maintenance";

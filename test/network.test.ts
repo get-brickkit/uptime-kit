@@ -847,7 +847,10 @@ describe("notifier", () => {
         expect(bodies).toEqual([
             { type: "application/json", body: notice },
             { type: "application/json", body: { text: "[DOWN] api\napi is down: boom" } },
-            { type: "application/json", body: { content: "[DOWN] api\napi is down: boom" } },
+            {
+                type: "application/json",
+                body: { content: "[DOWN] api\napi is down: boom", allowed_mentions: { parse: [] } },
+            },
         ]);
         expect((await send(open, "email", "ops@example.com"))._tag).toBe("Success");
         expect(mails).toEqual([

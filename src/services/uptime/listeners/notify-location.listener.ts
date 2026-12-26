@@ -9,6 +9,7 @@ import {
     NotifyFailed,
     offlineNotice,
     onlineNotice,
+    readerOf,
     within,
 } from "../../../notify";
 import {
@@ -19,14 +20,16 @@ import {
     setOwnerMailPartly,
     type Part,
 } from "../../../last-failure";
-import { Db, Smtp } from "../context";
+import type { Trouble } from "../../../pace";
+import { backoff, olderNoticeWaits, putBack } from "../../../waiting-alerts";
+import { Db, Pace, Smtp } from "../context";
 import { ownersOf } from "../helpers";
 import { q } from "../shared";
 import { channels } from "../resources/channel/channels.table";
 import { locations } from "../tables/locations.table";
 import { notificationLog } from "../tables/notification-log.table";
 import { uptime } from "../uptime.service";
-import { targets } from "./notify.listener";
+import { passOn, shownAs, targets, wentOf } from "./notify.listener";
 
 const { events } = uptime;
 const REFUSED = ":refused";
@@ -52,6 +55,7 @@ export const notifyLocation = uptime.listener({
             monitors: string[];
             locations: string[];
         };
+        const row = { id: delivery.deliveryId, attempts: delivery.attempt };
         const back = delivery.name === events.locationOnline.name;
         const [location] = (yield* q(() =>
             db
@@ -115,6 +119,11 @@ export const notifyLocation = uptime.listener({
                 return result;
             });
 
+        const pace = yield* Pace;
+        let trouble: Trouble | undefined;
+        let ended = false;
+        let dead = false;
+        let counts = true;
         const told = Effect.gen(function* () {
             if (channel) {
                 const notifier = yield* Notifier;
@@ -129,17 +138,40 @@ export const notifyLocation = uptime.listener({
                     Effect.forEach(
                         to,
                         (part) => {
-                            const send = notifier.send(part.channel, notice);
+                            const send = (onSent?: () => void) =>
+                                notifier.send(part.channel, notice, onSent);
                             return Effect.map(
                                 once(
                                     part.key,
-                                    channel.kind === "apprise" ? within(deadline, send) : send,
+                                    channel.kind === "apprise" ? within(deadline, send) : send(),
                                 ),
                                 (result) => ({ url: part.url, result }),
                             );
                         },
                         { concurrency: APPRISE_AT_ONCE },
+                    ).pipe(
+                        Effect.tap((all) =>
+                            Effect.sync(() => {
+                                const results = all.map(({ result }) => result);
+                                if (results.every((r) => r === "skipped" || r === "refused")) {
+                                    pace.cancel(channel.id);
+                                    ended = true;
+                                    return;
+                                }
+                                ended = true;
+                                const went = wentOf(results);
+                                const latest = pace.done(channel.id, went);
+                                trouble = latest;
+                                // As with alerts: a channel that fails uses up one try, and a refusal none.
+                                if (typeof went === "object") counts = false;
+                                if (went === "failed") counts = pace.uses(channel.id, row.id);
+                                dead =
+                                    (counts && delivery.attempt >= ALERT_ATTEMPTS) ||
+                                    (latest.giveUpBefore !== null && p.at <= latest.giveUpBefore);
+                            }),
+                        ),
                     ),
+                    () => shownAs(trouble, dead),
                 );
                 return parts.map((part) => part.result);
             }
@@ -187,10 +219,41 @@ export const notifyLocation = uptime.listener({
                 yield* setOwnerMailPartly(db, location);
             return parts.map((part) => part.result);
         });
-        const reasons = (yield* told).flatMap((result) =>
-            typeof result === "string" || result.permanent ? [] : [result.reason],
+        const now = yield* Clock.currentTimeMillis;
+        // A pager opens and closes an alert, so it has to hear "offline" and "online" in their order.
+        if (pager && (yield* olderNoticeWaits(db, row.id, location.id, p.at))) {
+            yield* putBack(db, row, { at: now + 1000, counts: false });
+            return yield* Effect.interrupt;
+        }
+        if (channel) pace.settings(channel.id, JSON.stringify(channel.config));
+        const refused = channel ? pace.begin(channel.id, readerOf(channel.kind), false) : null;
+        if (refused) {
+            yield* putBack(db, row, { at: refused.at, counts: false });
+            return yield* Effect.interrupt;
+        }
+        const results = yield* told.pipe(
+            Effect.onError(() =>
+                Effect.sync(() => {
+                    if (channel && !ended) pace.done(channel.id, "failed");
+                }),
+            ),
         );
-        if (reasons.length > 0)
-            return yield* Effect.fail(new NotifyFailed({ reason: reasons.join("; ") }));
+        const failed = results.filter((result) => typeof result !== "string");
+        const reason = failed.map((result) => result.reason).join("; ");
+        // An address that is refused for good counts as told.
+        const again = failed.some((result) => !result.permanent);
+        if (!channel) {
+            if (again) return yield* Effect.fail(new NotifyFailed({ reason }));
+            return;
+        }
+        if (again) {
+            const at = Math.max(
+                (yield* Clock.currentTimeMillis) + backoff(delivery.attempt),
+                trouble!.until,
+            );
+            yield* putBack(db, row, { at, counts, reason, dead });
+        }
+        yield* passOn(db, pace, channel, trouble, reason);
+        if (again) return yield* Effect.interrupt;
     },
 });

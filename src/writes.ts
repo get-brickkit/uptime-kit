@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { ApiError } from "./api";
 import { CHANNEL_SPECS, type ChannelConfig, type ChannelKind } from "../web/shared/channel-kinds";
 import { normalizeConfig } from "./channels";
+import { cut } from "./logic";
 import { receiversBlock } from "../web/shared/alertmanager";
 import { MONITOR_KINDS, secretUrl, unhandled, type MonitorType } from "../web/shared/monitor-types";
 import { channels, monitors } from "./schema";
@@ -63,7 +64,7 @@ export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
     const text = raw.trim();
     const kind = type ? MONITOR_KINDS[type] : null;
     if (kind?.address === "secret")
-        return { name: (name ?? kind.defaultName).slice(0, 100), type, ...rest };
+        return { name: cut(name ?? kind.defaultName, 100), type, ...rest };
     const ping = /^ping:\/\/(.+)$/i.exec(text)?.[1];
     if (kind?.address === "host" || ping) {
         const host = (ping ?? text.replace(/^dns:\/\//i, "")).replace(/\/$/, "");
@@ -73,13 +74,13 @@ export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
                 "bad_request",
                 `${text} is not a host name to ${type ?? "ping"}`,
             );
-        return { name: (name ?? host).slice(0, 100), type: type ?? "ping", host, ...rest };
+        return { name: cut(name ?? host, 100), type: type ?? "ping", host, ...rest };
     }
     if (type === "websocket" || /^wss?:\/\//i.test(text)) {
         if (!/^wss?:\/\/[^/]+/i.test(text))
             throw new ApiError(400, "bad_request", `${text} is not a ws:// or wss:// address`);
         return {
-            name: (name ?? new URL(text.replace(/^ws/i, "http")).hostname).slice(0, 100),
+            name: cut(name ?? new URL(text.replace(/^ws/i, "http")).hostname, 100),
             type: "websocket",
             url: text,
             ...rest,
@@ -128,7 +129,7 @@ export function monitorFields(spec: MonitorSpec): Record<string, unknown> {
             `Cannot tell what to monitor from "${text}". Use an http(s) URL, or host:port for TCP`,
         );
     return {
-        name: (name ?? shape.label).slice(0, 100),
+        name: cut(name ?? shape.label, 100),
         type: shape.type,
         url: shape.type === "tcp" ? "" : shape.url,
         host: shape.host,

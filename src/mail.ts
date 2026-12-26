@@ -290,7 +290,10 @@ export function createMailer({
             };
             const maybeSent = once && left && !responseCode;
             const permanent = responseCode >= 500 && ["RCPT TO", "DATA"].includes(command);
-            throw Object.assign(cause as Error, { maybeSent, permanent });
+            // The recipient is fine, so it is something in the mail.
+            const rejected = responseCode >= 500 && command === "DATA";
+            const told = left && !responseCode ? "maybe" : undefined;
+            throw Object.assign(cause as Error, { maybeSent, permanent, rejected, told });
         } finally {
             stopping.signal.removeEventListener("abort", onStop);
             transport.close();
@@ -305,8 +308,13 @@ export function createMailer({
                 if (!config)
                     return console.log(`[mail] to ${mail.to}: ${mail.subject}\n${mail.text}`);
                 await deliver(config, mail).catch((cause) => {
-                    const { maybeSent, permanent } = cause as Partial<NotifyFailed>;
-                    throw Object.assign(new Error(failureReason(cause)), { maybeSent, permanent });
+                    const { maybeSent, permanent, rejected, told } = cause as Partial<NotifyFailed>;
+                    throw Object.assign(new Error(failureReason(cause)), {
+                        maybeSent,
+                        permanent,
+                        rejected,
+                        told,
+                    });
                 });
             },
             catch: (cause) =>
@@ -314,6 +322,8 @@ export function createMailer({
                     reason: cause instanceof Error ? cause.message : "the mail could not be sent",
                     maybeSent: (cause as Partial<NotifyFailed>).maybeSent,
                     permanent: (cause as Partial<NotifyFailed>).permanent,
+                    rejected: (cause as Partial<NotifyFailed>).rejected,
+                    told: (cause as Partial<NotifyFailed>).told,
                 }),
         });
     return {

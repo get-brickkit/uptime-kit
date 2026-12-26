@@ -409,7 +409,7 @@ suite("monitor options through the service", () => {
 suite("failures that quote text Postgres does not take", () => {
     const long = "x".repeat(199);
     for (const [what, msg, reason] of [
-        ["an emoji cut in half", `${long}\u{1f525}`, `${long}\ufffd`],
+        ["an emoji cut in half", `${long}\u{1f525}`, long],
         ["a NUL byte", "disk\0 full", "disk full"],
         ["only a NUL byte", "\0", "reported down"],
         // Those words are Wakebird's own, for a page that gave no answer. A job that says them is down.
@@ -429,7 +429,7 @@ suite("failures that quote text Postgres does not take", () => {
         });
 
     for (const [what, value, quoted] of [
-        ["an emoji cut in half", `${"x".repeat(59)}\u{1f525}`, `${"x".repeat(59)}\ufffd`],
+        ["an emoji cut in half", `${"x".repeat(59)}\u{1f525}`, "x".repeat(59)],
         ["a NUL byte", "a\0b", "ab"],
     ] as const)
         it(`takes a site down whose answer has ${what}`, async () => {

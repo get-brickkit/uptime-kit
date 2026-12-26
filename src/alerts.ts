@@ -5,7 +5,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import {
-    cut,
     keptLabels,
     matchLabels,
     nextAlert,
@@ -13,6 +12,7 @@ import {
     type Alert,
     type Verdict,
 } from "./alertmanager";
+import { cut } from "./logic";
 import { monitorAlerts } from "./services/uptime/tables/monitor-alerts.table";
 
 const HOUR_MS = 3_600_000;

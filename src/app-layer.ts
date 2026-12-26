@@ -42,6 +42,7 @@ export interface MonitorAppOptions {
     mailer?: Layer.Layer<Mailer>;
     edition?: Edition;
     sso?: Sso;
+    pace?: ReturnType<typeof makePace>;
 }
 
 export const editionFromEnv = (): Edition => {
@@ -111,16 +112,7 @@ export function appLayer(options: MonitorAppOptions = {}) {
         }),
     );
 
-    const pace = Layer.unwrap(
-        Effect.sync(() => {
-            const made = makePace();
-            return Layer.merge(
-                Layer.succeed(Pace)(made),
-                // Alerts that wait for their turn stay in the outbox, and do not hold up the stop.
-                background("alerts", Effect.never.pipe(Effect.ensuring(Effect.sync(made.stop)))),
-            );
-        }),
-    );
+    const pace = Layer.sync(Pace)(() => options.pace ?? makePace());
 
     const auth = Layer.effect(Auth)(
         Effect.gen(function* () {

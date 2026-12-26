@@ -9,7 +9,8 @@ import {
     type ChannelConfig,
     type ChannelKind,
 } from "./channels";
-import { listNames } from "./logic";
+import { cut, listNames, shorten } from "./logic";
+import { retryAfter } from "./pace";
 import { guardedRequest, TargetRefused, type Net, type RequestOptions } from "./ssrf";
 
 export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
@@ -18,6 +19,17 @@ export class NotifyFailed extends Data.TaggedError("NotifyFailed")<{
     readonly maybeSent?: boolean;
     /** The mail server refused the recipient or the message with a 5xx: another try gets the same answer. */
     readonly permanent?: boolean;
+    /** The service takes no more calls for now (429). It may say for how many ms, and that has no limit yet. */
+    readonly limited?: { readonly waitMs: number | undefined };
+    /** The service does not take this message (400, 413 or 422, or a mail server's 5xx to the mail itself), so something in it may be wrong. */
+    readonly rejected?: boolean;
+    /** The service answered with a 5xx. */
+    readonly broken?: boolean;
+    /**
+     * Another try may repeat the alert. "maybe": it was sent, and no answer came in time. "some": an Apprise configuration
+     * told only some of its services.
+     */
+    readonly told?: "some" | "maybe";
 }> {
     // What Brick stores in the outbox and writes to the log.
     override get message() {
@@ -36,6 +48,8 @@ export interface Notice {
     title: string;
     text: string;
     monitor?: { id: string; name: string; url?: string };
+    /** One message for several monitors, and what tells it from the next one. */
+    many?: string;
     location?: { id: string; name: string };
     at: number;
     reminder?: boolean;
@@ -74,9 +88,15 @@ export class Notifier extends Context.Service<
         readonly send: (
             channel: ChannelTarget,
             notice: Notice,
+            /** A request is on its way. */
+            onSent?: () => void,
         ) => Effect.Effect<void, NotifyFailed>;
     }
 >()("Notifier") {}
+
+/** Programs read these, and need one alert for each monitor. People read the others, and get one for many. */
+const PROGRAMS: ReadonlySet<ChannelKind> = new Set(["pagerduty", "opsgenie", "webhook", "apprise"]);
+export const readerOf = (kind: ChannelKind) => (PROGRAMS.has(kind) ? "programs" : "people");
 
 export interface Outgoing {
     url: string;
@@ -86,6 +106,8 @@ export interface Outgoing {
     /** For a service whose status code alone does not say the notice went out: why it did not, or null. */
     verify?: (status: number, body: string) => string | null;
     timeoutMs?: number;
+    /** One request for several services, which are all told again when it is repeated. */
+    several?: boolean;
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -107,7 +129,9 @@ const statusOf = (notice: Notice) =>
     })[notice.event];
 
 const subjectOf = (notice: Notice) =>
-    notice.location ? `location:${notice.location.id}` : (notice.monitor?.id ?? "test");
+    notice.location
+        ? `location:${notice.location.id}`
+        : (notice.monitor?.id ?? notice.many ?? "test");
 
 /** The key a notice's incident goes by in PagerDuty and Opsgenie, so an up resolves what a down opened. */
 const dedupKey = (notice: Notice) =>
@@ -171,7 +195,19 @@ const appriseAnswer = (test: boolean, name: string) => (status: number, body: st
     return null;
 };
 
-export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
+/** Slack reads `<!channel>` and `<@U1>` as mentions, and asks for these three to be escaped. It shows them as they were. */
+const slackText = (text: string) =>
+    text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/**
+ * A name such as `@all` must not call anybody. These services have no switch for that, so a space without a width
+ * follows the sign. An email address and a link stay as they are.
+ */
+const withoutMentions = (text: string) =>
+    text
+        .replace(/(?<![a-zA-Z0-9]|https?:\/\/\S*\/)@(?=\w)/g, "@\u200b")
+        .replace(/<(?=[!@]|users\/)/g, "<\u200b");
+
+export function outgoing(channel: ChannelTarget, notice: Notice, now = Date.now()): Outgoing[] {
     const c = channel.config;
     const text = `${notice.title}\n${notice.text}`;
     const status = statusOf(notice);
@@ -194,7 +230,8 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 headers[name.toLowerCase()] = value;
             if (c[SIGNING_FIELD]) {
                 const id = `${notice.event}-${subjectOf(notice)}-${notice.at}`;
-                const timestamp = Math.floor(notice.at / 1000);
+                // Of this try: receivers refuse one that is some minutes old, and the alert may have waited.
+                const timestamp = Math.floor(now / 1000);
                 headers["webhook-id"] = id;
                 headers["webhook-timestamp"] = String(timestamp);
                 headers["webhook-signature"] = signWebhook(c[SIGNING_FIELD], id, timestamp, body);
@@ -202,12 +239,13 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             return [{ url: c.url!, method: "POST", headers, body }];
         }
         case "slack":
+            return [json(c.url!, { text: slackText(text) })];
         case "mattermost":
         case "rocketchat":
         case "google_chat":
-            return [json(c.url!, { text })];
+            return [json(c.url!, { text: withoutMentions(text) })];
         case "discord":
-            return [json(c.url!, { content: text })];
+            return [json(c.url!, { content: text, allowed_mentions: { parse: [] } })];
         case "teams":
             return [
                 json(c.url!, {
@@ -238,7 +276,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             return [
                 json(`https://api.telegram.org/bot${c.botToken}/sendMessage`, {
                     chat_id: c.chatId,
-                    text,
+                    text: withoutMentions(text),
                     ...(c.threadId ? { message_thread_id: Number(c.threadId) || c.threadId } : {}),
                 }),
             ];
@@ -250,7 +288,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                 event_action: "trigger",
                 dedup_key: key,
                 payload: {
-                    summary: notice.text.slice(0, 1000),
+                    summary: cut(notice.text, 1000),
                     source: notice.monitor?.name ?? notice.location?.name ?? "wakebird",
                     severity: test ? "info" : "critical",
                     timestamp: new Date(notice.at).toISOString(),
@@ -323,7 +361,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
                     url: `${c.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(c.roomId!)}/send/m.room.message/${txn}`,
                     method: "PUT",
                     headers: { ...JSON_HEADERS, authorization: `Bearer ${c.accessToken}` },
-                    body: JSON.stringify({ msgtype: "m.text", body: text }),
+                    body: JSON.stringify({ msgtype: "m.text", body: text, "m.mentions": {} }),
                 },
             ];
         }
@@ -335,7 +373,7 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             const create = json(
                 `${api}/v2/alerts`,
                 {
-                    message: notice.title.slice(0, 130),
+                    message: cut(notice.title, 130),
                     alias,
                     description: notice.text,
                     priority: "P1",
@@ -372,11 +410,20 @@ export function outgoing(channel: ChannelTarget, notice: Notice): Outgoing[] {
             const send = (path: string, body: unknown): Outgoing => ({
                 ...json(`${c.server}${path}`, body, headers),
                 verify: appriseAnswer(test, channel.name ?? "Apprise"),
-                timeoutMs: APPRISE_LIMIT_MS,
+                // Before the time of the whole channel is over, which does not say whether the request was sent.
+                timeoutMs: APPRISE_LIMIT_MS - 250,
             });
             // One request per URL: together, Apprise skips a URL it cannot read and still answers 200.
             return c.key
-                ? [send(`/notify/${c.key}`, { ...message, ...(c.tag ? { tag: c.tag } : {}) })]
+                ? [
+                      {
+                          ...send(`/notify/${c.key}`, {
+                              ...message,
+                              ...(c.tag ? { tag: c.tag } : {}),
+                          }),
+                          several: true,
+                      },
+                  ]
                 : appriseUrls(c.urls ?? "").map((urls) => send("/notify", { ...message, urls }));
         }
         case "email":
@@ -388,19 +435,31 @@ type Requester = (
     net: Net,
     url: string,
     options: RequestOptions,
-) => Promise<{ status: number; body?: string }>;
+) => Promise<{ status: number; body?: string; retryAfter?: string }>;
 
-const post = (net: Net, request: Requester, out: Outgoing) => {
+const post = (net: Net, request: Requester, out: Outgoing, onSent?: () => void) => {
     const limit = out.timeoutMs ?? 10_000;
+    let sent = false;
     return Effect.tryPromise({
         try: async (signal) => {
             const answer = await request(net, out.url, {
                 method: out.method,
                 body: out.body,
                 headers: out.headers,
-                readBody: out.verify !== undefined,
+                readBody: (status) => out.verify !== undefined || status === 429,
                 signal,
+                onSent: () => {
+                    sent = true;
+                    onSent?.();
+                },
             });
+            if (answer.status === 429)
+                throw new NotifyFailed({
+                    reason: "answered HTTP 429: too many messages",
+                    limited: {
+                        waitMs: retryAfter(answer.retryAfter, answer.body ?? "", Date.now()),
+                    },
+                });
             const problem = out.verify
                 ? out.verify(answer.status, answer.body ?? "")
                 : answer.status < 200 || answer.status > 299
@@ -409,11 +468,20 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
             if (problem) throw new Error(problem);
         },
         catch: (cause) => {
+            if (cause instanceof NotifyFailed) return cause;
             if (
                 cause instanceof TargetRefused ||
                 (cause instanceof Error && cause.message.startsWith("answered"))
             )
-                return new NotifyFailed({ reason: cause.message });
+                return new NotifyFailed({
+                    reason: cause.message,
+                    rejected: /^answered HTTP (400|413|422)$/.test(cause.message),
+                    broken: /^answered HTTP 5/.test(cause.message),
+                    told:
+                        out.several && cause.message.startsWith("answered HTTP 424")
+                            ? "some"
+                            : undefined,
+                });
             // The error's own words can hold the address or a header. Its code cannot.
             const code = (cause as { code?: unknown }).code;
             return new NotifyFailed({
@@ -426,7 +494,12 @@ const post = (net: Net, request: Requester, out: Outgoing) => {
     }).pipe(
         Effect.timeout(limit),
         Effect.catchTag("TimeoutError", () =>
-            Effect.fail(new NotifyFailed({ reason: `timed out after ${limit / 1000}s` })),
+            Effect.fail(
+                new NotifyFailed({
+                    reason: `timed out after ${Math.round(limit / 1000)}s`,
+                    told: sent ? "maybe" : undefined,
+                }),
+            ),
         ),
     );
 };
@@ -435,38 +508,63 @@ export const APPRISE_AT_ONCE = 5;
 export const APPRISE_LIMIT_MS = 15_000;
 
 /** Runs a send only while its channel still has time, so hanging URLs cannot hold a send slot for long. */
-export const within = (deadline: number, send: Effect.Effect<void, NotifyFailed>) => {
-    const late = Effect.fail(
-        new NotifyFailed({
-            reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
-        }),
+export const within = (
+    deadline: number,
+    send: (onSent: () => void) => Effect.Effect<void, NotifyFailed>,
+) => {
+    let sent = false;
+    const late = Effect.suspend(() =>
+        Effect.fail(
+            new NotifyFailed({
+                reason: `no answer in the ${APPRISE_LIMIT_MS / 1000}s the channel has`,
+                told: sent ? "maybe" : undefined,
+            }),
+        ),
     );
     return Effect.flatMap(Clock.currentTimeMillis, (now) =>
         now < deadline
-            ? Effect.timeoutOrElse(send, { duration: deadline - now, orElse: () => late })
+            ? Effect.timeoutOrElse(
+                  send(() => (sent = true)),
+                  { duration: deadline - now, orElse: () => late },
+              )
             : late,
     );
 };
 
 /** Sends every request even when one fails, so a dead Apprise URL does not silence the ones after it. */
-const postAll = (net: Net, request: Requester, outs: Outgoing[]) =>
+const postAll = (net: Net, request: Requester, outs: Outgoing[], onSent?: () => void) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
         Effect.forEach(
             outs,
             (out, i) =>
-                within(now + APPRISE_LIMIT_MS, post(net, request, out)).pipe(
+                within(now + APPRISE_LIMIT_MS, (mark) =>
+                    post(net, request, out, () => {
+                        mark();
+                        onSent?.();
+                    }),
+                ).pipe(
                     Effect.as(null),
                     Effect.catchTag("NotifyFailed", (e) =>
-                        Effect.succeed(outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason),
+                        Effect.succeed({
+                            limited: e.limited,
+                            told: e.told,
+                            reason: outs.length > 1 ? `URL ${i + 1}: ${e.reason}` : e.reason,
+                        }),
                     ),
                 ),
             { concurrency: APPRISE_AT_ONCE },
         ),
     ).pipe(
         Effect.flatMap((results) => {
-            const failed = results.filter((reason) => reason !== null);
+            const failed = results.filter((result) => result !== null);
             return failed.length
-                ? Effect.fail(new NotifyFailed({ reason: failed.join("; ") }))
+                ? Effect.fail(
+                      new NotifyFailed({
+                          reason: failed.map((e) => e.reason).join("; "),
+                          limited: failed.every((e) => e.limited) ? failed[0]!.limited : undefined,
+                          told: failed[0]!.told,
+                      }),
+                  )
                 : Effect.void;
         }),
     );
@@ -477,7 +575,7 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
         Effect.gen(function* () {
             const mailer = yield* Mailer;
             return {
-                send: (channel, notice) =>
+                send: (channel, notice, onSent) =>
                     channel.kind === "email"
                         ? mailer.send({
                               to: channel.config.email!,
@@ -485,10 +583,10 @@ export const notifierLayer = (net: Net, request: Requester = guardedRequest) =>
                               text: notice.text,
                           })
                         : channel.kind === "apprise"
-                          ? postAll(net, request, outgoing(channel, notice))
+                          ? postAll(net, request, outgoing(channel, notice), onSent)
                           : Effect.forEach(
                                 outgoing(channel, notice),
-                                (out) => post(net, request, out),
+                                (out) => post(net, request, out, onSent),
                                 { discard: true },
                             ),
             };
@@ -502,41 +600,166 @@ export const describeDuration = (ms: number) => {
     return `${Math.round(minutes / 60)} h`;
 };
 
+/** Such as "14:05 UTC", with the date when that was another day. */
+const timeOf = (at: number, now: number) => {
+    const [day, time] = new Date(at).toISOString().split("T") as [string, string];
+    const today = new Date(now).toISOString().startsWith(day);
+    return `${time.slice(0, 5)} UTC${today ? "" : ` on ${day}`}`;
+};
+/** An alert older than this says when it was, for it may be over. */
+const LATE_MS = 5 * 60_000;
+const lateAt = (at: number, now: number, when = at) =>
+    now - at > LATE_MS ? timeOf(when, now) : null;
+
 export const downNotice = (
     monitor: { id: string; name: string; url?: string },
     reason: string,
     at: number,
-    reminder = false,
-): Notice => ({
-    ...(reminder ? { reminder } : {}),
-    event: "monitor.down",
-    ...(isUnreadable(reason)
-        ? {
-              title: `[NO ANSWER] ${monitor.name}`,
-              text: `${monitor.name}: ${reason}. This does not mean that the service is down.`,
-          }
-        : {
-              title: `[DOWN] ${monitor.name}`,
-              text: `${monitor.name} is down: ${reason}`,
-          }),
-    monitor,
-    at,
-});
+    {
+        reminder = false,
+        since = at,
+        now = at,
+    }: { reminder?: boolean; since?: number; now?: number } = {},
+): Notice => {
+    const { name } = monitor;
+    const late = lateAt(at, now, reminder ? at : since);
+    const unreadable = isUnreadable(reason);
+    const text = unreadable
+        ? late
+            ? `${name}, at ${late}: ${reason}. This does not mean that the service was down.`
+            : `${name}: ${reason}. This does not mean that the service is down.`
+        : late
+          ? `${name} ${reminder ? "was still down" : "went down"} at ${late}: ${reason}`
+          : `${name} is down: ${reason}${reminder ? " (still down)" : ""}`;
+    return {
+        ...(reminder ? { reminder } : {}),
+        event: "monitor.down",
+        title: `${unreadable ? "[NO ANSWER]" : "[DOWN]"} ${name}`,
+        text,
+        monitor,
+        at,
+    };
+};
 
 export const upNotice = (
     monitor: { id: string; name: string; url?: string },
     durationMs: number,
     at: number,
     { note = "", reason = "" }: { note?: string; reason?: string } = {},
-): Notice => ({
-    event: "monitor.up",
-    title: `[UP] ${monitor.name}`,
-    text: isUnreadable(reason)
-        ? `${monitor.name}: the status page can be read again after ${describeDuration(durationMs)}, and reports no outage.`
-        : `${monitor.name} is back up after ${describeDuration(durationMs)}.${note ? ` ${note}.` : ""}`,
-    monitor,
-    at,
-});
+    now = at,
+): Notice => {
+    const { name } = monitor;
+    const late = lateAt(at, now);
+    const after = `after ${describeDuration(durationMs)}`;
+    const end = note ? ` ${note}.` : "";
+    return {
+        event: "monitor.up",
+        title: `[UP] ${name}`,
+        text: isUnreadable(reason)
+            ? late
+                ? `${name}: the status page could be read again at ${late}, ${after}, and reported no outage.`
+                : `${name}: the status page can be read again ${after}, and reports no outage.`
+            : late
+              ? `${name} came back up at ${late}, ${after}.${end}`
+              : `${name} is back up ${after}.${end}`,
+        monitor,
+        at,
+    };
+};
+
+const MOST_NAMES = 20;
+/** With the rest of the message it stays under 1,024 characters, the least that a service takes (Pushover). */
+const MOST_TEXT = 1000;
+const NAME_LENGTH = 60;
+
+/** "a, b and 78 more", and how many it names. */
+const shortList = (names: readonly string[], room: number) => {
+    const shown: string[] = [];
+    for (const name of names) {
+        const short = shorten(name, NAME_LENGTH);
+        if (shown.length === MOST_NAMES || (shown.length > 0 && short.length + 2 > room)) break;
+        room -= short.length + 2;
+        shown.push(short);
+    }
+    const rest = names.length - shown.length;
+    const text =
+        rest > 0
+            ? `${shown.join(", ")} and ${rest} more`
+            : `${shown.slice(0, -1).join(", ")}${shown.length > 1 ? " and " : ""}${shown.at(-1)}`;
+    return { text, count: shown.length };
+};
+const counted = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+const STATES = {
+    down: {
+        tag: "[DOWN]",
+        says: (n: number) => counted(n, "monitor went down", "monitors went down"),
+    },
+    unreadable: {
+        tag: "[NO ANSWER]",
+        says: (n: number) =>
+            counted(n, "status page could not be read", "status pages could not be read"),
+    },
+    up: {
+        tag: "[UP]",
+        says: (n: number) => counted(n, "monitor came back up", "monitors came back up"),
+    },
+    readable: {
+        tag: "[ANSWERS AGAIN]",
+        says: (n: number) =>
+            `${counted(n, "status page", "status pages")} could be read again, with no outage`,
+    },
+    quiet: {
+        tag: "[NO REPEAT]",
+        says: (n: number) =>
+            `${counted(n, "monitor", "monitors")} had alerts that were dropped without a repeat or a resolved notice. This does not mean that ${n === 1 ? "it is" : "they are"} back up`,
+    },
+};
+/** Where a monitor is now. `readable` and `quiet` end an outage too, and are no recovery. */
+export type MonitorState = keyof typeof STATES;
+const ORDER = Object.keys(STATES) as MonitorState[];
+
+/** Of the end of an outage. */
+export const endedAs = ({ note = "", reason = "" }: { note?: string; reason?: string } = {}) =>
+    isUnreadable(reason) ? "readable" : /(^|\. )Dropped after /.test(note) ? "quiet" : "up";
+
+/** One message about many monitors, each with the last that is known. It may have waited, so it speaks of the past. `named` are those it has the names of. */
+export const manyNotice = <T extends { name: string; state: MonitorState }>(
+    monitors: readonly T[],
+    link: string,
+    many: string,
+    at: number,
+): { notice: Notice; named: T[] } => {
+    const parts = ORDER.map((state) => ({
+        ...STATES[state],
+        state,
+        of: monitors.filter((m) => m.state === state),
+    })).filter((part) => part.of.length > 0);
+    const title = parts
+        .map((part) => `${part.tag} ${counted(part.of.length, "monitor", "monitors")}`)
+        .join(", ");
+    const begins = parts.map((part) => `${part.says(part.of.length)}: `);
+    const rest =
+        [title, ...begins, link].join("\n").length + parts.length * " and 1000 more.".length;
+    const lists = parts.map((part) =>
+        shortList(
+            part.of.map((m) => m.name),
+            (MOST_TEXT - rest) / parts.length,
+        ),
+    );
+    return {
+        notice: {
+            event: parts.some(({ state }) => state === "down" || state === "unreadable")
+                ? "monitor.down"
+                : "monitor.up",
+            title,
+            text: [...lists.map(({ text }, i) => `${begins[i]}${text}.`), link].join("\n"),
+            many,
+            at,
+        },
+        named: parts.flatMap((part, i) => part.of.slice(0, lists[i]!.count)),
+    };
+};
 
 export const testNotice = (at: number): Notice => ({
     event: "test",

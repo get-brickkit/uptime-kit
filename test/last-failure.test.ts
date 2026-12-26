@@ -61,7 +61,7 @@ const monitorOn = async (x: Opened, a: Account, channelIds: string[]) => {
 const old: LastFailure = { at: 1, reason: "old", monitor: { id: "m", name: "m" }, location: null };
 
 describeDatabase("the last alert a channel could not deliver", () => {
-    it("is kept once every try has failed, for that channel only, and goes when an alert gets through", async () => {
+    it("is kept when an alert is given up, for that channel only, and goes when an alert gets through", async () => {
         const { x, a, box } = await setup();
         const [bad, good] = [await hook(a, "bad"), await hook(a, "good")];
         const m = await monitorOn(x, a, [bad, good]);
@@ -69,8 +69,11 @@ describeDatabase("the last alert a channel could not deliver", () => {
         const before = Date.now();
         await m.turn("down");
         await x.settle();
-        expect(box.tries).toBe(8 + 1);
-        const kept = { reason: "boom", monitor: { id: m.id, name: "site" }, location: null };
+        const kept = {
+            reason: "boom, for an hour",
+            monitor: { id: m.id, name: "site" },
+            location: null,
+        };
         const listed = Object.fromEntries(
             (await crudOf(a, "channel").list()).map((c) => [c.name, c.lastFailure]),
         );
@@ -102,17 +105,19 @@ describeDatabase("the last alert a channel could not deliver", () => {
         expect(await failureOf(x, bad)).toBeNull();
     });
 
-    it("is not kept for a hiccup: the last try got through", async () => {
+    it("is not kept for a hiccup, and shown once the channel has failed for two minutes", async () => {
         const { x, a, box } = await setup();
         const id = await hook(a, "ops");
         const seen: unknown[] = [];
         box.answer = async () => {
             seen.push(await failureOf(x, id));
-            return box.tries < 8 ? boom() : null;
+            return box.tries < 5 ? boom() : null;
         };
         await (await monitorOn(x, a, [id])).turn("down");
-        await x.settle();
-        expect(seen).toEqual(Array(8).fill(null));
+        // The tries are 0, 59, 119, 129 and 189 seconds after the first.
+        await x.app.events!.drain();
+        for (const seconds of [59, 60, 10, 60]) await x.later(seconds * 1000);
+        expect(seen).toEqual([null, null, null, null, expect.objectContaining({ reason: "boom" })]);
         expect(await failureOf(x, id)).toBeNull();
     });
 
@@ -155,12 +160,12 @@ describeDatabase("the last alert a channel could not deliver", () => {
         const move = (to: string) =>
             crudOf(a, "channel").update(id, { config: { url: `https://hooks.test/${to}` } });
         box.answer = async () => {
-            if (box.tries === 8) await move("fixed");
+            await move(`moved-${box.tries}`);
             return boom();
         };
         await m.turn("down");
         await x.settle();
-        expect(box.tries).toBe(8);
+        expect(box.tries).toBeGreaterThan(2);
         expect(await failureOf(x, id)).toBeNull();
 
         await x.db.update(channels).set({ lastFailure: old }).where(eq(channels.id, id));
@@ -185,7 +190,7 @@ describeDatabase("the last alert a channel could not deliver", () => {
         };
         await (await monitorOn(x, a, [told, bad])).turn("down");
         await x.settle();
-        expect(tries).toBe(8);
+        expect(tries).toBeGreaterThan(2);
         expect(await failureOf(x, told)).toEqual(old);
     });
 
@@ -259,7 +264,7 @@ describeDatabase("the last alert a channel could not deliver", () => {
         }
     });
 
-    it("is kept when the last try is cut off, also for a channel that was still waiting its turn, but not for one told before", async () => {
+    it("is kept when the last try is cut off, for each channel but one told before", async () => {
         const { x, a, box } = await setup({
             dispatch: { timer: false, maxBackoffMs: 1, claimTimeoutMs: 1500 },
         });
@@ -272,7 +277,6 @@ describeDatabase("the last alert a channel could not deliver", () => {
             .set({ attempts: 7 })
             .where(eq(outbox.listener, "notify"))
             .returning({ id: outbox.id });
-        // Four hang on each side of it, so it waits for one of the four slots.
         const [told] = ids.splice(4, 1);
         await x.db.insert(notificationLog).values({
             id: `${due.id}:${told}`,
@@ -281,7 +285,8 @@ describeDatabase("the last alert a channel could not deliver", () => {
             event: "",
         });
         await x.app.events!.drain();
-        expect(box.tries).toBe(4);
+        // None of them holds up another.
+        expect(box.tries).toBe(8);
         for (const id of ids)
             expect((await failureOf(x, id))!.reason).toBe("the last try did not finish");
         expect(await failureOf(x, told)).toBeNull();
