@@ -5,6 +5,58 @@ Write the next release as a new section at the top, headed with the version and 
 image, then publishes the release with that section as its notes. A version that is already released is skipped.
 wakebird.dev/changelog is made from this file.
 
+## 0.2.3 (2026-12-26)
+
+**When everything goes down at once, Wakebird now takes a breath and tells you all of it.**
+
+### 🌩️ A hundred monitors down, a hundred monitors told
+
+A big outage is when you need your alerts most, and it was when Wakebird lost the most of them. With 100 monitors
+down, a chat service that takes only a few messages a second turned about half of the alerts away, and Wakebird gave
+them up.
+
+Now the first five arrive at once, as always. The rest come a few seconds later in one message: how many went down,
+which ones, and a link. In our test, people knew about all 100 after about 4 seconds, and the phone buzzed six times
+and not a hundred. The good news comes the same way.
+
+- **A single alert looks and arrives as before.** So do a few.
+- **PagerDuty, Opsgenie, webhooks and Apprise** still get one alert for each monitor, because programs are bad at
+  reading lists.
+- **"Too many messages" is not a failure.** Wakebird waits as long as the service asks, and does not count it as a
+  failed try.
+- **A late alert says when.** After more than 5 minutes it reads "went down at 14:05 UTC", because "is down" may no
+  longer be true.
+
+**An alert can still get lost** when its channel fails or refuses for more than an hour. The channel says so under
+Notifications after about two minutes. For the alerts that must reach you, use a second channel.
+
+### 🐢 One slow channel, one slow channel
+
+A webhook that hung used to keep the other channels waiting. Each channel now has its own line. When one breaks, a
+single alert goes ahead to see if it is well again, and the rest wait behind it for up to an hour. That used to be two
+minutes.
+
+And a webhook that takes your alert and then thinks about it for a quarter of a minute? It no longer holds up the
+others. It can still get the same alert up to 8 times, because silence is not a yes. One that takes the alert and then
+answers with an error can get it many times in an hour. Let it answer first and work after.
+
+### 📣 A monitor called @everyone
+
+Name a monitor `@everyone`, and its alerts could call the whole Discord server to the scene. A name is now only a
+name, in Discord, Slack and the other chat services that read mentions in plain text.
+
+### 🧱 New bricks, same house
+
+Wakebird now runs on Brick 0.19, which closes two security holes in Brick. **Wakebird was not affected by them.** One
+needs a kind of action that Wakebird does not have. For the other, we sent marked passwords and tokens through 0.2.2,
+let things fail on purpose, and searched the logs, the database and the answers for them. There is nothing you have to
+change or rotate because of this.
+
+### Before you upgrade
+
+Nothing to prepare. Alerts that wait during the upgrade are sent. If you go back to 0.2.2 while alerts still wait, a
+monitor with several channels can send those twice.
+
 ## 0.2.2 (2026-12-26)
 
 **Wakebird used to keep some bad news to itself. It has been spoken to.**
